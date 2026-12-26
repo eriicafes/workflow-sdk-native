@@ -3019,7 +3019,7 @@ hopVector('orchestrator-wait-hops-capped', "a wait's timer hops at the World's q
 // the SDK runs them, recorded by their step_started. Their IDs are those
 // @workflow/builders' SWC transform gives `runtime/run.js`'s steps, and
 // their inputs are what `useStep` serializes, `{ args, closureVars,
-// thisVal }`, with the `Run` class or instance as `thisVal`.
+// thisVal, stateRefs }`, with the `Run` class or instance as `thisVal`.
 const RUN_MODULE = '@workflow/core/runtime/run@5.13.0';
 const RUN_CLASS_ID = `class//${RUN_MODULE}//Run`;
 const READ_FINISHED_RUNS = `step//${RUN_MODULE}//Run.readFinishedRunIds`;
@@ -3028,7 +3028,13 @@ const CHILD_SOURCE = '@workflow/core 5.13.0 runtime/run.js > Run#returnValue; ru
 const { Run } = await import(`${SDK}/@workflow/core/dist/runtime/run.js`);
 const { registerSerializationClass } = await import(`${SDK}/@workflow/core/dist/class-serialization.js`);
 registerSerializationClass(RUN_CLASS_ID, Run);
-const stepInput = async (value) => Buffer.from(await ser.dehydrateStepArguments(value, RUN_ID, undefined, globalThis)).toString().slice('devl'.length);
+// A replay binds a state context to the workflow's global, so the inputs it
+// writes carry the marker of a workflow that reads state records.
+const { StateContext, bindStateContext } = await import(`${SDK}/@workflow/core/dist/serialization/state-refs.js`);
+const stepInput = async (value) => {
+  bindStateContext(globalThis, new StateContext());
+  return Buffer.from(await ser.dehydrateStepArguments(value, RUN_ID, undefined, globalThis)).toString().slice('devl'.length);
+};
 const readFinishedInput = (runIds) => stepInput({ args: [runIds], closureVars: undefined, thisVal: Run });
 // A child's `Run` names the workflow as its parent; another run's does not.
 const readValueInput = (runId, child) => stepInput({

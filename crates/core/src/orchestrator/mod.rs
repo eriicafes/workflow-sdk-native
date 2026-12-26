@@ -57,6 +57,7 @@ use crate::protocol::world::{
     EventsListInput, Features, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use crate::seed::RunSeed;
+use crate::state::{StateContext, Write as StateWrite};
 use crate::step::step_retention;
 use hooks::{HookOptions, HookWrites, PassHook};
 use inline::InlineRun;
@@ -176,6 +177,8 @@ pub(crate) struct OrchestratorDelivery {
     wake_up: HashSet<String>,
     /// The inline steps whose attempts the delivery ran or queued.
     ran_inline: HashSet<String>,
+    /// The state context of inline steps a delivery runs without a pass.
+    loose_state: std::cell::RefCell<StateContext>,
     /// The inline attempts the delivery runs next, in order.
     inline_queue: VecDeque<InlineRun>,
     /// The inline attempts whose start is written, which the host starts
@@ -387,6 +390,10 @@ struct Pass {
     children: children::Children,
     /// The abort controllers whose abort the workflow was handed.
     aborted: HashSet<String>,
+    /// The state the replay read and wrote: the versions of the step
+    /// outputs it took, and the strings of the run's input and the hook
+    /// payloads it took.
+    state: std::cell::RefCell<StateContext>,
 }
 
 struct PendingStep {
@@ -413,6 +420,36 @@ struct Log {
 }
 
 impl OrchestratorDelivery {
+    /// The state context: the pass's, else the one inline steps run without
+    /// a pass share.
+    fn state(&self) -> &std::cell::RefCell<StateContext> {
+        self.pass
+            .as_ref()
+            .map_or(&self.loose_state, |pass| &pass.state)
+    }
+
+    /// Reads an opened step output with the state context, which registers
+    /// the versions it holds: the value without its records.
+    fn read_output(&self, value: EncodedValue) -> Result<EncodedValue, String> {
+        let Some(text) = value.devalue() else {
+            return Ok(value);
+        };
+        match self.state().borrow_mut().read(text, false) {
+            Ok(Some(plain)) => Ok(EncodedValue::from_devalue(plain.as_bytes())),
+            Ok(None) => Ok(value),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Registers an opened hook payload or run input as a source of strings
+    /// later state may refer to.
+    fn add_source(&self, id: &str, value: &EncodedValue) {
+        if let Some(text) = value.devalue() {
+            // A payload the core cannot read holds no string state refers to.
+            let _ = self.state().borrow_mut().add_source(id, text);
+        }
+    }
+
     /// Starts the machine for `start`'s message, `message`, which has no
     /// step ID.
     pub(crate) fn start(
@@ -449,6 +486,7 @@ impl OrchestratorDelivery {
             completed_chains: HashSet::new(),
             wake_up: message.complete_waits.iter().cloned().collect(),
             ran_inline: HashSet::new(),
+            loose_state: Default::default(),
             inline_queue: VecDeque::new(),
             starting: Vec::new(),
             running: Vec::new(),
@@ -852,6 +890,21 @@ impl OrchestratorDelivery {
                 let id = StepId(format!("step_{ulid}"));
                 pass.reached.insert(ulid.clone());
                 let Some(&index) = self.log.declarations.get(&ulid) else {
+                    let input = match input.devalue().filter(|_| input_error.is_none()) {
+                        Some(text) => {
+                            let entropy = &mut self.entropy;
+                            let written = pass.state.get_mut().write(
+                                text,
+                                StateWrite::StepInput,
+                                &mut || entropy.uuid(),
+                            );
+                            match written {
+                                Ok(Some(text)) => EncodedValue::from_devalue(text.as_bytes()),
+                                _ => input,
+                            }
+                        }
+                        None => input,
+                    };
                     pass.steps.push(PendingStep {
                         id: id.clone(),
                         name,
@@ -1087,6 +1140,7 @@ impl OrchestratorDelivery {
                     attempt: 1,
                     started: true,
                     input: step.input.clone(),
+                    step_state: None,
                 });
                 EventKind::StepStarted(StepStartedData {
                     step_name: step.name.clone(),

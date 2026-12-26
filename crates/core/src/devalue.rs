@@ -142,14 +142,16 @@ impl Spliceable {
 
 /// The devalue text of the input of the Workflow SDK's step
 /// `Run.readFinishedRunIds(runIds)`, as its `useStep` serializes it:
-/// `{ args: [runIds], closureVars: undefined, thisVal }`, with the `Run`
-/// class, [`RUN_CLASS_ID`], as `thisVal`.
+/// `{ args: [runIds], closureVars: undefined, thisVal, stateRefs: 1 }`, with
+/// the `Run` class, [`RUN_CLASS_ID`], as `thisVal`, and the marker of a
+/// workflow that reads state records ([`crate::state::STATE_REFS_FIELD`]).
 pub fn read_finished_runs_input(run_ids: &[&str]) -> String {
     let count = run_ids.len();
     let class = 3 + count;
     let refs: Vec<String> = (0..count).map(|at| (3 + at).to_string()).collect();
+    let mark = class + 3;
     let mut items = vec![
-        format!(r#"{{"args":1,"closureVars":-1,"thisVal":{class}}}"#),
+        format!(r#"{{"args":1,"closureVars":-1,"thisVal":{class},"stateRefs":{mark}}}"#),
         "[2]".to_owned(),
         format!("[{}]", refs.join(",")),
     ];
@@ -157,19 +159,21 @@ pub fn read_finished_runs_input(run_ids: &[&str]) -> String {
     items.push(format!(r#"["Class",{}]"#, class + 1));
     items.push(format!(r#"{{"classId":{}}}"#, class + 2));
     items.push(quote(RUN_CLASS_ID));
+    items.push("1".to_owned());
     format!("[{}]", items.join(","))
 }
 
 /// The devalue text of the input of the Workflow SDK's step
 /// `run.readReturnValue()`, as its `useStep` serializes it:
-/// `{ args: [], closureVars: undefined, thisVal }`, with the run's `Run`
-/// instance as `thisVal`. Its data is the `Run` class's own,
+/// `{ args: [], closureVars: undefined, thisVal, stateRefs: 1 }`, with the
+/// run's `Run` instance as `thisVal`, and the marker of a workflow that reads
+/// state records ([`crate::state::STATE_REFS_FIELD`]). Its data is the `Run` class's own,
 /// `{ runId, resilientStart: false, parentRunId }`, without `parentRunId`
 /// for a run the workflow did not start.
 pub fn read_return_value_input(run_id: &str, parent_run_id: Option<&str>) -> String {
     let mut data = r#"{"runId":6,"resilientStart":7"#.to_owned();
     let mut items = vec![
-        r#"{"args":1,"closureVars":-1,"thisVal":2}"#.to_owned(),
+        String::new(),
         "[]".to_owned(),
         r#"["Instance",3]"#.to_owned(),
         r#"{"classId":4,"data":5}"#.to_owned(),
@@ -184,6 +188,11 @@ pub fn read_return_value_input(run_id: &str, parent_run_id: Option<&str>) -> Str
     }
     data.push('}');
     items[5] = data;
+    items[0] = format!(
+        r#"{{"args":1,"closureVars":-1,"thisVal":2,"stateRefs":{}}}"#,
+        items.len()
+    );
+    items.push("1".to_owned());
     format!("[{}]", items.join(","))
 }
 
@@ -600,7 +609,7 @@ mod tests {
         assert_eq!(
             input,
             format!(
-                r#"[{{"args":1,"closureVars":-1,"thisVal":5}},[2],[3,4],"wrun_A","wrun_B",["Class",6],{{"classId":7}},"{class}"]"#
+                r#"[{{"args":1,"closureVars":-1,"thisVal":5,"stateRefs":8}},[2],[3,4],"wrun_A","wrun_B",["Class",6],{{"classId":7}},"{class}",1]"#
             )
         );
         assert_eq!(
@@ -615,7 +624,7 @@ mod tests {
         assert_eq!(
             input,
             format!(
-                r#"[{{"args":1,"closureVars":-1,"thisVal":2}},[],["Instance",3],{{"classId":4,"data":5}},"{class}",{{"runId":6,"resilientStart":7,"parentRunId":8}},"wrun_C",false,"wrun_P"]"#
+                r#"[{{"args":1,"closureVars":-1,"thisVal":2,"stateRefs":9}},[],["Instance",3],{{"classId":4,"data":5}},"{class}",{{"runId":6,"resilientStart":7,"parentRunId":8}},"wrun_C",false,"wrun_P",1]"#
             )
         );
         assert_eq!(
@@ -626,7 +635,7 @@ mod tests {
         assert_eq!(
             input,
             format!(
-                r#"[{{"args":1,"closureVars":-1,"thisVal":2}},[],["Instance",3],{{"classId":4,"data":5}},"{class}",{{"runId":6,"resilientStart":7}},"wrun_C",false]"#
+                r#"[{{"args":1,"closureVars":-1,"thisVal":2,"stateRefs":8}},[],["Instance",3],{{"classId":4,"data":5}},"{class}",{{"runId":6,"resilientStart":7}},"wrun_C",false,1]"#
             )
         );
         assert_eq!(

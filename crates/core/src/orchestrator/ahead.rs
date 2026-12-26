@@ -102,6 +102,7 @@ impl OrchestratorDelivery {
             let StepOutcome::Completed { output } = outcome else {
                 unreachable!("a delivery runs ahead of completed attempts only");
             };
+            let output = self.write_inline_output(&run, output);
             let result = self.wrap(devalue_text(&output));
             let kind = EventKind::StepCompleted(StepResultData {
                 step_name: run.name.clone(),

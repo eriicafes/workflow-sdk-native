@@ -43,6 +43,7 @@ use crate::protocol::worker::{
     READ_RETURN_VALUE_STEP, ReplayResult,
 };
 use crate::seed::{RunSeed, run_created_at};
+use crate::state::state_source_id;
 
 impl OrchestratorDelivery {
     /// Activates the workflow with what the log holds for it: the jobs it
@@ -87,7 +88,7 @@ impl OrchestratorDelivery {
         };
         let start = Job::StartWorkflow {
             at: started,
-            input,
+            input: input.clone(),
             run: self.run_info(),
         };
         let serial = self.holds_completion_hook();
@@ -118,7 +119,9 @@ impl OrchestratorDelivery {
             serial,
             children: Children::default(),
             aborted: HashSet::new(),
+            state: Default::default(),
         });
+        self.add_source(&state_source_id(None), &input);
         self.unseen_events = false;
         self.state = State::Replaying;
         // The workflow starts before it takes a job, so its first
@@ -253,11 +256,16 @@ impl OrchestratorDelivery {
                     ChildJob::None => Classified::Job(self.job(index).map_err(job_error)?),
                     ChildJob::Own if failed => Classified::Own(OwnJob::StepFailed),
                     ChildJob::Own => {
-                        let value = open(output)?;
-                        Classified::Own(OwnJob::StepCompleted(strip_devl(value)))
+                        let value = self.read_output(EncodedValue::from(open(output)?))?;
+                        Classified::Own(OwnJob::StepCompleted(strip_devl(value.0.to_vec())))
                     }
                     ChildJob::Value(await_id) => {
                         let value = EncodedValue::from(open(output)?);
+                        let value = if failed {
+                            value
+                        } else {
+                            self.read_output(value)?
+                        };
                         Classified::Job(if failed {
                             Job::ChildRunFailed {
                                 at,
@@ -496,7 +504,11 @@ impl OrchestratorDelivery {
             EventKind::StepCompleted(data) => Job::StepCompleted {
                 at: event.created_at,
                 correlation_id: StepId(event.correlation_id.clone()),
-                output: open(data.result.as_ref(), |id| format!("step {id}'s result"))?,
+                output: self
+                    .read_output(open(data.result.as_ref(), |id| {
+                        format!("step {id}'s result")
+                    })?)
+                    .map_err(|error| retry(format!("step {id}'s result: {error}")))?,
             },
             EventKind::StepFailed(data) => Job::StepFailed {
                 at: event.created_at,
@@ -539,11 +551,15 @@ impl OrchestratorDelivery {
                 released: data.released.unwrap_or(true),
                 lease_expired: data.lease_expired.unwrap_or(false),
             },
-            EventKind::HookReceived(data) => Job::HookReceived {
-                at: event.created_at,
-                hook_id: HookId(event.correlation_id.clone()),
-                payload: open(data.payload.as_ref(), |id| format!("hook {id}'s payload"))?,
-            },
+            EventKind::HookReceived(data) => {
+                let payload = open(data.payload.as_ref(), |id| format!("hook {id}'s payload"))?;
+                self.add_source(&state_source_id(Some(&event.event_id.0)), &payload);
+                Job::HookReceived {
+                    at: event.created_at,
+                    hook_id: HookId(event.correlation_id.clone()),
+                    payload,
+                }
+            }
             EventKind::HookCreated(_) => Job::HookCreated {
                 at: event.created_at,
                 hook_id: HookId(event.correlation_id.clone()),

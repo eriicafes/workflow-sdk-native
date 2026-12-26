@@ -646,6 +646,19 @@ the placeholder and no result, as a stopped SDK delivery can leave it, fails
 with a `SerializationError` instead of running, in an orchestrator or a step
 delivery.
 
+### State references
+
+Step inputs and outputs may hold state records (see
+[data-model.md](data-model.md), State references), which the core writes
+and reads; an SDK never sees one. Replay registers the run's input and the
+hook payloads it hands over as sources, and reads each step output it hands
+over with its state context, handing over the value the records stand for.
+A new step's input is written with the context and marked `stateRefs: 1`,
+and a step's output is written with the context its input was read with:
+the values an SDK wraps in devalue's `Frozen` type (`FROZEN_TAG`) are
+written as state, without the type, and everything else as it is. An inline step's input is read with the
+replay's context, and its output written against it in a layer of its own.
+
 ### Step messages
 
 An orchestrator queues a step's message again when its own message may have
@@ -1182,12 +1195,17 @@ knows them without the workflow.
    unregistered step gets `step_failed` without starting.
 5. Append `step_started` with the attempt (and on the first attempt
    `stepCreatedAt`, from the message or from a log the delivery read), then
-   `StartStep` with the step's input, opened from its envelope. `startedAt` is the
+   `StartStep` with the step's input, opened from its envelope and read
+   with a state context: a fresh one, or, when the input refers to versions
+   a fresh one lacks, one rebuilt from the run (`runs.get`) and its log
+   (`events.list`, 1,000 events a page, oldest first, at most 1,000 pages);
+   see State references. `startedAt` is the
    first attempt's start as the log shows it, else this `step_started`'s.
    The step's run carries the run's `startedAt`, or the delivery's `now`
    when the run has none, and its `rootRunId`.
 6. Append the outcome the SDK returned:
-   - `completed`: `step_completed` with the output;
+   - `completed`: `step_completed` with the output, written with the state
+     context its input was read with;
    - `failed` and `aborted` (the step's abort signal ended it):
      `step_failed` with a `FatalError`, `Aborted: ` and the error's
      message, with the error's stack and no cause, as the SDK's

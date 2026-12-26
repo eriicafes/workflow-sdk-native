@@ -26,9 +26,11 @@ use crate::protocol::queue::{QueueInput, QueueOptions, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{DeliveryOutcome, InlinePolicy, StepInvocation, StepOutcome};
 use crate::protocol::world::{WorldError, WorldResult};
+use crate::state::StepState;
 use crate::step::{
     AttemptResult, DEFAULT_MAX_RETRIES, attempt_result, exceeded_retries,
-    is_unserializable_step_input, not_registered, step_retention, unserializable_arguments,
+    is_unserializable_step_input, not_registered, step_retention, unreadable_state,
+    unserializable_arguments,
 };
 
 /// How many new steps an orchestrator runs inline at once when the host sets no
@@ -51,7 +53,11 @@ pub(super) struct InlineRun {
     /// The attempt's `step_started` is written: an inline step's first,
     /// which the declarations' batch holds.
     pub(super) started: bool,
+    /// The step's input: as the log holds it until the attempt is about to
+    /// run, then as the SDK reads it, without state records.
     pub(super) input: EncodedValue,
+    /// What the step's output is written with, once its input was read.
+    pub(super) step_state: Option<StepState>,
 }
 
 /// A step as the log records it.
@@ -131,6 +137,7 @@ impl OrchestratorDelivery {
                 attempt: step.starts + 1,
                 started: false,
                 input,
+                step_state: None,
             });
         }
         for run in open {
@@ -197,6 +204,10 @@ impl OrchestratorDelivery {
                 );
             }
             if run.started {
+                let mut run = run;
+                if let Err(outcome) = self.read_inline_input(&mut run) {
+                    return self.write_outcome(now, run, outcome);
+                }
                 self.starting.push(run);
                 continue;
             }
@@ -221,6 +232,10 @@ impl OrchestratorDelivery {
     ) -> Action {
         match self.written(now, result) {
             Ok(()) => {
+                let mut run = run;
+                if let Err(outcome) = self.read_inline_input(&mut run) {
+                    return self.write_outcome(now, run, outcome);
+                }
                 self.starting.push(run);
                 self.next_inline(now)
             }
@@ -350,6 +365,7 @@ impl OrchestratorDelivery {
         // A retry is carried by a message sent now.
         match attempt_result(&run.name, run.attempt, max_retries, now, Some(now), outcome) {
             AttemptResult::Completed(output) => {
+                let output = self.write_inline_output(&run, output);
                 let result = self.wrap(devalue_text(&output));
                 let kind = EventKind::StepCompleted(StepResultData {
                     step_name: run.name.clone(),
@@ -428,6 +444,55 @@ impl OrchestratorDelivery {
                 ))])
             }
             None => self.write_next_outcome(now),
+        }
+    }
+
+    /// Reads an inline attempt's input with the state context, as the
+    /// Workflow SDK reads an inline step's input with the replay's: the SDK
+    /// gets it without records, and the step's output is written against
+    /// what the context then knew. Returns the error the attempt fails with
+    /// when the context lacks what the input refers to.
+    pub(super) fn read_inline_input(&mut self, run: &mut InlineRun) -> Result<(), StepOutcome> {
+        let Some(text) = run.input.devalue() else {
+            return Ok(());
+        };
+        match self.state().borrow_mut().read_step_input(text) {
+            Ok((plain, step_state)) => {
+                if let Some(plain) = plain {
+                    run.input = EncodedValue::from_devalue(plain.as_bytes());
+                }
+                run.step_state = Some(step_state);
+                Ok(())
+            }
+            Err(error) => Err(unreadable_state(&error)),
+        }
+    }
+
+    /// Writes an inline attempt's output with the state context, in the
+    /// step's own layer.
+    pub(super) fn write_inline_output(
+        &mut self,
+        run: &InlineRun,
+        output: EncodedValue,
+    ) -> EncodedValue {
+        let Some(text) = output.devalue() else {
+            return output;
+        };
+        // An attempt whose input was read without a context writes no
+        // records, and loses the SDK's frozen marks all the same.
+        let fresh = StepState::default();
+        let step_state = run.step_state.as_ref().unwrap_or(&fresh);
+        let state = self
+            .pass
+            .as_ref()
+            .map_or(&self.loose_state, |pass| &pass.state);
+        let entropy = &mut self.entropy;
+        let written = state
+            .borrow_mut()
+            .write_step_output(step_state, text, &mut || entropy.uuid());
+        match written {
+            Ok(Some(text)) => EncodedValue::from_devalue(text.as_bytes()),
+            _ => output,
         }
     }
 

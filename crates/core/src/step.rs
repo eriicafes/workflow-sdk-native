@@ -17,8 +17,8 @@ use crate::delivery::{
 };
 use crate::devalue::Spliceable;
 use crate::envelope::{self, Entropy, RunKeys};
-use crate::error::ErrorRecord;
-use crate::protocol::client::Pagination;
+use crate::error::{ErrorRecord, PLAIN_ERROR};
+use crate::protocol::client::{Pagination, SortOrder};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
     Event, EventKind, NewEvent, RunFailedData, StepResultData, StepStartedData,
@@ -36,6 +36,7 @@ use crate::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldResult,
 };
 use crate::protocol::world::{EventsGetInput, RunsGetEncryptionKeyInput, RunsGetInput};
+use crate::state::{StateContext, StepState, state_source_id};
 
 /// Retries after a step's first attempt when its registration names none.
 pub const DEFAULT_MAX_RETRIES: u32 = 3;
@@ -54,6 +55,8 @@ const RETENTION_WITH_RETRIES: i64 = 7 * DAY;
 const RETENTION_WITHOUT_RETRIES: i64 = DAY;
 /// How long before its message expires a retry may still be due.
 const RETRY_EXPIRY_SLACK: i64 = 30 * 60 * 1000;
+/// The most pages of the log a step reads to rebuild its input's state.
+const MAX_RECOVERY_PAGES: u32 = 1000;
 
 /// The machine of one step delivery.
 pub(crate) struct StepDelivery {
@@ -77,6 +80,9 @@ pub(crate) struct StepDelivery {
     log_read: bool,
     events: Vec<Event>,
     state: State,
+    /// The context the step's input was read with, and what its output is
+    /// written with.
+    step_state: Option<(StateContext, StepState)>,
 }
 
 enum State {
@@ -98,6 +104,17 @@ enum State {
     },
     /// Waiting for the run's key alone; then go on with `then`.
     Key { then: AfterKey },
+    /// Rebuilding the run's state from its log for the step's input:
+    /// waiting for `runs.get`, then for each page of the log.
+    Recover {
+        attempt: u32,
+        started_at: Timestamp,
+        input: EncodedValue,
+        run: RunInfo,
+        context: Box<StateContext>,
+        /// The pages read so far.
+        pages: u32,
+    },
     /// Waiting for the SDK to run the step.
     Running { attempt: u32 },
     /// Waiting for the outcome's event; then wake the orchestrator and end with
@@ -201,6 +218,7 @@ impl StepDelivery {
             log_read: false,
             events: Vec::new(),
             state: State::ReadRun,
+            step_state: None,
             start,
             message,
         };
@@ -320,6 +338,82 @@ impl StepDelivery {
                 _ => retry("events.create returned no event"),
             },
             State::Key { then } => self.after_key(then),
+            State::Recover {
+                attempt,
+                started_at,
+                input,
+                run,
+                mut context,
+                pages,
+            } => {
+                if pages == 0 {
+                    match results.next() {
+                        Some(Ok(WorldResult::Run(read))) => {
+                            if let Some(payload) = &read.input
+                                && let Err(message) =
+                                    self.ingest(&mut context, payload, Some("run"))
+                            {
+                                return retry(message);
+                            }
+                        }
+                        Some(Err(error)) => return retry(call_failed("runs.get", &error)),
+                        _ => return retry("runs.get returned no run"),
+                    }
+                    self.state = State::Recover {
+                        attempt,
+                        started_at,
+                        input,
+                        run,
+                        context,
+                        pages: 1,
+                    };
+                    return Action::Effects(vec![self.recovery_page(None)]);
+                }
+                let page = match results.next() {
+                    Some(Ok(WorldResult::Events(page))) => page,
+                    Some(Err(error)) => return retry(call_failed("events.list", &error)),
+                    _ => return retry("events.list returned no events"),
+                };
+                // Versions build on earlier ones, so the log is read in order.
+                for event in &page.data {
+                    let ingested = match &event.kind {
+                        EventKind::HookReceived(data) => data.payload.as_ref().map(|payload| {
+                            let source = state_source_id(Some(&event.event_id.0));
+                            self.ingest(&mut context, payload, Some(&source))
+                        }),
+                        EventKind::StepCompleted(data) => data
+                            .result
+                            .as_ref()
+                            .map(|payload| self.ingest(&mut context, payload, None)),
+                        _ => None,
+                    };
+                    if let Some(Err(message)) = ingested {
+                        return retry(message);
+                    }
+                }
+                if page.has_more
+                    && let Some(cursor) = page.cursor
+                {
+                    if pages >= MAX_RECOVERY_PAGES {
+                        let error = ErrorRecord::typed(
+                            "FatalError",
+                            "Cannot rebuild the frozen state in this step's input: the run log has more than 1000 pages",
+                        );
+                        let error = self.wrap(error.to_devalue().as_bytes());
+                        return self.write_failure(attempt, error, false);
+                    }
+                    self.state = State::Recover {
+                        attempt,
+                        started_at,
+                        input,
+                        run,
+                        context,
+                        pages: pages + 1,
+                    };
+                    return Action::Effects(vec![self.recovery_page(Some(cursor))]);
+                }
+                self.run_attempt(attempt, started_at, input, run, *context)
+            }
             State::Running { .. } => unreachable!("a running step waits for the SDK"),
             State::Outcome { then } => match results.next() {
                 Some(Ok(_)) => self.wake(then),
@@ -378,6 +472,7 @@ impl StepDelivery {
             outcome,
         ) {
             AttemptResult::Completed(output) => {
+                let output = self.write_output(output);
                 let result = self.wrap(devalue_text(&output));
                 let run = self.run.as_ref().expect("the run was read");
                 let data = StepResultData {
@@ -675,26 +770,131 @@ impl StepDelivery {
                     let error = self.wrap(unserializable_arguments().to_devalue().as_bytes());
                     return self.write_failure(attempt, error, false);
                 }
-                self.state = State::Running { attempt };
-                Action::AwaitSteps {
-                    start: vec![StepInvocation {
-                        run,
-                        step_id: self.step_id.clone(),
-                        step_name: self.step_name.clone(),
-                        input,
+                // As the Workflow SDK's step handler does, the run's state is
+                // rebuilt from its log only when the input refers to versions
+                // a fresh context lacks.
+                let mut context = StateContext::new();
+                if input
+                    .devalue()
+                    .is_some_and(|text| context.needs_recovery(text))
+                {
+                    context.set_writes_source_refs(false);
+                    self.state = State::Recover {
                         attempt,
-                        max_attempts: self.max_retries + 1,
                         started_at,
-                        inline: false,
-                    }],
-                    until: None,
+                        input,
+                        run,
+                        context: Box::new(context),
+                        pages: 0,
+                    };
+                    return Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
+                        run_id: self.message.run_id.clone(),
+                    })]);
                 }
+                self.run_attempt(attempt, started_at, input, run, context)
             }
             AfterKey::Unregistered { attempt } => {
                 let error = self.wrap(not_registered(&self.step_name).to_devalue().as_bytes());
                 self.write_failure(attempt, error, false)
             }
         }
+    }
+
+    /// Has the SDK run the attempt, with its input read with `context`.
+    fn run_attempt(
+        &mut self,
+        attempt: u32,
+        started_at: Timestamp,
+        input: EncodedValue,
+        run: RunInfo,
+        mut context: StateContext,
+    ) -> Action {
+        let mut input = input;
+        if let Some(text) = input.devalue() {
+            match context.read_step_input(text) {
+                Ok((plain, step_state)) => {
+                    if let Some(plain) = plain {
+                        input = EncodedValue::from_devalue(plain.as_bytes());
+                    }
+                    self.step_state = Some((context, step_state));
+                }
+                Err(error) => {
+                    self.state = State::Running { attempt };
+                    let completion = StepCompletion {
+                        step_id: self.step_id.clone(),
+                        outcome: unreadable_state(&error),
+                    };
+                    return self.on_steps(started_at, vec![completion]);
+                }
+            }
+        }
+        self.state = State::Running { attempt };
+        Action::AwaitSteps {
+            start: vec![StepInvocation {
+                run,
+                step_id: self.step_id.clone(),
+                step_name: self.step_name.clone(),
+                input,
+                attempt,
+                max_attempts: self.max_retries + 1,
+                started_at,
+                inline: false,
+            }],
+            until: None,
+        }
+    }
+
+    /// Writes the step's output with the context its input was read with.
+    /// An output whose input was read without a context writes no records,
+    /// and loses the SDK's frozen marks all the same.
+    fn write_output(&mut self, output: EncodedValue) -> EncodedValue {
+        let Some(text) = output.devalue() else {
+            return output;
+        };
+        let entropy = &mut self.entropy;
+        let mut fresh = (StateContext::new(), StepState::default());
+        let (context, step_state) = self.step_state.as_mut().unwrap_or(&mut fresh);
+        let written = context.write_step_output(step_state, text, &mut || entropy.uuid());
+        match written {
+            Ok(Some(text)) => EncodedValue::from_devalue(text.as_bytes()),
+            _ => output,
+        }
+    }
+
+    /// Reads a payload of the run's log into a context being rebuilt.
+    fn ingest(
+        &self,
+        context: &mut StateContext,
+        payload: &Payload,
+        source: Option<&str>,
+    ) -> Result<(), String> {
+        let opened = envelope::open_value(&payload.0, self.keys.as_ref()).map_err(|error| {
+            format!("a payload of run {}'s log: {error}", self.message.run_id.0)
+        })?;
+        let Some(text) = opened.strip_prefix(b"devl") else {
+            return Ok(());
+        };
+        if source.is_none() && !text.windows(10).any(|w| w == b"StateRefV1") {
+            return Ok(());
+        }
+        // A payload recovery cannot read is left out, as the Workflow SDK
+        // leaves out what it cannot revive; a step input that needs it fails.
+        let _ = context.ingest(text, source);
+        Ok(())
+    }
+
+    /// Reads a page of the run's log, oldest first, for rebuilding its
+    /// state.
+    fn recovery_page(&self, cursor: Option<String>) -> WorldCall {
+        WorldCall::EventsList(EventsListInput {
+            run_id: self.message.run_id.clone(),
+            pagination: Pagination {
+                cursor,
+                limit: Some(1000),
+                sort_order: Some(SortOrder::Asc),
+            },
+            ..EventsListInput::default()
+        })
     }
 
     /// Returns `calls`, with the run's key asked for after them the first
@@ -1045,6 +1245,39 @@ pub(crate) fn is_unserializable_step_input(input: &EncodedValue) -> bool {
         .is_ok_and(|value| value.has_true_key("__workflowUnserializableStepInput"))
 }
 
+/// The outcome of an attempt whose input's state could not be read, as the
+/// Workflow SDK's step handler ends it. Input that refers to state the
+/// run's log does not hold fails the step with a `FatalError` caused by the
+/// SDK's `WorkflowStateMissingError`: every retry would fail the same way.
+/// Any other unreadable state is the attempt's error, which retries.
+pub(crate) fn unreadable_state(error: &crate::state::StateError) -> StepOutcome {
+    let (error, fatal) = match error {
+        crate::state::StateError::Missing(message) => {
+            // The error sets its name after its constructor read the stack.
+            let cause = ErrorRecord {
+                stack: Some(format!("Error: {message}")),
+                ..ErrorRecord::named("WorkflowStateMissingError", message.as_str())
+            };
+            let error = ErrorRecord::typed(
+                "FatalError",
+                format!("Cannot read the frozen state in this step's input: {message}"),
+            )
+            .with_cause(cause);
+            (error, true)
+        }
+        crate::state::StateError::Invalid(message) => {
+            (ErrorRecord::named(PLAIN_ERROR, message.as_str()), false)
+        }
+    };
+    StepOutcome::Failed {
+        error: EncodedValue::from_devalue(error.to_devalue().as_bytes()),
+        message: error.message.clone(),
+        fatal,
+        retry_after_ms: None,
+        aborted: false,
+    }
+}
+
 /// The error of a step the deployment does not have.
 pub(crate) fn not_registered(step_name: &str) -> ErrorRecord {
     ErrorRecord::typed(
@@ -1094,4 +1327,53 @@ pub(crate) fn step_retention(max_retries: u32) -> f64 {
         RETENTION_WITHOUT_RETRIES
     };
     retention as f64 / 1000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::StateError;
+
+    /// A missing state record fails the step for good with a `FatalError`
+    /// caused by `WorkflowStateMissingError`, as the SDK's step handler
+    /// fails it; any other unreadable state is an error the step retries.
+    #[test]
+    fn unreadable_state_fails_as_the_sdk_does() {
+        let StepOutcome::Failed {
+            error,
+            message,
+            fatal,
+            ..
+        } = unreadable_state(&StateError::Missing("no version v1".into()))
+        else {
+            panic!("a failure");
+        };
+        assert!(fatal);
+        assert_eq!(
+            message,
+            "Cannot read the frozen state in this step's input: no version v1"
+        );
+        let text = String::from_utf8_lossy(error.devalue().expect("devalue")).into_owned();
+        for part in [
+            "FatalError",
+            "WorkflowStateMissingError",
+            "Error: no version v1",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+
+        let StepOutcome::Failed {
+            error,
+            message,
+            fatal,
+            ..
+        } = unreadable_state(&StateError::Invalid("not a record".into()))
+        else {
+            panic!("a failure");
+        };
+        assert!(!fatal);
+        assert_eq!(message, "not a record");
+        let text = String::from_utf8_lossy(error.devalue().expect("devalue")).into_owned();
+        assert!(!text.contains("FatalError"), "{text}");
+    }
 }
