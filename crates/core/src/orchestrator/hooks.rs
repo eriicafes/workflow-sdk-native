@@ -615,10 +615,7 @@ impl OrchestratorDelivery {
         let hook = if self.log.restored > 0 {
             self.run().start_hook.as_ref()?
         } else {
-            let EventKind::RunCreated(created) = &self.log.events.first()?.kind else {
-                return None;
-            };
-            created.start_hook.as_ref()?
+            self.log.creation()?.start_hook.as_ref()?
         };
         let run_id = &self.run().run_id.0;
         let id = HookId(format!(

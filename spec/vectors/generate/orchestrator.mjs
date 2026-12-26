@@ -223,7 +223,14 @@ class Vector {
     this.know(answer);
     return this;
   }
-  answer(id, result) { this.ended(this.sent.get(id), result); return this.feed({ type: 'worldResult', id, result }); }
+  answer(id, result) {
+    const call = this.sent.get(id);
+    // A lone write goes out as an events.create (see `call.batch`), so the
+    // World answers its one item as it answers a create.
+    if (call?.method === 'events.create' && result.ok?.eventBatch) result = loneAnswer(result.ok.eventBatch);
+    this.ended(call, result);
+    return this.feed({ type: 'worldResult', id, result });
+  }
   // The run ends a write the World took records, which the delivery's end
   // reports for the host's lifecycle hooks.
   ended(call, result) {
@@ -379,8 +386,22 @@ const call = {
   listAfter: (cursor) => ({ method: 'events.list', input: { runId: RUN_ID, pagination: { cursor } } }),
   key: (deploymentId = '') => ({ method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId } }),
   create: (newEvent, eventCount, seqInBand) => ({ method: 'events.create', input: { runId: RUN_ID, event: newEvent, options: { eventCount, inBand: true, expectedSeqInBand: seqInBand } } }),
-  batch: (events, eventCount, seqInBand) => ({ method: 'events.createBatch', input: { runId: RUN_ID, inBand: true, expectedSeqInBand: seqInBand, eventCount, events } }),
+  // The in-band write of `events`: an events.createBatch, or, for a lone
+  // event, an events.create, as the SDK's in-band writer sends "a lone
+  // write as itself, never as a batch of one".
+  batch: (events, eventCount, seqInBand) =>
+    events.length === 1
+      ? call.create(events[0], eventCount, seqInBand)
+      : { method: 'events.createBatch', input: { runId: RUN_ID, inBand: true, expectedSeqInBand: seqInBand, eventCount, events } },
   queueBatch: (items) => ({ method: 'queue.queueBatch', input: { queueName: QUEUE, items } }),
+};
+// The answer to a lone write sent as an events.create, from the answer a
+// batch of it would get: its one item's result or refusal, with the events
+// the batch reported from the slots it skipped.
+const loneAnswer = ({ results, events, hasMore }) => {
+  const [item] = results;
+  if (item.err) return item;
+  return ok({ event: { ...item.ok, ...(events?.length ? { events } : {}), ...(hasMore ? { hasMore } : {}) } });
 };
 const newEvent = (eventType, data, correlationId, occurredAt = NOW) => {
   measured(eventType, data, correlationId);
@@ -2022,6 +2043,7 @@ console.log('step ids', ids.slice(0, 2), 'key', stepDispatchIdempotencyKey(ids[0
 // Fails the run with `error`, as the SDK's failRun writes it.
 async function failWith(v, error, eventCount, seqInBand, errorCode = 'USER_ERROR') {
   const end = newEvent('run_failed', { error: await runError(error), errorCode });
+  if (error.logged) v.log(failedLog(error, errorCode));
   const [c] = v.calls(call.create(end, eventCount, seqInBand));
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' });
@@ -2043,6 +2065,15 @@ async function unconsumedMessage(log) {
   }
   throw new Error('the replay consumed every event');
 }
+// What the SDK's `failRun` logs before it fails the run with `error`.
+const failedLog = (error, errorCode) => ({
+  level: 'error',
+  message: 'Error while running workflow',
+  attributes: { workflowRunId: RUN_ID, errorCode, errorName: error.name, errorMessage: error.message, errorStack: noStack(error).stack },
+});
+// A World refusal the replay fails the run with, which the core logs as
+// the SDK's `failRun` does.
+const logged = (error) => Object.assign(error, { logged: true });
 const worldErr = (code, message, sentinel) => ({ err: { code, message, ...(sentinel ? { sentinel } : {}) } });
 const worldError = (message, status) => new errs.WorkflowWorldError(message, { status });
 const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.cause = noStack(cause); return e; };
@@ -2059,6 +2090,14 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery (run_completed refused)`);
 }
 
+// What the SDK's `runEndedUnderReplay` logs as it acknowledges a run that
+// ended under the replay: the status it read, or that the run expired.
+const runEndedLog = (read, message) => ({
+  level: 'info',
+  message: 'Run already finished during replay, skipping',
+  attributes: { workflowRunId: RUN_ID, ...(read === 'expired' ? { runExpired: true } : { status: read }), message },
+});
+
 // 8c. A run cancelled under the replay: the refused write reads the run again.
 {
   const v = new Vector('orchestrator-run-cancelled', 'an orchestrator whose run was cancelled under it reads the run again and is acknowledged', deliveryStart());
@@ -2070,7 +2109,7 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.answer(b, ok({ eventBatch: { results: [err('entity_conflict', 'run is cancelled')] } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run({ status: 'cancelled' }) }));
-  v.done({ type: 'ack' }).write(`${SPEC9} > runEndedUnderReplay`);
+  v.log(runEndedLog('cancelled', 'run is cancelled')).done({ type: 'ack' }).write(`${SPEC9} > runEndedUnderReplay`);
 }
 
 // 8d. The run read again has passed its retention.
@@ -2084,7 +2123,7 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.answer(b, ok({ eventBatch: { results: [err('run_expired', 'run expired')] } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, err('run_expired', 'run expired'));
-  v.done({ type: 'ack' }).write(`${SPEC9} > runEndedUnderReplay (readRunAgain)`);
+  v.log(runEndedLog('expired', 'run expired')).done({ type: 'ack' }).write(`${SPEC9} > runEndedUnderReplay (readRunAgain)`);
 }
 
 // 8e. A conflict on a run that has not ended is not the run's end.
@@ -2098,7 +2137,7 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.answer(b, ok({ eventBatch: { results: [err('entity_conflict', 'step exists')] } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run() }));
-  await failWith(v, new errs.EntityConflictError('step exists'), 2, 2);
+  await failWith(v, logged(new errs.EntityConflictError('step exists')), 2, 2);
   v.write(`${SPEC9} > runEndedUnderReplay, failRun`);
 }
 
@@ -2148,7 +2187,7 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.replayed({ type: 'suspended' });
   const [b] = v.calls(call.batch([newEvent('step_created', stepCreatedData(STEP, true), ids[0])], 2, 2));
   v.answer(b, worldErr('internal', 'server down'));
-  v.done({ type: 'retry', message: 'events.createBatch failed: server down', error: worldErr('internal', 'server down').err }).write(`${SPEC9} > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError`);
+  v.done({ type: 'retry', message: `${v.sent.get(b).method} failed: server down`, error: worldErr('internal', 'server down').err }).write(`${SPEC9} > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError`);
 }
 {
   const v = new Vector('orchestrator-world-refused', 'a World refusal during the replay that no retry fixes fails the run with it', deliveryStart());
@@ -2158,7 +2197,7 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.replayed({ type: 'suspended' });
   const [b] = v.calls(call.batch([newEvent('step_created', stepCreatedData(STEP, true), ids[0])], 2, 2));
   v.answer(b, worldErr('invalid_argument', 'bad input'));
-  await failWith(v, worldError('bad input', 400), 2, 2);
+  await failWith(v, logged(worldError('bad input', 400)), 2, 2);
   v.write(`${SPEC9} > replay loop, failRun; classify-error.js > classifyRunError`);
 }
 {
@@ -2186,7 +2225,7 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.answer(b, ok({ eventBatch: { results: [err('entity_conflict', 'step exists')] } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, worldErr('not_found', 'no such route'));
-  await failWith(v, new errs.EntityConflictError('step exists'), 2, 2);
+  await failWith(v, logged(new errs.EntityConflictError('step exists')), 2, 2);
   v.write(`${SPEC9} > runEndedUnderReplay (readRunAgain unreadable)`);
 }
 
@@ -3099,20 +3138,24 @@ for (const [file, error] of [
   ['orchestrator-resilient-start-hook-rejected', { err: { code: 'invalid_argument', sentinel: 'START_HOOK_ADMISSION_REJECTED', message: 'start hook rejected' } }],
 ]) {
   const input = runInput({ startHook: { token: 'order-1' } });
+  // What the SDK's `ackRefusedStartHookCandidate` logs as it acknowledges.
+  const refusal = error.err.sentinel === 'hook_conflict'
+    ? { level: 'info', message: 'Start Hook candidate refused: another run owns the token, skipping', attributes: { workflowRunId: RUN_ID, conflictingRunId: error.err.conflictingRunId } }
+    : { level: 'error', message: 'Start Hook candidate permanently rejected by the World, skipping', attributes: { workflowRunId: RUN_ID, error: error.err.message } };
   // With turbo off, the first delivery reads the run before it starts it.
   const v = new Vector(file, 'a start hook candidate the World refuses never becomes a run, and its message is acknowledged', deliveryStart({ message: { runInput: input }, optimizations: { turbo: false } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, notFound());
   const [s] = v.calls(call.create(newEvent('run_started', creationData(input)), 0, 1));
   v.answer(s, error);
-  v.done({ type: 'ack' }).write(`${SPEC9} > orchestrate; runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
+  v.log(refusal).done({ type: 'ack' }).write(`${SPEC9} > orchestrate; runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
   // Otherwise its first delivery starts the run without reading it, as
   // the SDK's start hook first delivery does, and the refusal of that
   // start acknowledges the message.
   const w = new Vector(file.replace('resilient-start', 'first-start'), "a start hook candidate's first delivery starts the run without reading it, and a refusal of that start acknowledges its message", deliveryStart({ message: { runInput: input } }));
   const [f, k] = w.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
   w.answer(f, error).answer(k, ok({ encryptionKey: null }));
-  w.done({ type: 'ack' }).write(`${SPEC9} > orchestrate (startHookFirstDelivery); runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
+  w.log(refusal).done({ type: 'ack' }).write(`${SPEC9} > orchestrate (startHookFirstDelivery); runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
 }
 
 // A run's first message from a client in another environment is refused
@@ -3414,7 +3457,7 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
   v.answer(b, ok({ eventBatch: { results: [err('entity_conflict', 'run is cancelled')] } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run({ status: 'cancelled' }) }));
-  v.done({ type: 'ack' }).write(`${INCREMENTAL_SOURCE}; ${SPEC9} > runEndedUnderReplay`);
+  v.log(runEndedLog('cancelled', 'run is cancelled')).done({ type: 'ack' }).write(`${INCREMENTAL_SOURCE}; ${SPEC9} > runEndedUnderReplay`);
 }
 
 // Fifty inline steps run one after another in one delivery: each activation
@@ -3517,6 +3560,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.answer(b, ok({ eventBatch: { results: [err('run_expired', 'run is cancelled'), err('batch-earlier-position-failed', 'An earlier outcome in this batch was refused')] } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run({ status: 'cancelled' }) }));
+  v.log(runEndedLog('cancelled', 'run is cancelled'));
   v.steps();
   stepOutcome(v, { type: 'completed', output: val('[2]') });
   v.startRefused(s2, 1, 'An earlier outcome in this batch was refused').done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; ${SPEC9} > runEndedUnderReplay; runtime/spec9/step-executor.js > BatchStartReports`);

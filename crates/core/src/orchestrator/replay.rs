@@ -40,8 +40,8 @@ use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::sandbox::WorkflowVm;
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{
-    ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, Job, READ_FINISHED_RUNS_STEP,
-    READ_RETURN_VALUE_STEP, ReplayResult,
+    ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, DeliveryOutcome, Job, LogLevel,
+    LogRecord, READ_FINISHED_RUNS_STEP, READ_RETURN_VALUE_STEP, ReplayResult,
 };
 use crate::seed::{RunSeed, run_created_at};
 use crate::state::state_source_id;
@@ -51,6 +51,29 @@ impl OrchestratorDelivery {
     /// has not taken, when the workflow the SDK holds is in step with the
     /// log, and otherwise a replay from the start.
     pub(super) fn replay(&mut self, now: Timestamp) -> Action {
+        // As the SDK's node orchestrator checks before each pass: a terminal
+        // event of the run in the log, such as a `run_cancelled` a write's
+        // report brought in, ends the delivery before it writes anything
+        // more. Its QuickJS orchestrator goes on to the write the World
+        // refuses.
+        let node = matches!(self.engine(), Ok(WorkflowVm::Node));
+        if let Some(event) = self.log.events.iter().filter(|_| node).find(|event| {
+            event.run_id == self.message.run_id
+                && matches!(
+                    event.kind,
+                    EventKind::RunCompleted(_)
+                        | EventKind::RunFailed(_)
+                        | EventKind::RunCancelled(_)
+                )
+        }) {
+            let record = LogRecord::new(LogLevel::Debug, "Run reached terminal event, exiting")
+                .with("workflowRunId", self.message.run_id.0.clone())
+                .with("eventType", event.kind.event_type().as_str())
+                .with("eventId", event.event_id.0.clone());
+            self.log(record);
+            self.found_ended();
+            return Action::Done(DeliveryOutcome::Ack);
+        }
         if self
             .event_limit()
             .is_some_and(|limit| self.workflow_events() >= limit as usize)
@@ -100,8 +123,8 @@ impl OrchestratorDelivery {
         let started = run_created_at(&run.run_id.0)
             .map(|time| Timestamp(time as i64))
             .unwrap_or(run.created_at);
-        let EventKind::RunCreated(created) = &self.log.events[0].kind else {
-            unreachable!("the log starts with run_created");
+        let Some(created) = self.log.creation() else {
+            unreachable!("the log starts with the run's creation");
         };
         let input = match envelope::open_value(&created.input.0, self.keys.as_ref()) {
             Ok(input) => EncodedValue::from(input),

@@ -208,26 +208,26 @@
             "type": "worldCall",
             "id": 4,
             "call": {
-              "method": "events.createBatch",
+              "method": "events.create",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "inBand": true,
-                "expectedSeqInBand": 2,
-                "eventCount": 2,
-                "events": [
-                  {
-                    "eventType": "step_created",
-                    "data": {
-                      "stepName": "charge",
-                      "workflowName": "order",
-                      "input": "ZGV2bFtbN11d",
-                      "creatorMessageId": "msg_1"
-                    },
-                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                    "occurredAt": 1742984115076,
-                    "specVersion": 9
-                  }
-                ]
+                "event": {
+                  "eventType": "step_created",
+                  "data": {
+                    "stepName": "charge",
+                    "workflowName": "order",
+                    "input": "ZGV2bFtbN11d",
+                    "creatorMessageId": "msg_1"
+                  },
+                  "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "occurredAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "options": {
+                  "eventCount": 2,
+                  "inBand": true,
+                  "expectedSeqInBand": 2
+                }
               }
             }
           }
@@ -242,18 +242,10 @@
             "type": "worldResult",
             "id": 4,
             "result": {
-              "ok": {
-                "eventBatch": {
-                  "results": [
-                    {
-                      "err": {
-                        "code": "conflict",
-                        "sentinel": "entity_conflict",
-                        "message": "step exists"
-                      }
-                    }
-                  ]
-                }
+              "err": {
+                "code": "conflict",
+                "sentinel": "entity_conflict",
+                "message": "step exists"
               }
             }
           }
@@ -368,6 +360,19 @@
                 "status": "failed",
                 "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6LTF9LCJFbnRpdHlDb25mbGljdEVycm9yIiwic3RlcCBleGlzdHMiLCJFbnRpdHlDb25mbGljdEVycm9yOiBzdGVwIGV4aXN0cyJd",
                 "errorCode": "USER_ERROR"
+              }
+            ],
+            "logs": [
+              {
+                "level": "error",
+                "message": "Error while running workflow",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "errorCode": "USER_ERROR",
+                  "errorName": "EntityConflictError",
+                  "errorMessage": "step exists",
+                  "errorStack": "EntityConflictError: step exists"
+                }
               }
             ]
           }

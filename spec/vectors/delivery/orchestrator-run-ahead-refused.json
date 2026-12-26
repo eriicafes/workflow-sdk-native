@@ -207,27 +207,27 @@
             "type": "worldCall",
             "id": 4,
             "call": {
-              "method": "events.createBatch",
+              "method": "events.create",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "inBand": true,
-                "expectedSeqInBand": 2,
-                "eventCount": 2,
-                "events": [
-                  {
-                    "eventType": "step_started",
-                    "data": {
-                      "stepName": "charge",
-                      "attempt": 1,
-                      "workflowName": "order",
-                      "input": "ZGV2bFtbN11d",
-                      "inline": true
-                    },
-                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                    "occurredAt": 1742984115076,
-                    "specVersion": 9
-                  }
-                ]
+                "event": {
+                  "eventType": "step_started",
+                  "data": {
+                    "stepName": "charge",
+                    "attempt": 1,
+                    "workflowName": "order",
+                    "input": "ZGV2bFtbN11d",
+                    "inline": true
+                  },
+                  "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "occurredAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "options": {
+                  "eventCount": 2,
+                  "inBand": true,
+                  "expectedSeqInBand": 2
+                }
               }
             }
           }
@@ -243,29 +243,23 @@
             "id": 4,
             "result": {
               "ok": {
-                "eventBatch": {
-                  "results": [
-                    {
-                      "ok": {
-                        "event": {
-                          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                          "eventId": "evnt_01JQ8Z5K3M00000000000000437",
-                          "eventType": "step_started",
-                          "data": {
-                            "stepName": "charge",
-                            "attempt": 1,
-                            "workflowName": "order",
-                            "input": "ZGV2bFtbN11d",
-                            "inline": true
-                          },
-                          "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                          "createdAt": 1742984115076,
-                          "specVersion": 9
-                        },
-                        "allocated": 1
-                      }
-                    }
-                  ]
+                "event": {
+                  "event": {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000437",
+                    "eventType": "step_started",
+                    "data": {
+                      "stepName": "charge",
+                      "attempt": 1,
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "inline": true
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "createdAt": 1742984115076,
+                    "specVersion": 9
+                  },
+                  "allocated": 1
                 }
               }
             }
@@ -539,6 +533,15 @@
               "type": "ack"
             },
             "logs": [
+              {
+                "level": "info",
+                "message": "Run already finished during replay, skipping",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "status": "cancelled",
+                  "message": "run is cancelled"
+                }
+              },
               {
                 "level": "warn",
                 "message": "Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log",

@@ -136,7 +136,7 @@ impl OrchestratorDelivery {
             Some(Ok(WorldResult::Event(result))) => *result,
             // A refused start hook candidate never becomes a run.
             Some(Err(error)) if self.start_hook_refused(&error) => {
-                return Action::Done(DeliveryOutcome::Ack);
+                return self.ack_refused_start_hook(&error);
             }
             // The run started before, or another orchestrator wrote: as the
             // SDK restarts in place after any conflict of a start that

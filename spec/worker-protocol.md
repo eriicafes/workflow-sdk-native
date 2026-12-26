@@ -431,7 +431,11 @@ writer.
    answer without the run, or a refusal with `run_already_started`, has
    the delivery read the run again from step 1. A refusal of the start hook `runInput` carries
    (`hook_conflict` or `START_HOOK_ADMISSION_REJECTED`) means the candidate
-   never becomes a run, and ends with `Ack`. Without `runInput`, a run that
+   never becomes a run, and ends with `Ack`, logging it as the SDK's
+   `ackRefusedStartHookCandidate` does: "Start Hook candidate refused:
+   another run owns the token, skipping" at info (with
+   `conflictingRunId`), or "Start Hook candidate permanently rejected by
+   the World, skipping" at error (with the World's `error`). Without `runInput`, a run that
    can't be read ends with `Retry`. The messages the core queues to continue
    a run never carry `runInput`. Before reading anything, a delivery whose
    `runInput.environment` differs from the host's (`DeliveryStart`'s
@@ -471,7 +475,11 @@ writer.
    read the run from step 1 with the key it read; a refusal because the
    run ended ends with `Ack`.
 2. Read the whole log and the run's key, the first page and the key
-   together. The first page's `snapshot.seqInBand` fences the
+   together. The run's creation data is the log's first event: its
+   `run_created`, or a `run_started` at the first slot carrying it, which
+   is how a World records a run its resilient start created (the SDK's
+   `isRunCreationEvent`); a log that starts with neither ends with
+   `Retry`. The first page's `snapshot.seqInBand` fences the
    orchestrator's writes. The read
    stops early once it holds as many events as the run's ceiling (see Event
    ceiling).
@@ -485,7 +493,12 @@ writer.
    hook `runInput` carries ends with `Ack`, as in step 1; one because the run
    ended (`entity_conflict` or `run_expired`) ends with `Ack`. Then append the
    `hook_received` of a resume carried on the message (see Hooks).
-5. Fail a run whose workflow the SDK didn't register with
+5. On the `node` engine, end with `Ack` when the log holds a terminal
+   event of the run (`run_completed`, `run_failed` or `run_cancelled`),
+   such as one a write's report brought in, logging "Run reached terminal
+   event, exiting" at debug, as the SDK's node orchestrator checks before
+   each pass; its QuickJS orchestrator goes on to the write the World
+   refuses. Fail a run whose workflow the SDK didn't register with
    `WorkflowNotRegisteredError` (`WORKFLOW_NOT_REGISTERED`), without
    replaying it. Then check the replay budget (see Replay budget); this
    step and the next run at the start of every replay of the delivery.
@@ -523,9 +536,11 @@ writer.
    2. Append the new steps' `step_created`, or an inline step's first
       `step_started`, then the new waits' `wait_created`, in-band, in
       batches of at most 64 events and 512 KiB (counting 1 KiB for each
-      event besides its input). On a World without the `createBatch` feature
-      each event is its own write (`events.create`), as the SDK writes on a
-      World with no `events.createBatch`.
+      event besides its input). A lone event goes out as its own write
+      (`events.create`), never as a batch of one, as the SDK's in-band
+      writer sends it; on a World without the `createBatch` feature every
+      event is its own write, as the SDK writes on a World with no
+      `events.createBatch`.
    3. Queue a message for each new step that doesn't run inline
       (`queue.queueBatch`, 16 at a time), keyed by the step's ID and the
       FNV-1a hash of its name's UTF-16 units, kept 7 days, or 1 day for a
@@ -564,10 +579,16 @@ SDK's replay does:
 - A refusal that may mean the run ended under the delivery
   (`entity_conflict` or `run_expired`): the orchestrator reads the run again
   (`runs.get`). A run that ended, or a read the World refuses with
-  `run_expired`, ends with `Ack`, and a transient failure of the read with
-  `Retry`. A run still going, or a read that fails otherwise, fails the run
-  with the refusal.
+  `run_expired`, ends with `Ack`, logging "Run already finished during
+  replay, skipping" at info with the run's `status`, or `runExpired`, and
+  the refusal's `message`, as the SDK's `runEndedUnderReplay` does; a
+  transient failure of the read ends with `Retry`. A run still going, or a
+  read that fails otherwise, fails the run with the refusal.
 - Anything else fails the run with the refusal.
+
+A run failed by a refusal is logged as the SDK's `failRun` logs it: "Error
+while running workflow" at error, with `workflowRunId`, `errorCode`,
+`errorName`, `errorMessage` and `errorStack`.
 
 A run failed by a refusal records it as the SDK does: a plain error named
 after the SDK's class for it (`WorldError.name` when the World gives one,

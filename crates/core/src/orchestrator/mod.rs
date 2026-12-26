@@ -41,8 +41,8 @@ use crate::protocol::client::{Pagination, ResolveData};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
     AttrSetData, Event, EventKind, LockCreatedData, LockReleasedData, NewEvent, RateCreatedData,
-    RunCompletedData, RunFailedData, StepCreatedData, StepStartedData, WaitCompletedData,
-    WaitCreatedData,
+    RunCompletedData, RunCreatedData, RunFailedData, StepCreatedData, StepStartedData,
+    WaitCompletedData, WaitCreatedData,
 };
 use crate::protocol::ids::{EventId, RunId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
@@ -333,6 +333,10 @@ pub(crate) struct OrchestratorDelivery {
     /// The steps whose `step_started` each event of the batch in flight
     /// writes, by the event's position.
     batch_starts: Vec<Option<String>>,
+    /// Whether the batch in flight went out as one `events.create`: a lone
+    /// event, which the SDK never sends as a batch of one, or any batch on
+    /// a World without batches.
+    batch_single: bool,
     /// Why the World refused the `step_started` of a step, by step, for
     /// the warning about a body that ran ahead of it.
     start_refusals: HashMap<String, String>,
@@ -737,6 +741,7 @@ impl OrchestratorDelivery {
             budget_since: Some(start.now),
             batch_attributes: Vec::new(),
             batch_starts: Vec::new(),
+            batch_single: false,
             start_refusals: HashMap::new(),
             parent_notice: None,
             lock_not_before: HashMap::new(),
@@ -969,12 +974,7 @@ impl OrchestratorDelivery {
                 if let Some(action) = self.tail_read() {
                     return action;
                 }
-                if self.log.restored == 0
-                    && !matches!(
-                        self.log.events.first().map(|event| &event.kind),
-                        Some(EventKind::RunCreated(_))
-                    )
-                {
+                if self.log.restored == 0 && self.log.creation().is_none() {
                     return retry(format!(
                         "the event log of run {} does not start with run_created",
                         self.message.run_id.0
@@ -1018,7 +1018,7 @@ impl OrchestratorDelivery {
                     self.restart_after_start_conflict(&error)
                 }
                 Some(Err(error)) if self.start_hook_refused(&error) => {
-                    Action::Done(DeliveryOutcome::Ack)
+                    self.ack_refused_start_hook(&error)
                 }
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(),
@@ -1063,7 +1063,7 @@ impl OrchestratorDelivery {
                     self.restart_after_start_conflict(&error)
                 }
                 Some(Err(error)) if self.start_hook_refused(&error) => {
-                    Action::Done(DeliveryOutcome::Ack)
+                    self.ack_refused_start_hook(&error)
                 }
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(),
@@ -1192,9 +1192,16 @@ impl OrchestratorDelivery {
             },
             State::RunEnded { error } => match results.next() {
                 Some(Ok(WorldResult::Run(run))) if run.status.is_terminal() => {
+                    let status = match run.status {
+                        Status::Completed => "completed",
+                        Status::Failed => "failed",
+                        _ => "cancelled",
+                    };
+                    self.log_run_ended(("status", status.into()), &error);
                     Action::Done(DeliveryOutcome::Ack)
                 }
                 Some(Err(read)) if read.sentinel == RUN_EXPIRED => {
+                    self.log_run_ended(("runExpired", true.into()), &error);
                     Action::Done(DeliveryOutcome::Ack)
                 }
                 Some(Err(read)) if retryable(&read) => {
@@ -2700,6 +2707,34 @@ impl OrchestratorDelivery {
             && (error.sentinel == HOOK_CONFLICT || error.sentinel == START_HOOK_ADMISSION_REJECTED)
     }
 
+    /// Acknowledges the queued copy of a start hook candidate the World
+    /// refused, logging the refusal as the SDK's
+    /// `ackRefusedStartHookCandidate` does: another run owns the token, or
+    /// the World will never admit it.
+    pub(super) fn ack_refused_start_hook(&mut self, error: &WorldError) -> Action {
+        let run_id = self.message.run_id.0.clone();
+        let record = if error.sentinel == HOOK_CONFLICT {
+            let mut record = LogRecord::new(
+                LogLevel::Info,
+                "Start Hook candidate refused: another run owns the token, skipping",
+            )
+            .with("workflowRunId", run_id);
+            if let Some(owner) = &error.conflicting_run_id {
+                record = record.with("conflictingRunId", owner.0.clone());
+            }
+            record
+        } else {
+            LogRecord::new(
+                LogLevel::Error,
+                "Start Hook candidate permanently rejected by the World, skipping",
+            )
+            .with("workflowRunId", run_id)
+            .with("error", error.message.clone())
+        };
+        self.log(record);
+        Action::Done(DeliveryOutcome::Ack)
+    }
+
     /// A run message on the queue of `workflow_name`, under the delivery's
     /// queue prefix.
     pub(super) fn queue_input(
@@ -2875,22 +2910,23 @@ impl OrchestratorDelivery {
         result: Option<Result<WorldResult, WorldError>>,
         drain: bool,
     ) -> Result<(), Action> {
-        let call = if self.create_batch {
-            "events.createBatch"
-        } else {
+        let single = self.batch_single;
+        let call = if single {
             "events.create"
+        } else {
+            "events.createBatch"
         };
         let batch: EventBatchResult = match result {
-            Some(Ok(WorldResult::EventBatch(batch))) if self.create_batch => batch,
-            // On a World without batches the batch is one event, written
-            // alone; its answer or refusal is the batch's one result.
-            Some(Ok(WorldResult::Event(result))) if !self.create_batch => EventBatchResult {
+            Some(Ok(WorldResult::EventBatch(batch))) if !single => batch,
+            // A batch written as one event, alone; its answer or refusal is
+            // the batch's one result.
+            Some(Ok(WorldResult::Event(result))) if single => EventBatchResult {
                 results: vec![Ok(*result)],
                 events: Vec::new(),
                 has_more: false,
                 allocated: None,
             },
-            Some(Err(error)) if !self.create_batch => EventBatchResult {
+            Some(Err(error)) if single => EventBatchResult {
                 results: vec![Err(error)],
                 events: Vec::new(),
                 has_more: false,
@@ -2994,10 +3030,36 @@ impl OrchestratorDelivery {
         self.fail_world(now, error)
     }
 
+    /// Logs that the run a refused write found ended under the replay, as
+    /// the SDK's `runEndedUnderReplay` does before acknowledging: the run's
+    /// status, or that reading it found it expired.
+    fn log_run_ended(&mut self, read: (&str, JsonValue), error: &WorldError) {
+        self.log(
+            LogRecord::new(
+                LogLevel::Info,
+                "Run already finished during replay, skipping",
+            )
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with_all([read, ("message", error.message.clone().into())]),
+        );
+    }
+
     /// Fails the run with a World error the SDK does not retry, as the
     /// SDK's replay records it: a plain error named after its class.
     fn fail_world(&mut self, now: Timestamp, error: &WorldError) -> Action {
-        self.fail_run(Some(now), world_error(error), USER_ERROR)
+        let error = world_error(error);
+        // As the SDK's `failRun` logs the failure before its write.
+        let name = error.name.clone().unwrap_or_else(|| error.r#type.clone());
+        self.log(
+            LogRecord::new(LogLevel::Error, "Error while running workflow").with_all([
+                ("workflowRunId", self.message.run_id.0.clone().into()),
+                ("errorCode", USER_ERROR.into()),
+                ("errorName", name.into()),
+                ("errorMessage", error.message.clone().into()),
+                ("errorStack", error.stack().into()),
+            ]),
+        );
+        self.fail_run(Some(now), error, USER_ERROR)
     }
 
     /// Takes the answer of one in-band write: advances the in-band count by
@@ -3169,7 +3231,9 @@ impl OrchestratorDelivery {
                     .then(|| event.correlation_id.clone())
             })
             .collect();
-        if !self.create_batch {
+        // A lone write goes out as itself, never as a batch of one.
+        self.batch_single = !self.create_batch || events.len() == 1;
+        if self.batch_single {
             let event = events.into_iter().next().expect("a batch holds an event");
             return self.create_event(event);
         }
@@ -3204,6 +3268,19 @@ impl OrchestratorDelivery {
 }
 
 impl Log {
+    /// The run's creation data, when the log starts with it: its
+    /// `run_created`, or a `run_started` at the first slot that carries it,
+    /// which is how a World records a run its resilient start created (the
+    /// SDK's `isRunCreationEvent`).
+    pub(super) fn creation(&self) -> Option<&RunCreatedData> {
+        let first = self.events.first()?;
+        match &first.kind {
+            EventKind::RunCreated(data) => Some(data),
+            EventKind::RunStarted(Some(data)) if first.event_id.slot() == Some(1) => Some(data),
+            _ => None,
+        }
+    }
+
     /// Reports whether the log holds nothing but the run's creation and
     /// start, attribute writes and noops, as a run's first steps find it.
     fn started_clean(&self) -> bool {

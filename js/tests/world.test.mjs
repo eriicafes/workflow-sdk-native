@@ -204,8 +204,10 @@ test("the core's queue messages are the SDK's, with Dates where it keeps Dates",
 });
 
 test("the core's new events are the SDK's, with Dates for its times", async () => {
-  const input = await firstCall("orchestrator-wait-hops", "events.createBatch");
-  const event = input.events.find((event) => event.eventType === "wait_created");
+  // A lone wait_created goes out as an events.create.
+  const input = await firstCall("orchestrator-wait-hops", "events.create");
+  const event = input.event;
+  assert.equal(event.eventType, "wait_created");
   assert.ok(event.data.resumeAt instanceof Date);
   const { data, occurredAt, consumedThrough, ...rest } = event;
   const parsed = CreateEventSchema.safeParse({ ...rest, eventData: data });

@@ -386,7 +386,7 @@ impl OrchestratorDelivery {
             let mut carried: Vec<NewEvent> = self.ahead.iter().map(|a| a.event.clone()).collect();
             carried.extend(events);
             self.ahead_sent = Some(Carried::Batch);
-            let call = self.batch_call(carried);
+            let call = self.lone_or_batch(carried);
             self.mark_sent = Self::mark_of(&call);
             return call;
         }
@@ -397,12 +397,23 @@ impl OrchestratorDelivery {
     /// Writes the outcomes written ahead alone, and keeps `call` to make
     /// once they are written.
     pub(super) fn after_ahead(&mut self, call: WorldCall) -> WorldCall {
-        let events = self.ahead.iter().map(|a| a.event.clone()).collect();
+        let events: Vec<NewEvent> = self.ahead.iter().map(|a| a.event.clone()).collect();
         self.after_ahead = Some(call);
         self.ahead_sent = Some(Carried::Alone);
-        let call = self.batch_call(events);
+        let call = self.lone_or_batch(events);
         self.mark_sent = Self::mark_of(&call);
         call
+    }
+
+    /// The in-band write of outcomes written ahead: a lone one goes out as
+    /// a single write, never as a batch of one, as the SDK's
+    /// `sendBatchOfOne` sends it.
+    fn lone_or_batch(&self, mut events: Vec<NewEvent>) -> WorldCall {
+        if events.len() == 1 {
+            self.event_call(events.remove(0))
+        } else {
+            self.batch_call(events)
+        }
     }
 
     /// Whether the outcomes written ahead and `events` fit in one batch.
@@ -434,6 +445,14 @@ impl OrchestratorDelivery {
         let committed_positions = self.log.positions() as usize;
         let mut batch = match result {
             Some(Ok(WorldResult::EventBatch(batch))) => batch,
+            // A lone outcome written as a single write: its answer is the
+            // batch's one result.
+            Some(Ok(WorldResult::Event(result))) if ahead.len() == 1 => EventBatchResult {
+                results: vec![Ok(*result)],
+                events: Vec::new(),
+                has_more: false,
+                allocated: None,
+            },
             Some(Err(error)) => return Err(self.refused(now, CALL, &error)),
             _ => return Err(retry(format!("{CALL} returned no results"))),
         };
@@ -447,7 +466,7 @@ impl OrchestratorDelivery {
             return Err(retry(format!("{CALL} returned too few results")));
         }
         let rest = batch.results.split_off(ahead.len());
-        if matches!(carried, Carried::Batch) {
+        if !matches!(carried, Carried::Alone) {
             self.note_start_refusals(&rest);
         }
         // As for any batch, the slots the World reports it allocated, or

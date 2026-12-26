@@ -125,7 +125,17 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "logs": [
+              {
+                "level": "info",
+                "message": "Start Hook candidate refused: another run owns the token, skipping",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "conflictingRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+                }
+              }
+            ]
           }
         ]
       }

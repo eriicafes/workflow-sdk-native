@@ -140,7 +140,17 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "logs": [
+              {
+                "level": "error",
+                "message": "Start Hook candidate permanently rejected by the World, skipping",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "error": "start hook rejected"
+                }
+              }
+            ]
           }
         ]
       }
