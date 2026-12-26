@@ -786,6 +786,69 @@ async fn replays_read_the_same_time_and_randomness() {
     assert_eq!(&id[14..15], "4");
 }
 
+#[step]
+async fn fallible(fail: bool) -> Result<u32, workflow::Error> {
+    if fail {
+        return Err(workflow::FatalError::msg("refused").into());
+    }
+    Ok(7)
+}
+
+/// Races a step that may fail, which loses when it fails, against a sleep,
+/// and a branch whose precondition is false.
+#[workflow]
+async fn select_skips(fail: bool) -> String {
+    workflow::select! {
+        Ok(value) = fallible(fail) => format!("step:{value}"),
+        () = workflow::sleep(Duration::from_secs(3600)), if false => "never".to_owned(),
+        () = workflow::sleep(Duration::from_millis(50)) => "sleep".to_owned(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn select_disables_branches_that_do_not_match() {
+    let (_world, client) = worker();
+    for (fail, picked) in [(false, "step:7"), (true, "sleep")] {
+        let run = client.start(select_skips, fail).await.unwrap();
+        assert_eq!(run.return_value().await.unwrap(), picked);
+    }
+}
+
+#[tokio::test]
+async fn select_takes_preconditions_and_an_else_branch() {
+    let ready = |value: Option<u32>| std::future::ready(value);
+    let picked = workflow::select! {
+        biased;
+        Some(value) = ready(None) => value,
+        Some(mut value) = ready(Some(2)), if false => {
+            value += 1;
+            value
+        }
+        Some(value) = ready(Some(3)) => value,
+    };
+    assert_eq!(picked, 3);
+    let picked = workflow::select! {
+        Some(value) = ready(None) => value,
+        value = ready(Some(5)), if false => value.unwrap(),
+        else => 0,
+    };
+    assert_eq!(picked, 0);
+    let mut later = std::pin::pin!(async { 9 });
+    let picked = workflow::select! {
+        ref value = &mut later, if false => *value,
+        else => 1,
+    };
+    assert_eq!((picked, later.await), (1, 9));
+}
+
+#[tokio::test]
+#[should_panic(expected = "all branches of select! are disabled")]
+async fn select_without_an_else_branch_panics_once_every_branch_is_disabled() {
+    let _: u32 = workflow::select! {
+        Some(value) = std::future::ready(None::<u32>) => value,
+    };
+}
+
 #[tokio::test]
 async fn steps_run_their_body_outside_workflows() {
     assert_eq!(add(1, 2).await, 3);

@@ -103,27 +103,34 @@ pub fn try_join(input: TokenStream) -> TokenStream {
 /// Waits for the first of several futures, of any types, and evaluates the
 /// handler of its branch with its output bound to the branch's pattern, as
 /// `tokio::select!` with `biased;` does. Each branch is
-/// `pattern = future => handler`, separated by commas.
+/// `pattern = future => handler` or
+/// `pattern = future, if precondition => handler`, separated by commas,
+/// and an `else => handler` branch may follow.
 ///
 /// It polls the futures in argument order and picks the first that is
 /// ready, so every replay picks the same one, whereas Tokio's and futures'
-/// `select!` pick at random, which `#[workflow]` refuses. The losers are
-/// dropped before the handler runs: a step a loser awaits keeps running,
-/// and a losing sleep stays a recorded wait (see `workflow::future`). Pass
-/// a future by `&mut` to await it again after it loses.
+/// `select!` pick at random, which `#[workflow]` refuses. A leading
+/// `biased;` is accepted and changes nothing. The losers are dropped
+/// before the handler runs: a step a loser awaits keeps running, and a
+/// losing sleep stays a recorded wait (see `workflow::future`). Pass a
+/// future by `&mut` to await it again after it loses.
 ///
-/// Patterns must be irrefutable: every output picks its branch.
+/// As in Tokio's, a branch is disabled, and its future never polled, when
+/// its precondition is false, and once its future's output doesn't match
+/// its pattern; the others keep racing. When every branch is disabled, the
+/// `else` branch runs, and without one the macro panics.
 ///
 /// ```ignore
 /// let decision = workflow::select! {
-///     payload = hook.next() => Some(payload?),
+///     Ok(payload) = hook.next(), if !expired => Some(payload),
 ///     () = workflow::sleep(Duration::from_secs(86_400)) => None,
+///     else => None,
 /// };
 /// ```
 #[proc_macro]
 pub fn select(input: TokenStream) -> TokenStream {
     let branches = syn::parse_macro_input!(input as Branches);
-    expand_select(&branches.0)
+    expand_select(&branches)
         .unwrap_or_else(Error::into_compile_error)
         .into()
 }
@@ -441,41 +448,77 @@ impl Parse for Futures {
     }
 }
 
-/// One branch of `select!`: `pattern = future => handler`.
+/// One branch of `select!`: `pattern = future => handler`, or
+/// `pattern = future, if precondition => handler`.
 struct Branch {
     pattern: Pat,
     future: Expr,
+    condition: Option<Expr>,
     handler: Expr,
 }
 
-/// The branches of `select!`.
-struct Branches(Vec<Branch>);
+/// The branches of `select!`, and its `else` branch.
+struct Branches {
+    branches: Vec<Branch>,
+    otherwise: Option<Expr>,
+}
 
 impl Parse for Branches {
     fn parse(input: ParseStream) -> syn::Result<Self> {
+        // `biased;` is accepted for tokio::select!'s sake: the SDK's always
+        // is.
+        if input.peek(Ident) && input.peek2(Token![;]) {
+            let ident: Ident = input.fork().parse()?;
+            if ident == "biased" {
+                input.parse::<Ident>()?;
+                input.parse::<Token![;]>()?;
+            }
+        }
         let mut branches = Vec::new();
+        let mut otherwise = None;
         while !input.is_empty() {
-            let pattern = Pat::parse_single(input)?;
-            input.parse::<Token![=]>()?;
-            let future = input.call(Expr::parse_without_eager_brace)?;
-            input.parse::<Token![=>]>()?;
-            let handler: Expr = input.parse()?;
-            let block = matches!(handler, Expr::Block(_));
-            branches.push(Branch {
-                pattern,
-                future,
-                handler,
-            });
+            let handler;
+            if input.peek(Token![else]) {
+                let token = input.parse::<Token![else]>()?;
+                input.parse::<Token![=>]>()?;
+                if otherwise.is_some() {
+                    return Err(Error::new(token.span, "select! takes one else branch"));
+                }
+                handler = input.parse::<Expr>()?;
+                otherwise = Some(handler.clone());
+            } else {
+                let pattern = Pat::parse_multi_with_leading_vert(input)?;
+                input.parse::<Token![=]>()?;
+                let future = input.call(Expr::parse_without_eager_brace)?;
+                let condition = if input.peek(Token![,]) && input.peek2(Token![if]) {
+                    input.parse::<Token![,]>()?;
+                    input.parse::<Token![if]>()?;
+                    Some(input.call(Expr::parse_without_eager_brace)?)
+                } else {
+                    None
+                };
+                input.parse::<Token![=>]>()?;
+                handler = input.parse::<Expr>()?;
+                branches.push(Branch {
+                    pattern,
+                    future,
+                    condition,
+                    handler: handler.clone(),
+                });
+            }
             if input.is_empty() {
                 break;
             }
-            if block {
+            if matches!(handler, Expr::Block(_)) {
                 let _ = input.parse::<Option<Token![,]>>()?;
             } else {
                 input.parse::<Token![,]>()?;
             }
         }
-        Ok(Branches(branches))
+        Ok(Branches {
+            branches,
+            otherwise,
+        })
     }
 }
 
@@ -534,57 +577,150 @@ fn expand_join(futures: &[Expr], fallible: bool) -> TokenStream2 {
     }}
 }
 
-/// Expands `select!`: polls the futures in argument order, takes the first
-/// ready one's output, drops every future, then evaluates the winner's
-/// handler.
-fn expand_select(branches: &[Branch]) -> syn::Result<TokenStream2> {
-    if branches.is_empty() {
+/// Expands `select!` as `tokio::select!` with `biased;` runs: evaluates
+/// the preconditions and futures, then polls the enabled futures in
+/// argument order. A future whose output doesn't match its branch's
+/// pattern disables the branch. The first output that matches is taken,
+/// every future is dropped, and the winner's handler runs; once every
+/// branch is disabled, the `else` branch runs, or the macro panics without
+/// one.
+fn expand_select(select: &Branches) -> syn::Result<TokenStream2> {
+    let branches = &select.branches;
+    if branches.is_empty() && select.otherwise.is_none() {
         return Err(Error::new(
             Span::call_site(),
             "select! needs at least one `pattern = future => handler` branch",
         ));
     }
-    let names: Vec<Ident> = (0..branches.len())
+    let count = branches.len();
+    let names: Vec<Ident> = (0..count)
         .map(|index| format_ident!("__workflow_future_{}", index))
         .collect();
-    let variants: Vec<Ident> = (0..branches.len())
+    let variants: Vec<Ident> = (0..count)
         .map(|index| format_ident!("Branch{}", index))
         .collect();
-    let types: Vec<Ident> = (0..branches.len())
+    let types: Vec<Ident> = (0..count)
         .map(|index| format_ident!("T{}", index))
         .collect();
     let futures = branches.iter().map(|branch| &branch.future);
-    let polls = names.iter().zip(&variants).map(|(name, variant)| {
-        quote! {
-            if let ::std::task::Poll::Ready(value) = ::std::future::Future::poll(#name.as_mut(), cx) {
-                return ::std::task::Poll::Ready(__WorkflowSelected::#variant(value));
-            }
-        }
+    let conditions = branches.iter().map(|branch| match &branch.condition {
+        Some(condition) => quote!(#condition),
+        None => quote!(true),
     });
+    let polls = branches
+        .iter()
+        .zip(&names)
+        .zip(&variants)
+        .enumerate()
+        .map(|(index, ((branch, name), variant))| {
+            let matcher = clean_pattern(branch.pattern.clone());
+            quote! {
+                if __workflow_enabled[#index] {
+                    if let ::std::task::Poll::Ready(__workflow_output) = ::std::future::Future::poll(#name.as_mut(), cx) {
+                        #[allow(unused_variables, unreachable_patterns)]
+                        match &__workflow_output {
+                            #matcher => {}
+                            _ => __workflow_enabled[#index] = false,
+                        }
+                        if __workflow_enabled[#index] {
+                            return ::std::task::Poll::Ready(__WorkflowSelected::#variant(__workflow_output));
+                        }
+                    }
+                }
+            }
+        });
     let arms = branches.iter().zip(&variants).map(|(branch, variant)| {
         let pattern = &branch.pattern;
         let handler = &branch.handler;
         quote!(__WorkflowSelected::#variant(#pattern) => #handler,)
     });
+    let otherwise = match &select.otherwise {
+        Some(handler) => quote!(#handler),
+        None => quote!(::std::panic!(
+            "all branches of select! are disabled and there is no else branch"
+        )),
+    };
     Ok(quote! {{
         #[allow(non_camel_case_types)]
         enum __WorkflowSelected<#(#types),*> {
             #(#variants(#types),)*
+            Disabled,
         }
         let __workflow_selected = {
+            let mut __workflow_enabled: [bool; #count] = [#(#conditions),*];
             #(
                 let mut #names = ::std::pin::pin!(::std::future::IntoFuture::into_future(#futures));
             )*
             ::std::future::poll_fn(|cx| {
                 #(#polls)*
-                ::std::task::Poll::Pending
+                if __workflow_enabled.iter().any(|enabled| *enabled) {
+                    ::std::task::Poll::Pending
+                } else {
+                    ::std::task::Poll::Ready(__WorkflowSelected::Disabled)
+                }
             })
             .await
         };
+        #[allow(unreachable_patterns)]
         match __workflow_selected {
             #(#arms)*
+            __WorkflowSelected::Disabled => #otherwise,
+            _ => ::std::unreachable!("select! matched the branch's pattern before taking it"),
         }
     }})
+}
+
+/// A branch's pattern as it is matched against a reference to the output,
+/// to test whether it matches without moving the output: without `mut`
+/// and `ref`, as `tokio::select!` cleans its patterns.
+fn clean_pattern(pattern: Pat) -> Pat {
+    match pattern {
+        Pat::Ident(mut ident) => {
+            ident.by_ref = None;
+            ident.mutability = None;
+            if let Some((at, sub)) = ident.subpat.take() {
+                ident.subpat = Some((at, Box::new(clean_pattern(*sub))));
+            }
+            Pat::Ident(ident)
+        }
+        Pat::Or(mut or) => {
+            or.cases = or.cases.into_iter().map(clean_pattern).collect();
+            Pat::Or(or)
+        }
+        Pat::Paren(mut paren) => {
+            paren.pat = Box::new(clean_pattern(*paren.pat));
+            Pat::Paren(paren)
+        }
+        Pat::Reference(mut reference) => {
+            reference.mutability = None;
+            reference.pat = Box::new(clean_pattern(*reference.pat));
+            Pat::Reference(reference)
+        }
+        Pat::Slice(mut slice) => {
+            slice.elems = slice.elems.into_iter().map(clean_pattern).collect();
+            Pat::Slice(slice)
+        }
+        Pat::Struct(mut structure) => {
+            for field in &mut structure.fields {
+                let pat = std::mem::replace(&mut *field.pat, Pat::Verbatim(TokenStream2::new()));
+                *field.pat = clean_pattern(pat);
+            }
+            Pat::Struct(structure)
+        }
+        Pat::Tuple(mut tuple) => {
+            tuple.elems = tuple.elems.into_iter().map(clean_pattern).collect();
+            Pat::Tuple(tuple)
+        }
+        Pat::TupleStruct(mut tuple) => {
+            tuple.elems = tuple.elems.into_iter().map(clean_pattern).collect();
+            Pat::TupleStruct(tuple)
+        }
+        Pat::Type(mut typed) => {
+            typed.pat = Box::new(clean_pattern(*typed.pat));
+            Pat::Type(typed)
+        }
+        other => other,
+    }
 }
 
 /// Options of `#[step]`.
@@ -756,10 +892,16 @@ impl Finder {
             .last()
             .is_some_and(|segment| segment.ident == "select");
         if is_select && let Ok(branches) = mac.parse_body::<Branches>() {
-            for branch in &branches.0 {
+            for branch in &branches.branches {
                 self.visit_pat(&branch.pattern);
+                if let Some(condition) = &branch.condition {
+                    self.visit_expr(condition);
+                }
                 self.visit_expr(&branch.future);
                 self.visit_expr(&branch.handler);
+            }
+            if let Some(otherwise) = &branches.otherwise {
+                self.visit_expr(otherwise);
             }
             return;
         }
@@ -1020,6 +1162,14 @@ mod tests {
                 quote!(workflow::select! { () = tokio::time::sleep(duration) => () };),
                 "workflow::sleep",
             ),
+            (
+                quote!(select! { () = one, if rand::random() => (), else => () };),
+                "workflow::random",
+            ),
+            (
+                quote!(select! { () = one => (), else => tokio::spawn(work) };),
+                "spawn",
+            ),
         ];
         for (body, expected) in refused {
             let error = check(body.clone()).expect_err(&body.to_string());
@@ -1034,6 +1184,7 @@ mod tests {
             quote!(let now = workflow::now();),
             quote!(workflow::select! { a = one => a, b = two => b };),
             quote!(select! { a = one => a };),
+            quote!(select! { biased; Some(a) = one, if ready => a, else => 0 };),
             quote!(futures::select_biased! { a = one => a };),
             quote!(let address = std::net::Ipv4Addr::new(127, 0, 0, 1);),
             quote!(generator.resume(value);),
