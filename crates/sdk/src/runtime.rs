@@ -504,7 +504,6 @@ impl Runtime {
                     }
                     Action::Done {
                         outcome,
-                        errors,
                         run_ended,
                         lingered,
                         logs,
@@ -526,9 +525,6 @@ impl Runtime {
                         }
                         if disable_run_ahead {
                             self.run_ahead_disabled.store(true, Ordering::Relaxed);
-                        }
-                        for error in errors {
-                            tracing::error!(run_id = %run_id, "{error}");
                         }
                         for record in logs {
                             log(record);
@@ -762,6 +758,7 @@ fn log(record: LogRecord) {
     }
     let attributes = serde_json::to_string(&record.attributes).unwrap_or_default();
     match record.level {
+        LogLevel::Debug => tracing::debug!(attributes = %attributes, "{}", record.message),
         LogLevel::Info => tracing::info!(attributes = %attributes, "{}", record.message),
         LogLevel::Warn => tracing::warn!(attributes = %attributes, "{}", record.message),
         LogLevel::Error => tracing::error!(attributes = %attributes, "{}", record.message),

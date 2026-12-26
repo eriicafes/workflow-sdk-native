@@ -29,8 +29,8 @@ use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
-    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, LingerTimes, LogRecord,
-    ReplayResult, RunEnded, RunInfo, StepCommand, StepInvocation, StepOutcome,
+    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, LingerTimes, LogLevel,
+    LogRecord, ReplayResult, RunEnded, RunInfo, StepCommand, StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
@@ -46,8 +46,6 @@ pub(crate) struct Delivery {
     /// The notice for the workflow that started the delivery's run, once
     /// the delivery wrote the run's end.
     parent_notice: Option<ParentNotice>,
-    /// Errors the host logs.
-    errors: Vec<String>,
     /// The runs whose end the delivery wrote.
     run_ended: Vec<RunEnded>,
     /// How long the orchestrator lingered.
@@ -205,11 +203,10 @@ impl Delivery {
             machine,
             action: Action::Done(DeliveryOutcome::Ack),
             parent_notice: None,
-            errors: refusal.into_iter().collect(),
             run_ended: Vec::new(),
             lingered: None,
             turbo: (false, None),
-            logs: Vec::new(),
+            logs: refusal.into_iter().collect(),
             exit: (None, false),
             disable_live_order: false,
             disable_run_ahead: false,
@@ -251,7 +248,6 @@ impl Delivery {
     /// Takes what the delivery's end reports to the host.
     pub(crate) fn take_report(&mut self) -> Report {
         Report {
-            errors: std::mem::take(&mut self.errors),
             run_ended: std::mem::take(&mut self.run_ended),
             lingered: self.lingered.take(),
             turbo: self.turbo.0,
@@ -614,10 +610,9 @@ impl Delivery {
                         return self.enter(feed);
                     }
                     self.parent_notice = orchestrator.take_parent_notice();
-                    self.errors.extend(orchestrator.take_errors());
                     self.lingered = orchestrator.linger_times();
                     self.turbo = orchestrator.turbo_report();
-                    self.logs = orchestrator.take_logs();
+                    self.logs.extend(orchestrator.take_logs());
                     self.exit = orchestrator.exit();
                     self.disable_live_order = orchestrator.live_order_disabled();
                     self.disable_run_ahead = orchestrator.run_ahead_disabled();
@@ -926,32 +921,39 @@ pub(crate) fn run_context(run: &Run) -> RunDispatchContext {
 /// As the SDK's `refuseCrossEnvironmentDelivery` does, the check is skipped
 /// when either environment is unknown, and the message is acknowledged
 /// without a write.
-fn cross_environment(start: &DeliveryStart) -> Option<String> {
+fn cross_environment(start: &DeliveryStart) -> Option<LogRecord> {
     let message = start.invoke()?;
     if message.step_id.is_some() {
         return None;
     }
-    let creator = &message.run_input.as_ref()?.environment;
+    let input = message.run_input.as_ref()?;
+    let creator = &input.environment;
     let current = &start.environment;
     if creator.is_empty() || current.is_empty() || creator == current {
         return None;
     }
-    Some(format!(
+    let text = format!(
         "Refusing to run this workflow: it was created in the \"{creator}\" environment but this \
          deployment runs in \"{current}\". Executing it here would create a second copy of the \
-         same run id in both environments, one pending forever, one running, so the queue \
-         message is being discarded without executing and without retrying. The client that \
-         called start() wrote the run to its own environment but addressed the queue message \
-         to a deployment in another one. Check that the environment that client authenticates \
-         as matches the environment of the deployment it targets. The run it created is still \
-         pending in \"{creator}\" and will not run."
-    ))
+         same run id in both environments \u{2014} one pending forever, one running \u{2014} so \
+         the queue message is being discarded without executing and without retrying. The \
+         client that called start() wrote the run to its own environment but addressed the \
+         queue message to a deployment in another one. Check that the environment that client \
+         authenticates as (WORKFLOW_VERCEL_ENV for CLI and CI clients, or the OIDC token's \
+         environment inside a deployment) matches the environment of the deployment it \
+         targets. The run it created is still pending in \"{creator}\" and will not run."
+    );
+    let record = LogRecord::new(LogLevel::Error, text)
+        .with("workflowRunId", message.run_id.0.clone())
+        .with("workflowName", input.workflow_name.clone())
+        .with("creatorEnvironment", creator.clone())
+        .with("currentEnvironment", current.clone())
+        .with("pinnedDeploymentId", input.deployment_id.clone());
+    Some(record)
 }
 
 /// What a delivery's end reports to the host.
 pub(crate) struct Report {
-    /// What the host logs as errors.
-    pub(crate) errors: Vec<String>,
     /// The runs whose end the delivery wrote.
     pub(crate) run_ended: Vec<RunEnded>,
     /// How long the orchestrator lingered.

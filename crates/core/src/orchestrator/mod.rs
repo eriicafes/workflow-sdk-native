@@ -327,6 +327,12 @@ pub(crate) struct OrchestratorDelivery {
     budget_since: Option<Timestamp>,
     /// Whether each event of the batch last written is an `attr_set`.
     batch_attributes: Vec<bool>,
+    /// The steps whose `step_started` each event of the batch in flight
+    /// writes, by the event's position.
+    batch_starts: Vec<Option<String>>,
+    /// Why the World refused the `step_started` of a step, by step, for
+    /// the warning about a body that ran ahead of it.
+    start_refusals: HashMap<String, String>,
     /// The notice for the parent of the run this delivery ended.
     parent_notice: Option<crate::aside::ParentNotice>,
     /// The waiting lock calls this delivery asked for their slot, and when
@@ -373,7 +379,6 @@ pub(crate) struct OrchestratorDelivery {
     /// start is unanswered, until it commits them.
     unconfirmed: HashSet<String>,
     /// What the host logs: the attempts whose outcome was dropped.
-    errors: Vec<String>,
     state: State,
 }
 
@@ -727,6 +732,8 @@ impl OrchestratorDelivery {
             budget_spent: 0,
             budget_since: Some(start.now),
             batch_attributes: Vec::new(),
+            batch_starts: Vec::new(),
+            start_refusals: HashMap::new(),
             parent_notice: None,
             lock_not_before: HashMap::new(),
             own_handoffs: HashSet::new(),
@@ -744,7 +751,6 @@ impl OrchestratorDelivery {
             turbo_skipped_message_age_ms: None,
             turbo_optimistic: false,
             unconfirmed: HashSet::new(),
-            errors: Vec::new(),
             state: State::ReadRun,
             start,
             message,
@@ -753,10 +759,17 @@ impl OrchestratorDelivery {
         // times than the limit fails the run.
         let max = crate::step::max_deliveries(&machine.start.limits);
         if machine.start.meta.attempt > max {
-            machine.errors.push(format!(
-                "Workflow handler exceeded max deliveries ({}/{max})",
-                machine.start.meta.attempt
-            ));
+            let attempt = machine.start.meta.attempt;
+            let record = machine.run_log(
+                LogLevel::Error,
+                &format!("Workflow handler exceeded max deliveries ({attempt}/{max})"),
+                vec![
+                    ("attempt", attempt.into()),
+                    ("errorCode", MAX_DELIVERIES_EXCEEDED.into()),
+                    ("errorAttribution", "sdk".into()),
+                ],
+            );
+            machine.log(record);
             machine.past_max_deliveries = Some(max);
             // The spec the message is stamped with, as the SDK's
             // `resolveRunSpec` takes it; unstamped, the run's.
@@ -789,11 +802,6 @@ impl OrchestratorDelivery {
             None => machine.read_run(),
         };
         Ok((machine, action))
-    }
-
-    /// Takes what the host logs.
-    pub(crate) fn take_errors(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.errors)
     }
 
     /// Returns the run, once the delivery has read or been told it.
@@ -1207,10 +1215,12 @@ impl OrchestratorDelivery {
             },
             State::MaxDeliveries => match results.next() {
                 Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => {
-                    self.errors.push(
-                        "Max-deliveries failure refused by the in-band fence; retrying via queue redelivery"
-                            .into(),
+                    let record = self.run_log(
+                        LogLevel::Warn,
+                        "Max-deliveries failure refused by the in-band fence; retrying via queue redelivery",
+                        vec![("attempt", self.start.meta.attempt.into())],
                     );
+                    self.log(record);
                     retry(format!(
                         "Max-deliveries failure of run \"{}\" was refused by the in-band fence; redelivering to retry it",
                         self.message.run_id.0
@@ -2302,13 +2312,34 @@ impl OrchestratorDelivery {
         if run_ended(error) {
             return Action::Done(DeliveryOutcome::Ack);
         }
+        let attempt = self.start.meta.attempt;
+        let error_fields = || {
+            vec![
+                ("attempt", attempt.into()),
+                (
+                    "errorName",
+                    world_error(error).error_name().to_owned().into(),
+                ),
+                ("errorMessage", error.message.clone().into()),
+            ]
+        };
         if retryable(error) {
+            let record = self.run_log(
+                LogLevel::Warn,
+                "Transient error marking run as failed after max deliveries, retrying via queue redelivery",
+                error_fields(),
+            );
+            self.log(record);
             return retry(call_failed(call, error));
         }
-        self.errors.push(format!(
-            "Failed to mark run as failed after {} delivery attempts. A persistent error is preventing the run from being terminated. The run will remain in its current state until manually resolved. This is most likely due to a persistent outage of the workflow backend or a bug in the workflow runtime and should be reported to the Workflow team. {}",
-            self.start.meta.attempt, error.message
-        ));
+        let record = self.run_log(
+            LogLevel::Error,
+            &format!(
+                "Failed to mark run as failed after {attempt} delivery attempts. A persistent error is preventing the run from being terminated. The run will remain in its current state until manually resolved. This is most likely due to a persistent outage of the workflow backend or a bug in the workflow runtime and should be reported to the Workflow team."
+            ),
+            error_fields(),
+        );
+        self.log(record);
         Action::Done(DeliveryOutcome::Ack)
     }
 
@@ -2436,16 +2467,7 @@ impl OrchestratorDelivery {
             // The SDK's `formatErrorCauseChain`: the divergence it wraps.
             ("errorCause", cause_link.into()),
         ]);
-        let record = LogRecord {
-            level: LogLevel::Error,
-            once: None,
-            message: "Error while running workflow".into(),
-            attributes: fields
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), value))
-                .collect(),
-        };
-        self.log(record);
+        self.log(LogRecord::new(LogLevel::Error, "Error while running workflow").with_all(fields));
         self.divergence_report = Some((report, true));
         self.fail_run(Some(now), error, "CORRUPTED_EVENT_LOG")
     }
@@ -2800,7 +2822,12 @@ impl OrchestratorDelivery {
                 has_more: false,
                 allocated: None,
             },
-            Some(Err(error)) => return Err(self.refused(now, call, &error)),
+            Some(Err(error)) => {
+                for step in std::mem::take(&mut self.batch_starts).into_iter().flatten() {
+                    self.start_refusals.insert(step, error.message.clone());
+                }
+                return Err(self.refused(now, call, &error));
+            }
             _ => return Err(retry(format!("{call} returned no results"))),
         };
         // As the SDK's in-band writer, the batch advances the count by the
@@ -2823,6 +2850,7 @@ impl OrchestratorDelivery {
             .collect();
         self.merge_reported(batch.events, batch.has_more, |id| own.contains(id));
         let attributes = std::mem::take(&mut self.batch_attributes);
+        self.note_start_refusals(&batch.results);
         let mut refusal = None;
         for (index, result) in batch.results.into_iter().enumerate() {
             let error = match result {
@@ -2832,6 +2860,7 @@ impl OrchestratorDelivery {
                 }
                 Err(error) => error,
             };
+
             if refusal.is_some() {
                 continue;
             }
@@ -2853,6 +2882,17 @@ impl OrchestratorDelivery {
             Some(Ok(error)) => Err(self.refused(now, call, &error)),
             Some(Err(failure)) => Err(self.fail_run(Some(now), failure, USER_ERROR)),
             None => Ok(()),
+        }
+    }
+
+    /// Notes why the World refused each `step_started` the batch in
+    /// flight wrote, from its `results`.
+    fn note_start_refusals<T>(&mut self, results: &[Result<T, WorldError>]) {
+        let starts = std::mem::take(&mut self.batch_starts);
+        for (step, result) in starts.into_iter().zip(results) {
+            if let (Some(step), Err(error)) = (step, result) {
+                self.start_refusals.insert(step, error.message.clone());
+            }
         }
     }
 
@@ -3047,6 +3087,13 @@ impl OrchestratorDelivery {
         self.batch_attributes = events
             .iter()
             .map(|event| matches!(event.kind, EventKind::AttrSet(_)))
+            .collect();
+        self.batch_starts = events
+            .iter()
+            .map(|event| {
+                matches!(event.kind, EventKind::StepStarted(_))
+                    .then(|| event.correlation_id.clone())
+            })
             .collect();
         if !self.create_batch {
             let event = events.into_iter().next().expect("a batch holds an event");
@@ -3325,6 +3372,8 @@ fn parent_notice(run: &Run, end: &EventKind) -> Option<crate::aside::ParentNotic
     let run_id = serde_json::to_string(run.run_id.as_str()).expect("a string serializes");
     let payload = format!(r#"[{{"runId":1,"status":2}},{run_id},"{status}"]"#);
     Some(crate::aside::ParentNotice {
+        run_id: run.run_id.clone(),
+        status,
         parent_run_id: RunId::from(parent),
         token: format!("{CHILD_RUN_COMPLETION_TOKEN_PREFIX}{parent}"),
         payload: payload.into_bytes(),

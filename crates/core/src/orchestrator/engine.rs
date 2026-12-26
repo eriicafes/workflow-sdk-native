@@ -92,11 +92,11 @@ impl OrchestratorDelivery {
     /// the run's spec version, or the SDK's current one on the turbo path,
     /// which has read no run.
     pub(super) fn fail_setup(&mut self, message: String) -> Action {
-        // The host logs it at the error level, as the SDK's runtime logger
-        // logs it with the run, `RUNTIME_ERROR` and the message.
-        self.errors.push(format!(
-            "Fatal runtime error during workflow setup: {message}"
-        ));
+        let record = LogRecord::new(LogLevel::Error, "Fatal runtime error during workflow setup")
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("errorCode", RUNTIME_ERROR)
+            .with("error", message.clone());
+        self.log(record);
         let error = ErrorRecord {
             cause: Some(Box::new(Cause::Undefined)),
             workflow_error: true,
@@ -152,10 +152,14 @@ impl OrchestratorDelivery {
             }
             Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
             Some(Err(error)) if validation_failure(&error) => {
-                self.errors.push(format!(
-                    "Fatal world contract error while recording workflow failure: {}",
-                    error.message
-                ));
+                let record = LogRecord::new(
+                    LogLevel::Error,
+                    "Fatal world contract error while recording workflow failure",
+                )
+                .with("workflowRunId", self.message.run_id.0.clone())
+                .with("errorCode", "WORLD_CONTRACT_ERROR")
+                .with("error", error.message.clone());
+                self.log(record);
                 Action::Done(DeliveryOutcome::Ack)
             }
             Some(Err(error)) => retry(call_failed("events.create", &error)),

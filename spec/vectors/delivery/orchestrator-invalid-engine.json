@@ -211,9 +211,6 @@
             "outcome": {
               "type": "ack"
             },
-            "errors": [
-              "Fatal runtime error during workflow setup: Invalid executionContext.workflowVm value: \"bogus\". Expected one of: node, quickjs."
-            ],
             "runEnded": [
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -221,6 +218,17 @@
                 "status": "failed",
                 "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6LTF9LCJXb3JrZmxvd1J1bnRpbWVFcnJvciIsIkludmFsaWQgZXhlY3V0aW9uQ29udGV4dC53b3JrZmxvd1ZtIHZhbHVlOiBcImJvZ3VzXCIuIEV4cGVjdGVkIG9uZSBvZjogbm9kZSwgcXVpY2tqcy4iLCJXb3JrZmxvd1J1bnRpbWVFcnJvcjogSW52YWxpZCBleGVjdXRpb25Db250ZXh0LndvcmtmbG93Vm0gdmFsdWU6IFwiYm9ndXNcIi4gRXhwZWN0ZWQgb25lIG9mOiBub2RlLCBxdWlja2pzLiJd",
                 "errorCode": "RUNTIME_ERROR"
+              }
+            ],
+            "logs": [
+              {
+                "level": "error",
+                "message": "Fatal runtime error during workflow setup",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "errorCode": "RUNTIME_ERROR",
+                  "error": "Invalid executionContext.workflowVm value: \"bogus\". Expected one of: node, quickjs."
+                }
               }
             ]
           }

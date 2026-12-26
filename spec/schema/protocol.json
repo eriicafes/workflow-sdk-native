@@ -331,13 +331,6 @@
               "$ref": "#/$defs/DeliveryOutcome",
               "description": "What to do with the message."
             },
-            "errors": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Errors the host logs: why the delivery discarded its message\nwithout running it, or why it could not tell the workflow that\nstarted its run that the run ended."
-            },
             "runEnded": {
               "type": "array",
               "items": {
@@ -361,7 +354,7 @@
               "items": {
                 "$ref": "#/$defs/LogRecord"
               },
-              "description": "What the host logs, in order, as the Workflow SDK's runtime\nlogger logs it during a delivery: its warnings about the run's\nlog, and its info logs about how the delivery went."
+              "description": "What the host logs, in order, as the Workflow SDK's runtime and\nstep loggers log it during a delivery."
             },
             "exitReason": {
               "type": [
@@ -7493,6 +7486,11 @@
       "oneOf": [
         {
           "type": "string",
+          "const": "debug",
+          "description": "A debug record."
+        },
+        {
+          "type": "string",
           "const": "info",
           "description": "An info record."
         },
@@ -7507,7 +7505,22 @@
           "description": "An error, such as the failure of a run the SDK logs as\n`Error while running workflow`."
         }
       ],
-      "description": "The level of a [`LogRecord`]. The SDK prints warnings and errors always,\nand info records only when debug logging names its runtime logger."
+      "description": "The level of a [`LogRecord`]. The SDK prints warnings and errors always,\nand debug and info records only when debug logging names its logger."
+    },
+    "LogNamespace": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "runtime",
+          "description": "The runtime logger."
+        },
+        {
+          "type": "string",
+          "const": "step",
+          "description": "The step logger."
+        }
+      ],
+      "description": "The SDK logger a [`LogRecord`] is logged by, which names the namespace\nits debug logging is enabled by (`workflow:runtime:*`, `workflow:step:*`)."
     },
     "LogRecord": {
       "type": "object",
@@ -7515,6 +7528,10 @@
         "level": {
           "$ref": "#/$defs/LogLevel",
           "description": "The level it is logged at."
+        },
+        "namespace": {
+          "$ref": "#/$defs/LogNamespace",
+          "description": "The SDK logger that logs it."
         },
         "once": {
           "type": [

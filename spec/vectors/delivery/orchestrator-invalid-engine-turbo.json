@@ -191,9 +191,6 @@
             "outcome": {
               "type": "ack"
             },
-            "errors": [
-              "Fatal runtime error during workflow setup: Invalid WORKFLOW_VM value: \"bogus\". Expected one of: node, quickjs."
-            ],
             "runEnded": [
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -201,6 +198,17 @@
                 "status": "failed",
                 "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6LTF9LCJXb3JrZmxvd1J1bnRpbWVFcnJvciIsIkludmFsaWQgV09SS0ZMT1dfVk0gdmFsdWU6IFwiYm9ndXNcIi4gRXhwZWN0ZWQgb25lIG9mOiBub2RlLCBxdWlja2pzLiIsIldvcmtmbG93UnVudGltZUVycm9yOiBJbnZhbGlkIFdPUktGTE9XX1ZNIHZhbHVlOiBcImJvZ3VzXCIuIEV4cGVjdGVkIG9uZSBvZjogbm9kZSwgcXVpY2tqcy4iXQ==",
                 "errorCode": "RUNTIME_ERROR"
+              }
+            ],
+            "logs": [
+              {
+                "level": "error",
+                "message": "Fatal runtime error during workflow setup",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "errorCode": "RUNTIME_ERROR",
+                  "error": "Invalid WORKFLOW_VM value: \"bogus\". Expected one of: node, quickjs."
+                }
               }
             ],
             "turbo": true

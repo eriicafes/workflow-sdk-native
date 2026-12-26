@@ -447,6 +447,9 @@ impl OrchestratorDelivery {
             return Err(retry(format!("{CALL} returned too few results")));
         }
         let rest = batch.results.split_off(ahead.len());
+        if matches!(carried, Carried::Batch) {
+            self.note_start_refusals(&rest);
+        }
         // As for any batch, the slots the World reports it allocated, or
         // else those the outcomes took; the rest of the answer counts its
         // own.

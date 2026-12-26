@@ -208,9 +208,27 @@
               "type": "retry",
               "message": "Max-deliveries failure of run \"wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX\" was refused by the in-band fence; redelivering to retry it"
             },
-            "errors": [
-              "Workflow handler exceeded max deliveries (3/2)",
-              "Max-deliveries failure refused by the in-band fence; retrying via queue redelivery"
+            "logs": [
+              {
+                "level": "error",
+                "message": "Workflow handler exceeded max deliveries (3/2)",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "attempt": 3,
+                  "errorCode": "MAX_DELIVERIES_EXCEEDED",
+                  "errorAttribution": "sdk"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "Max-deliveries failure refused by the in-band fence; retrying via queue redelivery",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "attempt": 3
+                }
+              }
             ]
           }
         ]

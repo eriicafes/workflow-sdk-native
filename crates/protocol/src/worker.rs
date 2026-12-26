@@ -586,11 +586,6 @@ pub enum Action {
     Done {
         /// What to do with the message.
         outcome: DeliveryOutcome,
-        /// Errors the host logs: why the delivery discarded its message
-        /// without running it, or why it could not tell the workflow that
-        /// started its run that the run ended.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        errors: Vec<String>,
         /// The runs whose end the delivery wrote, for the host's lifecycle
         /// hooks.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -600,9 +595,8 @@ pub enum Action {
         /// `workflow.linger.*_ms` attributes. Absent when it never lingered.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lingered: Option<LingerTimes>,
-        /// What the host logs, in order, as the Workflow SDK's runtime
-        /// logger logs it during a delivery: its warnings about the run's
-        /// log, and its info logs about how the delivery went.
+        /// What the host logs, in order, as the Workflow SDK's runtime and
+        /// step loggers log it during a delivery.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         logs: Vec<LogRecord>,
         /// Why an orchestrator delivery ended early or restarted in place,
@@ -661,6 +655,9 @@ pub enum Action {
 pub struct LogRecord {
     /// The level it is logged at.
     pub level: LogLevel,
+    /// The SDK logger that logs it.
+    #[serde(default, skip_serializing_if = "LogNamespace::is_runtime")]
+    pub namespace: LogNamespace,
     /// When set, the host logs the record only if this process has not
     /// logged one with the same key, remembering at most 10,000 keys
     /// before it forgets them all, as the SDK's `MAX_WARNED_KEYS`.
@@ -674,12 +671,72 @@ pub struct LogRecord {
     pub attributes: BTreeMap<String, JsonValue>,
 }
 
+impl LogRecord {
+    /// A record of the runtime logger at `level`, without attributes.
+    pub fn new(level: LogLevel, message: impl Into<String>) -> Self {
+        Self {
+            level,
+            namespace: LogNamespace::Runtime,
+            once: None,
+            message: message.into(),
+            attributes: BTreeMap::new(),
+        }
+    }
+
+    /// The record with the attribute `key` set to `value`.
+    pub fn with(mut self, key: &str, value: impl Into<JsonValue>) -> Self {
+        self.attributes.insert(key.to_owned(), value.into());
+        self
+    }
+
+    /// The record with the attributes `attributes` added.
+    pub fn with_all<'a>(
+        mut self,
+        attributes: impl IntoIterator<Item = (&'a str, JsonValue)>,
+    ) -> Self {
+        self.attributes.extend(
+            attributes
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value)),
+        );
+        self
+    }
+
+    /// The record logged by the step logger.
+    pub fn step(mut self) -> Self {
+        self.namespace = LogNamespace::Step;
+        self
+    }
+}
+
+/// The SDK logger a [`LogRecord`] is logged by, which names the namespace
+/// its debug logging is enabled by (`workflow:runtime:*`, `workflow:step:*`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum LogNamespace {
+    /// The runtime logger.
+    #[default]
+    Runtime,
+    /// The step logger.
+    Step,
+}
+
+impl LogNamespace {
+    /// Whether it is the runtime logger.
+    pub fn is_runtime(&self) -> bool {
+        *self == LogNamespace::Runtime
+    }
+}
+
 /// The level of a [`LogRecord`]. The SDK prints warnings and errors always,
-/// and info records only when debug logging names its runtime logger.
+/// and debug and info records only when debug logging names its logger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum LogLevel {
+    /// A debug record.
+    Debug,
     /// An info record.
     Info,
     /// A warning.

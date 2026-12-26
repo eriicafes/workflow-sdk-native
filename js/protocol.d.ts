@@ -119,12 +119,6 @@ export type Action = {
    */
   outcome: DeliveryOutcome;
   /**
-   * Errors the host logs: why the delivery discarded its message
-   * without running it, or why it could not tell the workflow that
-   * started its run that the run ended.
-   */
-  errors?: string[];
-  /**
    * The runs whose end the delivery wrote, for the host's lifecycle
    * hooks.
    */
@@ -136,9 +130,8 @@ export type Action = {
    */
   lingered?: LingerTimes | null;
   /**
-   * What the host logs, in order, as the Workflow SDK's runtime
-   * logger logs it during a delivery: its warnings about the run's
-   * log, and its info logs about how the delivery went.
+   * What the host logs, in order, as the Workflow SDK's runtime and
+   * step loggers log it during a delivery.
    */
   logs?: LogRecord[];
   /**
@@ -3817,9 +3810,15 @@ export type LockWake = {
 
 /**
  * The level of a [`LogRecord`]. The SDK prints warnings and errors always,
- * and info records only when debug logging names its runtime logger.
+ * and debug and info records only when debug logging names its logger.
  */
-export type LogLevel = "info" | "warn" | "error";
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+/**
+ * The SDK logger a [`LogRecord`] is logged by, which names the namespace
+ * its debug logging is enabled by (`workflow:runtime:*`, `workflow:step:*`).
+ */
+export type LogNamespace = "runtime" | "step";
 
 /**
  * A log record a delivery reports for the host to log, as the Workflow
@@ -3830,6 +3829,10 @@ export type LogRecord = {
    * The level it is logged at.
    */
   level: LogLevel;
+  /**
+   * The SDK logger that logs it.
+   */
+  namespace?: LogNamespace;
   /**
    * When set, the host logs the record only if this process has not
    * logged one with the same key, remembering at most 10,000 keys

@@ -289,14 +289,23 @@
             "outcome": {
               "type": "ack"
             },
-            "errors": [
-              "Failed to resume the parent workflow's child-run completion hook (parent run wrun_01JQ8Z5K3M4N5P6Q7R8S9PARNT): hooks.getByToken failed: bad token"
-            ],
             "runEnded": [
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "status": "completed"
+              }
+            ],
+            "logs": [
+              {
+                "level": "error",
+                "message": "Failed to resume the parent workflow's child-run completion hook. A parent waiting on this run notices it finished at its next safety-net check.",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "parentRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9PARNT",
+                  "status": "completed",
+                  "error": "bad token"
+                }
               }
             ]
           }

@@ -26,6 +26,7 @@ use crate::protocol::queue::{QueueInput, QueueOptions, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{DeliveryOutcome, InlinePolicy, StepInvocation, StepOutcome};
+use crate::protocol::worker::{LogLevel, LogRecord};
 use crate::protocol::world::{WorldError, WorldResult};
 use crate::state::StepState;
 use crate::step::{
@@ -386,10 +387,16 @@ impl OrchestratorDelivery {
                     .step_events(&run.id.0)
                     .any(|event| matches!(event.kind, EventKind::StepStarted(_)));
                 if !answered {
-                    self.errors.push(format!(
-                        "{START_REFUSED_WARNING}: step {} ({}) of run {}",
-                        run.id.0, run.name, self.message.run_id.0
-                    ));
+                    let record = LogRecord::new(LogLevel::Warn, START_REFUSED_WARNING)
+                        .with("workflowRunId", self.message.run_id.0.clone())
+                        .with("stepId", run.id.0.clone())
+                        .with("stepName", run.name.clone())
+                        .with("attempt", run.attempt);
+                    let record = match self.start_refusals.get(&run.id.0) {
+                        Some(message) => record.with("message", message.clone()),
+                        None => record,
+                    };
+                    self.log(record);
                 }
                 // A delivery that continues in place from a fresh load runs
                 // the step again, as the SDK's restarted pass, which starts

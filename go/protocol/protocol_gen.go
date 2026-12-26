@@ -163,10 +163,6 @@ type ActionDone struct {
 	// `consumedThrough` capability for the World in the deliveries it
 	// starts after, for the rest of the process.
 	DisableRunAheadLiveOrder bool `cbor:"disableRunAheadLiveOrder,omitempty"`
-	// Errors the host logs: why the delivery discarded its message
-	// without running it, or why it could not tell the workflow that
-	// started its run that the run ended.
-	Errors []string `cbor:"errors,omitempty"`
 	// Why an orchestrator delivery ended early or restarted in place,
 	// as the Workflow SDK's exit reasons: `deadline`, `superseded`,
 	// `start-conflict-restart`, `run-ahead-restart` or
@@ -182,9 +178,8 @@ type ActionDone struct {
 	// the host sets on the delivery's span as the Workflow SDK's
 	// `workflow.linger.*_ms` attributes. Absent when it never lingered.
 	Lingered *LingerTimes `cbor:"lingered,omitempty"`
-	// What the host logs, in order, as the Workflow SDK's runtime
-	// logger logs it during a delivery: its warnings about the run's
-	// log, and its info logs about how the delivery went.
+	// What the host logs, in order, as the Workflow SDK's runtime and
+	// step loggers log it during a delivery.
 	Logs []LogRecord `cbor:"logs,omitempty"`
 	// The runs whose end the delivery wrote, for the host's lifecycle
 	// hooks.
@@ -2844,10 +2839,12 @@ type LockWake struct {
 }
 
 // LogLevel is the level of a LogRecord. The SDK prints warnings and errors always,
-// and info records only when debug logging names its runtime logger.
+// and debug and info records only when debug logging names its logger.
 type LogLevel string
 
 const (
+	// A debug record.
+	LogLevelDebug LogLevel = "debug"
 	// An info record.
 	LogLevelInfo LogLevel = "info"
 	// A warning.
@@ -2855,6 +2852,17 @@ const (
 	// An error, such as the failure of a run the SDK logs as
 	// `Error while running workflow`.
 	LogLevelError LogLevel = "error"
+)
+
+// LogNamespace is the SDK logger a LogRecord is logged by, which names the namespace
+// its debug logging is enabled by (`workflow:runtime:*`, `workflow:step:*`).
+type LogNamespace string
+
+const (
+	// The runtime logger.
+	LogNamespaceRuntime LogNamespace = "runtime"
+	// The step logger.
+	LogNamespaceStep LogNamespace = "step"
 )
 
 // LogRecord is a log record a delivery reports for the host to log, as the Workflow
@@ -2867,6 +2875,8 @@ type LogRecord struct {
 	// Its structured attributes, as the SDK logs them with the text, such
 	// as `workflowRunId`.
 	Attributes map[string]Value `cbor:"attributes,omitempty"`
+	// The SDK logger that logs it.
+	Namespace LogNamespace `cbor:"namespace,omitempty"`
 	// When set, the host logs the record only if this process has not
 	// logged one with the same key, remembering at most 10,000 keys
 	// before it forgets them all, as the SDK's `MAX_WARNED_KEYS`.
@@ -6227,9 +6237,6 @@ func (v *ActionDone) encodeCBOR(e *encoder) {
 
 func (v *ActionDone) fieldCount() int {
 	n := 1
-	if len(v.Errors) != 0 {
-		n++
-	}
 	if len(v.RunEnded) != 0 {
 		n++
 	}
@@ -6266,13 +6273,6 @@ func (v *ActionDone) fieldCount() int {
 func (v *ActionDone) encodeFields(e *encoder) {
 	e.text("outcome")
 	v.Outcome.encodeCBOR(e)
-	if len(v.Errors) != 0 {
-		e.text("errors")
-		e.arrayHeader(len(v.Errors))
-		for _, item := range v.Errors {
-			e.text(item)
-		}
-	}
 	if len(v.RunEnded) != 0 {
 		e.text("runEnded")
 		e.arrayHeader(len(v.RunEnded))
@@ -6340,18 +6340,6 @@ func (v *ActionDone) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "outcome":
 			v.Outcome.decodeCBOR(d)
-		case "errors":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]string, 0, capacity(n0))
-				for d.more(&n0) {
-					var value0 string
-					value0 = d.text()
-					list0 = append(list0, value0)
-				}
-				v.Errors = list0
-			} else {
-				v.Errors = nil
-			}
 		case "runEnded":
 			if n0, ok := d.arrayHeader(); ok {
 				list0 := make([]RunEnded, 0, capacity(n0))
@@ -19390,6 +19378,9 @@ func (v *LogRecord) encodeCBOR(e *encoder) {
 
 func (v *LogRecord) fieldCount() int {
 	n := 2
+	if v.Namespace != "" {
+		n++
+	}
 	if v.Once != nil {
 		n++
 	}
@@ -19402,6 +19393,10 @@ func (v *LogRecord) fieldCount() int {
 func (v *LogRecord) encodeFields(e *encoder) {
 	e.text("level")
 	e.text(string(v.Level))
+	if v.Namespace != "" {
+		e.text("namespace")
+		e.text(string(v.Namespace))
+	}
 	if v.Once != nil {
 		e.text("once")
 		e.text((*v.Once))
@@ -19425,6 +19420,8 @@ func (v *LogRecord) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "level":
 			v.Level = LogLevel(d.text())
+		case "namespace":
+			v.Namespace = LogNamespace(d.text())
 		case "once":
 			if d.null() {
 				v.Once = nil
@@ -33851,6 +33848,8 @@ func encodeGenerated(e *encoder, value any) bool {
 		}
 	case LogLevel:
 		e.text(string(v))
+	case LogNamespace:
+		e.text(string(v))
 	case LogRecord:
 		v.encodeCBOR(e)
 	case *LogRecord:
@@ -36051,6 +36050,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *LogLevel:
 		*v = LogLevel(d.text())
+	case *LogNamespace:
+		*v = LogNamespace(d.text())
 	case *LogRecord:
 		v.decodeCBOR(d)
 	case *Marker:

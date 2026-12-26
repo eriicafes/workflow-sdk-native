@@ -72,15 +72,8 @@ impl OrchestratorDelivery {
     /// Adds an info record about the delivery, as the SDK's
     /// `runtimeLogger.info` logs it.
     pub(super) fn info(&mut self, message: &str, attributes: Vec<(&str, JsonValue)>) {
-        self.logs.push(LogRecord {
-            level: LogLevel::Info,
-            once: None,
-            message: message.to_owned(),
-            attributes: attributes
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), value))
-                .collect(),
-        });
+        self.logs
+            .push(LogRecord::new(LogLevel::Info, message).with_all(attributes));
     }
 
     /// A record about the run, as the SDK's run logger
@@ -91,23 +84,10 @@ impl OrchestratorDelivery {
         message: &str,
         attributes: Vec<(&str, JsonValue)>,
     ) -> LogRecord {
-        let mut all: BTreeMap<String, JsonValue> = BTreeMap::new();
-        all.insert("workflowRunId".into(), self.message.run_id.0.clone().into());
-        all.insert(
-            "workflowName".into(),
-            self.workflow_name().to_owned().into(),
-        );
-        all.extend(
-            attributes
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), value)),
-        );
-        LogRecord {
-            level,
-            once: None,
-            message: message.to_owned(),
-            attributes: all,
-        }
+        LogRecord::new(level, message)
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("workflowName", self.workflow_name().to_owned())
+            .with_all(attributes)
     }
 
     /// Adds a record the delivery reports, such as one its feed logs.
@@ -134,22 +114,9 @@ impl OrchestratorDelivery {
         message: String,
         attributes: Vec<(&str, JsonValue)>,
     ) -> LogRecord {
-        let mut all: BTreeMap<String, JsonValue> = BTreeMap::new();
-        all.insert("workflowRunId".into(), self.message.run_id.0.clone().into());
-        all.insert(
-            "workflowName".into(),
-            self.workflow_name().to_owned().into(),
-        );
-        all.extend(
-            attributes
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), value)),
-        );
         LogRecord {
-            level: LogLevel::Warn,
             once: Some(key),
-            message,
-            attributes: all,
+            ..self.run_log(LogLevel::Warn, &message, attributes)
         }
     }
 
@@ -371,22 +338,12 @@ pub(crate) fn read_timed_out(
     attempt: u32,
     attempts: u32,
 ) -> LogRecord {
-    let attributes: [(&str, JsonValue); 5] = [
-        ("workflowRunId", run_id.into()),
-        ("read", label.into()),
-        ("timeoutMs", timeout_ms.into()),
-        ("attempt", attempt.into()),
-        ("attempts", attempts.into()),
-    ];
-    LogRecord {
-        level: LogLevel::Warn,
-        once: None,
-        message: "Event log read timed out".into(),
-        attributes: attributes
-            .into_iter()
-            .map(|(key, value)| (key.to_owned(), value))
-            .collect(),
-    }
+    LogRecord::new(LogLevel::Warn, "Event log read timed out")
+        .with("workflowRunId", run_id)
+        .with("read", label)
+        .with("timeoutMs", timeout_ms)
+        .with("attempt", attempt)
+        .with("attempts", attempts)
 }
 
 /// Where a scan of a run's log for retry exhaustions stopped, as the SDK's

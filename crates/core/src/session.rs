@@ -377,12 +377,12 @@ impl Session {
         let Some(mut outcome) = self.delivery.done().cloned() else {
             return;
         };
-        let mut aside_errors = Vec::new();
+        let mut aside_logs = Vec::new();
         match &self.aside {
             Some((aside, true)) => match aside.done() {
-                Some((given, errors)) => {
+                Some((given, logs)) => {
                     outcome = given.unwrap_or(outcome);
-                    aside_errors = errors;
+                    aside_logs = logs;
                 }
                 None => return,
             },
@@ -390,11 +390,10 @@ impl Session {
             None => {}
         }
         let mut report = self.delivery.take_report();
-        report.errors.append(&mut aside_errors);
+        report.logs.append(&mut aside_logs);
         self.ended = true;
         actions.push(Action::Done {
             outcome,
-            errors: report.errors,
             run_ended: report.run_ended,
             lingered: report.lingered,
             logs: report.logs,

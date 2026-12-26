@@ -56,9 +56,8 @@ loop:
                          -> subscribe to the World's push of the run's
                             events after the slot;       later Events{eventIds},
                                                          Watched{live}
-    Done{outcome, errors, runEnded, lingered, logs, exitReason, handoff}
-                         -> log the errors, and the log records not
-                            logged yet; call the lifecycle hooks of
+    Done{outcome, runEnded, lingered, logs, exitReason, handoff}
+                         -> log the log records not logged yet; call the lifecycle hooks of
                             the runs that ended; set the linger times and
                             the exit reason on the delivery's span;
                             ack, redeliver or fail the message; stop
@@ -90,19 +89,20 @@ loop:
 - The core does a delivery's work beside its machine the same way, with
   World calls and timers: it answers a health check (below) and tells the
   workflow that started a run that the run ended (see Child runs).
-- `Done.errors` are what the host logs as errors, and `Done.runEnded` the
+- `Done.runEnded` is the
   runs whose `run_completed` or `run_failed` the delivery wrote, a write the
   World took: their workflow, status, and for a failure its stored error and
   code, which the host's lifecycle hooks report. `Done.lingered` is how
   long an orchestrator lingered (see Lingering), for the host's span.
-- `Done.logs` are the records the SDK's runtime logger logs during an
-  orchestrator delivery, in order, each with its level (`info`, `warn` or
-  `error`),
+- `Done.logs` are the records the SDK's runtime and step loggers log during
+  a delivery, in order, each with its level (`debug`, `info`, `warn` or
+  `error`), its logger (`namespace`: `runtime` unless it says `step`),
   text and structured attributes (`workflowRunId` and the others the SDK
   logs with it). The host logs a record with a `once` key only when it
   hasn't logged that key, remembering up to 10,000 keys, as the SDK does.
-  The SDK prints warnings and errors always and info records only when
-  debug logging names its runtime logger; a host logs them at those levels. The info
+  The SDK prints warnings and errors always and debug and info records only
+  when debug logging names their logger (`workflow:runtime:*`,
+  `workflow:step:*`); a host logs them at those levels. The info
   records are the SDK's: "Invocation deadline reached, handing the run to
   the next delivery" (see Inline steps), "run_started conflicted with an
   earlier start of the run; continuing in place from a full load", and "First
@@ -426,7 +426,9 @@ writer.
    a run never carry `runInput`. Before reading anything, a delivery whose
    `runInput.environment` differs from the host's (`DeliveryStart`'s
    `environment`, the environment its World writes in) ends with `Ack` and
-   a `refusal` the host logs as an error: the client created the run in
+   the SDK's "Refusing to run this workflow: ..." error in `Done.logs`
+   (with the run, its workflow, both environments and its pinned
+   deployment): the client created the run in
    another environment, and a resilient `run_started` here would create a
    second copy of it. The check is skipped when either environment is
    unknown, as the SDK's runtime skips it (`refuseCrossEnvironmentDelivery`).
@@ -613,14 +615,17 @@ An orchestrator message whose `meta.attempt` is past `Limits.maxDeliveries`
 `WORKFLOW_MAX_QUEUE_DELIVERIES`) does nothing but fail the run, as the
 SDK's `writeMaxDeliveriesFailure`, before it hops a wait's timer or starts
 a run. It logs "Workflow handler exceeded max deliveries ({attempt}/{max})"
-in `errors`, reads the run and its log as step 1 and 2 do, and writes a
+at the error level, reads the run and its log as step 1 and 2 do, and writes a
 `run_failed` with a `FatalError` ("Workflow exceeded maximum queue
 deliveries ({attempt}/{max})", `MAX_DELIVERIES_EXCEEDED`), in-band, without
 replaying. A terminal run, a write refused because the run ended, and the
 write's success end the delivery with `Ack`. A refusal by the in-band fence
 ends it with `Retry`, so its redelivery, still past the limit, tries the
-failure again from a fresh read; so does a retryable World error. Any other
-failure is logged in `errors` and ends with `Ack`, leaving the run as it is.
+failure again from a fresh read, logging the SDK's warning; so does a
+retryable World error, with the SDK's "Transient error marking run as
+failed after max deliveries" warning. Any other failure is logged at the
+error level as the SDK's "Failed to mark run as failed after {attempt}
+delivery attempts. ..." and ends with `Ack`, leaving the run as it is.
 
 A run of an earlier spec version (below 9) fails as the SDK's spec 8
 orchestrator fails it. Its spec is the one the message is stamped with, as
@@ -781,7 +786,7 @@ that runs ahead (`batchOutcomeBarrier` or a Store), where the SDK creates
 the steps speculatively instead (`preclaimedStart`). The core holds an
 outcome that returns before the batch's answer until the answer; when the
 World refuses the step's `step_started`, it drops the outcome, logs the
-SDK's `START_REFUSED_WARNING` in `errors`, and handles the refusal as for
+SDK's `START_REFUSED_WARNING` as a warning, and handles the refusal as for
 any batch, so the attempt is not in the log.
 
 A step delivery's first attempt that reads no log starts the body while its
@@ -884,7 +889,7 @@ starts their bodies while the batch that writes the outcomes and creates
 them goes out, as the SDK's speculative creation does
 (`writeCreationAhead`), with the `preclaimedStart` latency. When the World
 refuses the batch or another writer's event displaces it, the core drops
-their outcomes, logs the SDK's `START_REFUSED_WARNING` in `errors` for a
+their outcomes, logs the SDK's `START_REFUSED_WARNING` as a warning for a
 start the log doesn't hold, and runs them again from the fresh load. The timer of a wait the workflow creates goes
 before it, as a new wait's timer always does, and a timer that finds no
 wait does nothing. A delivery that stops before the batch commits leaves
@@ -1396,7 +1401,9 @@ the wake, and `strategy: "sequential"`); it is queued under the idempotency
 key `hook-` and the resume ID only for a named resume of a run before spec
 version 9. A hook or run that is gone ends the notice;
 a conflict or retryable failure is tried again after 250 ms, 1 s, 3 s and
-6 s on the core's timers; any other failure is one of `Done.errors`. The
+6 s on the core's timers; any other failure is logged at the error level
+as the SDK logs it ("Failed to resume the parent workflow's child-run
+completion hook. ..."). The
 delivery's outcome never depends on it. A write refused because another
 writer ended the run first leaves the notice to that writer, and step
 deliveries, which fail a run only for its deployment, send none, as in the
@@ -1433,8 +1440,8 @@ quickjs.` or `Invalid WORKFLOW_VM value: "bogus". ...`, listing the
 engines the host runs. The write is of the run's spec version, or, on the
 turbo path, which has read no run, of the SDK's current spec version
 (`SPEC_VERSION_CURRENT`) and uncompressed. The delivery reports
-`Fatal runtime error during workflow setup: <message>` in `Done.errors`
-and acknowledges its message. A run on `quickjs` delivered to a host that
+"Fatal runtime error during workflow setup" at the error level, with the
+message as its `error`, and acknowledges its message. A run on `quickjs` delivered to a host that
 runs only `node` fails this way: no host can run it unless it runs the
 engine, so delivering it again would not help.
 
@@ -1775,8 +1782,9 @@ A health check message (`{__healthCheck: true, correlationId,
 probeRunId?}`) is answered by the core, as the SDK's
 `handleHealthCheckMessage` answers it. For a `probeRunId`, it reads the
 run's key (`runs.getEncryptionKey`, under the host's deployment) and
-publishes its public key in base64; a failure there is one of
-`Done.errors`, and the answer goes without it. It writes the answer, one
+publishes its public key in base64; a failure there is logged as the
+SDK's warning ("Health check could not derive a run public key; ..."),
+and the answer goes without it. It writes the answer, one
 JSON chunk, to the stream `__health_check__<correlationId>` of the run
 `wrun_hc_<correlationId>` (`streams.writeMulti`), then closes the stream
 (`streams.close`), and ends with `Ack`; a failed write ends with `Retry`.
@@ -1898,7 +1906,7 @@ opens to.
     converts it to the protocol's form and back;
   - the queue consumer that turns deliveries, lock tick messages among
     them, into `DeliveryStart` and outcomes into acks;
-  - logging `Done.errors` and calling its lifecycle hooks for
+  - logging `Done.logs` and calling its lifecycle hooks for
     `Done.runEnded`;
   - keeping the `once` keys of World calls (see Waits);
   - the core's pure functions for what it does outside a delivery (see

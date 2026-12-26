@@ -21,6 +21,8 @@ const { reportedDivergenceEventIds } = await import(`${SDK}/@workflow/core/dist/
 const { isTurboFirstDeliveryAgeAdmitted } = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
 const constants = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
 const { formatErrorCauseChain } = await import(`${SDK}/@workflow/core/dist/types.js`);
+const { describeError } = await import(`${SDK}/@workflow/core/dist/describe-error.js`);
+const { START_REFUSED_WARNING } = await import(`${SDK}/@workflow/core/dist/runtime/spec9/step-executor.js`);
 const waitTimer = await import(`${SDK}/@workflow/core/dist/runtime/spec9/wait-timer.js`);
 
 mkdirSync(OUT, { recursive: true });
@@ -175,6 +177,20 @@ class Vector {
   }
   // An info record of how the delivery went, as the SDK's runtime.info.
   info(message, attributes) { return this.log({ level: 'info', message, attributes }); }
+  // A record of the SDK's run logger (`runtimeLogger.forRun`): with the
+  // run and its workflow.
+  runLog(level, message, attributes) { return this.log({ level, message, attributes: { workflowRunId: RUN_ID, workflowName: WORKFLOW, ...attributes } }); }
+  // The SDK's error that a message past the most deliveries logs before
+  // anything else (`runtime.js` > max delivery check).
+  maxDeliveries(attempt, max) {
+    const { errorCode, attribution } = describeError(undefined, 'MAX_DELIVERIES_EXCEEDED');
+    return this.runLog('error', `Workflow handler exceeded max deliveries (${attempt}/${max})`, { attempt, errorCode, errorAttribution: attribution });
+  }
+  // The SDK's warning about a body that ran ahead of a step_started the
+  // World refused (`warnStartNotConfirmed`).
+  startRefused(stepId, attempt, message) {
+    return this.log({ level: 'warn', message: START_REFUSED_WARNING, attributes: { workflowRunId: RUN_ID, stepId, stepName: STEP, attempt, message } });
+  }
   // World calls in the current turn. A near-due timer, keyed by the second
   // it was sent, is made once per process, as the SDK's
   // sendNearDueTimerOnce sends it: the core names its key as `once`.
@@ -685,7 +701,7 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   const end = newEvent('run_failed', { error: await runError(new errs.FatalError('Workflow exceeded maximum queue deliveries (49/48)')), errorCode: 'MAX_DELIVERIES_EXCEEDED' });
   const [c] = v.calls(call.create(end, 2, 2));
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
-  v.done({ type: 'ack' }, { errors: ['Workflow handler exceeded max deliveries (49/48)'] }).write('@workflow/core 5.13.0 runtime.js > max delivery check; runtime/spec9/delivery.js > writeMaxDeliveriesFailure');
+  v.maxDeliveries(49, 48).done({ type: 'ack' }).write('@workflow/core 5.13.0 runtime.js > max delivery check; runtime/spec9/delivery.js > writeMaxDeliveriesFailure');
 }
 {
   const v = new Vector('orchestrator-max-deliveries-limit', 'the delivery limit comes from the limits', deliveryStart({ meta: { attempt: 3, deliveryCount: 3 }, limits: { maxInlineSteps: 0, maxDeliveries: 2 } }));
@@ -693,7 +709,8 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   const end = newEvent('run_failed', { error: await runError(new errs.FatalError('Workflow exceeded maximum queue deliveries (3/2)')), errorCode: 'MAX_DELIVERIES_EXCEEDED' });
   const [c] = v.calls(call.create(end, 2, 2));
   v.answer(c, { err: { code: 'conflict', message: 'in-band position moved', sentinel: 'in_band_superseded' } });
-  v.done({ type: 'retry', message: `Max-deliveries failure of run "${RUN_ID}" was refused by the in-band fence; redelivering to retry it` }, { errors: ['Workflow handler exceeded max deliveries (3/2)', 'Max-deliveries failure refused by the in-band fence; retrying via queue redelivery'] }).write('@workflow/core 5.13.0 runtime.js > max delivery check (superseded)');
+  v.maxDeliveries(3, 2).runLog('warn', 'Max-deliveries failure refused by the in-band fence; retrying via queue redelivery', { attempt: 3 });
+  v.done({ type: 'retry', message: `Max-deliveries failure of run "${RUN_ID}" was refused by the in-band fence; redelivering to retry it` }).write('@workflow/core 5.13.0 runtime.js > max delivery check (superseded)');
 }
 
 // A run of an earlier spec version past the most deliveries fails as the
@@ -706,7 +723,7 @@ const earlierSpecFailure = async (v, attempt, max) => {
   const data = { error: await runError(new errs.FatalError(`Workflow exceeded maximum queue deliveries (${attempt}/${max})`)), errorCode: 'MAX_DELIVERIES_EXCEEDED' };
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: { eventType: 'run_failed', data, specVersion: 8 } } });
   v.answer(c, eventResult({ ...event('run_failed', data, NOW), specVersion: 8 }));
-  v.done({ type: 'ack' }, { errors: [`Workflow handler exceeded max deliveries (${attempt}/${max})`] });
+  v.maxDeliveries(attempt, max).done({ type: 'ack' });
 };
 {
   const v = new Vector('orchestrator-max-deliveries-earlier-spec', "a message stamped with an earlier spec version past the most deliveries fails its run as the spec 8 orchestrator does", deliveryStart({ meta: { attempt: 49, deliveryCount: 49 }, message: { runSpecVersion: 8 } }));
@@ -2563,7 +2580,8 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
     v.answer(c, eventResult(event('run_completed', end.data, NOW)));
     const [g] = v.calls(getHook);
     v.answer(g, { err: { code: 'invalid_argument', message: 'bad token' } });
-    v.done({ type: 'ack' }, { errors: [`Failed to resume the parent workflow's child-run completion hook (parent run ${PARENT}): hooks.getByToken failed: bad token`] }).write(SOURCE);
+    v.log({ level: 'error', message: "Failed to resume the parent workflow's child-run completion hook. A parent waiting on this run notices it finished at its next safety-net check.", attributes: { workflowRunId: RUN_ID, parentRunId: PARENT, status: 'completed', error: 'bad token' } });
+    v.done({ type: 'ack' }).write(SOURCE);
   }
   {
     const v = new Vector('orchestrator-child-run-ended-first', 'a run whose end another writer recorded leaves its parent to that writer', deliveryStart());
@@ -3069,16 +3087,28 @@ for (const [file, error] of [
 // A run's first message from a client in another environment is refused
 // before anything is written, as runtime.js refuseCrossEnvironmentDelivery
 // does; an unknown environment on either side skips the check.
-const crossEnvironment = (creator, current) =>
-  `Refusing to run this workflow: it was created in the "${creator}" environment but this deployment runs in "${current}". ` +
-  'Executing it here would create a second copy of the same run id in both environments, one pending forever, one running, ' +
-  'so the queue message is being discarded without executing and without retrying. The client that called start() wrote the run ' +
-  'to its own environment but addressed the queue message to a deployment in another one. Check that the environment that client ' +
-  `authenticates as matches the environment of the deployment it targets. The run it created is still pending in "${creator}" and will not run.`;
+// The SDK's `refuseCrossEnvironmentDelivery` error, logged by its run logger.
+const crossEnvironment = (creator, current, pinnedDeploymentId) => ({
+  level: 'error',
+  message:
+    `Refusing to run this workflow: it was created in the "${creator}" ` +
+    `environment but this deployment runs in "${current}". ` +
+    'Executing it here would create a second copy of the same run id in ' +
+    'both environments — one pending forever, one running — so the queue ' +
+    'message is being discarded without executing and without retrying. ' +
+    'The client that called start() wrote the run to its own environment ' +
+    'but addressed the queue message to a deployment in another one. Check ' +
+    'that the environment that client authenticates as (WORKFLOW_VERCEL_ENV ' +
+    "for CLI and CI clients, or the OIDC token's environment inside a " +
+    'deployment) matches the environment of the deployment it targets. The ' +
+    `run it created is still pending in "${creator}" and will ` +
+    'not run.',
+  attributes: { workflowRunId: RUN_ID, workflowName: WORKFLOW, creatorEnvironment: creator, currentEnvironment: current, pinnedDeploymentId },
+});
 {
   const v = new Vector('orchestrator-environment-mismatch', "a run's first message created in another environment is acknowledged without a write",
     deliveryStart({ environment: 'preview', message: { runInput: runInput({ environment: 'production' }) } }));
-  v.done({ type: 'ack' }, { errors: [crossEnvironment('production', 'preview')] });
+  v.log(crossEnvironment('production', 'preview', runInput().deploymentId)).done({ type: 'ack' });
   v.write(`@workflow/core 5.13.0 runtime.js refuseCrossEnvironmentDelivery`);
 }
 for (const [file, name, environment, creator] of [
@@ -3458,7 +3488,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.answer(get, ok({ run: run({ status: 'cancelled' }) }));
   v.steps();
   stepOutcome(v, { type: 'completed', output: val('[2]') });
-  v.done({ type: 'ack' }, { errors: [`Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log: step ${s2} (${STEP}) of run ${RUN_ID}`] }).write(`${RUN_AHEAD_SOURCE}; ${SPEC9} > runEndedUnderReplay; runtime/spec9/step-executor.js > BatchStartReports`);
+  v.startRefused(s2, 1, 'An earlier outcome in this batch was refused').done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; ${SPEC9} > runEndedUnderReplay; runtime/spec9/step-executor.js > BatchStartReports`);
 }
 
 // A write that cannot carry the outcome goes once the outcome is written
@@ -3958,7 +3988,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.answer(b1, ok({ eventBatch: { results: [err('in_band_superseded', 'in-band count 2 is behind 3')] } }));
   v.steps();
   stepOutcome(v, { type: 'completed', output: val('[1]') });
-  v.done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded', errors: [`Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log: step ${s1} (${STEP}) of run ${RUN_ID}`] });
+  v.startRefused(s1, 1, 'in-band count 2 is behind 3').done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded' });
   v.write(`${INLINE_SOURCE} (turbo, optimisticCreation: creationGate); runtime/spec9/step-executor.js > START_REFUSED_WARNING`);
 }
 
@@ -4407,7 +4437,8 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
 // A run on an engine the host doesn't run fails in its setup, out of
 // band, before its workflow is looked up.
 const VM_SOURCE = `${SPEC9} > useQuickJSVm, recordWorkflowSetupFailure; runtime/delivery.js > recordFatalRunError`;
-const setupFailed = (message) => `Fatal runtime error during workflow setup: ${message}`;
+// The SDK's `recordFatalRunError` log.
+const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime error during workflow setup', attributes: { workflowRunId: RUN_ID, errorCode: 'RUNTIME_ERROR', error: message } });
 {
   const message = 'Invalid executionContext.workflowVm value: "bogus". Expected one of: node, quickjs.';
   const v = new Vector('orchestrator-invalid-engine', "a run that records an engine no host runs fails in its setup", deliveryStart({ workflowVms: ['node', 'quickjs'], registry: { workflows: [], steps: [] } }));
@@ -4415,7 +4446,7 @@ const setupFailed = (message) => `Fatal runtime error during workflow setup: ${m
   const data = { error: await runError(new errs.WorkflowRuntimeError(message)), errorCode: 'RUNTIME_ERROR' };
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: { eventType: 'run_failed', data, specVersion: 9 } } });
   v.answer(c, eventResult(event('run_failed', data, NOW)));
-  v.done({ type: 'ack' }, { errors: [setupFailed(message)] }).write(VM_SOURCE);
+  v.log(setupFailed(message)).done({ type: 'ack' }).write(VM_SOURCE);
 }
 {
   const message = 'Invalid WORKFLOW_VM value: "bogus". Expected one of: node, quickjs.';
@@ -4428,7 +4459,7 @@ const setupFailed = (message) => `Fatal runtime error during workflow setup: ${m
   const data = { error, errorCode: 'RUNTIME_ERROR' };
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: { eventType: 'run_failed', data, specVersion: 8 } } });
   v.answer(c, eventResult({ ...event('run_failed', data, NOW), specVersion: 8 }));
-  v.done({ type: 'ack' }, { errors: [setupFailed(message)] }).write(`${VM_SOURCE} (turbo: no run read, so the write's spec version is specVersionForRunWrite(undefined), uncompressed)`);
+  v.log(setupFailed(message)).done({ type: 'ack' }).write(`${VM_SOURCE} (turbo: no run read, so the write's spec version is specVersionForRunWrite(undefined), uncompressed)`);
 }
 
 // A delivery restarts in place after a start conflict once: a second

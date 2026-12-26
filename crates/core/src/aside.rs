@@ -25,7 +25,7 @@ use crate::protocol::queue::{
     WorkflowInvokePayload, workflow_queue_name,
 };
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{ActionId, DeliveryOutcome};
+use crate::protocol::worker::{ActionId, DeliveryOutcome, LogLevel, LogRecord};
 use crate::protocol::world::StreamsWriteMultiInput;
 use crate::protocol::world::{
     Capabilities, DeclaredCapabilities, EventsCreateInput, EventsCreateOptions,
@@ -71,6 +71,10 @@ pub(crate) enum Asked {
 /// the run's end.
 #[derive(Clone, Debug)]
 pub(crate) struct ParentNotice {
+    /// The run that ended.
+    pub(crate) run_id: RunId,
+    /// How it ended: `completed` or `failed`.
+    pub(crate) status: &'static str,
     /// The parent run.
     pub(crate) parent_run_id: RunId,
     /// The token of the parent's child-run completion hook.
@@ -114,7 +118,7 @@ impl Aside {
             call: None,
             public_key: None,
             outcome: None,
-            errors: Vec::new(),
+            logs: Vec::new(),
         })
     }
 
@@ -134,7 +138,7 @@ impl Aside {
             step: NotifyStep::Start,
             pending: None,
             hook: None,
-            errors: Vec::new(),
+            logs: Vec::new(),
         })
     }
 
@@ -184,13 +188,13 @@ impl Aside {
     }
 
     /// The aside's end, once it is done: the outcome it gives the delivery,
-    /// when it decides one, and the errors the host logs.
-    pub(crate) fn done(&self) -> Option<(Option<DeliveryOutcome>, Vec<String>)> {
+    /// when it decides one, and the records the host logs.
+    pub(crate) fn done(&self) -> Option<(Option<DeliveryOutcome>, Vec<LogRecord>)> {
         match self {
             Aside::Health(health) => (health.step == HealthStep::Done)
-                .then(|| (health.outcome.clone(), health.errors.clone())),
+                .then(|| (health.outcome.clone(), health.logs.clone())),
             Aside::Notify(notify) => {
-                (notify.step == NotifyStep::Done).then(|| (None, notify.errors.clone()))
+                (notify.step == NotifyStep::Done).then(|| (None, notify.logs.clone()))
             }
         }
     }
@@ -216,7 +220,7 @@ pub(crate) struct Health {
     call: Option<ActionId>,
     public_key: Option<String>,
     outcome: Option<DeliveryOutcome>,
-    errors: Vec<String>,
+    logs: Vec<LogRecord>,
 }
 
 impl Health {
@@ -242,22 +246,22 @@ impl Health {
                 match result {
                     Ok(WorldResult::EncryptionKey(Some(key))) => match run_key(&key) {
                         Some(key) => {
-                            self.public_key =
-                                Some(BASE64.encode(RunKeys::new(&key).public_key()));
+                            self.public_key = Some(BASE64.encode(RunKeys::new(&key).public_key()));
                         }
-                        None => self.errors.push(format!(
-                            "health check {}: the probed run's key is {} bytes, not 32",
-                            self.check.correlation_id,
-                            key.as_bytes().len()
+                        None => self.logs.push(health_key_warning(
+                            &self.check.correlation_id,
+                            format!(
+                                "Run key material must be exactly 32 bytes, got {}",
+                                key.as_bytes().len()
+                            ),
                         )),
                     },
                     Ok(_) => {}
                     // The key is best-effort: the prober falls back to a
                     // key lookup.
-                    Err(error) => self.errors.push(format!(
-                        "health check {} could not derive a run public key; the caller will fall back to a key lookup: {}",
-                        self.check.correlation_id,
-                        call_failed("runs.getEncryptionKey", &error)
+                    Err(error) => self.logs.push(health_key_warning(
+                        &self.check.correlation_id,
+                        error.message,
                     )),
                 }
                 self.write(now)
@@ -384,7 +388,7 @@ enum NotifyStep {
 /// parent's child-run completion hook with `{ runId, status }`. A hook or
 /// run that is gone ends the notice, and a conflict or retryable failure
 /// is tried again after 250 ms, 1 s, 3 s and 6 s before the notice gives
-/// up. It never fails the delivery: its failures are errors the host logs.
+/// up. It never fails the delivery: its failures are records the host logs.
 ///
 /// It resumes the hook as a client does: it reads the hook's run for a
 /// hook the World answers without a resume context, and ends the notice
@@ -412,7 +416,7 @@ pub(crate) struct Notify {
     step: NotifyStep,
     pending: Option<ActionId>,
     hook: Option<Box<Hook>>,
-    errors: Vec<String>,
+    logs: Vec<LogRecord>,
 }
 
 impl Notify {
@@ -455,7 +459,7 @@ impl Notify {
                     self.protect()
                 }
                 Ok(_) => return self.fail(now, "hooks.getByToken returned no hook", false, new_id),
-                Err(error) => return self.failed(now, "hooks.getByToken", error, new_id),
+                Err(error) => return self.failed(now, error, new_id),
             },
             // The run's answer: an ended run's hook can no longer be
             // resumed, which ends the notice, and otherwise the hook takes
@@ -474,7 +478,7 @@ impl Notify {
                     self.protect()
                 }
                 Ok(_) => return self.fail(now, "runs.get returned no run", false, new_id),
-                Err(error) => return self.failed(now, "runs.get", error, new_id),
+                Err(error) => return self.failed(now, error, new_id),
             },
             // The run's key's answer.
             // A run that does not read payloads encrypted with its key gets
@@ -496,7 +500,7 @@ impl Notify {
                     }
                 },
                 Ok(_) => self.create(Encryption::None),
-                Err(error) => return self.failed(now, "runs.getEncryptionKey", error, new_id),
+                Err(error) => return self.failed(now, error, new_id),
             },
             (NotifyStep::Create, Some(result)) => match result {
                 Ok(result) => {
@@ -507,7 +511,7 @@ impl Notify {
                 }
                 // A hook gone, or its run ended, ends the notice without
                 // the wake.
-                Err(error) => return self.failed(now, "events.create", error, new_id),
+                Err(error) => return self.failed(now, error, new_id),
             },
             (NotifyStep::Wake, Some(result)) => match result {
                 Ok(_) => {
@@ -523,15 +527,7 @@ impl Notify {
                     return vec![Asked::Timer(id, at)];
                 }
                 Err(error) => {
-                    return self.fail(
-                        now,
-                        &format!(
-                            "the hook's payload was recorded but its run's wake was not queued: {}",
-                            call_failed("queue.queue", &error)
-                        ),
-                        false,
-                        new_id,
-                    );
+                    return self.fail(now, &error.message, false, new_id);
                 }
             },
             (NotifyStep::WakeRetry, None) => self.wake(now),
@@ -689,7 +685,6 @@ impl Notify {
     fn failed(
         &mut self,
         now: Timestamp,
-        call: &str,
         error: WorldError,
         new_id: &mut dyn FnMut() -> ActionId,
     ) -> Vec<Asked> {
@@ -701,7 +696,7 @@ impl Notify {
             return Vec::new();
         }
         let retryable = error.sentinel == "entity_conflict" || retryable(&error);
-        self.fail(now, &call_failed(call, &error), retryable, new_id)
+        self.fail(now, &error.message, retryable, new_id)
     }
 
     /// Tries the notice again after its next delay when `retryable` and
@@ -721,12 +716,29 @@ impl Notify {
             return vec![Asked::Timer(id, Timestamp(now.0 + delay))];
         }
         self.step = NotifyStep::Done;
-        self.errors.push(format!(
-            "Failed to resume the parent workflow's child-run completion hook (parent run {}): {message}",
-            self.notice.parent_run_id.0
-        ));
+        self.logs.push(
+            LogRecord::new(
+                LogLevel::Error,
+                "Failed to resume the parent workflow's child-run completion hook. A parent waiting on this run notices it finished at its next safety-net check.",
+            )
+            .with("workflowRunId", self.notice.run_id.0.clone())
+            .with("parentRunId", self.notice.parent_run_id.0.clone())
+            .with("status", self.notice.status)
+            .with("error", message),
+        );
         Vec::new()
     }
+}
+
+/// The warning the Workflow SDK's health check logs when it cannot derive
+/// the probed run's public key.
+fn health_key_warning(correlation_id: &str, error: String) -> LogRecord {
+    LogRecord::new(
+        LogLevel::Warn,
+        "Health check could not derive a run public key; the caller will fall back to a key lookup",
+    )
+    .with("correlationId", correlation_id)
+    .with("error", error)
 }
 
 /// Whether a World error is one the Workflow SDK retries: a throttle, a

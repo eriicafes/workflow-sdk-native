@@ -167,9 +167,6 @@
             "outcome": {
               "type": "ack"
             },
-            "errors": [
-              "Workflow handler exceeded max deliveries (49/48)"
-            ],
             "runEnded": [
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -177,6 +174,19 @@
                 "status": "failed",
                 "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJXb3JrZmxvdyBleGNlZWRlZCBtYXhpbXVtIHF1ZXVlIGRlbGl2ZXJpZXMgKDQ5LzQ4KSIsIkZhdGFsRXJyb3I6IFdvcmtmbG93IGV4Y2VlZGVkIG1heGltdW0gcXVldWUgZGVsaXZlcmllcyAoNDkvNDgpIl0=",
                 "errorCode": "MAX_DELIVERIES_EXCEEDED"
+              }
+            ],
+            "logs": [
+              {
+                "level": "error",
+                "message": "Workflow handler exceeded max deliveries (49/48)",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "attempt": 49,
+                  "errorCode": "MAX_DELIVERIES_EXCEEDED",
+                  "errorAttribution": "sdk"
+                }
               }
             ]
           }

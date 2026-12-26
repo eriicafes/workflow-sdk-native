@@ -54,8 +54,18 @@
             "outcome": {
               "type": "ack"
             },
-            "errors": [
-              "Refusing to run this workflow: it was created in the \"production\" environment but this deployment runs in \"preview\". Executing it here would create a second copy of the same run id in both environments, one pending forever, one running, so the queue message is being discarded without executing and without retrying. The client that called start() wrote the run to its own environment but addressed the queue message to a deployment in another one. Check that the environment that client authenticates as matches the environment of the deployment it targets. The run it created is still pending in \"production\" and will not run."
+            "logs": [
+              {
+                "level": "error",
+                "message": "Refusing to run this workflow: it was created in the \"production\" environment but this deployment runs in \"preview\". Executing it here would create a second copy of the same run id in both environments — one pending forever, one running — so the queue message is being discarded without executing and without retrying. The client that called start() wrote the run to its own environment but addressed the queue message to a deployment in another one. Check that the environment that client authenticates as (WORKFLOW_VERCEL_ENV for CLI and CI clients, or the OIDC token's environment inside a deployment) matches the environment of the deployment it targets. The run it created is still pending in \"production\" and will not run.",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "creatorEnvironment": "production",
+                  "currentEnvironment": "preview",
+                  "pinnedDeploymentId": ""
+                }
+              }
             ]
           }
         ]

@@ -714,17 +714,9 @@ impl OrchestratorDelivery {
         message: &str,
         attributes: Vec<(&str, JsonValue)>,
     ) -> crate::protocol::worker::LogRecord {
-        let mut all = vec![("workflowRunId", self.message.run_id.0.clone().into())];
-        all.extend(attributes);
-        crate::protocol::worker::LogRecord {
-            level,
-            once: None,
-            message: message.to_owned(),
-            attributes: all
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), value))
-                .collect(),
-        }
+        crate::protocol::worker::LogRecord::new(level, message)
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with_all(attributes)
     }
 
     /// Reads whole logs and boots from the run's start for the rest of the

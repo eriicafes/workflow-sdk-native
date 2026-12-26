@@ -586,19 +586,28 @@ fn worker_messages_round_trip() {
         outcome: DeliveryOutcome::Redeliver {
             after: Millis(1000),
         },
-        errors: vec!["created in another environment".into()],
         run_ended: vec![],
         lingered: Some(LingerTimes {
             wait: 0,
             step: 300,
             hook: 0,
         }),
-        logs: vec![LogRecord {
-            level: LogLevel::Warn,
-            once: Some("events:wrun_1:0.5".into()),
-            message: "Workflow run is approaching the per-run event limit".into(),
-            attributes: [("milestone".to_owned(), 0.5.into())].into_iter().collect(),
-        }],
+        logs: vec![
+            LogRecord {
+                once: Some("events:wrun_1:0.5".into()),
+                ..LogRecord::new(
+                    LogLevel::Warn,
+                    "Workflow run is approaching the per-run event limit",
+                )
+                .with("milestone", 0.5)
+            },
+            LogRecord::new(
+                LogLevel::Debug,
+                "Step function not registered, failing step",
+            )
+            .with("stepId", "step_1")
+            .step(),
+        ],
         exit_reason: Some("superseded".into()),
         handoff: false,
         turbo: true,
@@ -609,7 +618,6 @@ fn worker_messages_round_trip() {
     });
     round_trip(&Action::Done {
         outcome: DeliveryOutcome::Ack,
-        errors: vec![],
         run_ended: vec![RunEnded {
             run_id: RunId::from("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"),
             workflow_name: "workflow//flows//order".into(),
