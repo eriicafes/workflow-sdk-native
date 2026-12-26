@@ -1,0 +1,61 @@
+{
+  "name": "a value sharing no objects with a known one builds on the closest recent input",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4",
+  "ops": [
+    {
+      "op": "context",
+      "context": "replay"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "text": "[{\"a\":1,\"b\":2},1,\"two\"]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"a\":6,\"b\":7},1,\"two\"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"a\":6,\"b\":7},1,\"two\"]",
+      "expect": "[{\"a\":1,\"b\":2},1,\"two\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "text": "[{\"c\":1},3]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v3\",\"v4\",{\"c\":6},3]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v3\",\"v4\",{\"c\":6},3]",
+      "expect": "[{\"c\":1},3]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1},[2,5],{\"a\":3,\"b\":4},1,\"two\",{\"c\":6},3]",
+      "expect": "[{\"args\":1,\"stateRefs\":11},[2,7],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v2\",[\"StateRefV1\",8],{\"kind\":4,\"logId\":9,\"version\":10},\"v3\",\"v4\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"stateRefs\":11},[2,7],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v2\",[\"StateRefV1\",8],{\"kind\":4,\"logId\":9,\"version\":10},\"v3\",\"v4\",1]",
+      "expect": "[{\"args\":1},[2,5],{\"a\":3,\"b\":4},1,\"two\",{\"c\":6},3]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"a\":1,\"b\":2},2,\"two\"]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v2\",\"v5\",[7],{\"op\":8,\"path\":9,\"value\":11},\"set\",[10],\"a\",2]"
+    }
+  ]
+}

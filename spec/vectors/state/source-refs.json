@@ -1,0 +1,73 @@
+{
+  "name": "long strings a hook payload or the run input holds",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4",
+  "ops": [
+    {
+      "op": "context",
+      "context": "replay"
+    },
+    {
+      "op": "source",
+      "context": "replay",
+      "id": "run",
+      "text": "[{\"greeting\":1,\"short\":2},\"\u0000r130\u0000\",\"xxxxxxxxxx\"]"
+    },
+    {
+      "op": "source",
+      "context": "replay",
+      "id": "hook:wevt_2",
+      "text": "[[1,2],\"\u0000a300\u0000\",{\"deep\":3},{\"s\":4},\"\u0000b140\u0000\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "text": "[{\"log\":1},[]]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"log\":6},[]]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"log\":6},[]]",
+      "expect": "[{\"log\":1},[]]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "text": "[{\"log\":1},[2,3,4,2,5],\"\u0000a300\u0000\",\"\u0000b140\u0000\",\"\u0000r130\u0000\",\"xxxxxxxxxx\"]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v3\",\"v4\",{\"log\":6},[7,8,9,7,10],\"\u0000a300\u0000\",\"\u0000b140\u0000\",\"\u0000r130\u0000\",\"xxxxxxxxxx\"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v3\",\"v4\",{\"log\":6},[7,8,9,7,10],\"\u0000a300\u0000\",\"\u0000b140\u0000\",\"\u0000r130\u0000\",\"xxxxxxxxxx\"]",
+      "expect": "[{\"log\":1},[2,3,4,2,5],\"\u0000a300\u0000\",\"\u0000b140\u0000\",\"\u0000r130\u0000\",\"xxxxxxxxxx\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1},[2],{\"log\":3},[4,5,6,4,7],\"\u0000a300\u0000\",\"\u0000b140\u0000\",\"\u0000r130\u0000\",\"xxxxxxxxxx\"]",
+      "expect": "[{\"args\":1,\"stateRefs\":7},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v3\",\"v4\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"stateRefs\":7},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v3\",\"v4\",1]",
+      "expect": "[{\"args\":1},[2],{\"log\":3},[4,5,6,4,7],\"\u0000a300\u0000\",\"\u0000b140\u0000\",\"\u0000r130\u0000\",\"xxxxxxxxxx\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"log\":1,\"extra\":6},[2,3,4,2,5],\"\u0000a300\u0000\",\"\u0000b140\u0000\",\"\u0000r130\u0000\",\"xxxxxxxxxx\",{\"quote\":3}]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v3\",\"v4\",\"v5\",[7],{\"op\":8,\"path\":9,\"value\":11},\"set\",[10],\"extra\",{\"quote\":12},[\"StateSrcV1\",13],[14,15],\"hook:wevt_2\",[16,17,18],1,\"deep\",\"s\"]"
+    }
+  ]
+}

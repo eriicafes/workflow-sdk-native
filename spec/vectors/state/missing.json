@@ -1,0 +1,54 @@
+{
+  "name": "records the context lacks",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4",
+  "ops": [
+    {
+      "op": "context",
+      "context": "replay"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "text": "[{\"a\":1,\"c\":3},{\"b\":2},1,{\"d\":2}]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"a\":6,\"c\":8},{\"b\":7},1,{\"d\":7}]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "text": "[{\"a\":1,\"c\":3},{\"b\":2},2,{\"d\":4},1]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v2\",\"v3\",[7],{\"op\":8,\"path\":9,\"value\":12},\"set\",[10,11],\"a\",\"b\",2]"
+    },
+    {
+      "op": "context",
+      "context": "fresh"
+    },
+    {
+      "op": "readFails",
+      "context": "fresh",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"ref\",\"v1\",\"v2\",{\"a\":6,\"c\":8},{\"b\":7},1,{\"d\":7}]",
+      "input": false,
+      "missing": true,
+      "error": "Missing workflow state version v1:v2"
+    },
+    {
+      "op": "readFails",
+      "context": "fresh",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v2\",\"v3\",[7],{\"op\":8,\"path\":9,\"value\":12},\"set\",[10,11],\"a\",\"b\",2]",
+      "input": false,
+      "missing": true,
+      "error": "Missing workflow state base v1:v2"
+    },
+    {
+      "op": "readFails",
+      "context": "fresh",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"other\",\"v1\",\"v2\",{\"a\":6,\"c\":8},{\"b\":7},1,{\"d\":7}]",
+      "input": false,
+      "missing": false,
+      "error": "Unknown workflow state record"
+    }
+  ]
+}

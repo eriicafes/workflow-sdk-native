@@ -36,6 +36,11 @@ their first source.
 
   They pin execution, and run against the core alone, with no World, SDK or
   language code.
+- **State vectors** (`vectors/state/`): scenarios run against the Workflow
+  SDK's `StateContext`s through its own serialization functions: the
+  payloads a host hands the core, what the SDK writes or reads for each,
+  and the reads it refuses. `crates/core/src/state/tests.rs` replays them
+  against the core's contexts. They pin state references.
 - **Pure vectors** (`vectors/pure/`): a call of one of the core's pure
   functions (`PureCall`) and its reply: a queue's routing, stream names and
   frames, run keys and the envelope's compression choice. Rust
@@ -150,6 +155,31 @@ draw returns:
   prefix.
 - `hookToken` is a hook token.
 - `bytes` is random bytes in hex; its length says how many to draw.
+
+### State vectors
+
+A state vector is a scenario's `ops`, in order, on named contexts. Ids are
+allocated `v1`, `v2`, ... across the scenario, as the SDK allocated them. A
+run of 64 or more of one character in a vector's strings is written
+`\u0000`, the character, the run's length and `\u0000`; devalue text never
+holds a NUL. An op is one of:
+
+- `context`: a new context, rebuilt by recovery when `writesSourceRefs` is
+  false.
+- `source`: registers a payload's strings under `id`.
+- `ingest`: reads a payload of the log into a context, under `source` when
+  it has one, as recovery does.
+- `write`: writes `text`, a step input (`input`) or a step output, with its
+  plain objects and arrays as state when `tracked`, in the layer the last
+  `readInput` opened when `step`; `expect` is the text written, or null
+  when it is unchanged.
+- `readInput`, `read`: reads a step input or a step output; `expect` is the
+  value read, or null when it is the text's own. Values are compared, not
+  text: the core writes a rebuilt value without the object identity the
+  SDK's has.
+- `readFails`: a read refused with `error`, a missing version, base or
+  source when `missing`.
+- `needsRecovery`: whether reading `text` needs versions the context lacks.
 
 ### Payload vectors
 

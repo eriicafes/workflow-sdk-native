@@ -4,9 +4,9 @@
 //! the worker protocol in [`workflow_native_protocol::worker`]. It owns the
 //! rules of execution: reading a run's event log, deriving IDs from the
 //! run's seed, matching workflow commands against the log, retries, timers,
-//! hooks, inline steps, in-band fencing and payload envelopes. It performs
-//! no I/O and calls no user code, so it runs the same natively, behind the C
-//! ABI and in WebAssembly.
+//! hooks, inline steps, in-band fencing, payload envelopes and state
+//! references. It performs no I/O and calls no user code, so it runs the
+//! same natively, behind the C ABI and in WebAssembly.
 //!
 //! A host drives a [`session::Session`], which runs an [`orchestrator`]
 //! delivery or a [`step`] delivery in turns. `spec/worker-protocol.md` describes what
@@ -31,6 +31,7 @@ pub mod pure;
 pub mod rules;
 pub mod seed;
 pub mod session;
+pub mod state;
 pub mod step;
 mod store;
 

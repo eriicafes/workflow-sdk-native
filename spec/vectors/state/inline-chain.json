@@ -1,0 +1,242 @@
+{
+  "name": "state built step by step, read back by replay",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4",
+  "ops": [
+    {
+      "op": "context",
+      "context": "replay"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":2},[-1],{\"label\":3},\"x\"]",
+      "expect": "[{\"args\":1,\"closureVars\":2,\"stateRefs\":4},[-1],{\"label\":3},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":2,\"stateRefs\":4},[-1],{\"label\":3},\"x\",1]",
+      "expect": "[{\"args\":1,\"closureVars\":2},[-1],{\"label\":3},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"items\":1,\"meta\":2},[],{\"owner\":3,\"created\":4},\"ada\",[\"Date\",5],\"1970-01-01T00:00:00.000Z\"]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"items\":6,\"meta\":7},[],{\"owner\":8,\"created\":9},\"ada\",[\"Date\",10],\"1970-01-01T00:00:00.000Z\"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"items\":6,\"meta\":7},[],{\"owner\":8,\"created\":9},\"ada\",[\"Date\",10],\"1970-01-01T00:00:00.000Z\"]",
+      "expect": "[{\"items\":1,\"meta\":2},[],{\"owner\":3,\"created\":4},\"ada\",[\"Date\",5],\"1970-01-01T00:00:00.000Z\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":8},[2],{\"items\":3,\"meta\":4},[],{\"owner\":5,\"created\":6},\"ada\",[\"Date\",7],\"1970-01-01T00:00:00.000Z\",{\"label\":9},\"x\"]",
+      "expect": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v2\",{\"label\":8},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v2\",{\"label\":8},\"x\",1]",
+      "expect": "[{\"args\":1,\"closureVars\":8},[2],{\"items\":3,\"meta\":4},[],{\"owner\":5,\"created\":6},\"ada\",[\"Date\",7],\"1970-01-01T00:00:00.000Z\",{\"label\":9},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"items\":1,\"meta\":5},[2],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"owner\":6,\"created\":7},\"ada\",[\"Date\",8],\"1970-01-01T00:00:00.000Z\"]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v2\",\"v3\",[7],{\"op\":8,\"path\":9,\"items\":11},\"append\",[10],\"items\",[12],{\"id\":13,\"text\":14},1,\"line 1 line 1 line 1 \"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v2\",\"v3\",[7],{\"op\":8,\"path\":9,\"items\":11},\"append\",[10],\"items\",[12],{\"id\":13,\"text\":14},1,\"line 1 line 1 line 1 \"]",
+      "expect": "[{\"items\":1,\"meta\":5},[2],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"owner\":6,\"created\":7},\"ada\",[\"Date\",8],\"1970-01-01T00:00:00.000Z\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":11},[2],{\"items\":3,\"meta\":7},[4],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"owner\":8,\"created\":9},\"ada\",[\"Date\",10],\"1970-01-01T00:00:00.000Z\",{\"label\":12},\"x\"]",
+      "expect": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v3\",{\"label\":8},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v3\",{\"label\":8},\"x\",1]",
+      "expect": "[{\"args\":1,\"closureVars\":11},[2],{\"items\":3,\"meta\":7},[4],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"owner\":8,\"created\":9},\"ada\",[\"Date\",10],\"1970-01-01T00:00:00.000Z\",{\"label\":12},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"items\":1,\"meta\":8},[2,5],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"id\":6,\"text\":7},2,\"line 2 line 2 line 2 \",{\"owner\":9,\"created\":10},\"ada\",[\"Date\",11],\"1970-01-01T00:00:00.000Z\"]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v3\",\"v4\",[7],{\"op\":8,\"path\":9,\"items\":11},\"append\",[10],\"items\",[12],{\"id\":13,\"text\":14},2,\"line 2 line 2 line 2 \"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v3\",\"v4\",[7],{\"op\":8,\"path\":9,\"items\":11},\"append\",[10],\"items\",[12],{\"id\":13,\"text\":14},2,\"line 2 line 2 line 2 \"]",
+      "expect": "[{\"items\":1,\"meta\":8},[2,5],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"id\":6,\"text\":7},2,\"line 2 line 2 line 2 \",{\"owner\":9,\"created\":10},\"ada\",[\"Date\",11],\"1970-01-01T00:00:00.000Z\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":14},[2],{\"items\":3,\"meta\":10},[4,7],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"id\":8,\"text\":9},2,\"line 2 line 2 line 2 \",{\"owner\":11,\"created\":12},\"ada\",[\"Date\",13],\"1970-01-01T00:00:00.000Z\",{\"label\":15},\"x\"]",
+      "expect": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v4\",{\"label\":8},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v4\",{\"label\":8},\"x\",1]",
+      "expect": "[{\"args\":1,\"closureVars\":14},[2],{\"items\":3,\"meta\":10},[4,7],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"id\":8,\"text\":9},2,\"line 2 line 2 line 2 \",{\"owner\":11,\"created\":12},\"ada\",[\"Date\",13],\"1970-01-01T00:00:00.000Z\",{\"label\":15},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"items\":1,\"meta\":8},[2,5],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"id\":6,\"text\":7},2,\"line 2 line 2 line 2 \",{\"owner\":9,\"created\":10},\"grace\",[\"Date\",11],\"1970-01-01T00:00:00.000Z\"]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v4\",\"v5\",[7],{\"op\":8,\"path\":9,\"value\":12},\"set\",[10,11],\"meta\",\"owner\",\"grace\"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v4\",\"v5\",[7],{\"op\":8,\"path\":9,\"value\":12},\"set\",[10,11],\"meta\",\"owner\",\"grace\"]",
+      "expect": "[{\"items\":1,\"meta\":8},[2,5],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"id\":6,\"text\":7},2,\"line 2 line 2 line 2 \",{\"owner\":9,\"created\":10},\"grace\",[\"Date\",11],\"1970-01-01T00:00:00.000Z\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":14},[2],{\"items\":3,\"meta\":10},[4,7],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"id\":8,\"text\":9},2,\"line 2 line 2 line 2 \",{\"owner\":11,\"created\":12},\"grace\",[\"Date\",13],\"1970-01-01T00:00:00.000Z\",{\"label\":15},\"x\"]",
+      "expect": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v5\",{\"label\":8},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v5\",{\"label\":8},\"x\",1]",
+      "expect": "[{\"args\":1,\"closureVars\":14},[2],{\"items\":3,\"meta\":10},[4,7],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"id\":8,\"text\":9},2,\"line 2 line 2 line 2 \",{\"owner\":11,\"created\":12},\"grace\",[\"Date\",13],\"1970-01-01T00:00:00.000Z\",{\"label\":15},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"items\":1,\"meta\":5},[2],{\"id\":3,\"text\":4},2,\"line 2 line 2 line 2 \",{\"owner\":6,\"created\":7},\"grace\",[\"Date\",8],\"1970-01-01T00:00:00.000Z\"]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v5\",\"v6\",[7],{\"op\":8,\"path\":9,\"value\":11},\"set\",[10],\"items\",[12],{\"id\":13,\"text\":14},2,\"line 2 line 2 line 2 \"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v5\",\"v6\",[7],{\"op\":8,\"path\":9,\"value\":11},\"set\",[10],\"items\",[12],{\"id\":13,\"text\":14},2,\"line 2 line 2 line 2 \"]",
+      "expect": "[{\"items\":1,\"meta\":5},[2],{\"id\":3,\"text\":4},2,\"line 2 line 2 line 2 \",{\"owner\":6,\"created\":7},\"grace\",[\"Date\",8],\"1970-01-01T00:00:00.000Z\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":11},[2],{\"items\":3,\"meta\":7},[4],{\"id\":5,\"text\":6},2,\"line 2 line 2 line 2 \",{\"owner\":8,\"created\":9},\"grace\",[\"Date\",10],\"1970-01-01T00:00:00.000Z\",{\"label\":12},\"x\"]",
+      "expect": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v6\",{\"label\":8},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v6\",{\"label\":8},\"x\",1]",
+      "expect": "[{\"args\":1,\"closureVars\":11},[2],{\"items\":3,\"meta\":7},[4],{\"id\":5,\"text\":6},2,\"line 2 line 2 line 2 \",{\"owner\":8,\"created\":9},\"grace\",[\"Date\",10],\"1970-01-01T00:00:00.000Z\",{\"label\":12},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"meta\":1,\"items\":5,\"tags\":9},{\"owner\":2,\"created\":3},\"grace\",[\"Date\",4],\"1970-01-01T00:00:00.000Z\",[6],{\"id\":7,\"text\":8},2,\"line 2 line 2 line 2 \",[\"Map\",10],[11],[12,13],\"a\",1]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v6\",\"v7\",[7,16],{\"op\":8,\"path\":9,\"value\":11},\"set\",[10],\"tags\",[\"Map\",12],[13],[14,15],\"a\",1,{\"op\":17,\"path\":18,\"keys\":19},\"order\",[],[20,21,10],\"meta\",\"items\"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v6\",\"v7\",[7,16],{\"op\":8,\"path\":9,\"value\":11},\"set\",[10],\"tags\",[\"Map\",12],[13],[14,15],\"a\",1,{\"op\":17,\"path\":18,\"keys\":19},\"order\",[],[20,21,10],\"meta\",\"items\"]",
+      "expect": "[{\"meta\":1,\"items\":5,\"tags\":9},{\"owner\":2,\"created\":3},\"grace\",[\"Date\",4],\"1970-01-01T00:00:00.000Z\",[6],{\"id\":7,\"text\":8},2,\"line 2 line 2 line 2 \",[\"Map\",10],[11],[12,13],\"a\",1]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":16},[2],{\"meta\":3,\"items\":7,\"tags\":11},{\"owner\":4,\"created\":5},\"grace\",[\"Date\",6],\"1970-01-01T00:00:00.000Z\",[8],{\"id\":9,\"text\":10},2,\"line 2 line 2 line 2 \",[\"Map\",12],[13],[14,15],\"a\",1,{\"label\":17},\"x\"]",
+      "expect": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v7\",{\"label\":8},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v7\",{\"label\":8},\"x\",1]",
+      "expect": "[{\"args\":1,\"closureVars\":16},[2],{\"meta\":3,\"items\":7,\"tags\":11},{\"owner\":4,\"created\":5},\"grace\",[\"Date\",6],\"1970-01-01T00:00:00.000Z\",[8],{\"id\":9,\"text\":10},2,\"line 2 line 2 line 2 \",[\"Map\",12],[13],[14,15],\"a\",1,{\"label\":17},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"meta\":1,\"items\":5,\"tags\":9},{\"owner\":2,\"created\":3},\"grace\",[\"Date\",4],\"1970-01-01T00:00:00.000Z\",[6],{\"id\":7,\"text\":8},2,\"line 2 line 2 line 2 \",[\"Map\",10],[11],[12,13],\"a\",1]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4},\"ref\",\"v1\",\"v7\"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4},\"ref\",\"v1\",\"v7\"]",
+      "expect": "[{\"meta\":1,\"items\":5,\"tags\":9},{\"owner\":2,\"created\":3},\"grace\",[\"Date\",4],\"1970-01-01T00:00:00.000Z\",[6],{\"id\":7,\"text\":8},2,\"line 2 line 2 line 2 \",[\"Map\",10],[11],[12,13],\"a\",1]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":16},[2],{\"meta\":3,\"items\":7,\"tags\":11},{\"owner\":4,\"created\":5},\"grace\",[\"Date\",6],\"1970-01-01T00:00:00.000Z\",[8],{\"id\":9,\"text\":10},2,\"line 2 line 2 line 2 \",[\"Map\",12],[13],[14,15],\"a\",1,{\"label\":17},\"x\"]",
+      "expect": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v7\",{\"label\":8},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v7\",{\"label\":8},\"x\",1]",
+      "expect": "[{\"args\":1,\"closureVars\":16},[2],{\"meta\":3,\"items\":7,\"tags\":11},{\"owner\":4,\"created\":5},\"grace\",[\"Date\",6],\"1970-01-01T00:00:00.000Z\",[8],{\"id\":9,\"text\":10},2,\"line 2 line 2 line 2 \",[\"Map\",12],[13],[14,15],\"a\",1,{\"label\":17},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"meta\":1,\"items\":5,\"tags\":6},{\"owner\":2,\"created\":3},\"grace\",[\"Date\",4],\"1970-01-01T00:00:00.000Z\",[],[\"Map\",7],[8],[9,10],\"a\",1]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v7\",\"v8\",[7],{\"op\":8,\"path\":9,\"value\":11},\"set\",[10],\"items\",[]]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v7\",\"v8\",[7],{\"op\":8,\"path\":9,\"value\":11},\"set\",[10],\"items\",[]]",
+      "expect": "[{\"meta\":1,\"items\":5,\"tags\":6},{\"owner\":2,\"created\":3},\"grace\",[\"Date\",4],\"1970-01-01T00:00:00.000Z\",[],[\"Map\",7],[8],[9,10],\"a\",1]"
+    }
+  ]
+}

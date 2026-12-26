@@ -1,0 +1,83 @@
+{
+  "name": "the step input marker",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4",
+  "ops": [
+    {
+      "op": "context",
+      "context": "replay"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": false,
+      "text": "[{\"args\":1,\"closureVars\":4},[2,3],1,\"two\",{}]",
+      "expect": "[{\"args\":1,\"closureVars\":4,\"stateRefs\":2},[2,3],1,\"two\",{}]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":4,\"stateRefs\":2},[2,3],1,\"two\",{}]",
+      "expect": "[{\"args\":1,\"closureVars\":4},[2,3],1,\"two\",{}]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": false,
+      "step": true,
+      "text": "[{\"a\":1},1]",
+      "expect": null
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": false,
+      "text": "[{\"args\":1},[2],{\"list\":3},[4],1]",
+      "expect": "[{\"args\":1,\"stateRefs\":4},[2],{\"list\":3},[4],1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"stateRefs\":4},[2],{\"list\":3},[4],1]",
+      "expect": "[{\"args\":1},[2],{\"list\":3},[4],1]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"list\":1},[2,3],1,2]",
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"list\":6},[7,8],1,2]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": false,
+      "text": "[{\"args\":1,\"other\":4},[2],{\"a\":3},1,true]",
+      "expect": null
+    },
+    {
+      "op": "context",
+      "context": "old"
+    },
+    {
+      "op": "readInput",
+      "context": "old",
+      "text": "[{\"args\":1},[2],{\"a\":3},1]",
+      "expect": null
+    },
+    {
+      "op": "write",
+      "context": "old",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"a\":1},2]",
+      "expect": null
+    }
+  ]
+}

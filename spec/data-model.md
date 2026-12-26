@@ -149,6 +149,66 @@ The core's implementation is `crates/core/src/envelope.rs` and
 `crates/core/src/error.rs`; go-workflow's is `internal/devalue`,
 `internal/envelope` and `internal/sdkerror`.
 
+### State references
+
+A run whose steps pass a value from one to the next (a state object that
+each step returns changed) would store the whole value again with every
+step. The Workflow SDK stores its deeply frozen values instead as state
+records, devalue's `StateRefV1` type, and the core does the same
+(`crates/core/src/state/`):
+
+- `{ kind: "ref", logId, version }`: a version the reader already knows.
+- `{ kind: "patch", logId, base, version, ops }`: the changes (`set`,
+  `del`, `append`, `order`) from a known version of the same log.
+- `{ kind: "full", logId, version, value }`: the whole value, a shallow copy
+  whose children are written inline.
+
+A version's log is the chain of versions built on each other. A value is
+written whole again once its changes since the last whole copy pass 64 KiB
+and half its JSON size, or after 1,000 changes; the size is measured once
+and reused while the changes since can't have grown enough. A change's
+strings of 128 characters or more that the run's input or a hook payload
+holds are written as `StateSrcV1` references `[id, path]` to them, `id`
+being `run` or `hook:<eventId>`.
+
+Only step outputs and step inputs hold records, and readers rebuild them
+from the run's own log: replay registers the versions of the step outputs
+it takes and the strings of the run's input and of the hook payloads it
+takes. Step inputs are written with references to the versions replay
+knows, and not remembered. A step reads its input with a fresh context,
+unless the input refers to versions a fresh context lacks: then it first
+rebuilds the context from the run's input and its log's `hook_received`
+and `step_completed` events, in order, without writing source references.
+Its output is written against what that context knows, in a layer of its
+own: steps never build on each other's uncommitted output. A version the
+log lacks fails the step for good with a `FatalError` (`Cannot read the
+frozen state in this step's input: ...`) whose cause is the SDK's
+`WorkflowStateMissingError`; any other record that can't be read is the
+attempt's error, which the step retries. Records are never handed to an
+SDK: the core replaces them with the values they stand for, and removes a
+step input's marker.
+
+A workflow that reads records marks each step input
+`{ args, closureVars?, thisVal? }` it writes with `stateRefs: 1`, after its
+other keys; a step whose input lacks the marker writes no records. The
+core marks every such input, its own steps' too.
+
+The Workflow SDK writes as state the values a workflow froze, with
+`Object.freeze` or immer, and tells what a new one was made from by object
+identity. Other languages mark a frozen value in a step's arguments or
+result by wrapping it in devalue's `Frozen` type, `["Frozen", index]`
+(`FROZEN_TAG`): go-workflow's `workflow.Frozen[T]` (`workflow.Freeze`) and
+the Rust SDK's `workflow::Frozen<T>`. The core writes each value a mark
+wraps, and everything it holds, as state, and writes the payload without
+the marks; unmarked values are written as they are, as a JavaScript
+workflow's unfrozen values are. Without JavaScript's identity, the core
+compares by value: a value equal to a known version is that version, and
+parts of a new value equal to parts of a known version are that version's.
+For state values, the records the core writes for the same values and log
+are the SDK's, byte for byte, except where two distinct JavaScript objects
+happen to be equal: the SDK writes them apart, the core as one. Version
+ids are random UUIDs, as the SDK's are.
+
 ## Wire encoding
 
 Across the C ABI and WebAssembly, every message is CBOR. JSON is supported for
