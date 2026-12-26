@@ -111,7 +111,8 @@ loop:
   the end of the inline window), `superseded` (a write the fence refused),
   `start-conflict-restart` (a `run_started` that conflicted with an earlier
   start), `run-ahead-restart:<reason>` (a World that answered a marked write
-  without its mark). `Done.handoff` reports a delivery that handed its run to the next
+  without its mark, or on a sandboxed engine another writer's event that
+  displaced an outcome written ahead). `Done.handoff` reports a delivery that handed its run to the next
   delivery of its message (`Redeliver{after: 0}`). Whenever either is set,
   the host sets `workflow.delivery.exit_reason` and
   `workflow.delivery.handoff` on the delivery's span, as the SDK's
@@ -1428,6 +1429,16 @@ it for a run on QuickJS:
   reports no `preclaimedStart`; and the batch's TTFS and STSO are decided
   from the log after the pass's hook, lock and rate limit writes, with only
   hooks the pass created keeping it from STSO.
+- Running ahead: the workflow takes each outcome written ahead at the slot
+  after the events the log holds, and once the outcome's write commits
+  there the workflow the host holds goes on from it. The engine can't take
+  back an event it consumed, so when another writer's event takes that slot
+  (or the outcome commits at another), the delivery continues in place from
+  a fresh load, with no run-ahead for the rest of it: the info log
+  `Run-ahead stopped before writing from a speculative state; continuing in
+  place from a fresh load` and the exit `run-ahead-restart:<reason>`, the
+  reason as the SDK words it (`the speculative step_completed placed at
+  <slot ID> was displaced by a <event type>`).
 
 ## Deployment affinity
 

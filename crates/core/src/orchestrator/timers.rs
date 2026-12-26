@@ -105,7 +105,7 @@ impl OrchestratorDelivery {
                     ("elapsedMs", elapsed.into()),
                 ],
             );
-            self.exit = Some("deadline");
+            self.exit = Some("deadline".into());
             return self.hand_off(now);
         }
         let due = self.due_waits(now);

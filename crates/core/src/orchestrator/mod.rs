@@ -211,7 +211,7 @@ pub(crate) struct OrchestratorDelivery {
     logs: Vec<crate::protocol::worker::LogRecord>,
     /// Why the delivery ended early or restarted in place, as the SDK's
     /// exit reasons.
-    exit: Option<&'static str>,
+    exit: Option<String>,
     /// Whether the delivery hands its run to the next delivery.
     handoff: bool,
     /// The passes over the log the delivery began, as the SDK's
@@ -769,14 +769,14 @@ impl OrchestratorDelivery {
             "run_started conflicted with an earlier start of the run; continuing in place from a full load",
             attributes,
         );
-        self.exit = Some("start-conflict-restart");
+        self.exit = Some("start-conflict-restart".into());
         self.read_run()
     }
 
     /// Ends a delivery whose in-band write the fence refused with a counted
     /// redelivery of its message, as the SDK's exit `superseded`.
     pub(super) fn superseded(&mut self) -> Action {
-        self.exit = Some("superseded");
+        self.exit = Some("superseded".into());
         self.handoff = false;
         Action::Done(DeliveryOutcome::Redeliver {
             after: FENCE_REFUSAL_REDELIVERY,

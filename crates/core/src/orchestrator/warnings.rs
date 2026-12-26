@@ -86,7 +86,7 @@ impl OrchestratorDelivery {
     /// Why the delivery ended early or restarted in place, and whether it
     /// handed its run to the next delivery.
     pub(crate) fn exit(&self) -> (Option<String>, bool) {
-        (self.exit.map(str::to_owned), self.handoff)
+        (self.exit.clone(), self.handoff)
     }
 
     /// A warning about the run, logged once per process by `key`, with the

@@ -235,7 +235,8 @@ impl OrchestratorDelivery {
             ],
         );
         self.exit = Some(
-            "run-ahead-restart:the World does not return the consumedThrough of an in-band write",
+            "run-ahead-restart:the World does not return the consumedThrough of an in-band write"
+                .into(),
         );
     }
 
@@ -421,16 +422,46 @@ impl OrchestratorDelivery {
             .map(|result| result.appended().event_id.clone())
             .collect();
         let reported = std::mem::take(&mut batch.events);
-        self.merge_reported(reported, batch.has_more, |id| own.contains(id));
-        for (outcome, result) in ahead.into_iter().zip(batch.results) {
+        // Each outcome's place in the log as the workflow took it: the slot
+        // after the events the log held, in order.
+        let placed: Vec<(u64, &'static str)> = ahead
+            .iter()
+            .enumerate()
+            .map(|(index, outcome)| {
+                let slot = (committed + 1 + index) as u64;
+                (slot, outcome.event.kind.event_type().as_str())
+            })
+            .collect();
+        let mut displaced = self.displaced_by(&reported, &placed);
+        let has_more = batch.has_more;
+        self.merge_reported(reported, has_more, |id| own.contains(id));
+        for ((outcome, result), &(slot, event_type)) in
+            ahead.into_iter().zip(batch.results).zip(&placed)
+        {
             match result {
                 Ok(result) => {
+                    let id = &result.appended().event_id;
+                    if displaced.is_none() && id.slot().is_some_and(|at| at != slot) {
+                        displaced = Some(format!(
+                            "the speculative {event_type} placed at {} committed at {}",
+                            EventId::for_slot(slot).0,
+                            id.0
+                        ));
+                    }
                     self.ahead_ids
                         .push((outcome.provisional, result.appended().event_id.clone()));
                     self.absorb(result);
                 }
                 Err(error) => return Err(self.refused(now, CALL, &error)),
             }
+        }
+        if let Some(reason) = displaced {
+            let reason = if has_more {
+                "a speculative write was displaced by events the World did not report".into()
+            } else {
+                reason
+            };
+            self.restart_after_displacement(reason);
         }
         let counted = batch.allocated.is_some();
         Ok(match carried {
@@ -452,6 +483,44 @@ impl OrchestratorDelivery {
                 allocated: counted.then_some(0),
             }))),
         })
+    }
+
+    /// On a sandboxed engine, which can't take back an event it consumed,
+    /// the reason another writer's event in `reported` displaced an outcome
+    /// written ahead from the slot the workflow took it at, as the SDK's
+    /// QuickJS orchestrator words it. On `node` the next replay takes the
+    /// log as it committed.
+    fn displaced_by(&self, reported: &[Event], placed: &[(u64, &str)]) -> Option<String> {
+        if !self.sandboxed() {
+            return None;
+        }
+        reported.iter().find_map(|event| {
+            let slot = event.event_id.slot()?;
+            let (_, event_type) = placed.iter().find(|(at, _)| *at == slot)?;
+            Some(format!(
+                "the speculative {event_type} placed at {} was displaced by a {}",
+                EventId::for_slot(slot).0,
+                event.kind.event_type().as_str()
+            ))
+        })
+    }
+
+    /// Continues the delivery in place from a fresh load once another
+    /// writer displaced an outcome written ahead, with no run-ahead for the
+    /// rest of it, as the SDK's QuickJS orchestrator does (exit
+    /// `run-ahead-restart`).
+    fn restart_after_displacement(&mut self, reason: String) {
+        self.reload_log = true;
+        self.run_ahead_restarts += 1;
+        self.info(
+            "Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load",
+            vec![
+                ("workflowRunId", self.message.run_id.0.clone().into()),
+                ("reason", reason.clone().into()),
+                ("runAheadRestarts", self.run_ahead_restarts.into()),
+            ],
+        );
+        self.exit = Some(format!("run-ahead-restart:{reason}"));
     }
 
     /// Returns the call the outcomes written ahead went before, fenced and
@@ -478,9 +547,17 @@ impl OrchestratorDelivery {
     }
 
     /// Gives the events the workflow took ahead of their write the IDs the
-    /// World gave them, in the workflow the SDK holds.
+    /// World gave them, in the workflow the SDK holds, or on a sandboxed
+    /// engine in the events its workflow took, which then goes on from them.
     pub(super) fn rename_ahead(&mut self) {
         let renames = std::mem::take(&mut self.ahead_ids);
+        if let Some(fed) = self.sandbox_fed.as_mut() {
+            for (provisional, id) in &renames {
+                for taken in fed.iter_mut().filter(|taken| *taken == provisional) {
+                    *taken = id.clone();
+                }
+            }
+        }
         let Some(pass) = self.pass.as_mut() else {
             return;
         };
