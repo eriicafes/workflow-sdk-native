@@ -2,20 +2,20 @@
 
 use std::sync::Arc;
 use std::time::Duration;
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::world::{
     EventsGetInput, RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
 };
 
 use ciborium::value::Value;
 use serde::de::DeserializeOwned;
-use workflow_native_core::protocol::client::ResolveData;
-use workflow_native_core::protocol::client::{
+use workflow_sdk_rs_core::protocol::client::ResolveData;
+use workflow_sdk_rs_core::protocol::client::{
     ClientCall, ClientResult, Page, StreamChunk, StreamChunksPage, StreamsGetChunksInput,
 };
-use workflow_native_core::protocol::entities::{Hook, Run};
-use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::queue::QueueResult;
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::entities::{Hook, Run};
+use workflow_sdk_rs_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::queue::QueueResult;
+use workflow_sdk_rs_core::protocol::world::{
     EventBatchResult, EventResult, Features, Spec, WorldCall, WorldError, WorldErrorCode,
     WorldResult,
 };
@@ -297,7 +297,7 @@ impl RemoteWorld {
                     resolve_data: ResolveData::None,
                 };
                 let output = self.rpc("runs.get", to_wire(&get)).await?;
-                let run: workflow_native_core::protocol::entities::Run = read(fill_run(output))?;
+                let run: workflow_sdk_rs_core::protocol::entities::Run = read(fill_run(output))?;
                 Ok(ClientResult::Attributes(run.attributes))
             }
             ClientCall::StreamsGetChunks(input) => self.get_chunks(input).await,

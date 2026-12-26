@@ -22,8 +22,8 @@ use workflow::worlds::{
     QueuePayload, Runtime, Storage, StreamRef, Streamer, StreamsCreateWriteSessionInput,
     StreamsGetChunksInput, World, create_write_session,
 };
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::time::Millis;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::time::Millis;
 
 const TOKEN: &str = "secret";
 
@@ -918,8 +918,8 @@ async fn stream_chunks(
         let page = world
             .streams()
             .get_chunks(
-                workflow_native_core::protocol::client::StreamsGetChunksInput {
-                    run_id: workflow_native_core::protocol::ids::RunId(run_id.to_owned()),
+                workflow_sdk_rs_core::protocol::client::StreamsGetChunksInput {
+                    run_id: workflow_sdk_rs_core::protocol::ids::RunId(run_id.to_owned()),
                     name: name.to_owned(),
                     cursor: cursor.take(),
                     ..Default::default()

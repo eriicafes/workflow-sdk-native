@@ -8,9 +8,9 @@ use std::fs;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use workflow_native_protocol::client::{ClientCall, ClientResult};
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{WorldCall, WorldError, WorldResult};
+use workflow_sdk_rs_protocol::client::{ClientCall, ClientResult};
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 
 #[derive(Deserialize)]
 struct Vector {

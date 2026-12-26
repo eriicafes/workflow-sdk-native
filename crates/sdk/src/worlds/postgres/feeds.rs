@@ -15,11 +15,11 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use tokio::sync::{broadcast, mpsc};
-use workflow_native_protocol::client::{Pagination, SortOrder};
-use workflow_native_protocol::entities::Run;
-use workflow_native_protocol::event::{Event, EventType};
-use workflow_native_protocol::ids::EventId;
-use workflow_native_protocol::world::{WorldError, WorldErrorCode};
+use workflow_sdk_rs_protocol::client::{Pagination, SortOrder};
+use workflow_sdk_rs_protocol::entities::Run;
+use workflow_sdk_rs_protocol::event::{Event, EventType};
+use workflow_sdk_rs_protocol::ids::EventId;
+use workflow_sdk_rs_protocol::world::{WorldError, WorldErrorCode};
 
 use super::rules::{Db, Fail};
 use super::streams::{Note, Notifications};

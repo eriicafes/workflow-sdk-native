@@ -14,9 +14,9 @@ use base64::engine::general_purpose::STANDARD;
 use ciborium::value::{Integer, Value};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::time::Millis;
-use workflow_native_core::protocol::world::{WorldError, WorldErrorCode};
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::time::Millis;
+use workflow_sdk_rs_core::protocol::world::{WorldError, WorldErrorCode};
 
 use crate::worlds::world_error;
 

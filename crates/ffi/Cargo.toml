@@ -1,5 +1,5 @@
 [package]
-name = "workflow-native-ffi"
+name = "workflow-sdk-rs-ffi"
 description = "C ABI over the Workflow SDK native core, for Go, Swift and other native hosts."
 version.workspace = true
 edition.workspace = true
@@ -22,8 +22,8 @@ json = ["dep:serde_json"]
 cbor4ii.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
-workflow-native-core.workspace = true
-workflow-native-protocol = { workspace = true, features = ["cbor"] }
+workflow-sdk-rs-core.workspace = true
+workflow-sdk-rs-protocol = { workspace = true, features = ["cbor"] }
 
 # The WebAssembly module decodes zstd itself when its host has no zstd.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

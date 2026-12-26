@@ -2,39 +2,39 @@
 //! message round-trips through JSON and CBOR.
 
 use std::fmt::Debug;
-use workflow_native_protocol::world::EventsGetInput;
+use workflow_sdk_rs_protocol::world::EventsGetInput;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use workflow_native_protocol::client::StreamRef;
-use workflow_native_protocol::entities::{AttributeChange, StartHook};
-use workflow_native_protocol::event::{
+use workflow_sdk_rs_protocol::client::StreamRef;
+use workflow_sdk_rs_protocol::entities::{AttributeChange, StartHook};
+use workflow_sdk_rs_protocol::event::{
     Event, EventKind, HookCreatedData, LockAcquiredData, LockCreatedData, LockFailedData,
     LockReleasedData, RateAcquiredData, RateCreatedData, RateFailedData, RunCreatedData,
     StepCreatedData, StepResultData, StepTelemetry,
 };
-use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId, WaitId};
-use workflow_native_protocol::payload::{EncodedValue, Payload};
-use workflow_native_protocol::pure::{Codec, PureCall, PureReply};
-use workflow_native_protocol::queue::{
+use workflow_sdk_rs_protocol::ids::{EventId, HookId, RunId, StepId, WaitId};
+use workflow_sdk_rs_protocol::payload::{EncodedValue, Payload};
+use workflow_sdk_rs_protocol::pure::{Codec, PureCall, PureReply};
+use workflow_sdk_rs_protocol::queue::{
     HookResumeInput, LockTickPayload, QueueBatchInput, QueueBatchItem, QueueInput, QueueMeta,
     QueueOptions, QueuePayload, RunDispatchContext, RunInput, StepDispatchInput,
     WorkflowInvokePayload,
 };
-use workflow_native_protocol::status::Status;
-use workflow_native_protocol::time::{Millis, Timestamp};
-use workflow_native_protocol::worker::{
+use workflow_sdk_rs_protocol::status::Status;
+use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
+use workflow_sdk_rs_protocol::worker::{
     Action, ActionId, Answer, Command, CommandReply, DeliveryOutcome, DeliveryStart, Feed,
     InlinePolicy, Job, RegisteredStep, Registry, ReplayResult, RunEnded, RunInfo, StepCommand,
     StepOutcome, Turn,
 };
-use workflow_native_protocol::world::{
+use workflow_sdk_rs_protocol::world::{
     EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions, EventsListInput,
     EventsPage, Features, LockHandoff, LockTickRef, WorldCall, WorldError, WorldErrorCode,
     WorldResult,
 };
-use workflow_native_protocol::{PROTOCOL_VERSION, SPEC_VERSION};
+use workflow_sdk_rs_protocol::{PROTOCOL_VERSION, SPEC_VERSION};
 
 fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T) {
     let text = serde_json::to_string(value).unwrap();
@@ -48,9 +48,9 @@ fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T) {
 }
 
 /// The Store session's messages round-trip.
-fn store_round_trip(writes: &[workflow_native_protocol::rules::RulesWrite], run_id: &str) {
-    use workflow_native_protocol::store::{CallNext, CallStart, StoreAnswer, StoreCommit};
-    use workflow_native_protocol::worker::{Action, Answer, Feed};
+fn store_round_trip(writes: &[workflow_sdk_rs_protocol::rules::RulesWrite], run_id: &str) {
+    use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer, StoreCommit};
+    use workflow_sdk_rs_protocol::worker::{Action, Answer, Feed};
 
     let commit: StoreCommit = serde_json::from_value(json!({
         "events": [step_created_event()],
@@ -73,7 +73,7 @@ fn store_round_trip(writes: &[workflow_native_protocol::rules::RulesWrite], run_
         let answer: StoreAnswer = serde_json::from_value(answer).unwrap();
         round_trip(&answer);
         round_trip(&Feed {
-            now: workflow_native_protocol::time::Timestamp(1_760_000_000_000),
+            now: workflow_sdk_rs_protocol::time::Timestamp(1_760_000_000_000),
             answers: vec![Answer::Store { answer }],
         });
     }
@@ -208,10 +208,10 @@ fn events_round_trip() {
         input: Payload::from(b"devl[]".to_vec()),
         execution_context: [(
             "features".to_owned(),
-            workflow_native_protocol::value::Value::Object(
+            workflow_sdk_rs_protocol::value::Value::Object(
                 [(
                     "encryption".to_owned(),
-                    workflow_native_protocol::value::Value::Bool(false),
+                    workflow_sdk_rs_protocol::value::Value::Bool(false),
                 )]
                 .into(),
             ),
@@ -233,12 +233,12 @@ fn events_round_trip() {
     }));
     round_trip(&WorldCall::EventsList(EventsListInput {
         run_id: RunId::from("wrun_01J"),
-        pagination: workflow_native_protocol::client::Pagination {
+        pagination: workflow_sdk_rs_protocol::client::Pagination {
             cursor: Some("key:evnt_1".into()),
             limit: Some(2),
-            sort_order: Some(workflow_native_protocol::client::SortOrder::Desc),
+            sort_order: Some(workflow_sdk_rs_protocol::client::SortOrder::Desc),
         },
-        resolve_data: workflow_native_protocol::client::ResolveData::None,
+        resolve_data: workflow_sdk_rs_protocol::client::ResolveData::None,
     }));
 }
 
@@ -246,7 +246,7 @@ fn events_round_trip() {
 fn world_calls_name_their_rpc_method() {
     let call = WorldCall::EventsCreate(Box::new(EventsCreateInput {
         run_id: RunId::from("wrun_01J"),
-        event: workflow_native_protocol::event::NewEvent {
+        event: workflow_sdk_rs_protocol::event::NewEvent {
             kind: EventKind::WaitCompleted(None),
             correlation_id: "wait_01J".into(),
             occurred_at: Some(Timestamp(5)),
@@ -265,7 +265,7 @@ fn world_calls_name_their_rpc_method() {
     assert_eq!(value["input"]["options"]["inBand"], true);
     assert_eq!(value["input"]["options"]["expectedSeqInBand"], 3);
     round_trip(&call);
-    round_trip(&workflow_native_protocol::worker::CommandReply::Call {
+    round_trip(&workflow_sdk_rs_protocol::worker::CommandReply::Call {
         call: Box::new(call),
     });
     let batch = WorldCall::QueueBatch(QueueBatchInput {
@@ -379,7 +379,7 @@ fn worker_messages_round_trip() {
         spec_version: Some(11),
         methods: vec!["events.createBatch".into()],
         max_queue_delay_ms: Some(Millis(82_800_000)),
-        store: Some(workflow_native_protocol::store::StoreConfig {
+        store: Some(workflow_sdk_rs_protocol::store::StoreConfig {
             tag: Some("blue".into()),
             limits: serde_json::from_value(json!({"maxEvents": 25_000, "hookRetentionDays": 30.0}))
                 .unwrap(),
@@ -393,7 +393,7 @@ fn worker_messages_round_trip() {
             }],
         },
         limits: Default::default(),
-        optimizations: workflow_native_protocol::worker::Optimizations {
+        optimizations: workflow_sdk_rs_protocol::worker::Optimizations {
             turbo: Some(false),
             optimistic_inline_start: Some(false),
             optimistic_background_start: Some(true),
@@ -526,7 +526,7 @@ fn worker_messages_round_trip() {
     });
     round_trip(&Turn {
         actions: vec![
-            Action::StartStep(workflow_native_protocol::worker::StepInvocation {
+            Action::StartStep(workflow_sdk_rs_protocol::worker::StepInvocation {
                 run: run.clone(),
                 step_id: StepId::from("step_01J"),
                 step_name: "sendEmail".into(),
@@ -535,7 +535,7 @@ fn worker_messages_round_trip() {
                 max_attempts: 1,
                 started_at: Timestamp(10),
                 inline: true,
-                latency: Some(Box::new(workflow_native_protocol::event::StepTelemetry {
+                latency: Some(Box::new(workflow_sdk_rs_protocol::event::StepTelemetry {
                     stso: Some(4),
                     step_count: Some(1),
                     event_count: Some(3),
@@ -661,7 +661,7 @@ fn results_are_tagged_ok_or_err() {
 
 #[test]
 fn times_read_from_whole_floats() {
-    use workflow_native_protocol::time::{Millis, Timestamp};
+    use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 
     let mut float = Vec::new();
     ciborium::into_writer(&1_742_984_115_076.0_f64, &mut float).unwrap();
@@ -832,7 +832,7 @@ fn rate_limits_and_locks_round_trip() {
 
 #[test]
 fn lock_ticks_round_trip() {
-    use workflow_native_protocol::world::{LockTickParams, LockTickResult};
+    use workflow_sdk_rs_protocol::world::{LockTickParams, LockTickResult};
     let tick = LockTickPayload {
         id: "q:db".into(),
         deployment_id: "dpl_a".into(),
@@ -887,7 +887,7 @@ fn lock_ticks_round_trip() {
 
 #[test]
 fn waits_round_trip() {
-    use workflow_native_protocol::worker::{Action, ActionId, Answer, Limits};
+    use workflow_sdk_rs_protocol::worker::{Action, ActionId, Answer, Limits};
     round_trip(&Action::Timer {
         id: ActionId(7),
         at: Timestamp(12_015),
@@ -903,10 +903,10 @@ fn waits_round_trip() {
 
 #[test]
 fn client_calls_name_their_rpc_method() {
-    use workflow_native_protocol::client::{
+    use workflow_sdk_rs_protocol::client::{
         ClientCall, Pagination, ResolveData, RunsListInput, SortOrder,
     };
-    use workflow_native_protocol::status::Status;
+    use workflow_sdk_rs_protocol::status::Status;
 
     let call = ClientCall::RunsList(RunsListInput {
         workflow_name: Some("order".into()),
@@ -943,10 +943,10 @@ fn client_calls_name_their_rpc_method() {
 #[test]
 fn client_messages_round_trip() {
     use std::collections::BTreeMap;
-    use workflow_native_protocol::client::*;
-    use workflow_native_protocol::entities::Hook;
-    use workflow_native_protocol::event::EventType;
-    use workflow_native_protocol::status::{Status, WaitStatus};
+    use workflow_sdk_rs_protocol::client::*;
+    use workflow_sdk_rs_protocol::entities::Hook;
+    use workflow_sdk_rs_protocol::event::EventType;
+    use workflow_sdk_rs_protocol::status::{Status, WaitStatus};
 
     let run = RunId::from("wrun_01JAAAAAAAAAAAAAAAAAAAAAAA");
     let pagination = Pagination {
@@ -1268,7 +1268,7 @@ fn stripped_events_leave_out_their_payloads() {
 
 #[test]
 fn world_rules_round_trip() {
-    use workflow_native_protocol::rules::{
+    use workflow_sdk_rs_protocol::rules::{
         RulesAnswer, RulesDecision, RulesNext, RulesRead, RulesRecord, RulesStart, RulesWrite,
     };
 
@@ -1372,7 +1372,7 @@ fn world_rules_round_trip() {
     assert_eq!(expire.limits.metadata_retention_ms, Some(604_800_000));
     round_trip(&expire);
     // An encoder may write a whole number of days as an integer.
-    let limits: workflow_native_protocol::rules::RulesLimits =
+    let limits: workflow_sdk_rs_protocol::rules::RulesLimits =
         serde_json::from_value(json!({"maxEvents": 1, "hookRetentionDays": 30})).unwrap();
     assert_eq!(limits.hook_retention_days, 30.0);
 
@@ -1405,10 +1405,10 @@ fn world_rules_round_trip() {
     round_trip(&RulesNext::Read {
         reads: reads.clone(),
     });
-    round_trip(&workflow_native_protocol::store::CallNext::Read {
+    round_trip(&workflow_sdk_rs_protocol::store::CallNext::Read {
         reads: reads.clone(),
     });
-    round_trip(&workflow_native_protocol::worker::Action::Read { reads });
+    round_trip(&workflow_sdk_rs_protocol::worker::Action::Read { reads });
 
     let answers: Vec<RulesRecord> = serde_json::from_value(json!([
         {"type": "none"},
@@ -1433,7 +1433,7 @@ fn world_rules_round_trip() {
         {"type": "swept"}
     ]))
     .unwrap();
-    round_trip(&workflow_native_protocol::store::StoreAnswer::Records {
+    round_trip(&workflow_sdk_rs_protocol::store::StoreAnswer::Records {
         records: answers.clone(),
     });
     round_trip(&RulesAnswer { answers });

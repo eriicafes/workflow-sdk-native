@@ -5,28 +5,28 @@
 //! run with payloads of 100 bytes and of 100 KB. It also measures in-band
 //! batches of `step_created` on the machine.
 //!
-//! Run it with `cargo bench -p workflow-native-ffi --bench rules`, and
+//! Run it with `cargo bench -p workflow-sdk-rs-ffi --bench rules`, and
 //! `-- <filter>` to run the measurements whose label holds the filter.
 
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use workflow_native_core::rules::Rules;
-use workflow_native_ffi::session::{CallSession, Format, Status};
-use workflow_native_protocol::entities::Step;
-use workflow_native_protocol::event::{
+use workflow_sdk_rs_core::rules::Rules;
+use workflow_sdk_rs_ffi::session::{CallSession, Format, Status};
+use workflow_sdk_rs_protocol::entities::Step;
+use workflow_sdk_rs_protocol::event::{
     EventKind, NewEvent, RunCreatedData, StepCreatedData, StepResultData, StepStartedData,
 };
-use workflow_native_protocol::ids::RunId;
-use workflow_native_protocol::payload::Payload;
-use workflow_native_protocol::rules::{
+use workflow_sdk_rs_protocol::ids::RunId;
+use workflow_sdk_rs_protocol::payload::Payload;
+use workflow_sdk_rs_protocol::rules::{
     RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesRead, RulesRecord,
     RulesStart, RulesWrite, RunRecord,
 };
-use workflow_native_protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{
+use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::{
     EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
 };
 
@@ -217,7 +217,7 @@ impl World {
     fn over_bytes(&mut self, start: RulesStart) {
         let mut session = CallSession::new(Format::Cbor);
         let start = CallStart {
-            protocol_version: workflow_native_protocol::PROTOCOL_VERSION,
+            protocol_version: workflow_sdk_rs_protocol::PROTOCOL_VERSION,
             call: start.call,
             now: start.now,
             store: StoreConfig {
@@ -233,7 +233,7 @@ impl World {
         loop {
             assert_eq!(status, Status::Ok);
             let next: CallNext =
-                workflow_native_protocol::cbor::from_slice(session.reply()).unwrap();
+                workflow_sdk_rs_protocol::cbor::from_slice(session.reply()).unwrap();
             let answer = match next {
                 CallNext::Read { reads } => StoreAnswer::Records {
                     records: self.answer(&reads).answers,

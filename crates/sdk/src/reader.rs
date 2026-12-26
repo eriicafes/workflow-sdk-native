@@ -9,13 +9,13 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use workflow_native_core::envelope::{self, RunKeys};
-use workflow_native_core::protocol::client::{
+use workflow_sdk_rs_core::envelope::{self, RunKeys};
+use workflow_sdk_rs_core::protocol::client::{
     ResolveData, StreamChunk, StreamRef, StreamsGetChunksInput,
 };
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::time::Millis;
-use workflow_native_core::protocol::world::{RunsGetInput, WorldError};
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::time::Millis;
+use workflow_sdk_rs_core::protocol::world::{RunsGetInput, WorldError};
 
 use crate::argument_streams::Pipe;
 use crate::client::{Client, Run, world_failure};
@@ -44,7 +44,7 @@ pub(crate) const FRAMED_V1: &str = "framed-v1";
 pub(crate) async fn get_chunks(
     world: &dyn World,
     mut input: StreamsGetChunksInput,
-) -> Result<workflow_native_core::protocol::client::StreamChunksPage, WorldError> {
+) -> Result<workflow_sdk_rs_core::protocol::client::StreamChunksPage, WorldError> {
     let wait = input
         .wait
         .map_or(Duration::ZERO, |wait| Duration::from_millis(wait.0))
@@ -1112,7 +1112,7 @@ impl<'de, T> Deserialize<'de> for ReadableStream<T> {
 
 #[cfg(test)]
 mod tests {
-    use workflow_native_core::envelope::{Compression, Encryption};
+    use workflow_sdk_rs_core::envelope::{Compression, Encryption};
 
     use super::*;
     use crate::client::wrap_compressed;

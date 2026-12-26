@@ -13,14 +13,14 @@
 //! their answers:
 //!
 //! ```sh
-//! cargo run -q -p workflow-native-protocol --example protocol_form
+//! cargo run -q -p workflow-sdk-rs-protocol --example protocol_form
 //! ```
 
 use std::io::{self, BufRead, Write};
 
 use serde::{Deserialize, Serialize};
-use workflow_native_protocol::client::ClientResult;
-use workflow_native_protocol::world::{WorldCall, WorldError, WorldResult};
+use workflow_sdk_rs_protocol::client::ClientResult;
+use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Line::Client(outcome) => serde_json::to_string(&outcome)?,
             Line::Call(call) => {
                 let mut cbor = Vec::new();
-                workflow_native_protocol::cbor::to_writer(&mut cbor, &call)?;
+                workflow_sdk_rs_protocol::cbor::to_writer(&mut cbor, &call)?;
                 serde_json::json!({ "cbor": hex(&cbor) }).to_string()
             }
         };

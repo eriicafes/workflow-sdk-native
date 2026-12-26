@@ -8,14 +8,14 @@ use std::fs;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
-use workflow_native_core::envelope;
-use workflow_native_ffi::session::{Format, Session, Status};
-use workflow_native_ffi::{
-    WfnOutput, wfn_call_free, wfn_call_new, wfn_call_send, wfn_call_start, wfn_delivery_command,
-    wfn_delivery_feed, wfn_delivery_free, wfn_delivery_new, wfn_delivery_start,
-    wfn_delivery_step_command,
+use workflow_sdk_rs_core::envelope;
+use workflow_sdk_rs_ffi::session::{Format, Session, Status};
+use workflow_sdk_rs_ffi::{
+    WfnOutput, wfs_call_free, wfs_call_new, wfs_call_send, wfs_call_start, wfs_delivery_command,
+    wfs_delivery_feed, wfs_delivery_free, wfs_delivery_new, wfs_delivery_start,
+    wfs_delivery_step_command,
 };
-use workflow_native_protocol::worker::{
+use workflow_sdk_rs_protocol::worker::{
     Command, CommandReply, DeliveryStart, Feed, StepCommand, Turn,
 };
 
@@ -62,12 +62,12 @@ fn vectors_over_each_format() {
 fn vectors_over_the_c_abi() {
     for vector in vectors() {
         let name = &vector.name;
-        let session = wfn_delivery_new(0);
+        let session = wfs_delivery_new(0);
         assert!(!session.is_null());
         let start = cbor(&vector.start);
         // SAFETY: the session is live and the buffers are the test's.
         unsafe {
-            let mut output = wfn_delivery_start(session, start.as_ptr(), start.len());
+            let mut output = wfs_delivery_start(session, start.as_ptr(), start.len());
             assert_eq!(status(output), 0, "{name}: {}", message(output));
             for (index, step) in vector.script.iter().enumerate() {
                 match step {
@@ -77,7 +77,7 @@ fn vectors_over_the_c_abi() {
                     }
                     Entry::Feed { feed, turn: want } => {
                         let input = cbor(feed);
-                        output = wfn_delivery_feed(session, input.as_ptr(), input.len());
+                        output = wfs_delivery_feed(session, input.as_ptr(), input.len());
                         assert_eq!(status(output), 0, "{name}: step {index}");
                         let turn: Turn = reply(output);
                         assert_eq!(opened(&turn), opened(want), "{name}: step {index}");
@@ -87,7 +87,7 @@ fn vectors_over_the_c_abi() {
                         reply: want,
                     } => {
                         let input = cbor(command);
-                        let got = wfn_delivery_command(session, input.as_ptr(), input.len());
+                        let got = wfs_delivery_command(session, input.as_ptr(), input.len());
                         assert_eq!(status(got), 0, "{name}: step {index}");
                         let got: CommandReply = reply(got);
                         assert_eq!(opened(&got), opened(want), "{name}: step {index}");
@@ -97,14 +97,14 @@ fn vectors_over_the_c_abi() {
                         reply: want,
                     } => {
                         let input = cbor(step_command);
-                        let got = wfn_delivery_step_command(session, input.as_ptr(), input.len());
+                        let got = wfs_delivery_step_command(session, input.as_ptr(), input.len());
                         assert_eq!(status(got), 0, "{name}: step {index}");
                         let got: CommandReply = reply(got);
                         assert_eq!(opened(&got), opened(want), "{name}: step {index}");
                     }
                 }
             }
-            wfn_delivery_free(session);
+            wfs_delivery_free(session);
         }
     }
 }
@@ -114,13 +114,13 @@ fn vectors_over_the_c_abi() {
 /// the event.
 #[test]
 fn a_call_over_the_c_abi() {
-    use workflow_native_protocol::rules::{RulesRecord, RulesWrite};
-    use workflow_native_protocol::store::{CallNext, CallStart, StoreAnswer};
-    use workflow_native_protocol::world::WorldResult;
+    use workflow_sdk_rs_protocol::rules::{RulesRecord, RulesWrite};
+    use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer};
+    use workflow_sdk_rs_protocol::world::WorldResult;
 
     let run_id = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
     let start: CallStart = serde_json::from_value(serde_json::json!({
-        "protocolVersion": workflow_native_protocol::PROTOCOL_VERSION,
+        "protocolVersion": workflow_sdk_rs_protocol::PROTOCOL_VERSION,
         "call": {"method": "events.create", "input": {"runId": run_id, "event": {
             "eventType": "run_created", "specVersion": 9,
             "data": {"deploymentId": "dpl_1", "workflowName": "order", "input": "ZGV2bFsxXQ=="}
@@ -131,12 +131,12 @@ fn a_call_over_the_c_abi() {
     .unwrap();
     // As the core's own encoder writes it: whole floats stay floats.
     let start = cbor4ii::serde::to_vec(Vec::new(), &start).unwrap();
-    let session = wfn_call_new(0);
+    let session = wfs_call_new(0);
     assert!(!session.is_null());
     let mut committed = None;
     // SAFETY: the session is live and the buffers are the test's.
     unsafe {
-        let mut output = wfn_call_start(session, start.as_ptr(), start.len());
+        let mut output = wfs_call_start(session, start.as_ptr(), start.len());
         assert_eq!(status(output), 0, "{}", message(output));
         let result = loop {
             let answer = match reply(output) {
@@ -150,10 +150,10 @@ fn a_call_over_the_c_abi() {
                 CallNext::Done { result, .. } => break result,
             };
             let answer = cbor(&answer);
-            output = wfn_call_send(session, answer.as_ptr(), answer.len());
+            output = wfs_call_send(session, answer.as_ptr(), answer.len());
             assert_eq!(status(output), 0, "{}", message(output));
         };
-        wfn_call_free(session);
+        wfs_call_free(session);
         let commit = committed.expect("a commit");
         assert_eq!(commit.events.len(), 1);
         assert_eq!(
@@ -195,7 +195,7 @@ fn errors_leave_their_message_in_the_output() {
     let turn: Turn = serde_json::from_slice(session.reply()).unwrap();
     assert!(matches!(
         turn.actions.as_slice(),
-        [workflow_native_protocol::worker::Action::Done { .. }]
+        [workflow_sdk_rs_protocol::worker::Action::Done { .. }]
     ));
 }
 
@@ -219,21 +219,21 @@ fn cbor_errors_are_described_in_words() {
 
 #[test]
 fn invalid_arguments_are_refused() {
-    assert!(wfn_delivery_new(7).is_null());
+    assert!(wfs_delivery_new(7).is_null());
     #[cfg(not(feature = "json"))]
-    assert!(wfn_delivery_new(1).is_null());
+    assert!(wfs_delivery_new(1).is_null());
     // SAFETY: null sessions are allowed and nothing is read.
     unsafe {
-        let output = wfn_delivery_feed(std::ptr::null_mut(), std::ptr::null(), 0);
+        let output = wfs_delivery_feed(std::ptr::null_mut(), std::ptr::null(), 0);
         assert_eq!(status(output), 3);
         assert_eq!(message(output), "the session is null");
-        wfn_delivery_free(std::ptr::null_mut());
+        wfs_delivery_free(std::ptr::null_mut());
 
-        let session = wfn_delivery_new(0);
-        let output = wfn_delivery_start(session, std::ptr::null(), 4);
+        let session = wfs_delivery_new(0);
+        let output = wfs_delivery_start(session, std::ptr::null(), 4);
         assert_eq!(status(output), 3);
         assert_eq!(message(output), "the input is null");
-        wfn_delivery_free(session);
+        wfs_delivery_free(session);
     }
 }
 
@@ -362,7 +362,7 @@ fn encode<T: serde::Serialize>(format: Format, value: &T) -> Vec<u8> {
 
 fn decode<T: serde::de::DeserializeOwned>(format: Format, bytes: &[u8]) -> T {
     match format {
-        Format::Cbor => workflow_native_protocol::cbor::from_slice(bytes).unwrap(),
+        Format::Cbor => workflow_sdk_rs_protocol::cbor::from_slice(bytes).unwrap(),
         #[cfg(feature = "json")]
         Format::Json => serde_json::from_slice(bytes).unwrap(),
     }
@@ -403,7 +403,7 @@ unsafe fn message(output: WfnOutput) -> String {
 /// The reply of a call's output, decoded.
 unsafe fn reply<T: serde::de::DeserializeOwned>(output: WfnOutput) -> T {
     // SAFETY: as in `output_bytes`.
-    workflow_native_protocol::cbor::from_slice(unsafe { &output_bytes(output)[1..] }).unwrap()
+    workflow_sdk_rs_protocol::cbor::from_slice(unsafe { &output_bytes(output)[1..] }).unwrap()
 }
 
 /// Returns a message as JSON with each compressed payload replaced by its

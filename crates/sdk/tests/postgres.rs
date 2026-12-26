@@ -20,8 +20,8 @@ use workflow::worlds::{
     RunsWaitForTerminalStatusInput, Runtime, Storage, World,
 };
 use workflow::{Client, Registry, WorkflowRunStatus, step, workflow};
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::queue::{LockTickPayload, WorkflowInvokePayload};
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::queue::{LockTickPayload, WorkflowInvokePayload};
 
 #[step]
 async fn shout(text: String) -> String {
@@ -850,7 +850,7 @@ async fn analytics_reads_runs_steps_events_and_waits() {
         .unwrap();
     assert_eq!(
         got.status,
-        workflow_native_core::protocol::status::Status::Completed
+        workflow_sdk_rs_core::protocol::status::Status::Completed
     );
     assert!(got.workflow_name.ends_with("greet"));
     assert_eq!(got.attributes.get("team").map(String::as_str), Some("a"));
@@ -1002,7 +1002,7 @@ async fn analytics_reads_runs_steps_events_and_waits() {
     assert_eq!(waits.data.len(), 1);
     assert_eq!(
         waits.data[0].status,
-        workflow_native_core::protocol::status::WaitStatus::Completed
+        workflow_sdk_rs_core::protocol::status::WaitStatus::Completed
     );
     let hooks = analytics
         .hooks()
@@ -1039,7 +1039,7 @@ async fn runs_are_read_together_and_waited_on() {
     .unwrap();
     assert_eq!(
         ended.status,
-        workflow_native_core::protocol::status::Status::Completed
+        workflow_sdk_rs_core::protocol::status::Status::Completed
     );
     let runs = world
         .runs()

@@ -10,8 +10,8 @@ use bytes::Bytes;
 use ciborium::value::Value;
 use http::{StatusCode, Uri, header};
 use tokio::sync::mpsc;
-use workflow_native_core::protocol::client::StreamChunk;
-use workflow_native_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::client::StreamChunk;
+use workflow_sdk_rs_core::protocol::ids::RunId;
 
 use crate::reader::Pager;
 use crate::wire::{self, Failure, Frame, int, join_chunks, map};

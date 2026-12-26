@@ -2,8 +2,8 @@
 //! deployment a run of that deployment has its key derived from the
 //! deployment's key; any other run's key is fetched from Vercel's API.
 
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::WorldError;
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::WorldError;
 
 use super::errors;
 use super::fetch::{Method, Request, Response, component, form};
@@ -11,7 +11,7 @@ use super::fetch::{Method, Request, Response, component, form};
 /// Derives a run's key from its deployment's 32-byte key, as
 /// `deriveRunKey` does: the core's derivation scoped by the project.
 pub fn derive_run_key(deployment_key: &[u8; 32], project_id: &str, run_id: &str) -> [u8; 32] {
-    workflow_native_core::pure::derive_run_key(deployment_key, project_id, run_id)
+    workflow_sdk_rs_core::pure::derive_run_key(deployment_key, project_id, run_id)
 }
 
 /// The request of a run's key from Vercel's API:

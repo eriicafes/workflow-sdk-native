@@ -46,12 +46,12 @@ use std::time::Duration;
 
 pub use storage::Config;
 use tokio::sync::watch;
-use workflow_native_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
-use workflow_native_core::protocol::entities::{Hook, Run};
-use workflow_native_core::protocol::event::Event;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
+use workflow_sdk_rs_core::protocol::entities::{Hook, Run};
+use workflow_sdk_rs_core::protocol::event::Event;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::{
     Features, RunsGetEncryptionKeyInput, RunsGetInput, WorldCall, WorldError, WorldErrorCode,
     WorldResult,
 };
@@ -467,7 +467,7 @@ impl crate::worlds::Queue for LocalWorld {
 }
 
 impl crate::worlds::Store for LocalWorld {
-    fn store_config(&self) -> workflow_native_core::protocol::store::StoreConfig {
+    fn store_config(&self) -> workflow_sdk_rs_core::protocol::store::StoreConfig {
         self.storage().store_config()
     }
 

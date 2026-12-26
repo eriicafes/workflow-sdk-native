@@ -3,29 +3,29 @@
 //!
 //! A host drives one delivery per session:
 //!
-//! 1. `wfn_delivery_new` creates a session in a format: 0 for CBOR, or 1
+//! 1. `wfs_delivery_new` creates a session in a format: 0 for CBOR, or 1
 //!    for JSON when built with the `json` feature.
-//! 2. `wfn_delivery_start` starts it from an encoded `DeliveryStart` and
+//! 2. `wfs_delivery_start` starts it from an encoded `DeliveryStart` and
 //!    returns the first `Turn`.
 //! 3. The host carries out the turn's actions and feeds their answers with
-//!    `wfn_delivery_feed` and an encoded `Feed`, which returns the next
+//!    `wfs_delivery_feed` and an encoded `Feed`, which returns the next
 //!    `Turn`. While the workflow replays and while steps run, it sends their
-//!    commands with `wfn_delivery_command` and `wfn_delivery_step_command`.
+//!    commands with `wfs_delivery_command` and `wfs_delivery_step_command`.
 //!    It loops until a turn holds `done`.
-//! 4. `wfn_delivery_free` frees the session.
+//! 4. `wfs_delivery_free` frees the session.
 //!
 //! On a Store World, a turn may also ask to `read` records or `commit` a
 //! write on the Store, which the host answers with a `store` answer. A
 //! Store World decides each client write in a `call` session the
-//! same way: `wfn_call_new`, `wfn_call_start` with an encoded `CallStart`,
-//! then `wfn_call_send` with an encoded `StoreAnswer` for each `read` or
-//! `commit` the output asks for, until it is `done`, and `wfn_call_free`.
+//! same way: `wfs_call_new`, `wfs_call_start` with an encoded `CallStart`,
+//! then `wfs_call_send` with an encoded `StoreAnswer` for each `read` or
+//! `commit` the output asks for, until it is `done`, and `wfs_call_free`.
 //!
 //! The core's pure functions, which hosts call rather than keep copies of
 //! (a queue's routing, stream names and frames, run keys, the payload
-//! envelope), take a `pure` session: `wfn_pure_new`, then `wfn_pure_call`
+//! envelope), take a `pure` session: `wfs_pure_new`, then `wfs_pure_call`
 //! with an encoded `PureCall` for each, which returns its `PureReply`, and
-//! `wfn_pure_free`.
+//! `wfs_pure_free`.
 //!
 //! Every call returns its output, a [`WfnOutput`]: a status byte, then on
 //! success the encoded reply, and otherwise the error as UTF-8 text. Status
@@ -33,7 +33,7 @@
 //! message, 3 the call was out of order or its arguments were invalid, and
 //! 4 the core panicked. Input buffers stay the caller's; the output belongs
 //! to the session and stays valid until its next call. Every exported
-//! symbol starts with `wfn_`.
+//! symbol starts with `wfs_`.
 
 #[cfg(target_arch = "wasm32")]
 mod host_zstd;
@@ -68,23 +68,23 @@ static NO_SESSION: &[u8] = b"\x03the session is null";
 /// Returns the worker protocol version the core speaks, so a host can refuse
 /// a core it does not match.
 #[unsafe(no_mangle)]
-pub extern "C" fn wfn_protocol_version() -> u32 {
-    workflow_native_core::PROTOCOL_VERSION
+pub extern "C" fn wfs_protocol_version() -> u32 {
+    workflow_sdk_rs_core::PROTOCOL_VERSION
 }
 
 /// Returns the World spec version the core follows.
 #[unsafe(no_mangle)]
-pub extern "C" fn wfn_spec_version() -> u32 {
-    workflow_native_protocol::SPEC_VERSION
+pub extern "C" fn wfs_spec_version() -> u32 {
+    workflow_sdk_rs_protocol::SPEC_VERSION
 }
 
 /// Creates a session whose messages are encoded in `format`: 0 for CBOR, 1
 /// for JSON when the library is built with JSON. Returns null for another
 /// format. Free it with
-/// `wfn_delivery_free`. In WebAssembly it first installs the host's zstd in
+/// `wfs_delivery_free`. In WebAssembly it first installs the host's zstd in
 /// the core.
 #[unsafe(no_mangle)]
-pub extern "C" fn wfn_delivery_new(format: u32) -> *mut Session {
+pub extern "C" fn wfs_delivery_new(format: u32) -> *mut Session {
     #[cfg(target_arch = "wasm32")]
     host_zstd::install();
     match Format::from_code(format) {
@@ -98,10 +98,10 @@ pub extern "C" fn wfn_delivery_new(format: u32) -> *mut Session {
 ///
 /// # Safety
 ///
-/// `session` is null or a live session from `wfn_delivery_new`, used by one
+/// `session` is null or a live session from `wfs_delivery_new`, used by one
 /// thread at a time. `input` points to `len` readable bytes, or `len` is 0.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_delivery_start(
+pub unsafe extern "C" fn wfs_delivery_start(
     session: *mut Session,
     input: *const u8,
     len: usize,
@@ -116,14 +116,14 @@ pub unsafe extern "C" fn wfn_delivery_start(
 ///
 /// # Safety
 ///
-/// As for `wfn_delivery_start`.
+/// As for `wfs_delivery_start`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_delivery_feed(
+pub unsafe extern "C" fn wfs_delivery_feed(
     session: *mut Session,
     input: *const u8,
     len: usize,
 ) -> WfnOutput {
-    // SAFETY: as in `wfn_delivery_start`.
+    // SAFETY: as in `wfs_delivery_start`.
     unsafe { call(session, input, len, Session::feed) }
 }
 
@@ -132,14 +132,14 @@ pub unsafe extern "C" fn wfn_delivery_feed(
 ///
 /// # Safety
 ///
-/// As for `wfn_delivery_start`.
+/// As for `wfs_delivery_start`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_delivery_command(
+pub unsafe extern "C" fn wfs_delivery_command(
     session: *mut Session,
     input: *const u8,
     len: usize,
 ) -> WfnOutput {
-    // SAFETY: as in `wfn_delivery_start`.
+    // SAFETY: as in `wfs_delivery_start`.
     unsafe { call(session, input, len, Session::command) }
 }
 
@@ -148,14 +148,14 @@ pub unsafe extern "C" fn wfn_delivery_command(
 ///
 /// # Safety
 ///
-/// As for `wfn_delivery_start`.
+/// As for `wfs_delivery_start`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_delivery_step_command(
+pub unsafe extern "C" fn wfs_delivery_step_command(
     session: *mut Session,
     input: *const u8,
     len: usize,
 ) -> WfnOutput {
-    // SAFETY: as in `wfn_delivery_start`.
+    // SAFETY: as in `wfs_delivery_start`.
     unsafe { call(session, input, len, Session::step_command) }
 }
 
@@ -163,21 +163,21 @@ pub unsafe extern "C" fn wfn_delivery_step_command(
 ///
 /// # Safety
 ///
-/// `session` is null or a live session from `wfn_delivery_new`, not used
+/// `session` is null or a live session from `wfs_delivery_new`, not used
 /// again after this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_delivery_free(session: *mut Session) {
+pub unsafe extern "C" fn wfs_delivery_free(session: *mut Session) {
     if !session.is_null() {
         // SAFETY: the session came from `Box::into_raw` in
-        // `wfn_delivery_new` and the caller does not use it again.
+        // `wfs_delivery_new` and the caller does not use it again.
         drop(unsafe { Box::from_raw(session) });
     }
 }
 
 /// Creates a call session whose messages are encoded in `format`, as
-/// `wfn_delivery_new` does. Free it with `wfn_call_free`.
+/// `wfs_delivery_new` does. Free it with `wfs_call_free`.
 #[unsafe(no_mangle)]
-pub extern "C" fn wfn_call_new(format: u32) -> *mut CallSession {
+pub extern "C" fn wfs_call_new(format: u32) -> *mut CallSession {
     match Format::from_code(format) {
         Some(format) => Box::into_raw(Box::new(CallSession::new(format))),
         None => std::ptr::null_mut(),
@@ -189,10 +189,10 @@ pub extern "C" fn wfn_call_new(format: u32) -> *mut CallSession {
 ///
 /// # Safety
 ///
-/// `session` is null or a live session from `wfn_call_new`, used by one
+/// `session` is null or a live session from `wfs_call_new`, used by one
 /// thread at a time. `input` points to `len` readable bytes, or `len` is 0.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_call_start(
+pub unsafe extern "C" fn wfs_call_start(
     session: *mut CallSession,
     input: *const u8,
     len: usize,
@@ -207,14 +207,14 @@ pub unsafe extern "C" fn wfn_call_start(
 ///
 /// # Safety
 ///
-/// As for `wfn_call_start`.
+/// As for `wfs_call_start`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_call_send(
+pub unsafe extern "C" fn wfs_call_send(
     session: *mut CallSession,
     input: *const u8,
     len: usize,
 ) -> WfnOutput {
-    // SAFETY: as in `wfn_call_start`.
+    // SAFETY: as in `wfs_call_start`.
     unsafe { call(session, input, len, CallSession::send) }
 }
 
@@ -222,22 +222,22 @@ pub unsafe extern "C" fn wfn_call_send(
 ///
 /// # Safety
 ///
-/// `session` is null or a live session from `wfn_call_new`, not used again
+/// `session` is null or a live session from `wfs_call_new`, not used again
 /// after this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_call_free(session: *mut CallSession) {
+pub unsafe extern "C" fn wfs_call_free(session: *mut CallSession) {
     if !session.is_null() {
-        // SAFETY: the session came from `Box::into_raw` in `wfn_call_new`
+        // SAFETY: the session came from `Box::into_raw` in `wfs_call_new`
         // and the caller does not use it again.
         drop(unsafe { Box::from_raw(session) });
     }
 }
 
 /// Creates a session for pure calls encoded in `format`, as
-/// `wfn_delivery_new` does, installing the host's zstd in WebAssembly as it
-/// does. Free it with `wfn_pure_free`.
+/// `wfs_delivery_new` does, installing the host's zstd in WebAssembly as it
+/// does. Free it with `wfs_pure_free`.
 #[unsafe(no_mangle)]
-pub extern "C" fn wfn_pure_new(format: u32) -> *mut PureSession {
+pub extern "C" fn wfs_pure_new(format: u32) -> *mut PureSession {
     #[cfg(target_arch = "wasm32")]
     host_zstd::install();
     match Format::from_code(format) {
@@ -251,10 +251,10 @@ pub extern "C" fn wfn_pure_new(format: u32) -> *mut PureSession {
 ///
 /// # Safety
 ///
-/// `session` is null or a live session from `wfn_pure_new`, used by one
+/// `session` is null or a live session from `wfs_pure_new`, used by one
 /// thread at a time. `input` points to `len` readable bytes, or `len` is 0.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_pure_call(
+pub unsafe extern "C" fn wfs_pure_call(
     session: *mut PureSession,
     input: *const u8,
     len: usize,
@@ -268,12 +268,12 @@ pub unsafe extern "C" fn wfn_pure_call(
 ///
 /// # Safety
 ///
-/// `session` is null or a live session from `wfn_pure_new`, not used again
+/// `session` is null or a live session from `wfs_pure_new`, not used again
 /// after this call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_pure_free(session: *mut PureSession) {
+pub unsafe extern "C" fn wfs_pure_free(session: *mut PureSession) {
     if !session.is_null() {
-        // SAFETY: the session came from `Box::into_raw` in `wfn_pure_new`
+        // SAFETY: the session came from `Box::into_raw` in `wfs_pure_new`
         // and the caller does not use it again.
         drop(unsafe { Box::from_raw(session) });
     }

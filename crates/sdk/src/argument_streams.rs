@@ -28,10 +28,10 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::stream::{BoxStream, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
-use workflow_native_core::envelope::{Compression, RunKeys};
-use workflow_native_core::protocol::client::StreamRef;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::worker::{Command, CommandReply};
+use workflow_sdk_rs_core::envelope::{Compression, RunKeys};
+use workflow_sdk_rs_core::protocol::client::StreamRef;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::worker::{Command, CommandReply};
 
 use crate::client::{world_failure, wrap_compressed};
 use crate::devalue::{Uint8Array, Value};
@@ -703,8 +703,8 @@ const COPY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[cfg(all(test, feature = "local"))]
 mod tests {
-    use workflow_native_core::protocol::queue::{QueueHandlerResult, QueueMeta, QueuePayload};
-    use workflow_native_core::protocol::world::StreamsWriteMultiInput;
+    use workflow_sdk_rs_core::protocol::queue::{QueueHandlerResult, QueueMeta, QueuePayload};
+    use workflow_sdk_rs_core::protocol::world::StreamsWriteMultiInput;
 
     use super::*;
     use crate::runtime::{Executor, Runtime};

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use super::{Config, DATABASE_FILE_NAME, Storage};
 use serde_json::{Value, json};
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{WorldCall, WorldError, WorldResult};
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 
 mod world_vectors;
 
@@ -107,7 +107,7 @@ fn lock_writes_are_in_band_on_spec_11_runs() {
     ));
     assert_eq!(
         refused.code,
-        workflow_native_protocol::world::WorldErrorCode::InvalidArgument
+        workflow_sdk_rs_protocol::world::WorldErrorCode::InvalidArgument
     );
 }
 
@@ -234,7 +234,7 @@ fn a_rate_limit_reserves_slots_a_period_apart() {
     ));
     assert_eq!(
         early.code,
-        workflow_native_protocol::world::WorldErrorCode::TooEarly
+        workflow_sdk_rs_protocol::world::WorldErrorCode::TooEarly
     );
     let acquired = ok(world.call(
         Timestamp(T0 + 1000),
@@ -552,13 +552,13 @@ fn a_database_from_a_newer_release_is_refused() {
 /// core write one event at a time.
 #[test]
 fn steps_scheduled_together_are_written_one_at_a_time() {
-    use workflow_native_core::session::Session;
-    use workflow_native_protocol::event::EventType;
-    use workflow_native_protocol::queue::QueueResult;
-    use workflow_native_protocol::worker::{
+    use workflow_sdk_rs_core::session::Session;
+    use workflow_sdk_rs_protocol::event::EventType;
+    use workflow_sdk_rs_protocol::queue::QueueResult;
+    use workflow_sdk_rs_protocol::worker::{
         Action, Answer, Command, DeliveryOutcome, DeliveryStart, Feed, ReplayResult,
     };
-    use workflow_native_protocol::world::{
+    use workflow_sdk_rs_protocol::world::{
         EventsCreateInput, EventsListInput, RunsGetEncryptionKeyInput,
     };
 

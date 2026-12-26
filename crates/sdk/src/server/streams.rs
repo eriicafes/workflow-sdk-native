@@ -8,9 +8,9 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use ciborium::value::Value;
 use http::{StatusCode, Uri};
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::world::WorldError;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::world::WorldError;
 
 use crate::handlers::rpc::Server;
 use crate::handlers::stream_read::query;

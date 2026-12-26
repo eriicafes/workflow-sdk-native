@@ -1,5 +1,5 @@
 [package]
-name = "workflow-native-protocol"
+name = "workflow-sdk-rs-protocol"
 description = "Wire types shared by the Workflow SDK native core, its hosts and its language SDKs."
 version.workspace = true
 edition.workspace = true

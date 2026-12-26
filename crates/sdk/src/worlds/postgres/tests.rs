@@ -9,12 +9,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
 use serde_json::Value;
-use workflow_native_protocol::client::{
+use workflow_sdk_rs_protocol::client::{
     ClientCall, ClientResult, RunRef, StreamInfo, StreamRef, StreamsGetChunksInput,
 };
-use workflow_native_protocol::ids::RunId;
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{StreamsWriteMultiInput, WorldCall};
+use workflow_sdk_rs_protocol::ids::RunId;
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::{StreamsWriteMultiInput, WorldCall};
 
 use super::{Config, Storage};
 
@@ -209,7 +209,7 @@ async fn a_read_that_waits_is_woken_by_a_chunk() {
     let read = StreamsGetChunksInput {
         run_id: RunId("wrun_1".into()),
         name: "out".into(),
-        wait: Some(workflow_native_protocol::time::Millis(10_000)),
+        wait: Some(workflow_sdk_rs_protocol::time::Millis(10_000)),
         ..Default::default()
     };
     let waiting = tokio::spawn({
@@ -302,7 +302,7 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
             world
                 .call(
                     Timestamp(t0),
-                    WorldCall::RunsGet(workflow_native_protocol::world::RunsGetInput {
+                    WorldCall::RunsGet(workflow_sdk_rs_protocol::world::RunsGetInput {
                         run_id: RunId(id.into()),
                         ..Default::default()
                     }),
@@ -310,7 +310,7 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
                 .await
         }
     };
-    let workflow_native_protocol::world::WorldResult::Run(stored) =
+    let workflow_sdk_rs_protocol::world::WorldResult::Run(stored) =
         run("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA").await.unwrap()
     else {
         panic!()
@@ -319,7 +319,7 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
 
     // Within the data retention, the sweep keeps everything.
     world.sweep(Timestamp(t0 + day / 2), None).await.unwrap();
-    let workflow_native_protocol::world::WorldResult::Run(stored) =
+    let workflow_sdk_rs_protocol::world::WorldResult::Run(stored) =
         run("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA").await.unwrap()
     else {
         panic!()
@@ -328,7 +328,7 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
 
     // Past it, the runs' data is deleted, and their streams end empty.
     world.sweep(Timestamp(t0 + 2 * day), None).await.unwrap();
-    let workflow_native_protocol::world::WorldResult::Run(stored) =
+    let workflow_sdk_rs_protocol::world::WorldResult::Run(stored) =
         run("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA").await.unwrap()
     else {
         panic!()
@@ -368,7 +368,7 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
     let error = run("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA").await.unwrap_err();
     assert_eq!(
         error.code,
-        workflow_native_protocol::world::WorldErrorCode::NotFound
+        workflow_sdk_rs_protocol::world::WorldErrorCode::NotFound
     );
     let late = |event: Value| {
         let world = world.clone();
@@ -386,7 +386,7 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
     let step = late(serde_json::json!({"eventType": "step_completed", "specVersion": 9, "correlationId": "step_1", "data": {"result": "AQ=="}})).await;
     assert_eq!(
         step.code,
-        workflow_native_protocol::world::WorldErrorCode::Conflict,
+        workflow_sdk_rs_protocol::world::WorldErrorCode::Conflict,
         "{step:?}"
     );
     drop_storage(world).await;
@@ -415,11 +415,11 @@ async fn write_in_band(
     run: &str,
     event: Value,
     at: i64,
-) -> Result<workflow_native_protocol::world::EventResult, workflow_native_protocol::world::WorldError>
+) -> Result<workflow_sdk_rs_protocol::world::EventResult, workflow_sdk_rs_protocol::world::WorldError>
 {
     let call = in_band_call(world, run, event).await;
     match world.call(Timestamp(at), call).await? {
-        workflow_native_protocol::world::WorldResult::Event(result) => Ok(*result),
+        workflow_sdk_rs_protocol::world::WorldResult::Event(result) => Ok(*result),
         other => panic!("an event result, got {other:?}"),
     }
 }
@@ -469,7 +469,7 @@ async fn lock_call(
     run: &str,
     key: &str,
     concurrency: u64,
-) -> workflow_native_protocol::world::EventResult {
+) -> workflow_sdk_rs_protocol::world::EventResult {
     let event = serde_json::json!({"eventType": "lock_created", "correlationId": "lock_1",
         "specVersion": 11, "data": {"key": key, "concurrency": concurrency,
         "leaseTtlMs": LOCK_LEASE_MS, "lockTicks": true}});
@@ -491,7 +491,7 @@ async fn end_without_release(world: &Storage, run: &str, at: i64) {
     let decision = decide_once(
         world,
         Timestamp(at),
-        workflow_native_protocol::rules::RulesCall::EventsCreate(input),
+        workflow_sdk_rs_protocol::rules::RulesCall::EventsCreate(input),
     )
     .await;
     assert!(decision.error.is_none(), "{:?}", decision.error);
@@ -504,12 +504,12 @@ async fn end_without_release(world: &Storage, run: &str, at: i64) {
 async fn decide_once(
     world: &Storage,
     now: Timestamp,
-    call: workflow_native_protocol::rules::RulesCall,
-) -> workflow_native_protocol::rules::RulesDecision {
+    call: workflow_sdk_rs_protocol::rules::RulesCall,
+) -> workflow_sdk_rs_protocol::rules::RulesDecision {
     use crate::worlds::Store as _;
     let mut once = Once {
-        rules: workflow_native_core::rules::Rules::start(
-            workflow_native_protocol::rules::RulesStart {
+        rules: workflow_sdk_rs_core::rules::Rules::start(
+            workflow_sdk_rs_protocol::rules::RulesStart {
                 call,
                 now,
                 limits: world.db.limits.clone(),
@@ -524,14 +524,14 @@ async fn decide_once(
 
 /// The rules machine as a Store transaction that commits its decision.
 struct Once {
-    rules: workflow_native_core::rules::Rules,
+    rules: workflow_sdk_rs_core::rules::Rules,
     committing: bool,
 }
 
 impl crate::worlds::StoreTransaction for Once {
-    fn request(&mut self) -> Option<workflow_native_protocol::store::StoreRequest> {
-        use workflow_native_protocol::rules::RulesNext;
-        use workflow_native_protocol::store::{StoreCommit, StoreRequest};
+    fn request(&mut self) -> Option<workflow_sdk_rs_protocol::store::StoreRequest> {
+        use workflow_sdk_rs_protocol::rules::RulesNext;
+        use workflow_sdk_rs_protocol::store::{StoreCommit, StoreRequest};
         if self.committing {
             return None;
         }
@@ -552,12 +552,12 @@ impl crate::worlds::StoreTransaction for Once {
         }
     }
 
-    fn answer(&mut self, answer: workflow_native_protocol::store::StoreAnswer) {
-        use workflow_native_protocol::store::StoreAnswer;
+    fn answer(&mut self, answer: workflow_sdk_rs_protocol::store::StoreAnswer) {
+        use workflow_sdk_rs_protocol::store::StoreAnswer;
         match answer {
             StoreAnswer::Records { records } => self
                 .rules
-                .send(workflow_native_protocol::rules::RulesAnswer { answers: records })
+                .send(workflow_sdk_rs_protocol::rules::RulesAnswer { answers: records })
                 .unwrap(),
             StoreAnswer::Committed => {}
             other => panic!("the Store answered {other:?}"),
@@ -571,15 +571,15 @@ async fn tick(
     id: &str,
     at: i64,
 ) -> Result<
-    workflow_native_protocol::world::LockTickResult,
-    workflow_native_protocol::world::WorldError,
+    workflow_sdk_rs_protocol::world::LockTickResult,
+    workflow_sdk_rs_protocol::world::WorldError,
 > {
-    let call = WorldCall::LocksTick(workflow_native_protocol::world::LockTickParams {
+    let call = WorldCall::LocksTick(workflow_sdk_rs_protocol::world::LockTickParams {
         id: id.into(),
         deployment_id: "dpl_1".into(),
     });
     match world.call(Timestamp(at), call).await? {
-        workflow_native_protocol::world::WorldResult::LockTick(result) => Ok(result),
+        workflow_sdk_rs_protocol::world::WorldResult::LockTick(result) => Ok(result),
         other => panic!("a lock tick result, got {other:?}"),
     }
 }
@@ -620,7 +620,7 @@ async fn a_waiting_call_is_answered_with_its_tick() {
     let named = waiting.lock_tick.expect("b waits");
     assert_eq!(
         named.id,
-        workflow_native_core::session::lock_tick_id("", "dpl_1", "db")
+        workflow_sdk_rs_core::session::lock_tick_id("", "dpl_1", "db")
     );
     assert!(
         named.id.len() <= 256
@@ -637,7 +637,7 @@ async fn a_waiting_call_is_answered_with_its_tick() {
     let unknown = tick(&world, "lk:unknown", LOCK_T0).await.unwrap_err();
     assert_eq!(
         unknown.code,
-        workflow_native_protocol::world::WorldErrorCode::InvalidArgument
+        workflow_sdk_rs_protocol::world::WorldErrorCode::InvalidArgument
     );
     drop_storage(world).await;
 }
@@ -788,15 +788,15 @@ async fn a_tick_past_max_run_end_records_goes_on_at_once() {
     let decision = decide_once(
         &world,
         at,
-        workflow_native_protocol::rules::RulesCall::LocksTick(
-            workflow_native_protocol::world::LockTickParams {
+        workflow_sdk_rs_protocol::rules::RulesCall::LocksTick(
+            workflow_sdk_rs_protocol::world::LockTickParams {
                 id: id.clone(),
                 deployment_id: "dpl_1".into(),
             },
         ),
     )
     .await;
-    let Some(workflow_native_protocol::world::WorldResult::LockTick(first)) = decision.result
+    let Some(workflow_sdk_rs_protocol::world::WorldResult::LockTick(first)) = decision.result
     else {
         panic!("a lock tick result");
     };

@@ -6,9 +6,9 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex};
 
 use futures_util::FutureExt;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::status::Status;
-use workflow_native_core::protocol::worker::RunEnded;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::status::Status;
+use workflow_sdk_rs_core::protocol::worker::RunEnded;
 
 use crate::client::{Client, Run, RunOutcome};
 use crate::devalue::Value;

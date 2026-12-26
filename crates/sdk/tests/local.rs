@@ -64,7 +64,7 @@ async fn runs_are_stored_in_the_data_directory() {
 async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
     use workflow::DeploymentId;
     use workflow::worlds::{Queue, RunsGetInput, Storage};
-    use workflow_native_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let dir = data_dir("latest");
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
@@ -90,7 +90,7 @@ async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
 async fn start_options_are_set_on_the_created_run() {
     use workflow::worlds::{HooksGetByTokenInput, RunsGetInput, Storage};
     use workflow::{RunRetention, StartHookOptions, StartOptions};
-    use workflow_native_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let dir = data_dir("options");
     let world = LocalWorld::open(&dir, Idle).unwrap();
@@ -124,15 +124,15 @@ async fn start_options_are_set_on_the_created_run() {
     let replayed = stored.execution_context.get("replayedFromRunId");
     assert_eq!(
         replayed,
-        Some(&workflow_native_core::protocol::event::JsonValue::String(
+        Some(&workflow_sdk_rs_core::protocol::event::JsonValue::String(
             source.into()
         ))
     );
-    use workflow_native_core::protocol::event::JsonValue;
+    use workflow_sdk_rs_core::protocol::event::JsonValue;
     assert_eq!(
         stored.execution_context.get("workflowCoreVersion"),
         Some(&JsonValue::String(
-            workflow_native_core::protocol::WORKFLOW_CORE_VERSION.into()
+            workflow_sdk_rs_core::protocol::WORKFLOW_CORE_VERSION.into()
         ))
     );
     assert!(matches!(
@@ -297,7 +297,7 @@ async fn client_calls_read_the_data_directory() {
     use workflow::worlds::{
         RunsListInput, Storage, Streamer, StreamsGetChunksInput, StreamsWriteMultiInput, World,
     };
-    use workflow_native_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let dir = data_dir("client");
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
@@ -315,7 +315,7 @@ async fn client_calls_read_the_data_directory() {
     let read = StreamsGetChunksInput {
         run_id: RunId(run.run_id().to_owned()),
         name: "out".into(),
-        wait: Some(workflow_native_core::protocol::time::Millis(5_000)),
+        wait: Some(workflow_sdk_rs_core::protocol::time::Millis(5_000)),
         ..Default::default()
     };
     let waiting = tokio::spawn({
@@ -485,8 +485,8 @@ async fn optional_world_members_are_served() {
         BulkCancelWorkflowRunsRequest, EventsSubscribeInput, ResolveData, RunsGetManyInput,
         RunsWaitForTerminalStatusInput, Storage, World, WorldErrorCode,
     };
-    use workflow_native_core::protocol::ids::RunId;
-    use workflow_native_core::protocol::status::Status;
+    use workflow_sdk_rs_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::status::Status;
 
     let world = LocalWorld::open_temp(Registry::registered());
     let client = Client::new(world.clone());

@@ -53,18 +53,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use sqlx::{PgPool, Row};
 use tokio::sync::watch;
-use workflow_native_core::protocol::queue::{
+use workflow_sdk_rs_core::protocol::queue::{
     QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult,
 };
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::WorldError;
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::WorldError;
 
 use super::config::Config;
 use super::leases::{Claim, Continuation, LeftJob, LeftKind, RunLeases};
 use super::runner::Claimed;
 use crate::runtime::{BoundExecutor, now};
 use crate::wire::delivery::{MAX_REDELIVERY_SECONDS, decode_message, encode_message};
-use workflow_native_core::pure::run_spec_version;
+use workflow_sdk_rs_core::pure::run_spec_version;
 
 /// The Graphile task of the World's messages with the default job prefix
 /// and no deployment: world-postgres's `${jobPrefix}flows`.
@@ -270,7 +270,7 @@ impl Jobs {
             opts,
         } = input;
         let prefix =
-            workflow_native_core::protocol::queue::queue_prefix(&queue_name).map(str::to_owned);
+            workflow_sdk_rs_core::protocol::queue::queue_prefix(&queue_name).map(str::to_owned);
         let id = match &prefix {
             Some(prefix) => queue_name[prefix.len()..].to_owned(),
             None => queue_name.clone(),
@@ -334,7 +334,7 @@ impl Jobs {
             queue_name: tick,
         })
         .await
-        .map_err(workflow_native_core::rules::errors::internal)?;
+        .map_err(workflow_sdk_rs_core::rules::errors::internal)?;
         Ok(QueueResult { message_id })
     }
 }
@@ -956,8 +956,8 @@ async fn post(
 
 #[cfg(test)]
 mod tests {
-    use workflow_native_core::protocol::ids::{RunId, StepId};
-    use workflow_native_core::protocol::queue::{RunInput, WorkflowInvokePayload};
+    use workflow_sdk_rs_core::protocol::ids::{RunId, StepId};
+    use workflow_sdk_rs_core::protocol::queue::{RunInput, WorkflowInvokePayload};
 
     use super::*;
 

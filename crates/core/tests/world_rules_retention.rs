@@ -9,16 +9,16 @@
 mod rules_store;
 
 use serde_json::{Value, json};
-use workflow_native_core::protocol::client::{DeleteDataOutcome, DeleteRunDataResult};
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::rules::{
+use workflow_sdk_rs_core::protocol::client::{DeleteDataOutcome, DeleteRunDataResult};
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::rules::{
     RulesCall, RulesDecision, RulesWrite, RunExpireResult, RunsDeleteDataParams, RunsExpireParams,
     RunsReclaimParams,
 };
-use workflow_native_core::protocol::status::Status;
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::{EventResult, WorldCall, WorldErrorCode, WorldResult};
-use workflow_native_core::rules;
+use workflow_sdk_rs_core::protocol::status::Status;
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::{EventResult, WorldCall, WorldErrorCode, WorldResult};
+use workflow_sdk_rs_core::rules;
 
 use rules_store::Store;
 

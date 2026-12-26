@@ -1,5 +1,5 @@
 [package]
-name = "workflow-native-core"
+name = "workflow-sdk-rs-core"
 description = "The Workflow SDK's sans-IO replay core."
 version.workspace = true
 edition.workspace = true
@@ -16,7 +16,7 @@ rand_chacha.workspace = true
 rand_core.workspace = true
 sha2.workspace = true
 serde_json.workspace = true
-workflow-native-protocol.workspace = true
+workflow-sdk-rs-protocol.workspace = true
 x25519-dalek.workspace = true
 
 # The WebAssembly build takes its zstd from the host (envelope::set_zstd).
@@ -28,7 +28,7 @@ cbor4ii.workspace = true
 ciborium.workspace = true
 hex.workspace = true
 serde.workspace = true
-workflow-native-protocol = { workspace = true, features = ["cbor"] }
+workflow-sdk-rs-protocol = { workspace = true, features = ["cbor"] }
 
 [lints]
 workspace = true

@@ -2,8 +2,8 @@
 //! `buildPostFrameMeta` of `@workflow/world-vercel`.
 
 use ciborium::value::Value;
-use workflow_native_protocol::event::{EventType, NewEvent};
-use workflow_native_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::event::{EventType, NewEvent};
+use workflow_sdk_rs_protocol::time::Timestamp;
 
 use crate::wire::cbor_x::{Map, date, field};
 

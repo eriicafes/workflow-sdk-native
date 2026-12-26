@@ -11,7 +11,7 @@
 //!   once.
 //! - **One orchestrator per run.** The orchestrator messages of a run are
 //!   delivered one at a time, in the order they became due, under the keys
-//!   the core's routing (`workflow_native_core::pure::route`) gives, so the World declares
+//!   the core's routing (`workflow_sdk_rs_core::pure::route`) gives, so the World declares
 //!   `maxConcurrency`. A step message and an intermediate hop of a long
 //!   wait's timer are not held back. An orchestrator message waiting behind its run's delivery that
 //!   carries nothing the run's log does not hold is coalesced into it: the
@@ -35,13 +35,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{Notify, Semaphore, oneshot, watch};
-use workflow_native_core::protocol::queue::{
+use workflow_sdk_rs_core::protocol::queue::{
     QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult,
 };
-use workflow_native_core::protocol::world::{WorldError, WorldErrorCode};
+use workflow_sdk_rs_core::protocol::world::{WorldError, WorldErrorCode};
 
 use crate::runtime::{BoundExecutor, now};
-use workflow_native_core::pure::route;
+use workflow_sdk_rs_core::pure::route;
 
 /// The deliveries that run at once unless `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`
 /// says otherwise.
@@ -549,8 +549,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 mod tests {
     use std::sync::atomic::AtomicU32;
 
-    use workflow_native_core::protocol::ids::RunId;
-    use workflow_native_core::protocol::queue::{QueueOptions, WorkflowInvokePayload};
+    use workflow_sdk_rs_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::queue::{QueueOptions, WorkflowInvokePayload};
 
     use super::*;
     use crate::Error;
@@ -621,7 +621,7 @@ mod tests {
             queue_name: "__wkf_workflow_test".into(),
             message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
                 run_id: RunId(run.into()),
-                run_spec_version: workflow_native_core::protocol::SPEC_VERSION,
+                run_spec_version: workflow_sdk_rs_core::protocol::SPEC_VERSION,
                 ..WorkflowInvokePayload::default()
             })),
             opts: QueueOptions {

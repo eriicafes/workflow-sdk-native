@@ -10,9 +10,9 @@ license = "MIT"
 repository = "https://github.com/eriicafes/workflow-sdk-native"
 
 [workspace.dependencies]
-workflow-native-protocol = { path = "crates/protocol", version = "0.0.0" }
-workflow-native-core = { path = "crates/core", version = "0.0.0" }
-workflow-native-ffi = { path = "crates/ffi", default-features = false }
+workflow-sdk-rs-protocol = { path = "crates/protocol", version = "0.0.0" }
+workflow-sdk-rs-core = { path = "crates/core", version = "0.0.0" }
+workflow-sdk-rs-ffi = { path = "crates/ffi", default-features = false }
 workflow-sdk-rs-macros = { path = "crates/sdk-macros", version = "0.0.0" }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22"

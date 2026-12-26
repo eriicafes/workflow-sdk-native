@@ -41,7 +41,7 @@ pub trait Streams: Send + Sync {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StreamsCreateWriteSessionInput {
     /// The run.
-    pub run_id: workflow_native_core::protocol::ids::RunId,
+    pub run_id: workflow_sdk_rs_core::protocol::ids::RunId,
     /// The stream's name.
     pub name: String,
     /// The writer, for observability only, such as `wrtr_` and a ULID.

@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 use crate::Limits;
-use workflow_native_core::protocol::pure::Codec;
-use workflow_native_core::protocol::time::Millis;
-use workflow_native_core::protocol::worker::Optimizations;
+use workflow_sdk_rs_core::protocol::pure::Codec;
+use workflow_sdk_rs_core::protocol::time::Millis;
+use workflow_sdk_rs_core::protocol::worker::Optimizations;
 
 /// The most steps `WORKFLOW_MAX_INLINE_STEPS` may set, as the Workflow SDK's
 /// `MAX_MAX_INLINE_STEPS`.

@@ -3654,7 +3654,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f17a85883d4e6d00e8a97c586de764dabcc06133f7f1d55dce5cdc070ad7fe59"
 
 [[package]]
-name = "workflow-native-core"
+name = "workflow-sdk-rs-core"
 version = "0.0.0"
 dependencies = [
  "aes-gcm",
@@ -3669,13 +3669,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "workflow-native-protocol",
+ "workflow-sdk-rs-protocol",
  "x25519-dalek",
  "zstd",
 ]
 
 [[package]]
-name = "workflow-native-ffi"
+name = "workflow-sdk-rs-ffi"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
@@ -3684,12 +3684,12 @@ dependencies = [
  "ruzstd",
  "serde",
  "serde_json",
- "workflow-native-core",
- "workflow-native-protocol",
+ "workflow-sdk-rs-core",
+ "workflow-sdk-rs-protocol",
 ]
 
 [[package]]
-name = "workflow-native-protocol"
+name = "workflow-sdk-rs-protocol"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
@@ -3701,10 +3701,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "workflow-native-wasm"
+name = "workflow-sdk-rs-wasm"
 version = "0.0.0"
 dependencies = [
- "workflow-native-ffi",
+ "workflow-sdk-rs-ffi",
 ]
 
 [[package]]
@@ -3737,8 +3737,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tracing",
- "workflow-native-core",
- "workflow-native-protocol",
+ "workflow-sdk-rs-core",
+ "workflow-sdk-rs-protocol",
  "workflow-sdk-rs",
  "workflow-sdk-rs-macros",
 ]

@@ -11,17 +11,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Json;
 use sqlx::Row;
-use workflow_native_core::rules::errors;
-use workflow_native_protocol::client::{
+use workflow_sdk_rs_core::rules::errors;
+use workflow_sdk_rs_protocol::client::{
     AnalyticsAttributeKey, AnalyticsEvent, AnalyticsHook, AnalyticsHookStatus, AnalyticsRun,
     AnalyticsStep, AnalyticsWait, ClientCall, ClientResult, Page, Pagination, SortOrder,
 };
-use workflow_native_protocol::entities::{Run, Step};
-use workflow_native_protocol::event::{Event, EventType};
-use workflow_native_protocol::ids::{EventId, HookId, RunId};
-use workflow_native_protocol::status::WaitStatus;
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::WorldError;
+use workflow_sdk_rs_protocol::entities::{Run, Step};
+use workflow_sdk_rs_protocol::event::{Event, EventType};
+use workflow_sdk_rs_protocol::ids::{EventId, HookId, RunId};
+use workflow_sdk_rs_protocol::status::WaitStatus;
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::WorldError;
 
 use super::codec::Sql;
 use super::rules::{Db, Fail};
@@ -222,7 +222,7 @@ impl Analytics<'_> {
     /// `runs.list`: newest first unless asked otherwise.
     async fn runs(
         &self,
-        input: &workflow_native_protocol::client::AnalyticsRunsListInput,
+        input: &workflow_sdk_rs_protocol::client::AnalyticsRunsListInput,
     ) -> Result<ClientResult> {
         let method = "analytics.runs.list";
         let window = date_window(method, input.start_time, input.end_time)?;
@@ -278,7 +278,7 @@ impl Analytics<'_> {
     /// `attributes.list`: the attribute keys of the runs, by key.
     async fn attributes(
         &self,
-        input: &workflow_native_protocol::client::AnalyticsAttributesListInput,
+        input: &workflow_sdk_rs_protocol::client::AnalyticsAttributesListInput,
     ) -> Result<ClientResult> {
         let method = "analytics.attributes.list";
         let window = date_window(method, input.start_time, input.end_time)?;
@@ -697,7 +697,7 @@ impl Analytics<'_> {
 /// A run's analytics projection.
 fn analytics_run(run: Run) -> AnalyticsRun {
     let workflow_core_version = match run.execution_context.get("workflowCoreVersion") {
-        Some(workflow_native_protocol::value::Value::String(version)) => Some(version.clone()),
+        Some(workflow_sdk_rs_protocol::value::Value::String(version)) => Some(version.clone()),
         _ => None,
     };
     AnalyticsRun {

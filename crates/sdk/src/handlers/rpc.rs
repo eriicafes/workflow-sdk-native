@@ -6,14 +6,14 @@ use http::{StatusCode, header};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use std::time::Duration;
-use workflow_native_core::protocol::SPEC_VERSION;
-use workflow_native_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
-use workflow_native_core::protocol::entities::{self, Hook};
-use workflow_native_core::protocol::event::RunCreatedData;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::queue::{QueueBatchInput, QueueInput};
-use workflow_native_core::protocol::world::{EventsCreateOptions, Spec};
+use workflow_sdk_rs_core::protocol::SPEC_VERSION;
+use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
+use workflow_sdk_rs_core::protocol::entities::{self, Hook};
+use workflow_sdk_rs_core::protocol::event::RunCreatedData;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::queue::{QueueBatchInput, QueueInput};
+use workflow_sdk_rs_core::protocol::world::{EventsCreateOptions, Spec};
 
 use super::usage;
 use crate::DeploymentId;
@@ -810,7 +810,7 @@ trait IntoError {
         self,
         sentinel: &str,
         message: String,
-    ) -> workflow_native_core::protocol::world::WorldError;
+    ) -> workflow_sdk_rs_core::protocol::world::WorldError;
 }
 
 impl IntoError for WorldErrorCode {
@@ -818,8 +818,8 @@ impl IntoError for WorldErrorCode {
         self,
         sentinel: &str,
         message: String,
-    ) -> workflow_native_core::protocol::world::WorldError {
-        workflow_native_core::protocol::world::WorldError {
+    ) -> workflow_sdk_rs_core::protocol::world::WorldError {
+        workflow_sdk_rs_core::protocol::world::WorldError {
             sentinel: sentinel.to_owned(),
             ..world_error(self, message)
         }

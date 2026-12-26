@@ -13,8 +13,8 @@ mod support;
 use support::AppendOnlyWorld;
 use workflow::worlds::{EventsListInput, Storage};
 use workflow::{AbortController, AbortSignal, Client, Registry, step, workflow};
-use workflow_native_core::protocol::event::EventKind;
-use workflow_native_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::event::EventKind;
+use workflow_sdk_rs_core::protocol::ids::RunId;
 
 /// Waits for its signal for at most a minute, and returns its reason.
 #[step]

@@ -15,7 +15,7 @@ use workflow::worlds::testing::{
     wait_for_sleep, wait_for_sleep_with,
 };
 use workflow::{StopSleepOptions, WorkflowRunStatus, step, workflow};
-use workflow_native_core::protocol::event::EventType;
+use workflow_sdk_rs_core::protocol::event::EventType;
 
 const DAY: Duration = Duration::from_secs(86_400);
 

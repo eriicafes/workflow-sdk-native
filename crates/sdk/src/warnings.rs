@@ -6,9 +6,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
-use workflow_native_core::protocol::event::{Event, EventKind, EventType};
-use workflow_native_core::protocol::world::WorldResult;
-use workflow_native_core::step::DEFAULT_MAX_RETRIES;
+use workflow_sdk_rs_core::protocol::event::{Event, EventKind, EventType};
+use workflow_sdk_rs_core::protocol::world::WorldResult;
+use workflow_sdk_rs_core::step::DEFAULT_MAX_RETRIES;
 
 use crate::registry::Registry;
 
@@ -391,10 +391,10 @@ fn claim(key: String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use workflow_native_core::protocol::event::{StepCreatedData, StepResultData, StepStartedData};
-    use workflow_native_core::protocol::ids::{EventId, RunId};
-    use workflow_native_core::protocol::time::Timestamp;
-    use workflow_native_core::protocol::world::EventsPage;
+    use workflow_sdk_rs_core::protocol::event::{StepCreatedData, StepResultData, StepStartedData};
+    use workflow_sdk_rs_core::protocol::ids::{EventId, RunId};
+    use workflow_sdk_rs_core::protocol::time::Timestamp;
+    use workflow_sdk_rs_core::protocol::world::EventsPage;
 
     fn event(slot: u64, step: &str, kind: EventKind) -> Event {
         Event {

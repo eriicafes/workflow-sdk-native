@@ -34,22 +34,22 @@ use workflow::worlds::{
     StreamRef, Streamer, Streams, StreamsGetChunksInput, StreamsWriteMultiInput, World,
     WorldCapabilities, WorldError, WorldErrorCode, WorldResult, world_error,
 };
-use workflow_native_core::protocol::client::StreamChunk;
-use workflow_native_core::protocol::entities::Wait;
-use workflow_native_core::protocol::event::EventKind;
-use workflow_native_core::protocol::ids::{EventId, RunId};
-use workflow_native_core::protocol::rules::{
+use workflow_sdk_rs_core::protocol::client::StreamChunk;
+use workflow_sdk_rs_core::protocol::entities::Wait;
+use workflow_sdk_rs_core::protocol::event::EventKind;
+use workflow_sdk_rs_core::protocol::ids::{EventId, RunId};
+use workflow_sdk_rs_core::protocol::rules::{
     HookDisposal, HookResume, LockCallRecord, LockKeyState, LockTickRecord, RateKeyState,
     RulesCall, RulesLimits, RulesRead, RulesRecord, RulesWrite, RunRecord, RunsDeleteDataParams,
     StartHookRejection, TokenOwner,
 };
-use workflow_native_core::protocol::store::{
+use workflow_sdk_rs_core::protocol::store::{
     StoreAnswer, StoreCommit, StoreCondition, StoreConfig, StoreRequest,
 };
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::{Active, EventLogSnapshot};
-use workflow_native_core::pure::route;
-use workflow_native_core::rules::{self, errors};
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::{Active, EventLogSnapshot};
+use workflow_sdk_rs_core::pure::route;
+use workflow_sdk_rs_core::rules::{self, errors};
 
 /// The most events a run records.
 const MAX_EVENTS: u32 = 25_000;

@@ -6,7 +6,7 @@ use std::fmt::Write;
 use super::Error;
 
 /// The devalue type a frozen value is wrapped in for the native core.
-const FROZEN_TAG: &str = workflow_native_core::protocol::worker::FROZEN_TAG;
+const FROZEN_TAG: &str = workflow_sdk_rs_core::protocol::worker::FROZEN_TAG;
 
 /// devalue's indexes of values that are not stored.
 const UNDEFINED: i64 = -1;

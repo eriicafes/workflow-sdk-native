@@ -22,11 +22,11 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - run: cargo test -p workflow-native-ffi --features json
+      - run: cargo test -p workflow-sdk-rs-ffi --features json
       - run: cargo test -p workflow-sdk-rs --features client --test client_build
       - run: cargo test -p workflow-sdk-rs --features server,remote
-      - run: cargo clippy -p workflow-native-ffi --features json --all-targets -- -D warnings
-      - run: cargo clippy -p workflow-native-protocol --features schema --all-targets -- -D warnings
+      - run: cargo clippy -p workflow-sdk-rs-ffi --features json --all-targets -- -D warnings
+      - run: cargo clippy -p workflow-sdk-rs-protocol --features schema --all-targets -- -D warnings
       - name: Docs
         run: |
           cargo doc --workspace --no-deps --exclude workflow-sdk-rs
@@ -34,15 +34,15 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Schema is current
-        run: cargo test -p workflow-native-protocol --features schema --test schema
-      - run: cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
-      - run: cargo build -p workflow-native-ffi --release
+        run: cargo test -p workflow-sdk-rs-protocol --features schema --test schema
+      - run: cargo build -p workflow-sdk-rs-wasm --target wasm32-unknown-unknown --release
+      - run: cargo build -p workflow-sdk-rs-ffi --release
       - uses: taiki-e/install-action@v2
         with:
           tool: cbindgen
       - name: C header is current
         run: |
-          cbindgen --config crates/ffi/cbindgen.toml --crate workflow-native-ffi --output crates/ffi/include/workflow_native.h
+          cbindgen --config crates/ffi/cbindgen.toml --crate workflow-sdk-rs-ffi --output crates/ffi/include/workflow_sdk_rs.h
           git diff --exit-code crates/ffi/include
 
   postgres:
@@ -131,7 +131,7 @@ jobs:
           pnpm -r test
       - name: Versions match
         run: |
-          crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "workflow-native-core") | .version')
+          crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "workflow-sdk-rs-core") | .version')
           js=$(node -p 'require("./js/package.json").version')
           test "$crates" = "$js" || { echo "the crates are at $crates, the JavaScript package at $js"; exit 1; }
           remote=$(node -p 'require("./js/world-remote/package.json").version')

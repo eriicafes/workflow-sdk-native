@@ -17,10 +17,10 @@ use base64::engine::general_purpose::STANDARD;
 use sqlx::Row;
 use sqlx::postgres::PgListener;
 use tokio::sync::broadcast;
-use workflow_native_protocol::client::{
+use workflow_sdk_rs_protocol::client::{
     StreamChunk, StreamChunksPage, StreamInfo, StreamsGetChunksInput,
 };
-use workflow_native_protocol::payload::Payload;
+use workflow_sdk_rs_protocol::payload::Payload;
 
 use super::retention::STREAM_TOPIC;
 use super::rules::{Db, Fail, Session};

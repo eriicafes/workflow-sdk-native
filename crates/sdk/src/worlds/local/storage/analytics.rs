@@ -11,14 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
-use workflow_native_protocol::client::{
+use workflow_sdk_rs_protocol::client::{
     AnalyticsAttributeKey, AnalyticsEvent, AnalyticsHook, AnalyticsHookStatus, AnalyticsRun,
     AnalyticsStep, AnalyticsWait, ClientCall, ClientResult, Page, Pagination, SortOrder,
 };
-use workflow_native_protocol::event::EventType;
-use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId};
-use workflow_native_protocol::status::{Status, WaitStatus};
-use workflow_native_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::event::EventType;
+use workflow_sdk_rs_protocol::ids::{EventId, HookId, RunId, StepId};
+use workflow_sdk_rs_protocol::status::{Status, WaitStatus};
+use workflow_sdk_rs_protocol::time::Timestamp;
 
 use super::client::{
     direction, entity_cursor, entity_cursor_clause, parse_entity_cursor, where_clause,

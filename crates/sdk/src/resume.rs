@@ -9,19 +9,19 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
-use workflow_native_core::envelope::{Encryption, RunKeys};
-use workflow_native_core::formats::{compression_for, run_formats};
-use workflow_native_core::protocol::entities::Hook;
-use workflow_native_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::queue::{
+use workflow_sdk_rs_core::envelope::{Encryption, RunKeys};
+use workflow_sdk_rs_core::formats::{compression_for, run_formats};
+use workflow_sdk_rs_core::protocol::entities::Hook;
+use workflow_sdk_rs_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, WorldError, WorldErrorCode,
 };
-use workflow_native_core::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY};
+use workflow_sdk_rs_core::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY};
 
 use crate::Error;
 use crate::client::{Client, queue_prefix, ulid, wrap_compressed};
@@ -417,13 +417,13 @@ mod world_tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
-    use workflow_native_core::protocol::client::{ClientCall, ClientResult};
-    use workflow_native_core::protocol::entities::{HookForceClaim, HookResumeContext};
-    use workflow_native_core::protocol::event::Event;
-    use workflow_native_core::protocol::ids::{EventId, HookId};
-    use workflow_native_core::protocol::queue::QueueResult;
-    use workflow_native_core::protocol::time::Timestamp;
-    use workflow_native_core::protocol::world::{EventResult, WorldCall, WorldResult};
+    use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
+    use workflow_sdk_rs_core::protocol::entities::{HookForceClaim, HookResumeContext};
+    use workflow_sdk_rs_core::protocol::event::Event;
+    use workflow_sdk_rs_core::protocol::ids::{EventId, HookId};
+    use workflow_sdk_rs_core::protocol::queue::QueueResult;
+    use workflow_sdk_rs_core::protocol::time::Timestamp;
+    use workflow_sdk_rs_core::protocol::world::{EventResult, WorldCall, WorldResult};
 
     use super::*;
     use crate::worlds::{BoxFuture, Features, Queue, World, WorldCapabilities, unsupported};

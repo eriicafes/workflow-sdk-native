@@ -14,8 +14,8 @@ use std::fs;
 
 use serde::Deserialize;
 use serde_json::Value;
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::{WorldCall, WorldResult};
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldResult};
 
 use rules_store::Store;
 
@@ -104,7 +104,7 @@ fn store_vectors() {
 /// fences once.
 #[test]
 fn a_batch_sees_its_own_writes() {
-    use workflow_native_core::protocol::world::EventsCreateBatchInput;
+    use workflow_sdk_rs_core::protocol::world::EventsCreateBatchInput;
 
     let mut store = Store::default();
     let run_id = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";

@@ -22,7 +22,7 @@ use ciborium::value::Value;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
-use workflow_native_protocol::payload::Payload;
+use workflow_sdk_rs_protocol::payload::Payload;
 
 use crate::wire::cbor_x;
 

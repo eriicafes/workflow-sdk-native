@@ -15,8 +15,8 @@ use workflow::worlds::{Queue, QueueInput, QueuePayload, WorkflowInvokePayload};
 use workflow::{
     Client, Registry, WorkflowLifecycleHooks, register_lifecycle_hooks, step, workflow,
 };
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::queue::{WORKFLOW_QUEUE_PREFIX, workflow_queue_name};
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::queue::{WORKFLOW_QUEUE_PREFIX, workflow_queue_name};
 
 #[step]
 async fn add(a: u32, b: u32) -> u32 {

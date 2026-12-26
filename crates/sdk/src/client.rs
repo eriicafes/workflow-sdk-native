@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use workflow_native_core::envelope::{self, Compression, Encryption, Entropy, RunKeys};
-use workflow_native_core::protocol::entities;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::status::Status;
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::envelope::{self, Compression, Encryption, Entropy, RunKeys};
+use workflow_sdk_rs_core::protocol::entities;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::status::Status;
+use workflow_sdk_rs_core::protocol::world::{
     RunsGetEncryptionKeyInput, RunsGetInput, WorldError, WorldErrorCode,
 };
 
@@ -587,7 +587,7 @@ pub(crate) fn queue_namespace(namespace: Option<&str>) -> String {
 /// The prefix of the queues of the namespace [`queue_namespace`] resolves
 /// `namespace` to.
 pub(crate) fn queue_prefix_for(namespace: Option<&str>) -> String {
-    workflow_native_core::protocol::queue::workflow_queue_prefix(&queue_namespace(namespace))
+    workflow_sdk_rs_core::protocol::queue::workflow_queue_prefix(&queue_namespace(namespace))
 }
 
 #[cfg(test)]
@@ -598,7 +598,7 @@ mod tests {
     fn ulids_hold_their_time() {
         let id = ulid();
         assert_eq!(id.len(), 26);
-        let created = workflow_native_core::seed::ulid_time(&id).unwrap();
+        let created = workflow_sdk_rs_core::seed::ulid_time(&id).unwrap();
         assert!((created - crate::runtime::now().0).abs() < 1000);
     }
 }

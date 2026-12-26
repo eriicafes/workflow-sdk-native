@@ -2,8 +2,8 @@
 //! streams through any World's client calls.
 
 use ciborium::value::Value;
-use workflow_native_core::protocol::event::{Event, EventKind};
-use workflow_native_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::event::{Event, EventKind};
+use workflow_sdk_rs_core::protocol::ids::RunId;
 
 use crate::wire::{Failure, int, map, rpc_sentinel, to_wire};
 use crate::worlds::{
@@ -283,7 +283,7 @@ impl Counts {
 
 /// The bytes of the payloads an event carries.
 fn payload_bytes(kind: &EventKind) -> u64 {
-    let len = |payload: Option<&workflow_native_core::protocol::payload::Payload>| {
+    let len = |payload: Option<&workflow_sdk_rs_core::protocol::payload::Payload>| {
         payload.map_or(0, |payload| payload.0.len() as u64)
     };
     match kind {

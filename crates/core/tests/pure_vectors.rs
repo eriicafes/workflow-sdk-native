@@ -6,8 +6,8 @@
 use std::fs;
 
 use serde::Deserialize;
-use workflow_native_core::envelope;
-use workflow_native_core::protocol::pure::{PureCall, PureReply};
+use workflow_sdk_rs_core::envelope;
+use workflow_sdk_rs_core::protocol::pure::{PureCall, PureReply};
 
 #[derive(Deserialize)]
 struct Vector {
@@ -24,7 +24,7 @@ fn pure_vectors() {
         let path = entry.unwrap().path();
         let vector: Vector = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let wrap = matches!(vector.call, PureCall::Wrap { .. });
-        let reply = workflow_native_core::pure::call(vector.call)
+        let reply = workflow_sdk_rs_core::pure::call(vector.call)
             .unwrap_or_else(|error| panic!("{}: {error}", vector.name));
         match (&reply, &vector.reply) {
             (PureReply::Bytes { bytes: got }, PureReply::Bytes { bytes: want }) if wrap => {

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use sqlx::PgPool;
-use workflow_native_core::protocol::SPEC_VERSION_LOCKS;
+use workflow_sdk_rs_core::protocol::SPEC_VERSION_LOCKS;
 
 use super::keys::{EncryptionKeyEntry, EncryptionKeyFn};
 use crate::Error;

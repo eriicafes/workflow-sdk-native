@@ -27,9 +27,9 @@ use workflow::worlds::{
     RunsListInput, RunsSetAttributesInput, RunsWaitForTerminalStatusInput, Runtime, Steps, Storage,
     Streamer, Streams, World, WorldCapabilities, WorldError, WorldErrorCode, unsupported,
 };
-use workflow_native_core::protocol::event::{Event, EventKind, NewEvent};
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::world::EventsCreateOptions;
+use workflow_sdk_rs_core::protocol::event::{Event, EventKind, NewEvent};
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::world::EventsCreateOptions;
 
 #[tokio::test]
 async fn listed_batches_go_in_one_call_and_notify_each_parent_once() {
@@ -142,7 +142,7 @@ async fn the_feed_pushes_a_runs_events_in_slot_order() {
             correlation_id: String::new(),
             occurred_at: None,
             consumed_through: None,
-            spec_version: workflow_native_core::protocol::SPEC_VERSION,
+            spec_version: workflow_sdk_rs_core::protocol::SPEC_VERSION,
         };
         world
             .events()
@@ -285,11 +285,11 @@ impl Server {
         if let Some(parent) = parent {
             context.insert(
                 "completionParentRunId".to_owned(),
-                workflow_native_core::protocol::event::JsonValue::String(parent.to_owned()),
+                workflow_sdk_rs_core::protocol::event::JsonValue::String(parent.to_owned()),
             );
         }
         let created =
-            EventKind::RunCreated(workflow_native_core::protocol::event::RunCreatedData {
+            EventKind::RunCreated(workflow_sdk_rs_core::protocol::event::RunCreatedData {
                 workflow_name: "wf".into(),
                 execution_context: context,
                 ..Default::default()
@@ -304,7 +304,7 @@ impl Server {
                     correlation_id: String::new(),
                     occurred_at: None,
                     consumed_through: None,
-                    spec_version: workflow_native_core::protocol::SPEC_VERSION,
+                    spec_version: workflow_sdk_rs_core::protocol::SPEC_VERSION,
                 },
                 options: EventsCreateOptions::default(),
             })
@@ -413,7 +413,7 @@ fn events_frame(slots: &[u64]) -> Vec<u8> {
                 (Value::Text("runId".into()), Value::Text("wrun_1".into())),
                 (
                     Value::Text("eventId".into()),
-                    Value::Text(workflow_native_core::protocol::ids::EventId::for_slot(*slot).0),
+                    Value::Text(workflow_sdk_rs_core::protocol::ids::EventId::for_slot(*slot).0),
                 ),
                 (
                     Value::Text("eventType".into()),
@@ -554,7 +554,7 @@ impl Runs for Served {
                     correlation_id: String::new(),
                     occurred_at: None,
                     consumed_through: None,
-                    spec_version: workflow_native_core::protocol::SPEC_VERSION,
+                    spec_version: workflow_sdk_rs_core::protocol::SPEC_VERSION,
                 };
                 let create = EventsCreateInput {
                     run_id: run_id.clone(),

@@ -3,8 +3,8 @@
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
-use workflow_native_core::error::{Cause, ErrorRecord, FieldValue};
-use workflow_native_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::error::{Cause, ErrorRecord, FieldValue};
+use workflow_sdk_rs_core::protocol::time::Timestamp;
 
 use crate::devalue::{self, Node};
 

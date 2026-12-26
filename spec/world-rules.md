@@ -570,14 +570,14 @@ run read for any other call reads as `none`.
 
 ## Over the C ABI and wasm
 
-A call session is a session like a delivery's: `wfn_call_new` creates it,
-`wfn_call_start` takes a `CallStart`, `wfn_call_send` takes a
+A call session is a session like a delivery's: `wfs_call_new` creates it,
+`wfs_call_start` takes a `CallStart`, `wfs_call_send` takes a
 `StoreAnswer`, and each returns its status and the next `CallNext` in one
-output, as a delivery's calls do; `wfn_call_free` frees it. Messages are
+output, as a delivery's calls do; `wfs_call_free` frees it. Messages are
 CBOR, as the worker protocol's are. Go drives it with
 `(*core.Instance).StartCall` and `(*core.CallSession).Send`, and
 JavaScript with `Instance.startCall` and `CallSession.send`. A delivery's
-writes go through its own session (`wfn_delivery_*`).
+writes go through its own session (`wfs_delivery_*`).
 
 ## Worlds
 

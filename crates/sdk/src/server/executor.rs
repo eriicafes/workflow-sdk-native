@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use workflow_native_core::protocol::queue::{QueueHandlerResult, QueueMeta, QueuePayload};
+use workflow_sdk_rs_core::protocol::queue::{QueueHandlerResult, QueueMeta, QueuePayload};
 
 use crate::Error;
 use crate::wire::delivery::{MAX_REDELIVERY_SECONDS, encode_message};

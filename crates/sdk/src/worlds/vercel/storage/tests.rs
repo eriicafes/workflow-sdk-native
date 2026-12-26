@@ -3,8 +3,8 @@
 
 use ciborium::value::Value;
 use serde_json::json;
-use workflow_native_protocol::time::{Millis, Timestamp};
-use workflow_native_protocol::world::{WorldCall, WorldErrorCode, WorldResult};
+use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
+use workflow_sdk_rs_protocol::world::{WorldCall, WorldErrorCode, WorldResult};
 
 use super::{Config, Operation};
 use crate::worlds::vercel::errors::refusal;

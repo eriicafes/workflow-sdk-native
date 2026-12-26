@@ -9,23 +9,23 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 use futures_util::{FutureExt, future::BoxFuture as LocalCall};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
-use workflow_native_core::protocol::entities::Run;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::queue::{
+use workflow_sdk_rs_core::protocol::entities::Run;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::queue::{
     QueueHandlerResult, QueueMeta, QueuePayload, QueueResult, queue_workflow_name,
 };
-use workflow_native_core::protocol::rules::{RulesRecord, RulesWrite};
-use workflow_native_core::protocol::store::{StoreAnswer, StoreCommit, StoreRequest};
-use workflow_native_core::protocol::time::{Millis, Timestamp};
-use workflow_native_core::protocol::worker::{
+use workflow_sdk_rs_core::protocol::rules::{RulesRecord, RulesWrite};
+use workflow_sdk_rs_core::protocol::store::{StoreAnswer, StoreCommit, StoreRequest};
+use workflow_sdk_rs_core::protocol::time::{Millis, Timestamp};
+use workflow_sdk_rs_core::protocol::worker::{
     Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Job, ReplayResult, RunEnded,
     StepInvocation, StepOutcome,
 };
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::world::{
     EventBatchResult, EventResult, WorldCall, WorldError, WorldResult,
 };
-use workflow_native_core::session::Session as Machine;
+use workflow_sdk_rs_core::session::Session as Machine;
 
 use crate::error::timestamp;
 use crate::registry::Registry;
@@ -325,7 +325,7 @@ impl Runtime {
         getrandom::fill(&mut entropy).expect("the system has no randomness");
         let features = self.world.features();
         let start = DeliveryStart {
-            protocol_version: workflow_native_core::PROTOCOL_VERSION,
+            protocol_version: workflow_sdk_rs_core::PROTOCOL_VERSION,
             message,
             meta,
             now: now(),

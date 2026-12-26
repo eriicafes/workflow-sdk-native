@@ -15,8 +15,8 @@ use workflow::worlds::{
     RunsGetInput, Storage,
 };
 use workflow::{Client, Registry, Run, StopSleepOptions, step, workflow};
-use workflow_native_core::protocol::event::{EventKind, EventType, JsonValue};
-use workflow_native_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::event::{EventKind, EventType, JsonValue};
+use workflow_sdk_rs_core::protocol::ids::RunId;
 
 #[step]
 async fn add(a: u32, b: u32) -> u32 {

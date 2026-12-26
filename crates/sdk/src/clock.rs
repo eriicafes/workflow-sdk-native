@@ -20,7 +20,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use workflow_native_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::time::Timestamp;
 
 /// The time a World decides its calls by: the system time unless a test
 /// sets another, as go-workflow's World configurations take a `Now`

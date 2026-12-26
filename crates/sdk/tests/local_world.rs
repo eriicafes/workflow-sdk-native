@@ -16,9 +16,9 @@ use workflow::worlds::{
     QueuePayload, ResolveData, RunsWaitForTerminalStatusInput, Runtime, Storage, World,
 };
 use workflow::{Client, Registry, workflow};
-use workflow_native_core::protocol::event::EventType;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::status::Status;
+use workflow_sdk_rs_core::protocol::event::EventType;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::status::Status;
 
 /// Waits on the hook `token`.
 #[workflow]

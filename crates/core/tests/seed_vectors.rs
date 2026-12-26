@@ -3,7 +3,7 @@
 use std::fs;
 
 use serde::Deserialize;
-use workflow_native_core::seed::{RunSeed, run_created_at};
+use workflow_sdk_rs_core::seed::{RunSeed, run_created_at};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

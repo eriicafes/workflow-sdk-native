@@ -6,14 +6,14 @@
 
 use std::time::Duration;
 
-use workflow_native_core::health;
-use workflow_native_core::protocol::client::StreamsGetChunksInput;
-use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::time::Millis;
+use workflow_sdk_rs_core::health;
+use workflow_sdk_rs_core::protocol::client::StreamsGetChunksInput;
+use workflow_sdk_rs_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::time::Millis;
 
 use crate::worlds::World;
 
-pub use workflow_native_core::protocol::pure::{HealthCheckFormat, HealthCheckResult};
+pub use workflow_sdk_rs_core::protocol::pure::{HealthCheckFormat, HealthCheckResult};
 
 /// The options of [`health_check`], the Workflow SDK's
 /// `HealthCheckOptions`.

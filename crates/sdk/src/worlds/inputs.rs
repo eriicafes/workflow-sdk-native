@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use futures_util::stream::BoxStream;
 use serde::{Deserialize, Serialize};
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::status::Status;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::status::Status;
 
 use super::*;
 

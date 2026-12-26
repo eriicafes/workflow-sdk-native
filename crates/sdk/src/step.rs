@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::SystemTime;
 
-use workflow_native_core::protocol::worker::{
+use workflow_sdk_rs_core::protocol::worker::{
     Command, CommandReply, StepCommand, StepInvocation, StepOutcome,
 };
-use workflow_native_core::session::Session as Delivery;
+use workflow_sdk_rs_core::session::Session as Delivery;
 
 use crate::Error;
 use crate::api::system_time;
@@ -158,7 +158,7 @@ pub(crate) async fn run(
             message: error.message().to_owned(),
             fatal: error.is_fatal(),
             retry_after_ms: error.retry_after().map(|delay| {
-                workflow_native_core::protocol::time::Millis(delay.as_millis() as u64)
+                workflow_sdk_rs_core::protocol::time::Millis(delay.as_millis() as u64)
             }),
             aborted: error.name() == "AbortError",
         },

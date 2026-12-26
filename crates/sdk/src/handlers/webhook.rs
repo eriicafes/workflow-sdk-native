@@ -8,12 +8,12 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
-use workflow_native_core::envelope::{self, Encryption, RunKeys};
-use workflow_native_core::protocol::client::StreamRef;
-use workflow_native_core::protocol::entities::Hook;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::world::{StreamsWriteMultiInput, WorldError, WorldErrorCode};
+use workflow_sdk_rs_core::envelope::{self, Encryption, RunKeys};
+use workflow_sdk_rs_core::protocol::client::StreamRef;
+use workflow_sdk_rs_core::protocol::entities::Hook;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::world::{StreamsWriteMultiInput, WorldError, WorldErrorCode};
 
 use super::rpc::Server;
 use crate::Error;

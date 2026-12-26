@@ -30,14 +30,14 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use workflow_native_core::envelope::{self, Encryption, RunKeys};
-use workflow_native_core::protocol::SPEC_VERSION;
-use workflow_native_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
-use workflow_native_core::protocol::ids::{HookId, RunId, WaitId};
-use workflow_native_core::protocol::payload::{EncodedValue, Payload};
-use workflow_native_core::protocol::time::Millis;
-use workflow_native_core::protocol::worker::{Command, CommandReply, RunInfo, StepCommand};
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::envelope::{self, Encryption, RunKeys};
+use workflow_sdk_rs_core::protocol::SPEC_VERSION;
+use workflow_sdk_rs_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
+use workflow_sdk_rs_core::protocol::ids::{HookId, RunId, WaitId};
+use workflow_sdk_rs_core::protocol::payload::{EncodedValue, Payload};
+use workflow_sdk_rs_core::protocol::time::Millis;
+use workflow_sdk_rs_core::protocol::worker::{Command, CommandReply, RunInfo, StepCommand};
+use workflow_sdk_rs_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, StreamsWriteMultiInput,
 };
 
@@ -907,7 +907,7 @@ mod tests {
     /// the core writes it.
     fn abort_payload(reason: Option<&Error>) -> String {
         let reason = reason.map(|reason| reason.to_devalue());
-        workflow_native_core::devalue::abort_payload(reason.as_deref().map(str::as_bytes)).unwrap()
+        workflow_sdk_rs_core::devalue::abort_payload(reason.as_deref().map(str::as_bytes)).unwrap()
     }
 
     #[test]

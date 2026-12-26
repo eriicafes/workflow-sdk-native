@@ -2,7 +2,7 @@
 
 What the core costs per call and per delivery, natively and as its wasm
 module in Node, Bun, workerd and Go (wazero). The native numbers come from
-`cargo bench -p workflow-native-ffi --features json`. The wasm numbers come
+`cargo bench -p workflow-sdk-rs-ffi --features json`. The wasm numbers come
 from the probes that `hosts/` held until 5e914b4 (`git show 5e914b4:hosts`): a
 JavaScript probe replaying the delivery vectors and a Go host replaying a
 step delivery on go-workflow's test World.
@@ -84,7 +84,7 @@ first `step_started`, with its input, and its `step_completed`, in band,
 through a rules session, answering reads from memory with records that
 keep no payloads, as go-workflow's Worlds do. Times are per step (two
 calls): `BenchmarkRulesStep` in `go/core` for Go and `cargo bench -p
-workflow-native-ffi --bench rules` natively, where "session" is the time
+workflow-sdk-rs-ffi --bench rules` natively, where "session" is the time
 in the rules session's calls over CBOR and "machine" the machine alone.
 
 | Step payload | Rounds | Reads | Go, wazero | Go allocations | Native, session | Native, machine |

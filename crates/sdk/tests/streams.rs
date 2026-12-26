@@ -17,8 +17,8 @@ use workflow::worlds::{StreamRef, Streamer, StreamsWriteMultiInput};
 use workflow::{
     Client, ReadableStream, Registry, WorkflowReadableStreamOptions, WritableStream, step, workflow,
 };
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::payload::Payload;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Tick {

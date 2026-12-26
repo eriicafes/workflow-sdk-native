@@ -35,7 +35,7 @@ pub(crate) fn purge_run(db: &Connection, run_id: &str, purged_before: bool) -> S
         .query_map(params![run_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
     for (step_id, doc) in steps {
-        let mut step: workflow_native_protocol::entities::Step = decode_entity(&doc)?;
+        let mut step: workflow_sdk_rs_protocol::entities::Step = decode_entity(&doc)?;
         step.input = None;
         step.output = None;
         step.error = None;
@@ -159,7 +159,7 @@ pub(crate) fn purge_late_step_write(
         )
         .ok();
     if let Some(doc) = doc {
-        let mut step: workflow_native_protocol::entities::Step = decode_entity(&doc)?;
+        let mut step: workflow_sdk_rs_protocol::entities::Step = decode_entity(&doc)?;
         step.output = None;
         step.error = None;
         db.execute(

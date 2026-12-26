@@ -8,11 +8,11 @@ use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use ciborium::value::Value;
 use serde_json::Value as Json;
-use workflow_native_core::protocol::entities::Run;
-use workflow_native_core::protocol::event::{Event, EventKind};
-use workflow_native_core::protocol::queue::QueueHandlerResult;
-use workflow_native_core::protocol::status::Status;
-use workflow_native_core::protocol::world::WorldErrorCode;
+use workflow_sdk_rs_core::protocol::entities::Run;
+use workflow_sdk_rs_core::protocol::event::{Event, EventKind};
+use workflow_sdk_rs_core::protocol::queue::QueueHandlerResult;
+use workflow_sdk_rs_core::protocol::status::Status;
+use workflow_sdk_rs_core::protocol::world::WorldErrorCode;
 
 use super::delivery::{has_bearer, outcome_response, read_delivery};
 use super::{from_wire, incoming};
@@ -371,9 +371,9 @@ fn errors_name_their_sentinels_in_table_order() {
 
 #[test]
 fn lock_claim_refusals_carry_their_wake_ups_in_details() {
-    use workflow_native_core::protocol::ids::RunId;
-    use workflow_native_core::protocol::time::Timestamp;
-    use workflow_native_core::protocol::world::{LockHandoff, LockTickRef};
+    use workflow_sdk_rs_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::time::Timestamp;
+    use workflow_sdk_rs_core::protocol::world::{LockHandoff, LockTickRef};
 
     let mut error = crate::worlds::world_error(WorldErrorCode::TooEarly, "waiting");
     error.sentinel = "too_early".into();
@@ -530,12 +530,12 @@ fn directory() -> PathBuf {
 #[test]
 fn queue_messages_round_trip() {
     use std::collections::BTreeMap;
-    use workflow_native_core::protocol::entities::StartHook;
-    use workflow_native_core::protocol::payload::Payload as Bytes;
-    use workflow_native_core::protocol::queue::{
+    use workflow_sdk_rs_core::protocol::entities::StartHook;
+    use workflow_sdk_rs_core::protocol::payload::Payload as Bytes;
+    use workflow_sdk_rs_core::protocol::queue::{
         QueuePayload, ReplayDivergence, RunInput, WaitContinuation, WorkflowInvokePayload,
     };
-    use workflow_native_core::protocol::time::Timestamp;
+    use workflow_sdk_rs_core::protocol::time::Timestamp;
 
     let queue = "__wkf_workflow_order";
     let message = QueuePayload::Invoke(Box::new(WorkflowInvokePayload {

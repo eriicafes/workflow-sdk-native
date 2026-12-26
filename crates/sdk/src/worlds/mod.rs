@@ -52,7 +52,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-pub use workflow_native_core::protocol::client::{
+pub use workflow_sdk_rs_core::protocol::client::{
     AnalyticsAttributeKey, AnalyticsAttributesListInput, AnalyticsEvent, AnalyticsEventRef,
     AnalyticsEventsGetManyInput, AnalyticsEventsListByCorrelationIdInput, AnalyticsEventsListInput,
     AnalyticsHook, AnalyticsHookRef, AnalyticsRun, AnalyticsRunScopedInput, AnalyticsRunsListInput,
@@ -63,14 +63,14 @@ pub use workflow_native_core::protocol::client::{
     RunsSetAttributesInput, SortOrder, StepsGetInput, StepsListInput, StreamChunksPage, StreamInfo,
     StreamRef, StreamsGetChunksInput,
 };
-pub use workflow_native_core::protocol::entities::{Hook, Run, Step};
-pub use workflow_native_core::protocol::event::Event;
-pub use workflow_native_core::protocol::payload::Payload;
-pub use workflow_native_core::protocol::queue::{
+pub use workflow_sdk_rs_core::protocol::entities::{Hook, Run, Step};
+pub use workflow_sdk_rs_core::protocol::event::Event;
+pub use workflow_sdk_rs_core::protocol::payload::Payload;
+pub use workflow_sdk_rs_core::protocol::queue::{
     HealthCheckPayload, LockTickPayload, QueueBatchInput, QueueBatchItem, QueueHandlerResult,
     QueueInput, QueueMeta, QueueOptions, QueuePayload, QueueResult, WorkflowInvokePayload,
 };
-pub use workflow_native_core::protocol::world::{
+pub use workflow_sdk_rs_core::protocol::world::{
     Capabilities as WorldCapabilities, EventBatchResult, EventResult, EventsCreateBatchInput,
     EventsCreateInput, EventsGetInput, EventsListInput, EventsPage, Features, LockTickParams,
     LockTickResult, RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,

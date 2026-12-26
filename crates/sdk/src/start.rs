@@ -5,19 +5,19 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::Serialize;
-use workflow_native_core::envelope::{Compression, Encryption};
-use workflow_native_core::orchestrator::check_attribute_changes;
-use workflow_native_core::protocol::entities::AttributeChange;
-use workflow_native_core::protocol::event::{EventKind, JsonValue, NewEvent, RunCreatedData};
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::queue::{
+use workflow_sdk_rs_core::envelope::{Compression, Encryption};
+use workflow_sdk_rs_core::orchestrator::check_attribute_changes;
+use workflow_sdk_rs_core::protocol::entities::AttributeChange;
+use workflow_sdk_rs_core::protocol::event::{EventKind, JsonValue, NewEvent, RunCreatedData};
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, RunInput, WorkflowInvokePayload, workflow_queue_name,
 };
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, WorldError, WorldErrorCode,
 };
-use workflow_native_core::protocol::{SPEC_VERSION, entities};
+use workflow_sdk_rs_core::protocol::{SPEC_VERSION, entities};
 
 use crate::argument_streams::{self, ArgumentStreams, Target};
 use crate::children::{Lineage, PARENT_RUN_ID_ATTRIBUTE, ROOT_RUN_ID_ATTRIBUTE};
@@ -589,7 +589,7 @@ impl Client {
         );
         execution_context.insert(
             "workflowCoreVersion".to_owned(),
-            JsonValue::String(workflow_native_core::protocol::WORKFLOW_CORE_VERSION.to_owned()),
+            JsonValue::String(workflow_sdk_rs_core::protocol::WORKFLOW_CORE_VERSION.to_owned()),
         );
         execution_context.insert(
             "features".to_owned(),
@@ -860,10 +860,10 @@ fn base64_encode(bytes: &[u8]) -> String {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use workflow_native_core::protocol::client::{ClientCall, ClientResult};
-    use workflow_native_core::protocol::entities::Hook;
-    use workflow_native_core::protocol::queue::{QueueHandlerResult, QueueMeta};
-    use workflow_native_core::protocol::world::{WorldCall, WorldResult};
+    use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
+    use workflow_sdk_rs_core::protocol::entities::Hook;
+    use workflow_sdk_rs_core::protocol::queue::{QueueHandlerResult, QueueMeta};
+    use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldResult};
 
     use super::*;
     use crate::runtime::{Executor, Runtime};

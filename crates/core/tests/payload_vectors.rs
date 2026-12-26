@@ -3,7 +3,7 @@
 use std::fs;
 
 use serde::Deserialize;
-use workflow_native_core::envelope::{self, Compression, Encryption, Entropy, RunKeys};
+use workflow_sdk_rs_core::envelope::{self, Compression, Encryption, Entropy, RunKeys};
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

@@ -11,10 +11,10 @@ use std::marker::PhantomData;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use workflow_native_core::protocol::client::ResolveData;
-use workflow_native_core::protocol::entities;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::client::ResolveData;
+use workflow_sdk_rs_core::protocol::entities;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::world::{
     EventsListInput, EventsPage, RunsGetInput, WorldErrorCode,
 };
 

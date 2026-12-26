@@ -4,7 +4,7 @@
 //! the same git branch for a preview. Outside a deployment, the source is the
 //! newest ready deployment of a project in an environment.
 
-use workflow_native_protocol::world::WorldError;
+use workflow_sdk_rs_protocol::world::WorldError;
 
 use super::errors;
 use super::fetch::{Method, Request, Response, component, form};

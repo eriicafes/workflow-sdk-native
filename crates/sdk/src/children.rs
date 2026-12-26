@@ -21,8 +21,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::worker::{
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::worker::{
     Command, CommandReply, READ_FINISHED_RUNS_STEP, READ_RETURN_VALUE_STEP,
 };
 
@@ -38,7 +38,7 @@ use crate::start::{DeploymentId, RunRetention, StartHookOptions, StartOptions};
 /// The prefix of a child-run completion hook's token, which the parent's
 /// run ID follows.
 pub const COMPLETION_TOKEN_PREFIX: &str =
-    workflow_native_core::protocol::worker::CHILD_RUN_COMPLETION_TOKEN_PREFIX;
+    workflow_sdk_rs_core::protocol::worker::CHILD_RUN_COMPLETION_TOKEN_PREFIX;
 
 /// The attribute naming a child run's parent.
 pub(crate) const PARENT_RUN_ID_ATTRIBUTE: &str = "$parentRunId";
@@ -258,7 +258,7 @@ pub(crate) struct Lineage {
 async fn read_finished_runs_step(input: String) -> StepReturn {
     let returned = async {
         let run_ids: Vec<String> =
-            workflow_native_core::devalue::read_finished_runs_ids(input.as_bytes())
+            workflow_sdk_rs_core::devalue::read_finished_runs_ids(input.as_bytes())
                 .ok_or_else(|| Error::new("the read step's input names no runs"))?;
         let world =
             crate::step::world().ok_or_else(|| Error::new("the read step runs outside a step"))?;
@@ -284,7 +284,7 @@ async fn read_finished_runs_step(input: String) -> StepReturn {
 /// cancellation fail the step without a retry.
 async fn read_return_value_step(input: String) -> StepReturn {
     let returned = async {
-        let run_id = workflow_native_core::devalue::read_return_value_run_id(input.as_bytes())
+        let run_id = workflow_sdk_rs_core::devalue::read_return_value_run_id(input.as_bytes())
             .ok_or_else(|| Error::new("the read step's input names no run"))?;
         let world =
             crate::step::world().ok_or_else(|| Error::new("the wait step runs outside a step"))?;

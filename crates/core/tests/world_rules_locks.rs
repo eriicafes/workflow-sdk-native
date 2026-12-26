@@ -6,14 +6,14 @@
 mod rules_store;
 
 use serde_json::{Value, json};
-use workflow_native_core::protocol::event::EventKind;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::rules::{
+use workflow_sdk_rs_core::protocol::event::EventKind;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::rules::{
     LockEntryStatus, LockTickRecord, RulesCall, RulesDecision, RunsReclaimParams,
 };
-use workflow_native_core::protocol::status::Status;
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::status::Status;
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::{
     EventResult, LockTickParams, WorldCall, WorldErrorCode, WorldResult,
 };
 
@@ -530,7 +530,7 @@ fn tick(deployment_id: &str) -> RulesCall {
     })
 }
 
-fn tick_result(decision: &RulesDecision) -> workflow_native_core::protocol::world::LockTickResult {
+fn tick_result(decision: &RulesDecision) -> workflow_sdk_rs_core::protocol::world::LockTickResult {
     match &decision.result {
         Some(WorldResult::LockTick(result)) => result.clone(),
         other => panic!("a lock tick result, got {other:?} ({:?})", decision.error),

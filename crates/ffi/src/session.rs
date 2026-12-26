@@ -10,7 +10,7 @@
 //!
 //! A [`CallSession`] does the same for one [`core::CallSession`]: its
 //! output is the session's
-//! [`CallNext`](workflow_native_core::protocol::store::CallNext).
+//! [`CallNext`](workflow_sdk_rs_core::protocol::store::CallNext).
 //!
 //! A [`PureSession`] answers the core's pure calls.
 
@@ -18,9 +18,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use workflow_native_core::protocol::store::{CallStart, StoreAnswer};
-use workflow_native_core::protocol::worker::{Command, DeliveryStart, Feed, StepCommand, Turn};
-use workflow_native_core::session as core;
+use workflow_sdk_rs_core::protocol::store::{CallStart, StoreAnswer};
+use workflow_sdk_rs_core::protocol::worker::{Command, DeliveryStart, Feed, StepCommand, Turn};
+use workflow_sdk_rs_core::session as core;
 
 /// How messages are encoded across the boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,7 +109,7 @@ impl Session {
     /// Sends the session an encoded [`Command`] of the workflow it
     /// replays, and writes its [`CommandReply`] to the output.
     ///
-    /// [`CommandReply`]: workflow_native_core::protocol::worker::CommandReply
+    /// [`CommandReply`]: workflow_sdk_rs_core::protocol::worker::CommandReply
     pub fn command(&mut self, input: &[u8]) -> Status {
         self.guard(|session| {
             let command: Command = session.decode(input)?;
@@ -123,7 +123,7 @@ impl Session {
     /// Sends the session an encoded [`StepCommand`] of a step the host runs
     /// for it, and writes its [`CommandReply`] to the output.
     ///
-    /// [`CommandReply`]: workflow_native_core::protocol::worker::CommandReply
+    /// [`CommandReply`]: workflow_sdk_rs_core::protocol::worker::CommandReply
     pub fn step_command(&mut self, input: &[u8]) -> Status {
         self.guard(|session| {
             let command: StepCommand = session.decode(input)?;
@@ -268,14 +268,14 @@ impl PureSession {
 
     /// Answers an encoded [`PureCall`] with its [`PureReply`].
     ///
-    /// [`PureCall`]: workflow_native_protocol::pure::PureCall
-    /// [`PureReply`]: workflow_native_protocol::pure::PureReply
+    /// [`PureCall`]: workflow_sdk_rs_protocol::pure::PureCall
+    /// [`PureReply`]: workflow_sdk_rs_protocol::pure::PureReply
     pub fn call(&mut self, input: &[u8]) -> Status {
         let format = self.format;
         let result = catch_unwind(AssertUnwindSafe(|| {
             let call = decode(format, input).map_err(|error| (Status::Decode, error))?;
             let reply =
-                workflow_native_core::pure::call(call).map_err(|error| (Status::Misuse, error))?;
+                workflow_sdk_rs_core::pure::call(call).map_err(|error| (Status::Misuse, error))?;
             succeed(&mut self.output, format, &reply)
         }));
         match result {
@@ -324,7 +324,7 @@ fn fail(output: &mut Vec<u8>, status: Status, message: &str) -> Status {
 
 pub(crate) fn decode<T: DeserializeOwned>(format: Format, input: &[u8]) -> Result<T, String> {
     match format {
-        Format::Cbor => workflow_native_protocol::cbor::from_slice(input).map_err(cbor_error),
+        Format::Cbor => workflow_sdk_rs_protocol::cbor::from_slice(input).map_err(cbor_error),
         #[cfg(feature = "json")]
         Format::Json => serde_json::from_slice(input).map_err(|error| error.to_string()),
     }
@@ -365,7 +365,7 @@ pub(crate) fn encode<T: Serialize>(
     output: &mut Vec<u8>,
 ) -> Result<(), String> {
     match format {
-        Format::Cbor => workflow_native_protocol::cbor::to_writer(output, value)
+        Format::Cbor => workflow_sdk_rs_protocol::cbor::to_writer(output, value)
             .map_err(|error| error.to_string()),
         #[cfg(feature = "json")]
         Format::Json => serde_json::to_writer(output, value).map_err(|error| error.to_string()),

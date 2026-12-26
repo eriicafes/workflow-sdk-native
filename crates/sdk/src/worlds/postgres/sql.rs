@@ -3,10 +3,10 @@
 //! value.
 
 use serde_json::Value as Json;
-use workflow_native_protocol::entities::{Hook, Run, Step, Wait};
-use workflow_native_protocol::event::Event;
-use workflow_native_protocol::ids::EventId;
-use workflow_native_protocol::rules::{LockCallRecord, LockEntry, LockKeyState, RunRecord};
+use workflow_sdk_rs_protocol::entities::{Hook, Run, Step, Wait};
+use workflow_sdk_rs_protocol::event::Event;
+use workflow_sdk_rs_protocol::ids::EventId;
+use workflow_sdk_rs_protocol::rules::{LockCallRecord, LockEntry, LockKeyState, RunRecord};
 
 use super::codec::{self, base64, millis};
 

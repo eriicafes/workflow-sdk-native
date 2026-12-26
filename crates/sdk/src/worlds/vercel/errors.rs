@@ -3,8 +3,8 @@
 //! `@workflow/native`'s World adapter reports the SDK's error classes.
 
 use ciborium::value::Value;
-use workflow_native_protocol::time::{Millis, Timestamp};
-use workflow_native_protocol::world::{LockHandoff, LockTickRef, WorldError, WorldErrorCode};
+use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
+use workflow_sdk_rs_protocol::world::{LockHandoff, LockTickRef, WorldError, WorldErrorCode};
 
 use super::fetch::{FailureKind, Response};
 use crate::wire::cbor_x::{decode, field, from_json, normalize, uint};

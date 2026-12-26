@@ -3,15 +3,15 @@
 //!
 //! For CBOR and JSON it reports the whole delivery, the decoding of the
 //! log's page alone, and the cost per event. Run it with
-//! `cargo bench -p workflow-native-ffi`.
+//! `cargo bench -p workflow-sdk-rs-ffi`.
 
 use std::fs;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use workflow_native_ffi::session::{Format, Session, Status};
-use workflow_native_protocol::worker::{Command, DeliveryStart, Feed};
+use workflow_sdk_rs_ffi::session::{Format, Session, Status};
+use workflow_sdk_rs_protocol::worker::{Command, DeliveryStart, Feed};
 
 const BUDGET: Duration = Duration::from_secs(2);
 

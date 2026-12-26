@@ -93,7 +93,7 @@ use std::ops::Deref;
 use std::time::Duration;
 
 use bytes::Bytes;
-use workflow_native_core::protocol::event::EventKind;
+use workflow_sdk_rs_core::protocol::event::EventKind;
 
 use crate::Error;
 use crate::client::{Client, Run, world_failure};

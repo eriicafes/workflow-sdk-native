@@ -6,15 +6,15 @@
 use super::*;
 use crate::wire::delivery::Envelope;
 use crate::worlds::vercel::fetch::{Method, Response};
-use workflow_native_protocol::entities::StartHook;
-use workflow_native_protocol::ids::{RunId, StepId};
-use workflow_native_protocol::payload::Payload as Bytes;
-use workflow_native_protocol::queue::{
+use workflow_sdk_rs_protocol::entities::StartHook;
+use workflow_sdk_rs_protocol::ids::{RunId, StepId};
+use workflow_sdk_rs_protocol::payload::Payload as Bytes;
+use workflow_sdk_rs_protocol::queue::{
     HealthCheckPayload, LockTickPayload, QueueInput, QueueOptions, QueuePayload, QueueResult,
     ReplayDivergence, RunDispatchContext, RunInput, StepDispatchInput, WaitContinuation,
     WorkflowInvokePayload, lock_tick_queue_name, queue_workflow_name, workflow_queue_name,
 };
-use workflow_native_protocol::time::{Millis, Timestamp};
+use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 
 const NOW: Timestamp = Timestamp(1_742_984_105_076);
 const RUN: &str = "wrun_41ARZ3NDEK0GV4RRFFQ69G5FAV";

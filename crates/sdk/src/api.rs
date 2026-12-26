@@ -15,9 +15,9 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use workflow_native_core::protocol::entities::AttributeChange;
-use workflow_native_core::protocol::ids::{HookId, RunId, WaitId};
-use workflow_native_core::protocol::worker::{Command, CommandReply};
+use workflow_sdk_rs_core::protocol::entities::AttributeChange;
+use workflow_sdk_rs_core::protocol::ids::{HookId, RunId, WaitId};
+use workflow_sdk_rs_core::protocol::worker::{Command, CommandReply};
 
 use crate::Error;
 use crate::error::timestamp;
@@ -63,7 +63,7 @@ pub fn uuid() -> String {
     });
     drawn.unwrap_or_else(|| {
         let mut values = random_values(31).into_iter();
-        workflow_native_core::seed::uuid(|| values.next().unwrap_or_default())
+        workflow_sdk_rs_core::seed::uuid(|| values.next().unwrap_or_default())
     })
 }
 
@@ -139,7 +139,7 @@ pub struct WorkflowMetadata {
     pub root_run_id: String,
     /// The app's base URL, which the World's webhook URLs are made under:
     /// the World's [`base_url`](crate::worlds::World::base_url), as the
-    /// core names it in the run's [`RunInfo`](workflow_native_core::protocol::worker::RunInfo).
+    /// core names it in the run's [`RunInfo`](workflow_sdk_rs_core::protocol::worker::RunInfo).
     pub url: String,
     /// The capabilities active for the run.
     pub features: WorkflowFeatures,
@@ -163,7 +163,7 @@ pub fn get_workflow_metadata() -> Option<WorkflowMetadata> {
     Some(run_metadata(&step.invocation.run))
 }
 
-fn run_metadata(run: &workflow_native_core::protocol::worker::RunInfo) -> WorkflowMetadata {
+fn run_metadata(run: &workflow_sdk_rs_core::protocol::worker::RunInfo) -> WorkflowMetadata {
     WorkflowMetadata {
         workflow_run_id: run.run_id.0.clone(),
         workflow_name: run.workflow_name.clone(),

@@ -11,10 +11,10 @@
 
 use ciborium::value::Value;
 use sqlx::Row;
-use workflow_native_protocol::ids::RunId;
-use workflow_native_protocol::rules::{RulesCall, RunsDeleteDataParams, RunsExpireParams};
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::LockHandoff;
+use workflow_sdk_rs_protocol::ids::RunId;
+use workflow_sdk_rs_protocol::rules::{RulesCall, RunsDeleteDataParams, RunsExpireParams};
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::LockHandoff;
 
 use super::codec::{self, Sql};
 use super::rules::Db;

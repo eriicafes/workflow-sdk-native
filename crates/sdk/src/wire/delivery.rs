@@ -5,11 +5,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use ciborium::value::Value;
-use workflow_native_core::protocol::queue::{
+use workflow_sdk_rs_core::protocol::queue::{
     HealthCheckPayload, LockTickPayload, QueueHandlerResult, QueueMeta, QueuePayload,
     WorkflowInvokePayload, queue_workflow_name,
 };
-use workflow_native_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::time::Timestamp;
 
 use super::cbor_x::{self, field, normalize, set_field, take_field};
 use super::{get, int, map, same};

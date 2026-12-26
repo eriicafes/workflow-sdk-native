@@ -8,7 +8,7 @@ use ciborium::value::Value;
 use futures_util::{FutureExt, StreamExt};
 use http::{StatusCode, Uri, header};
 use tokio::sync::mpsc;
-use workflow_native_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::ids::RunId;
 
 use super::stream_read::{StreamReadBody, query};
 use crate::wire::{self, Failure, Frame, map, to_wire};
@@ -146,7 +146,7 @@ fn error_frame(error: WorldError) -> Bytes {
 mod tests {
     use super::*;
     use crate::wire::FrameReader;
-    use workflow_native_core::protocol::event::Event;
+    use workflow_sdk_rs_core::protocol::event::Event;
 
     /// The frames the feed of `items` sends, read until the body ends.
     async fn frames(items: Vec<Option<Result<Event, WorldError>>>) -> Vec<Frame> {
@@ -172,7 +172,7 @@ mod tests {
 
     fn event(slot: u64) -> Event {
         Event {
-            event_id: workflow_native_core::protocol::ids::EventId::for_slot(slot),
+            event_id: workflow_sdk_rs_core::protocol::ids::EventId::for_slot(slot),
             ..serde_json::from_value(serde_json::json!({
                 "runId": "wrun_1",
                 "eventId": "evnt_1",

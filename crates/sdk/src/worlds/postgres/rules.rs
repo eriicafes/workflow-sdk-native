@@ -29,16 +29,16 @@ use serde_json::Value as Json;
 use sqlx::pool::PoolConnection;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row};
-use workflow_native_core::rules::errors;
-use workflow_native_protocol::entities::Hook;
-use workflow_native_protocol::event::{Event, EventKind, EventType};
-use workflow_native_protocol::rules::{
+use workflow_sdk_rs_core::rules::errors;
+use workflow_sdk_rs_protocol::entities::Hook;
+use workflow_sdk_rs_protocol::event::{Event, EventKind, EventType};
+use workflow_sdk_rs_protocol::rules::{
     HookDisposal, HookResume, LockTickRecord, RulesCall, RulesLimits, RulesRead, RulesRecord,
     RulesWrite, RunRecord, StartHookRejection, TokenOwner,
 };
-use workflow_native_protocol::store::{StoreAnswer, StoreCommit, StoreConfig, StoreRequest};
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{
+use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreCommit, StoreConfig, StoreRequest};
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::{
     LockHandoff, LockTickParams, LockTickRef, LockTickResult, WorldError, WorldResult,
 };
 
@@ -725,7 +725,7 @@ impl Store<'_> {
                     .transpose()?;
                 RulesRecord::Disposal {
                     disposal: HookDisposal {
-                        run_id: workflow_native_protocol::ids::RunId(run_id),
+                        run_id: workflow_sdk_rs_protocol::ids::RunId(run_id),
                         force_claimed_by,
                     },
                 }
@@ -1046,8 +1046,8 @@ impl Store<'_> {
                     .text(&wait.run_id.0)
                     .push(", ")
                     .text(match wait.status {
-                        workflow_native_protocol::status::WaitStatus::Waiting => "waiting",
-                        workflow_native_protocol::status::WaitStatus::Completed => "completed",
+                        workflow_sdk_rs_protocol::status::WaitStatus::Waiting => "waiting",
+                        workflow_sdk_rs_protocol::status::WaitStatus::Completed => "completed",
                     })
                     .push(", ")
                     .opt_time(wait.resume_at.map(|at| at.0))

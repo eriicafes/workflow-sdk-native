@@ -227,7 +227,7 @@ impl KeyList {
 /// A run's key: the core's derivation of the root key scoped by
 /// `workflow-postgres`.
 pub fn derive_run_key(root: &[u8; 32], run_id: &str) -> [u8; 32] {
-    workflow_native_core::pure::derive_run_key(root, "workflow-postgres", run_id)
+    workflow_sdk_rs_core::pure::derive_run_key(root, "workflow-postgres", run_id)
 }
 
 /// Parses the JSON key list of `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, `None`
@@ -443,7 +443,7 @@ fn ulid_millis(ulid: &str) -> Option<i64> {
     if bytes.len() == 26 && bytes[..10].iter().all(|b| *b == b'0') {
         return None;
     }
-    workflow_native_core::seed::ulid_time(ulid)
+    workflow_sdk_rs_core::seed::ulid_time(ulid)
 }
 
 #[cfg(test)]

@@ -220,5 +220,5 @@ pub use stream::{StreamWriter, WritableStream, get_writable};
 pub use webhook::{
     RespondWith, Webhook, WebhookOptions, WebhookRequest, create_webhook, create_webhook_with,
 };
-pub use workflow_native_core::protocol::worker::Limits;
+pub use workflow_sdk_rs_core::protocol::worker::Limits;
 pub use workflow_sdk_rs_macros::{StepError, step, step_entry, workflow};

@@ -45,7 +45,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: The tag names the release's version
         run: |
-          crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "workflow-native-core") | .version')
+          crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "workflow-sdk-rs-core") | .version')
           js=$(node -p 'require("./js/package.json").version')
           test "v$crates" = "$GITHUB_REF_NAME" || { echo "the crates are at $crates, the tag is $GITHUB_REF_NAME"; exit 1; }
           test "v$js" = "$GITHUB_REF_NAME" || { echo "the JavaScript package is at $js, the tag is $GITHUB_REF_NAME"; exit 1; }
@@ -93,7 +93,7 @@ jobs:
             exit 0
           fi
           # Each after the crates it depends on.
-          for crate in workflow-native-protocol workflow-native-core workflow-sdk-rs-macros workflow-sdk-rs; do
+          for crate in workflow-sdk-rs-protocol workflow-sdk-rs-core workflow-sdk-rs-macros workflow-sdk-rs; do
             cargo publish -p "$crate" --locked
           done
       - name: Publish the release
@@ -101,9 +101,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
-          cp go/core/wasm/core.wasm dist/workflow_native.wasm
+          cp go/core/wasm/core.wasm dist/workflow_sdk_rs.wasm
           cp js/*.tgz dist/
-          cp crates/ffi/include/workflow_native.h dist/
+          cp crates/ffi/include/workflow_sdk_rs.h dist/
           cp spec/schema/protocol.json dist/
           (cd dist && sha256sum * > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" \

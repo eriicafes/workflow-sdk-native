@@ -15,8 +15,8 @@ mod support;
 use support::AppendOnlyWorld;
 use workflow::worlds::{EventsListInput, Storage};
 use workflow::{Client, Limits, Registry, step, workflow};
-use workflow_native_core::protocol::event::EventKind;
-use workflow_native_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::event::EventKind;
+use workflow_sdk_rs_core::protocol::ids::RunId;
 
 /// How many times each key's step body ran.
 static RUNS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);

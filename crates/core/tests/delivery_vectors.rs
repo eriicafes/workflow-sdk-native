@@ -12,11 +12,11 @@ use std::fs;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
-use workflow_native_core::envelope;
-use workflow_native_core::protocol::worker::{
+use workflow_sdk_rs_core::envelope;
+use workflow_sdk_rs_core::protocol::worker::{
     Action, Command, CommandReply, DeliveryStart, Feed, StepCommand, Turn,
 };
-use workflow_native_core::session::Session;
+use workflow_sdk_rs_core::session::Session;
 
 #[derive(Deserialize)]
 struct Vector {

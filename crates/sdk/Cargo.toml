@@ -61,8 +61,8 @@ anyhow = ["dep:anyhow"]
 opentelemetry = ["dep:opentelemetry"]
 
 [dependencies]
-workflow-native-core.workspace = true
-workflow-native-protocol.workspace = true
+workflow-sdk-rs-core.workspace = true
+workflow-sdk-rs-protocol.workspace = true
 workflow-sdk-rs-macros.workspace = true
 anyhow = { version = "1", optional = true }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"], optional = true }

@@ -15,16 +15,16 @@ use std::fs;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use workflow_native_core::protocol::cbor;
-use workflow_native_core::protocol::client::{ClientCall, ClientResult};
-use workflow_native_core::protocol::rules::RulesCall;
-use workflow_native_core::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::worker::{
+use workflow_sdk_rs_core::protocol::cbor;
+use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
+use workflow_sdk_rs_core::protocol::rules::RulesCall;
+use workflow_sdk_rs_core::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::worker::{
     Command, CommandReply, DeliveryStart, Feed, StepCommand, Turn,
 };
-use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldResult};
-use workflow_native_core::session::CallSession;
+use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldError, WorldResult};
+use workflow_sdk_rs_core::session::CallSession;
 
 use rules_store::Store;
 
@@ -123,7 +123,7 @@ fn wire_vectors_are_current() {
         }
         assert!(
             fs::read_to_string(&path).unwrap_or_default() == text,
-            "{path} is stale: run UPDATE_VECTORS=1 cargo test -p workflow-native-core --test wire_vectors"
+            "{path} is stale: run UPDATE_VECTORS=1 cargo test -p workflow-sdk-rs-core --test wire_vectors"
         );
     }
 }
@@ -169,7 +169,7 @@ impl Wire {
             _ => return false,
         };
         let start = CallStart {
-            protocol_version: workflow_native_core::PROTOCOL_VERSION,
+            protocol_version: workflow_sdk_rs_core::PROTOCOL_VERSION,
             call,
             now,
             store: StoreConfig {
@@ -262,9 +262,9 @@ fn kebab(name: &str) -> String {
 #[test]
 fn read_vectors_are_current() {
     use ciborium::Value as Cbor;
-    use workflow_native_core::protocol::entities::Run;
-    use workflow_native_core::protocol::event::Event;
-    use workflow_native_core::protocol::world::{Capabilities, EventResult};
+    use workflow_sdk_rs_core::protocol::entities::Run;
+    use workflow_sdk_rs_core::protocol::event::Event;
+    use workflow_sdk_rs_core::protocol::world::{Capabilities, EventResult};
 
     /// A CBOR map with text keys.
     fn map(entries: Vec<(&str, Cbor)>) -> Cbor {
@@ -413,6 +413,6 @@ fn read_vectors_are_current() {
     }
     assert!(
         fs::read_to_string(&path).unwrap_or_default() == text,
-        "{path} is stale: run UPDATE_VECTORS=1 cargo test -p workflow-native-core --test wire_vectors"
+        "{path} is stale: run UPDATE_VECTORS=1 cargo test -p workflow-sdk-rs-core --test wire_vectors"
     );
 }

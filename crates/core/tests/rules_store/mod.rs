@@ -4,24 +4,24 @@
 
 use std::collections::BTreeMap;
 
-use workflow_native_core::protocol::entities::{Hook, Step, Wait};
-use workflow_native_core::protocol::event::{Event, EventKind};
-use workflow_native_core::protocol::ids::EventId;
-use workflow_native_core::protocol::rules::{
+use workflow_sdk_rs_core::protocol::entities::{Hook, Step, Wait};
+use workflow_sdk_rs_core::protocol::event::{Event, EventKind};
+use workflow_sdk_rs_core::protocol::ids::EventId;
+use workflow_sdk_rs_core::protocol::rules::{
     HookDisposal, HookResume, LockCallRecord, LockKeyState, LockTickRecord, RateKeyState,
     RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesRead, RulesRecord,
     RulesStart, RulesWrite, RunRecord, StartHookRejection, TokenOwner,
 };
-use workflow_native_core::protocol::store::{
+use workflow_sdk_rs_core::protocol::store::{
     CallNext, CallStart, StoreAnswer, StoreCommit, StoreCondition, StoreConfig,
 };
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::LockHandoff;
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::LockHandoff;
+use workflow_sdk_rs_core::protocol::world::{
     EventLogSnapshot, EventsPage, WorldCall, WorldError, WorldResult,
 };
-use workflow_native_core::rules::{self, Rules, errors};
-use workflow_native_core::session::CallSession;
+use workflow_sdk_rs_core::rules::{self, Rules, errors};
+use workflow_sdk_rs_core::session::CallSession;
 
 /// The most events a run records.
 pub const MAX_EVENTS: u32 = 25_000;
@@ -98,7 +98,7 @@ impl Store {
                 return event
                     .map(|event| {
                         WorldResult::Event(Box::new(
-                            workflow_native_core::protocol::world::EventResult {
+                            workflow_sdk_rs_core::protocol::world::EventResult {
                                 event: Some(event.clone()),
                                 events: Vec::new(),
                                 has_more: false,
@@ -170,7 +170,7 @@ impl Store {
         call: RulesCall,
     ) -> (Result<WorldResult, WorldError>, Vec<LockHandoff>) {
         let mut session = CallSession::start(CallStart {
-            protocol_version: workflow_native_core::PROTOCOL_VERSION,
+            protocol_version: workflow_sdk_rs_core::PROTOCOL_VERSION,
             call,
             now,
             store: StoreConfig {

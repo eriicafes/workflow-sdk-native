@@ -7,24 +7,24 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use serde::Serialize;
-use workflow_native_core::aside::NOTIFY_RETRY_DELAYS;
-use workflow_native_core::protocol::client::{
+use workflow_sdk_rs_core::aside::NOTIFY_RETRY_DELAYS;
+use workflow_sdk_rs_core::protocol::client::{
     DeleteDataOutcome, DeleteDataResult, DeleteDataSummary, DeleteRunDataResult, Pagination,
     ResolveData, RunsDeleteDataManyInput, SortOrder,
 };
-use workflow_native_core::protocol::entities;
-use workflow_native_core::protocol::event::{
+use workflow_sdk_rs_core::protocol::entities;
+use workflow_sdk_rs_core::protocol::event::{
     EventKind, JsonValue, NewEvent, RunCancelledData, WaitCompletedData, WaitCreatedData,
 };
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::queue::{
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, LockHandoff, RunsGetInput, WorldError,
     WorldErrorCode,
 };
-use workflow_native_core::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
+use workflow_sdk_rs_core::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
 
 use crate::Error;
 use crate::children::COMPLETION_TOKEN_PREFIX;
@@ -725,10 +725,10 @@ fn describe_run_ids(run_ids: &[RunId]) -> String {
 mod tests {
     use std::sync::Mutex;
 
-    use workflow_native_core::protocol::client::{ClientCall, ClientResult};
-    use workflow_native_core::protocol::queue::{QueueHandlerResult, QueueMeta};
-    use workflow_native_core::protocol::status::Status;
-    use workflow_native_core::protocol::world::{WorldCall, WorldResult};
+    use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
+    use workflow_sdk_rs_core::protocol::queue::{QueueHandlerResult, QueueMeta};
+    use workflow_sdk_rs_core::protocol::status::Status;
+    use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldResult};
 
     use super::*;
     use crate::children::Lineage;

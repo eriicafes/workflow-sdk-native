@@ -39,8 +39,8 @@ mod testing;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
-use workflow_native_core::protocol::client::ResolveData;
-use workflow_native_core::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
+use workflow_sdk_rs_core::protocol::client::ResolveData;
+use workflow_sdk_rs_core::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
 
 pub use self::storage::Project;
 
@@ -54,15 +54,15 @@ use crate::worlds::{
     BoundExecutor, BoxFuture, Executor, Runtime, World, WorldCapabilities, world_error,
 };
 use bytes::Bytes;
-use workflow_native_core::protocol::client::{ClientCall, ClientResult};
-use workflow_native_core::protocol::entities::Hook;
-use workflow_native_core::protocol::payload::Payload as Chunk;
-use workflow_native_core::protocol::queue::{
+use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
+use workflow_sdk_rs_core::protocol::entities::Hook;
+use workflow_sdk_rs_core::protocol::payload::Payload as Chunk;
+use workflow_sdk_rs_core::protocol::queue::{
     QueueBatchInput, QueueHandlerResult, QueueInput, QueueMeta, QueueOptions, QueuePayload,
     QueueResult,
 };
-use workflow_native_core::protocol::time::{Millis, Timestamp};
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::time::{Millis, Timestamp};
+use workflow_sdk_rs_core::protocol::world::{
     Features, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 
@@ -568,7 +568,7 @@ impl VercelWorld {
     /// The client of the World's storage, authorized by the latest token.
     fn config(&self) -> Config {
         let options = &self.inner.options;
-        let spec_version = workflow_native_core::protocol::SPEC_VERSION;
+        let spec_version = workflow_sdk_rs_core::protocol::SPEC_VERSION;
         if let Some((project, token)) = self.proxy() {
             let mut config = Config::proxy(&options.api_url, project, token, spec_version);
             if !options.backend_url.is_empty() {
@@ -1153,7 +1153,7 @@ mod tests {
     #[tokio::test]
     async fn stream_writes_use_the_socket_unless_told_otherwise() {
         let input = crate::worlds::StreamsCreateWriteSessionInput {
-            run_id: workflow_native_core::protocol::ids::RunId("wrun_1".into()),
+            run_id: workflow_sdk_rs_core::protocol::ids::RunId("wrun_1".into()),
             name: "out".into(),
             writer_id: "wrtr_1".into(),
         };

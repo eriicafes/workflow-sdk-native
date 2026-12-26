@@ -11,13 +11,13 @@ use std::time::Duration;
 use crate::worlds::WorldCapabilities;
 use ciborium::value::Value;
 use serde::de::DeserializeOwned;
-use workflow_native_protocol::client::ResolveData;
-use workflow_native_protocol::entities::{Hook, Run};
-use workflow_native_protocol::event::{Event, EventType};
-use workflow_native_protocol::ids::RunId;
-use workflow_native_protocol::payload::Payload;
-use workflow_native_protocol::time::{Millis, Timestamp};
-use workflow_native_protocol::world::{
+use workflow_sdk_rs_protocol::client::ResolveData;
+use workflow_sdk_rs_protocol::entities::{Hook, Run};
+use workflow_sdk_rs_protocol::event::{Event, EventType};
+use workflow_sdk_rs_protocol::ids::RunId;
+use workflow_sdk_rs_protocol::payload::Payload;
+use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
+use workflow_sdk_rs_protocol::world::{
     Active, EventBatchResult, EventLogSnapshot, EventResult, EventsCreateBatchInput,
     EventsCreateInput, EventsGetInput, EventsListInput, EventsPage, Features, LockTickParams,
     LockTickRef, LockTickResult, RunsGetInput, StreamsWriteMultiInput,
@@ -460,7 +460,7 @@ impl Operation {
                 }
                 let order = pagination
                     .sort_order
-                    .unwrap_or(workflow_native_protocol::client::SortOrder::Asc);
+                    .unwrap_or(workflow_sdk_rs_protocol::client::SortOrder::Asc);
                 query.push(("sortOrder", client::name_of(&order)));
                 query.push((
                     "remoteRefBehavior",
@@ -1009,8 +1009,8 @@ struct Answer {
     wait: Option<Value>,
     step_created: bool,
     max_events: Option<u32>,
-    lock_handoffs: Vec<workflow_native_protocol::world::LockHandoff>,
-    lock_tick: Option<workflow_native_protocol::world::LockTickRef>,
+    lock_handoffs: Vec<workflow_sdk_rs_protocol::world::LockHandoff>,
+    lock_tick: Option<workflow_sdk_rs_protocol::world::LockTickRef>,
 }
 
 impl Answer {

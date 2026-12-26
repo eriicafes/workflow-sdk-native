@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use workflow_native_core::protocol::world::{EventsGetInput, RunsGetInput};
+use workflow_sdk_rs_core::protocol::world::{EventsGetInput, RunsGetInput};
 
 use bytes::Bytes;
 use ciborium::value::Value;
@@ -21,11 +21,11 @@ use workflow::worlds::local::LocalWorld;
 use workflow::worlds::vercel::{Options, QueueHandler, VercelWorld};
 use workflow::worlds::{HooksGetByTokenInput, StepsListInput, Storage};
 use workflow::{Client, Registry, step, workflow};
-use workflow_native_core::protocol::event::{EventType, NewEvent};
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::queue::HealthCheckPayload;
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::event::{EventType, NewEvent};
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::queue::HealthCheckPayload;
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, WorldError, WorldErrorCode,
 };
 
@@ -334,7 +334,7 @@ async fn resumes_are_sealed_to_the_runs_public_key() {
     let payload = events
         .iter()
         .find_map(|event| match &event.kind {
-            workflow_native_core::protocol::event::EventKind::HookReceived(data) => {
+            workflow_sdk_rs_core::protocol::event::EventKind::HookReceived(data) => {
                 data.payload.clone()
             }
             _ => None,
@@ -1101,7 +1101,7 @@ async fn create_batch(state: &State, run: &str, request: &HttpRequest) -> HttpRe
 async fn list(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
     let input = EventsListInput {
         run_id: RunId(run.to_owned()),
-        pagination: workflow_native_core::protocol::client::Pagination {
+        pagination: workflow_sdk_rs_core::protocol::client::Pagination {
             cursor: request.query.get("cursor").cloned(),
             limit: request
                 .query
@@ -1241,13 +1241,13 @@ fn read_stream(state: &State, run: &str, name: &str, request: &HttpRequest) -> H
         .iter()
         .enumerate()
         .map(
-            |(offset, chunk)| workflow_native_core::protocol::client::StreamChunk {
+            |(offset, chunk)| workflow_sdk_rs_core::protocol::client::StreamChunk {
                 index: (from + offset) as u64,
                 data: chunk.clone().into(),
             },
         )
         .collect();
-    let page = workflow_native_core::protocol::client::StreamChunksPage {
+    let page = workflow_sdk_rs_core::protocol::client::StreamChunksPage {
         data,
         cursor: Some(stream.chunks.len().to_string()),
         has_more: false,
@@ -1263,7 +1263,7 @@ fn stream_info(state: &State, run: &str, name: &str) -> HttpResponse {
         .get(&(run.to_owned(), name.to_owned()))
         .cloned()
         .unwrap_or_default();
-    let info = workflow_native_core::protocol::client::StreamInfo {
+    let info = workflow_sdk_rs_core::protocol::client::StreamInfo {
         tail_index: stream.chunks.len() as i64 - 1,
         done: stream.closed,
     };

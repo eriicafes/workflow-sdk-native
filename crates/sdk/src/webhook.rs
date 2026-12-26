@@ -16,10 +16,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use workflow_native_core::envelope::{Compression, Encryption};
-use workflow_native_core::protocol::client::StreamRef;
-use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::world::{StreamsWriteMultiInput, WorldErrorCode};
+use workflow_sdk_rs_core::envelope::{Compression, Encryption};
+use workflow_sdk_rs_core::protocol::client::StreamRef;
+use workflow_sdk_rs_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::world::{StreamsWriteMultiInput, WorldErrorCode};
 
 use crate::ReadableStream;
 use crate::api::{Hook, HookOptions, create_hook_with};
@@ -320,7 +320,7 @@ impl WebhookRequest {
 
 /// Reports whether a World refused a stream write because the stream is
 /// closed.
-fn closed(error: &workflow_native_core::protocol::world::WorldError) -> bool {
+fn closed(error: &workflow_sdk_rs_core::protocol::world::WorldError) -> bool {
     error.sentinel == "stream_closed" || error.code == WorldErrorCode::Conflict
 }
 

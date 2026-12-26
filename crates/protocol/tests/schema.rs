@@ -7,14 +7,14 @@ use std::fs;
 
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
-use workflow_native_protocol::client::{ClientCall, ClientResult};
-use workflow_native_protocol::event::Event;
-use workflow_native_protocol::pure::{PureCall, PureReply};
-use workflow_native_protocol::store::{CallNext, CallStart, StoreAnswer};
-use workflow_native_protocol::worker::{
+use workflow_sdk_rs_protocol::client::{ClientCall, ClientResult};
+use workflow_sdk_rs_protocol::event::Event;
+use workflow_sdk_rs_protocol::pure::{PureCall, PureReply};
+use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer};
+use workflow_sdk_rs_protocol::worker::{
     Command, CommandReply, DeliveryStart, Feed, ReplayResult, StepCommand, Turn,
 };
-use workflow_native_protocol::world::{Features, Spec, WorldCall, WorldError, WorldResult};
+use workflow_sdk_rs_protocol::world::{Features, Spec, WorldCall, WorldError, WorldResult};
 
 #[test]
 fn schema_is_current() {
@@ -66,6 +66,6 @@ fn schema_is_current() {
     let stored = fs::read_to_string(path).unwrap_or_default();
     assert!(
         stored == text,
-        "spec/schema/protocol.json is stale: run UPDATE_SCHEMA=1 cargo test -p workflow-native-protocol --features schema --test schema"
+        "spec/schema/protocol.json is stale: run UPDATE_SCHEMA=1 cargo test -p workflow-sdk-rs-protocol --features schema --test schema"
     );
 }

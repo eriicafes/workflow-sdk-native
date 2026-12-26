@@ -398,8 +398,8 @@ async fn hooks_resume_workflows() {
 #[tokio::test(flavor = "multi_thread")]
 async fn workflows_start_and_await_child_runs() {
     use workflow::worlds::{RunsGetInput, Storage};
-    use workflow_native_core::protocol::event::JsonValue;
-    use workflow_native_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::event::JsonValue;
+    use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let (world, client) = worker();
     let run = client.start(parent, vec![1, 2, 3]).await.unwrap();
@@ -452,8 +452,8 @@ async fn a_failed_child_fails_its_wait() {
 async fn cancelling_a_child_over_rpc_ends_its_parents_wait() {
     use ciborium::value::Value;
     use workflow::worlds::{EventsListInput, HooksGetByTokenInput, Storage};
-    use workflow_native_core::protocol::event::EventType;
-    use workflow_native_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::event::EventType;
+    use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let (world, client) = worker();
     let run = client.start(awaits_cancelled_child, ()).await.unwrap();
@@ -524,7 +524,7 @@ async fn cancelling_a_child_over_rpc_ends_its_parents_wait() {
 #[tokio::test(flavor = "multi_thread")]
 async fn results_of_runs_whose_data_was_deleted_are_expired() {
     use workflow::worlds::{RunsDeleteDataManyInput, Storage};
-    use workflow_native_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let (world, client) = worker();
     let run = client.start(sum, (2, 3)).await.unwrap();
@@ -548,7 +548,7 @@ async fn workflows_await_runs_they_did_not_start() {
 #[tokio::test(flavor = "multi_thread")]
 async fn steps_write_streams_a_workflow_sdk_reader_reads() {
     use base64::Engine;
-    use workflow_native_core::envelope;
+    use workflow_sdk_rs_core::envelope;
 
     let (world, client) = worker();
     let run = client.start(reports, 3).await.unwrap();
@@ -653,8 +653,8 @@ async fn stream_chunks(
         let page = world
             .streams()
             .get_chunks(
-                workflow_native_core::protocol::client::StreamsGetChunksInput {
-                    run_id: workflow_native_core::protocol::ids::RunId(run_id.to_owned()),
+                workflow_sdk_rs_core::protocol::client::StreamsGetChunksInput {
+                    run_id: workflow_sdk_rs_core::protocol::ids::RunId(run_id.to_owned()),
                     name: name.to_owned(),
                     cursor: cursor.take(),
                     ..Default::default()
@@ -676,7 +676,7 @@ async fn stream_chunks(
 #[tokio::test(flavor = "multi_thread")]
 async fn frozen_step_values_are_stored_as_state_references() {
     use workflow::worlds::{StepsListInput, Storage};
-    use workflow_native_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let (world, client) = worker();
     let items: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
@@ -693,7 +693,7 @@ async fn frozen_step_values_are_stored_as_state_references() {
         let steps = world.steps().list(input).await.unwrap().data;
         assert_eq!(steps.len(), items.len());
         for (i, step) in steps.iter().enumerate() {
-            let text = |payload: &Option<workflow_native_core::protocol::payload::Payload>| {
+            let text = |payload: &Option<workflow_sdk_rs_core::protocol::payload::Payload>| {
                 String::from_utf8_lossy(payload.as_ref().map_or(&[][..], |p| p.as_bytes()))
                     .into_owned()
             };
@@ -711,7 +711,7 @@ async fn frozen_step_values_are_stored_as_state_references() {
 #[tokio::test(flavor = "multi_thread")]
 async fn frozen_values_are_known_by_identity() {
     use workflow::worlds::{StepsListInput, Storage};
-    use workflow_native_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let (world, client) = worker();
     let items: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();

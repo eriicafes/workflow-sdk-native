@@ -35,10 +35,10 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
-use workflow_native_protocol::client::{Pagination, ResolveData};
-use workflow_native_protocol::event::Event;
-use workflow_native_protocol::ids::{EventId, RunId};
-use workflow_native_protocol::world::{EventsListInput, WorldError};
+use workflow_sdk_rs_protocol::client::{Pagination, ResolveData};
+use workflow_sdk_rs_protocol::event::Event;
+use workflow_sdk_rs_protocol::ids::{EventId, RunId};
+use workflow_sdk_rs_protocol::world::{EventsListInput, WorldError};
 
 use super::VercelWorld;
 use super::errors;
@@ -411,7 +411,7 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio_tungstenite::tungstenite::Message;
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
-    use workflow_native_protocol::ids::RunId;
+    use workflow_sdk_rs_protocol::ids::RunId;
 
     use super::events_socket_url;
     use crate::worlds::vercel::testing::{Api, RUN, map, step_created_meta, text};

@@ -94,20 +94,20 @@ use std::time::Duration;
 use graphile_worker::{Worker, WorkerOptions, WorkerUtils};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use workflow_native_core::protocol::client::{ClientCall, ClientResult};
-use workflow_native_core::protocol::entities::{Hook, Run};
-use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::queue::{
+use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
+use workflow_sdk_rs_core::protocol::entities::{Hook, Run};
+use workflow_sdk_rs_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
-use workflow_native_core::protocol::rules::{RulesCall, RulesLimits};
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::Active;
-use workflow_native_core::protocol::world::{
+use workflow_sdk_rs_core::protocol::rules::{RulesCall, RulesLimits};
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::Active;
+use workflow_sdk_rs_core::protocol::world::{
     EventsGetInput, Features, RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
     WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
-use workflow_native_core::rules::errors;
+use workflow_sdk_rs_core::rules::errors;
 
 pub use self::config::{
     Config, DEFAULT_CONNECTION_STRING, DEFAULT_GRAPHILE_SCHEMA, DEFAULT_HOOK_RETENTION_LIMIT_DAYS,
@@ -356,7 +356,7 @@ impl Storage {
             .filter_map(|value| sql::run(value).ok());
         for run in runs {
             let recorded = match run.execution_context.get(crate::runs::QUEUE_NAMESPACE) {
-                Some(workflow_native_core::protocol::value::Value::String(namespace))
+                Some(workflow_sdk_rs_core::protocol::value::Value::String(namespace))
                     if !namespace.is_empty() =>
                 {
                     Some(namespace.as_str())

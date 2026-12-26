@@ -9,13 +9,13 @@ use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
-use workflow_native_protocol::entities::{Hook, Run, Step, Wait};
-use workflow_native_protocol::event::Event;
-use workflow_native_protocol::ids::{HookId, RunId};
-use workflow_native_protocol::status::Status;
-use workflow_native_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::entities::{Hook, Run, Step, Wait};
+use workflow_sdk_rs_protocol::event::Event;
+use workflow_sdk_rs_protocol::ids::{HookId, RunId};
+use workflow_sdk_rs_protocol::status::Status;
+use workflow_sdk_rs_protocol::time::Timestamp;
 
-use workflow_native_protocol::rules::{
+use workflow_sdk_rs_protocol::rules::{
     HookDisposal, HookResume, LockCallClosed, LockCallRecord, LockClosedReason, LockEntry,
     LockKeyState, RateKeyState, RunRecord, StartHookRejection, TokenOwner,
 };
@@ -669,7 +669,7 @@ impl Store<'_> {
 
 /// A run's status as its row's column holds it.
 pub(crate) fn status_text(status: Status) -> &'static str {
-    workflow_native_core::rules::errors::status_name(status)
+    workflow_sdk_rs_core::rules::errors::status_name(status)
 }
 
 pub(crate) fn encode_run(run: &Run) -> StoreResult<String> {

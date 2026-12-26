@@ -3,19 +3,19 @@
 //! A [`Store`] answers keyed reads and commits atomically, and nothing else.
 //! The core's sessions decide every write on it: a delivery's own
 //! `events.create`, `events.createBatch` and `locks.tick`
-//! ([`DeliveryStart::store`](workflow_native_core::protocol::worker::DeliveryStart::store)),
+//! ([`DeliveryStart::store`](workflow_sdk_rs_core::protocol::worker::DeliveryStart::store)),
 //! and a client's in a call session ([`call`]). Each write is one Store
 //! transaction, which [`Store::serve`] runs: the session's first read opens
 //! it, its commit closes it.
 
-use workflow_native_core::protocol::rules::RulesCall;
-use workflow_native_core::protocol::store::{
+use workflow_sdk_rs_core::protocol::rules::RulesCall;
+use workflow_sdk_rs_core::protocol::store::{
     CallNext, CallStart, StoreAnswer, StoreConfig, StoreRequest,
 };
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::{LockHandoff, WorldError, WorldResult};
-use workflow_native_core::rules::errors;
-use workflow_native_core::session::CallSession;
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::{LockHandoff, WorldError, WorldResult};
+use workflow_sdk_rs_core::rules::errors;
+use workflow_sdk_rs_core::session::CallSession;
 
 use super::BoxFuture;
 
@@ -51,7 +51,7 @@ pub async fn call(
 ) -> (Result<WorldResult, WorldError>, Vec<LockHandoff>) {
     let mut session = Call {
         session: CallSession::start(CallStart {
-            protocol_version: workflow_native_core::PROTOCOL_VERSION,
+            protocol_version: workflow_sdk_rs_core::PROTOCOL_VERSION,
             call,
             now,
             store: store.store_config(),

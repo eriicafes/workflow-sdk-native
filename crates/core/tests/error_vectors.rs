@@ -3,7 +3,7 @@
 use std::fs;
 
 use serde::Deserialize;
-use workflow_native_core::error::{Cause, ErrorRecord, FieldValue};
+use workflow_sdk_rs_core::error::{Cause, ErrorRecord, FieldValue};
 
 #[derive(Deserialize)]
 struct Vector {

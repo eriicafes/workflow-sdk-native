@@ -5,8 +5,8 @@
 use std::task::Poll;
 use std::time::{Duration, SystemTime};
 
-use workflow_native_core::error::ErrorRecord;
-use workflow_native_core::protocol::worker::{Command, CommandReply};
+use workflow_sdk_rs_core::error::ErrorRecord;
+use workflow_sdk_rs_core::protocol::worker::{Command, CommandReply};
 
 use crate::Error;
 use crate::api::{halt, system_time};

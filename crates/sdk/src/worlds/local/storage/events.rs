@@ -5,13 +5,13 @@
 //! what they commit, in one SQLite transaction. All of it commits or none
 //! of it does, and SQLite's write lock serializes writers in any process.
 
-use workflow_native_core::protocol::store::{StoreAnswer, StoreRequest};
-use workflow_native_core::rules::{self, errors};
-use workflow_native_protocol::entities::{Hook, Run};
-use workflow_native_protocol::event::Event;
-use workflow_native_protocol::ids::EventId;
-use workflow_native_protocol::rules::{RulesRead, RulesRecord, RulesWrite};
-use workflow_native_protocol::world::WorldError;
+use workflow_sdk_rs_core::protocol::store::{StoreAnswer, StoreRequest};
+use workflow_sdk_rs_core::rules::{self, errors};
+use workflow_sdk_rs_protocol::entities::{Hook, Run};
+use workflow_sdk_rs_protocol::event::Event;
+use workflow_sdk_rs_protocol::ids::EventId;
+use workflow_sdk_rs_protocol::rules::{RulesRead, RulesRecord, RulesWrite};
+use workflow_sdk_rs_protocol::world::WorldError;
 
 use super::retention;
 use super::store::{Store, StoreError, StoreResult};

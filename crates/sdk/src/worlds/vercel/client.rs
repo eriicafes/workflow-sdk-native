@@ -16,16 +16,16 @@ use std::time::Duration;
 use ciborium::value::Value;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use workflow_native_protocol::client::{
+use workflow_sdk_rs_protocol::client::{
     AnalyticsAttributesListInput, AnalyticsRunsListInput, ClientCall, ClientResult,
     DeleteDataResult, DeleteRunDataResult, Page, Pagination, ResolveData, StreamChunksPage,
     StreamInfo,
 };
-use workflow_native_protocol::entities::{Hook, Run, Step as StepRecord};
-use workflow_native_protocol::event::Event;
-use workflow_native_protocol::ids::RunId;
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::WorldError;
+use workflow_sdk_rs_protocol::entities::{Hook, Run, Step as StepRecord};
+use workflow_sdk_rs_protocol::event::Event;
+use workflow_sdk_rs_protocol::ids::RunId;
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::WorldError;
 
 use super::VercelWorld;
 use super::errors::{self, refusal};
@@ -845,10 +845,10 @@ fn read_events(read: &mut EventsRead, operation: &str, response: &Response) -> H
 /// The log's counts from the `x-wf-snapshot-*` headers.
 pub(crate) fn snapshot_counts(
     response: &Response,
-) -> Option<workflow_native_protocol::world::EventLogSnapshot> {
+) -> Option<workflow_sdk_rs_protocol::world::EventLogSnapshot> {
     let seq_in_band = snapshot_headers(response)?;
     let seq = response.header("x-wf-snapshot-seq")?.parse().ok()?;
-    Some(workflow_native_protocol::world::EventLogSnapshot { seq, seq_in_band })
+    Some(workflow_sdk_rs_protocol::world::EventLogSnapshot { seq, seq_in_band })
 }
 
 /// The answer of `runs.deleteDataMany`, the World's purge outcomes in the
@@ -883,7 +883,7 @@ fn deleted_data(mut value: Value, ids: &[RunId]) -> Result<DeleteDataResult, Wor
     }
     let summary = field(&value, "summary").cloned().unwrap_or(Value::Null);
     let count = |name: &str| uint(field(&summary, name)).and_then(|n| u32::try_from(n).ok());
-    let summary = workflow_native_protocol::client::DeleteDataSummary {
+    let summary = workflow_sdk_rs_protocol::client::DeleteDataSummary {
         requested: count("requested").ok_or_else(|| schema("delete-data summary"))?,
         deleted: count("purged").ok_or_else(|| schema("delete-data summary"))?,
         already_deleted: count("alreadyPurged").ok_or_else(|| schema("delete-data summary"))?,

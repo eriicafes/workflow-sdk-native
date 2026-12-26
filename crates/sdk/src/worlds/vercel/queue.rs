@@ -10,11 +10,11 @@
 //! the `read_*` functions read their answers. [`read_push`] reads a pushed
 //! delivery.
 
-use workflow_native_protocol::queue::{
+use workflow_sdk_rs_protocol::queue::{
     QueueInput, QueuePayload, QueueResult, WorkflowInvokePayload, queue_prefix,
 };
-use workflow_native_protocol::time::{Millis, Timestamp};
-use workflow_native_protocol::world::WorldError;
+use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
+use workflow_sdk_rs_protocol::world::WorldError;
 
 use super::fetch::{Method, Request, Response, component, find};
 use super::{errors, run_id};
@@ -80,7 +80,7 @@ pub fn topic(queue_name: &str) -> String {
 /// The run spec version a message carries: its `runInput`'s, else its
 /// `runContext`'s, else its `runSpecVersion`.
 pub fn spec_version(message: &WorkflowInvokePayload) -> Option<u32> {
-    workflow_native_core::pure::run_spec_version(message)
+    workflow_sdk_rs_core::pure::run_spec_version(message)
 }
 
 /// Whether a message belongs to a run with one orchestrator at a time.
@@ -106,7 +106,7 @@ pub fn concurrency_key(queue_name: &str, payload: &QueuePayload) -> Option<Strin
     if !is_flow_queue(queue_name) {
         return None;
     }
-    workflow_native_core::pure::route(payload, None).concurrency_key
+    workflow_sdk_rs_core::pure::route(payload, None).concurrency_key
 }
 
 /// The message that continues a single-orchestrator run's orchestrator

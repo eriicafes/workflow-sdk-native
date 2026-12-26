@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 
 use ciborium::value::Value;
-use workflow_native_protocol::client::ResolveData;
-use workflow_native_protocol::entities::Run;
-use workflow_native_protocol::ids::RunId;
-use workflow_native_protocol::world::{
+use workflow_sdk_rs_protocol::client::ResolveData;
+use workflow_sdk_rs_protocol::entities::Run;
+use workflow_sdk_rs_protocol::ids::RunId;
+use workflow_sdk_rs_protocol::world::{
     RunsGetInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 
@@ -323,10 +323,10 @@ mod tests {
 
     use ciborium::value::Value;
     use serde_json::json;
-    use workflow_native_protocol::client::ResolveData;
-    use workflow_native_protocol::ids::RunId;
-    use workflow_native_protocol::status::Status;
-    use workflow_native_protocol::world::WorldErrorCode;
+    use workflow_sdk_rs_protocol::client::ResolveData;
+    use workflow_sdk_rs_protocol::ids::RunId;
+    use workflow_sdk_rs_protocol::status::Status;
+    use workflow_sdk_rs_protocol::world::WorldErrorCode;
 
     use crate::worlds::vercel::fetch::Method;
     use crate::worlds::vercel::testing::{

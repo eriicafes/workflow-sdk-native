@@ -28,27 +28,27 @@ mod store;
 mod tests;
 
 use std::path::PathBuf;
-use workflow_native_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
+use workflow_sdk_rs_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
 use rusqlite::{Connection, TransactionBehavior};
-use workflow_native_protocol::entities::{Hook, Run};
-use workflow_native_protocol::event::{Event, EventKind, NewEvent, StepResultData};
-use workflow_native_protocol::payload::Payload;
-use workflow_native_protocol::queue::{
+use workflow_sdk_rs_protocol::entities::{Hook, Run};
+use workflow_sdk_rs_protocol::event::{Event, EventKind, NewEvent, StepResultData};
+use workflow_sdk_rs_protocol::payload::Payload;
+use workflow_sdk_rs_protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
-use workflow_native_protocol::rules::{RulesCall, RulesLimits};
-use workflow_native_protocol::status::{Status, WaitStatus};
-use workflow_native_protocol::store::{StoreAnswer, StoreConfig};
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{
+use workflow_sdk_rs_protocol::rules::{RulesCall, RulesLimits};
+use workflow_sdk_rs_protocol::status::{Status, WaitStatus};
+use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreConfig};
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::{
     Active, EventResult, EventsCreateInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
-use workflow_native_protocol::{SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
+use workflow_sdk_rs_protocol::{SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
 
 pub use schema::{MIGRATIONS, SCHEMA_VERSION};
 
-use workflow_native_core::rules::{self, attributes, errors};
+use workflow_sdk_rs_core::rules::{self, attributes, errors};
 
 use self::events::{Fail, Limits};
 use self::store::{Store, StoreError, StoreResult};

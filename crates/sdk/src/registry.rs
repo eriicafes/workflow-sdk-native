@@ -11,7 +11,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use serde::de::DeserializeOwned;
-use workflow_native_core::protocol::worker::{self, Limits, RegisteredStep};
+use workflow_sdk_rs_core::protocol::worker::{self, Limits, RegisteredStep};
 
 use crate::Error;
 use crate::worlds::BoxFuture;

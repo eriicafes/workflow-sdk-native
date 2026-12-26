@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use ciborium::value::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use workflow_native_protocol::client::{ClientCall, ClientResult};
-use workflow_native_protocol::world::{WorldCall, WorldError, WorldResult};
+use workflow_sdk_rs_protocol::client::{ClientCall, ClientResult};
+use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 
 use super::fetch::{Method, Request, Response};
 use super::storage::Project;

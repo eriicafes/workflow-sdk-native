@@ -16,7 +16,7 @@ use workflow::{
     Client, HookOptions, Registry, SetAttributesOptions, TypedHook, WorkflowMetadata, define_hook,
     step, workflow,
 };
-use workflow_native_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::ids::RunId;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Order {

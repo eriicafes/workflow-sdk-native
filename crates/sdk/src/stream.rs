@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use workflow_native_core::envelope::Compression;
-use workflow_native_core::protocol::client::ResolveData;
-use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::world::{RunsGetInput, WorldError};
+use workflow_sdk_rs_core::envelope::Compression;
+use workflow_sdk_rs_core::protocol::client::ResolveData;
+use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::payload::Payload;
+use workflow_sdk_rs_core::protocol::world::{RunsGetInput, WorldError};
 
 use crate::client::{Client, Run, wrap_compressed};
 use crate::resume::{WriteKey, decode_public_key};
@@ -80,7 +80,7 @@ pub fn get_writable(namespace: &str) -> Result<WritableStream, Error> {
 /// names it: the run's ID with `strm_` for `wrun_`, then `_user`, then `_`
 /// and the name in unpadded URL-safe base64 for a named stream.
 pub(crate) fn user_stream_name(run_id: &RunId, name: &str) -> String {
-    workflow_native_core::pure::stream_name(&run_id.0, name)
+    workflow_sdk_rs_core::pure::stream_name(&run_id.0, name)
 }
 
 /// The running step, or the error of `what` called elsewhere.
@@ -641,7 +641,7 @@ async fn timed(
         .await
         .unwrap_or_else(|_| {
             Err(crate::worlds::world_error(
-                workflow_native_core::protocol::world::WorldErrorCode::DeadlineExceeded,
+                workflow_sdk_rs_core::protocol::world::WorldErrorCode::DeadlineExceeded,
                 "workflow: storing stream chunks timed out",
             ))
         })

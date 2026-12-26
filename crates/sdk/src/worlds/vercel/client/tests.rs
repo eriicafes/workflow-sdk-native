@@ -3,9 +3,9 @@
 
 use ciborium::value::Value;
 use serde_json::json;
-use workflow_native_protocol::client::{ClientResult, DeleteDataOutcome};
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::WorldErrorCode;
+use workflow_sdk_rs_protocol::client::{ClientResult, DeleteDataOutcome};
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::WorldErrorCode;
 
 use crate::worlds::vercel::fetch::Method;
 use crate::worlds::vercel::testing::{

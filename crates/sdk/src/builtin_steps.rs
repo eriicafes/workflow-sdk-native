@@ -13,7 +13,7 @@ use std::task::Poll;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use workflow_native_core::protocol::worker::{Command, CommandReply, InlinePolicy};
+use workflow_sdk_rs_core::protocol::worker::{Command, CommandReply, InlinePolicy};
 
 use crate::Error;
 use crate::client::Client;

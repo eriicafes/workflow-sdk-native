@@ -7,17 +7,17 @@ use std::collections::BTreeSet;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
-use workflow_native_protocol::client::{
+use workflow_sdk_rs_protocol::client::{
     ClientCall, ClientResult, DeleteDataOutcome, DeleteDataResult, DeleteDataSummary,
     DeleteRunDataResult, Page, Pagination, ResolveData, RunsListInput, SortOrder, StreamChunk,
     StreamChunksPage, StreamInfo, StreamsGetChunksInput,
 };
-use workflow_native_protocol::entities::{AttributeChange, Hook, Run, Step};
-use workflow_native_protocol::event::Event;
-use workflow_native_protocol::payload::Payload;
-use workflow_native_protocol::rules::{RulesCall, RunsDeleteDataParams};
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{
+use workflow_sdk_rs_protocol::entities::{AttributeChange, Hook, Run, Step};
+use workflow_sdk_rs_protocol::event::Event;
+use workflow_sdk_rs_protocol::payload::Payload;
+use workflow_sdk_rs_protocol::rules::{RulesCall, RunsDeleteDataParams};
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::{
     EventLogSnapshot, EventsListInput, EventsPage, WorldError, WorldResult,
 };
 
@@ -432,7 +432,7 @@ impl Storage {
         }
         let mut results = Vec::with_capacity(run_ids.len());
         for run_id in run_ids {
-            let id = workflow_native_protocol::ids::RunId(run_id.clone());
+            let id = workflow_sdk_rs_protocol::ids::RunId(run_id.clone());
             let call = RulesCall::RunsDeleteData(RunsDeleteDataParams { run_id: id.clone() });
             results.push(match self.decide(now, call) {
                 Ok(WorldResult::RunDataDeleted(result)) => result,

@@ -5,13 +5,13 @@
 
 use std::fs;
 use std::path::PathBuf;
-use workflow_native_protocol::world::StreamsWriteMultiInput;
+use workflow_sdk_rs_protocol::world::StreamsWriteMultiInput;
 
 use crate::worlds::local::storage::{Config, DATABASE_FILE_NAME, Storage};
 use serde::Deserialize;
 use serde_json::Value;
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::WorldCall;
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::WorldCall;
 
 #[derive(Deserialize)]
 struct Vector {
@@ -47,10 +47,10 @@ fn world_local_vectors() {
 
 #[test]
 fn stream_chunks_number_from_one() {
-    use workflow_native_protocol::client::{
+    use workflow_sdk_rs_protocol::client::{
         ClientCall, ClientResult, RunRef, StreamInfo, StreamRef, StreamsGetChunksInput,
     };
-    use workflow_native_protocol::ids::RunId;
+    use workflow_sdk_rs_protocol::ids::RunId;
 
     let data_dir = data_dir("streams");
     let mut world = open(&data_dir, Timestamp(0));

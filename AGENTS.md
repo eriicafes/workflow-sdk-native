@@ -56,10 +56,10 @@ run of the Workflow SDK's e2e suite check the core from Go.
   (`workflow-sdk-rs-macros`).
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
   native hosts, with its cbindgen header in `include/`: a delivery session
-  (`wfn_delivery_*`) and a call session (`wfn_call_*`). Symbols
-  start with `wfn_`.
+  (`wfs_delivery_*`) and a call session (`wfs_call_*`). Symbols
+  start with `wfs_`.
 - `crates/wasm`: the WebAssembly module for JavaScript runtimes and for Go
-  through wazero. Exports start with `wfn_`; it imports zstd from its host
+  through wazero. Exports start with `wfs_`; it imports zstd from its host
   (`crates/ffi/src/host_zstd.rs`).
 - `go/`: the Go module Go SDKs build on
   (`github.com/eriicafes/workflow-sdk-native/go`). `go/core` runs the wasm
@@ -107,13 +107,13 @@ cargo test -p workflow-sdk-rs --features client --test client_build
 cargo test -p workflow-sdk-rs --features server,remote
 cargo clippy -p workflow-sdk-rs --features postgres --all-targets -- -D warnings
 DATABASE_URL=postgres://... cargo test -p workflow-sdk-rs --features postgres
-UPDATE_SCHEMA=1 cargo test -p workflow-native-protocol --features schema --test schema
+UPDATE_SCHEMA=1 cargo test -p workflow-sdk-rs-protocol --features schema --test schema
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --exclude workflow-sdk-rs
 RUSTDOCFLAGS="-D warnings" cargo doc -p workflow-sdk-rs --no-deps --features local,vercel,server,remote,postgres
-cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
-cargo test -p workflow-native-ffi --features json
-cargo build -p workflow-native-ffi --release
-cbindgen --config crates/ffi/cbindgen.toml --crate workflow-native-ffi --output crates/ffi/include/workflow_native.h
+cargo build -p workflow-sdk-rs-wasm --target wasm32-unknown-unknown --release
+cargo test -p workflow-sdk-rs-ffi --features json
+cargo build -p workflow-sdk-rs-ffi --release
+cbindgen --config crates/ffi/cbindgen.toml --crate workflow-sdk-rs-ffi --output crates/ffi/include/workflow_sdk_rs.h
 scripts/build-wasm.sh
 (cd go && go generate ./... && go vet ./... && go test ./...)
 (cd js && pnpm install && pnpm generate && pnpm check && pnpm test)

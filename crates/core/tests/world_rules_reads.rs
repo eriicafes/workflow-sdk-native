@@ -6,12 +6,12 @@
 mod rules_store;
 
 use serde_json::{Value, json};
-use workflow_native_core::protocol::rules::{
+use workflow_sdk_rs_core::protocol::rules::{
     RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesRead, RulesStart,
 };
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::WorldCall;
-use workflow_native_core::rules::Rules;
+use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::world::WorldCall;
+use workflow_sdk_rs_core::rules::Rules;
 
 use rules_store::Store;
 

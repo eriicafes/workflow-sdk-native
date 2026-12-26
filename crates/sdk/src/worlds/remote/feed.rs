@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 
 use ciborium::value::Value;
 use futures_util::StreamExt;
-use workflow_native_core::protocol::event::Event;
-use workflow_native_core::protocol::world::WorldError;
+use workflow_sdk_rs_core::protocol::event::Event;
+use workflow_sdk_rs_core::protocol::world::WorldError;
 
 use super::client::{End, fill_event, read, transport};
 use crate::wire::{self, FrameReader, get, incoming};
