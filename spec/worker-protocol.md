@@ -1462,6 +1462,86 @@ it for a run on QuickJS:
   deadline's info log carries `inlineStepsExecuted`, the inline attempts the
   delivery started.
 
+### QuickJS checkpoints
+
+A run on QuickJS resumes from a checkpoint of its workflow's heap rather
+than from its start: a heap the process parked in RAM, or a snapshot the
+World stores (`experimental_snapshots`). The core decides when a delivery
+looks for one, restores from it, captures the heap, and stores, parks,
+evicts or deletes it, as the SDK's QuickJS orchestrator decides; the host
+keeps the bytes, with the SDK's own codec, so a snapshot either writes the
+other resumes.
+
+`DeliveryStart.quickjs` also carries what the host's process holds:
+whether the run's last capture was too large to keep (`oversized`, the
+SDK's oversized latch), whether it parks heaps (`parking`, a parked cache
+with room) and from how many events (`parkingMinEvents`), and the heap it
+parked for the run (`parked`): its cursor and event count, why it is
+unusable when the host can tell (`unusable`, such as `format_mismatch`),
+and the events since its snapshot was last stored (`eventsSincePersisted`).
+
+Looking for a checkpoint. Once the delivery has read the run, the core
+takes a parked heap when the delivery holds no divergence, run input, hook
+input or recovery, and the heap is usable and the run is running on
+QuickJS; otherwise the delivery reports why in `Done.checkpoint.parkedMiss`
+(`invalid_metadata`, `not_applicable`, or the host's reason) and the host
+drops it. Without one, the core asks the host to load the stored snapshot
+(`LoadCheckpoint{engine, run}`, answered with `CheckpointLoaded{result}`)
+when the SDK's `shouldProbeSnapshotBeforeFullLoad` would: for a message
+stamped with no spec version on the run it read, else on the host's
+`WORKFLOW_VM`, and whatever the run's status, though it uses the snapshot
+only for a running run on QuickJS whose threshold is positive. The host
+answers `missing`, `unusable{stored, reason}` (it logs the SDK's warnings)
+or `loaded{eventsCursor, eventCount}`, holding the opened bytes.
+
+Reading the tail. With a checkpoint, the core reads the log after its
+cursor, with the fence its first page carries, and checks the read as the
+SDK's `validateSnapshotTail` does: positions that follow the checkpoint's
+count without a gap, and no `consumedThrough` mark below the first of
+them. A read that fails the check, a cursor the World refuses, or an engine
+that can't restore the heap (`Unrestored{reason}`, logged as the SDK logs
+it) falls back to reading the whole log and replaying from the run's start;
+a parked heap is then evicted. A delivery that read the whole log without
+looking first looks after the read, as the SDK's entrypoint does, and
+restores when the log holds the snapshot's positions as its first events.
+
+Replaying from a checkpoint. `SandboxReplay` carries `restore` (`parked` or
+`storage`), with `run`, and `tailLoad`, whether the delivery read only the
+tail; `events` are the tail's. The core counts the checkpoint's positions
+with the log's: the event ceiling and its warnings, the slots outcomes run
+ahead to, and the marks of its writes. The events before the cursor it
+needs it reads by correlation (`events.listByCorrelationId`), as the SDK's
+`hydratePreSnapshotCorrelations`: the declarations of open steps, and of
+waits when one is due and another is open; the warning scans leave them
+out. A sleep the heap holds whose creation is before the cursor completes
+when due, from the heap's operations. An event of another delivery handed
+to a restored workflow whose `consumedThrough` mark is below a position the
+workflow consumed unmarked restarts the delivery from a fresh load, as the
+SDK's `checkFedOrder`.
+
+Capturing. As it ends, a delivery whose workflow suspended with nothing
+unseen, unwritten or unconfirmed captures its heap
+(`Done.checkpoint.capture`) to store it (`persist`, once the events
+consumed since the last stored snapshot reach the run's threshold, on a
+World that stores snapshots, for a run with a key unless unencrypted
+snapshots are allowed) and to park it (`park`, with a parked cache, when it
+persists or the run reached `parkingMinEvents`). Before it captures, the
+core hands the workflow the delivery's own writes it hasn't consumed, as
+the SDK's log view hands its VM its own creations, so the heap covers them.
+The capture names the cursor and count of the delivery's last read, the
+highest position the workflow consumed (`fedThroughSlot`), and whether the
+log's IDs are positions and the run can never write a mark; the host
+places the heap at the cursor through exactly those positions (the SDK's
+`positionCoveringHeap`), parks it at once when that cursor covers it, and
+stores it after the response (`safeWaitUntil`), deleting it again when the
+run has finished meanwhile. `belowThreshold` updates the process's latch;
+a run that ended has its checkpoints evicted, deleted (`delete`, when it
+stored one or reached its threshold) and its latches forgotten (`forget`).
+`Done.checkpoint.telemetry` reports what the delivery's span records, the
+SDK's `workflow.quickjs.snapshot.*` attributes: where it restored from,
+whether it read only the tail, and why it didn't restore from a stored
+snapshot.
+
 ## Deployment affinity
 
 In a World that declares `deploymentAffinity`, a run executes only on the
