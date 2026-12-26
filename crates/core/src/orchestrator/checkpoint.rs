@@ -88,6 +88,15 @@ pub(super) struct Checkpoints {
     pub(super) restored_waits: Vec<super::timers::OpenWait>,
 }
 
+impl OrchestratorDelivery {
+    /// The delivery restores, or restored, its workflow from the heap the
+    /// process holds parked.
+    pub(super) fn restoring_parked(&self) -> bool {
+        self.checkpoint.restore == Some(CheckpointSource::Parked)
+            || self.checkpoint.restored == Some(CheckpointSource::Parked)
+    }
+}
+
 impl Checkpoints {
     /// The events the checkpoint holds whose log after its cursor the
     /// delivery reads.
@@ -1162,6 +1171,11 @@ impl OrchestratorDelivery {
         if let Some((persist, park)) = self.capture_plan()
             && let Some(cursor) = self.log.cursor.clone()
         {
+            let fed_through_slot = self
+                .sandbox_fed
+                .as_ref()
+                .and_then(|fed| fed.iter().filter_map(EventId::slot).max())
+                .max(self.checkpoint.fed_through);
             let slot_tracked = self
                 .log
                 .events
@@ -1176,17 +1190,17 @@ impl OrchestratorDelivery {
                 never_marked: never_marked(&self.run().execution_context),
                 // The workflow's ids, with the outcomes written ahead
                 // renamed to the positions the World gave them.
-                fed_through_slot: self
-                    .sandbox_fed
-                    .as_ref()
-                    .and_then(|fed| fed.iter().filter_map(EventId::slot).max())
-                    .max(self.checkpoint.fed_through),
+                fed_through_slot,
                 events_since_persisted: if persist {
                     0
                 } else {
                     self.checkpoint.fed_since
                 },
-                scan: None,
+                // As the SDK's parked heap carries its retry-exhaustion
+                // scan through the events the heap consumed.
+                scan: (park && self.retry_warning_threshold() > 0)
+                    .then(|| self.retry_scan(fed_through_slot))
+                    .and_then(|scan| scan.to_value()),
             });
             if persist {
                 self.checkpoint.stored = true;

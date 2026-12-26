@@ -9,9 +9,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use serde_json::{Map, Value as Json, json};
+
 use super::OrchestratorDelivery;
 use crate::protocol::event::JsonValue;
-use crate::protocol::event::{EventKind, EventType};
+use crate::protocol::event::{Event, EventKind, EventType};
 use crate::protocol::sandbox::WorkflowVm;
 use crate::protocol::worker::{LogLevel, LogRecord};
 
@@ -237,20 +239,24 @@ impl OrchestratorDelivery {
         counts
     }
 
-    fn retry_exhaustion_warnings(&self) -> Vec<LogRecord> {
-        let threshold = self
-            .start
+    /// The exhaustions of one step at which the run warns; 0 turns the
+    /// warning off.
+    pub(super) fn retry_warning_threshold(&self) -> u32 {
+        self.start
             .limits
             .retry_exhaustion_warning_threshold
-            .unwrap_or(RETRY_EXHAUSTION_THRESHOLD);
+            .unwrap_or(RETRY_EXHAUSTION_THRESHOLD)
+    }
+
+    fn retry_exhaustion_warnings(&self) -> Vec<LogRecord> {
+        let threshold = self.retry_warning_threshold();
         if threshold == 0 {
             return Vec::new();
         }
         let run_id = &self.message.run_id.0;
-        let mut counts: Vec<(&str, u32)> = self.retry_exhaustions().into_iter().collect();
-        counts.sort();
-        counts
-            .into_iter()
+        self.retry_exhaustions()
+            .iter()
+            .map(|(name, count)| (name.as_str(), *count))
             .filter(|(_, count)| *count >= threshold)
             .map(|(step_name, count)| {
                 self.run_warning(
@@ -274,74 +280,40 @@ impl OrchestratorDelivery {
             .collect()
     }
 
-    /// Counts the steps of each name that failed after using every attempt,
-    /// as the SDK's `scanRetryExhaustions` does: a step_failed that follows
-    /// a retry and a new start, with its attempt past the step's retries.
-    fn retry_exhaustions(&self) -> HashMap<&str, u32> {
-        let mut counts: HashMap<&str, u32> = HashMap::new();
-        let mut names: HashMap<&str, &str> = HashMap::new();
-        let mut retried: HashSet<&str> = HashSet::new();
-        let mut last: HashMap<&str, EventType> = HashMap::new();
-        let mut starts: HashMap<&str, u32> = HashMap::new();
+    /// The run's scan for retry exhaustions through the log the delivery
+    /// holds, as the SDK's `scanRetryExhaustions`: continued from the scan
+    /// a parked heap carried when the delivery restores from it, and over
+    /// the events after a restored checkpoint otherwise.
+    pub(super) fn retry_scan(&self, through_slot: Option<u64>) -> RetryScan {
+        let from = if self.restoring_parked() {
+            self.start
+                .quickjs
+                .as_ref()
+                .and_then(|settings| settings.parked.as_ref())
+                .and_then(|parked| parked.scan.as_ref())
+                .and_then(RetryScan::from_value)
+        } else {
+            None
+        };
         // Events read before a restored checkpoint were counted when the
         // log first held them.
-        for event in &self.log.events[self.log.hydrated..] {
-            let id = event.correlation_id.as_str();
-            if id.is_empty() {
-                continue;
-            }
-            let (step_name, attempt) = match &event.kind {
-                EventKind::StepCreated(data) => (data.step_name.as_str(), 0),
-                EventKind::StepStarted(data) => (data.step_name.as_str(), data.attempt),
-                EventKind::StepCompleted(data)
-                | EventKind::StepFailed(data)
-                | EventKind::StepRetrying(data) => (data.step_name.as_str(), data.attempt),
-                _ => continue,
-            };
-            if !step_name.is_empty() {
-                names.entry(id).or_insert(step_name);
-            }
-            match event.kind.event_type() {
-                EventType::StepRetrying => {
-                    retried.insert(id);
-                    last.insert(id, EventType::StepRetrying);
-                }
-                EventType::StepStarted => {
-                    *starts.entry(id).or_default() += 1;
-                    if retried.contains(id) {
-                        last.insert(id, EventType::StepStarted);
-                    }
-                }
-                EventType::StepFailed => {
-                    let was_retried = retried.remove(id);
-                    let after_start = last.remove(id) == Some(EventType::StepStarted);
-                    let started = starts.remove(id).unwrap_or(0);
-                    if !was_retried || !after_start {
-                        continue;
-                    }
-                    let Some(name) = names.get(id).copied() else {
-                        continue;
-                    };
-                    let attempt = if attempt > 0 { attempt } else { started };
-                    let registered = self
-                        .start
-                        .registry
-                        .steps
-                        .iter()
-                        .any(|step| step.name == name);
-                    if !registered || attempt > self.max_retries(name) {
-                        *counts.entry(name).or_default() += 1;
-                    }
-                }
-                EventType::StepCompleted => {
-                    retried.remove(id);
-                    last.remove(id);
-                    starts.remove(id);
-                }
-                _ => {}
-            }
-        }
-        counts
+        let events = self.log.events[self.log.hydrated..].iter().filter(|event| {
+            through_slot
+                .is_none_or(|through| event.event_id.slot().is_none_or(|slot| slot <= through))
+        });
+        RetryScan::scan(from.unwrap_or_default(), events, |name| {
+            self.start
+                .registry
+                .steps
+                .iter()
+                .any(|step| step.name == name)
+                .then(|| self.max_retries(name))
+        })
+    }
+
+    /// The steps of each name that failed after using every attempt.
+    fn retry_exhaustions(&self) -> BTreeMap<String, u32> {
+        self.retry_scan(None).counts
     }
 
     fn event_limit_warning(&self) -> Option<LogRecord> {
@@ -414,5 +386,210 @@ pub(crate) fn read_timed_out(
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value))
             .collect(),
+    }
+}
+
+/// Where a scan of a run's log for retry exhaustions stopped, as the SDK's
+/// `RetryExhaustionScan`, so a later scan of the events after it continues
+/// it: the counts so far, and what it knows of the steps still open. A
+/// parked QuickJS heap carries it, because a restore from that heap reads
+/// only the log after it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct RetryScan {
+    /// The steps of each name that ran out of retries.
+    pub(crate) counts: BTreeMap<String, u32>,
+    /// The steps that retried, with their name when an event carried it.
+    retried: BTreeMap<String, Option<String>>,
+    /// The last lifecycle event of each step that retried.
+    last_step_event: BTreeMap<String, String>,
+    /// The `step_started` events of each open step.
+    starts: BTreeMap<String, StartCounts>,
+    /// The highest log position scanned: a continuing scan skips events at
+    /// or below it.
+    through_slot: Option<u64>,
+}
+
+/// The starts of one step, as the SDK's scan counts them.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct StartCounts {
+    /// Starts written without an owner message.
+    bare: u32,
+    /// Starts by the message that owned them. The core's events carry no
+    /// owner, so only a scan the SDK carried fills it.
+    by_owner: BTreeMap<String, u32>,
+}
+
+impl RetryScan {
+    /// The scan as the SDK's parked cache holds it, with each map as an
+    /// object.
+    pub(crate) fn to_value(&self) -> Option<JsonValue> {
+        let starts: Map<String, Json> = self
+            .starts
+            .iter()
+            .map(|(id, starts)| {
+                (
+                    id.clone(),
+                    json!({ "bare": starts.bare, "byOwner": starts.by_owner }),
+                )
+            })
+            .collect();
+        let mut scan = json!({
+            "counts": self.counts,
+            "retried": self.retried,
+            "lastStepEvent": self.last_step_event,
+            "starts": starts,
+        });
+        if let Some(through) = self.through_slot {
+            scan["throughSlot"] = through.into();
+        }
+        serde_json::from_value(scan).ok()
+    }
+
+    /// Reads a scan a parked heap carried; `None` when it isn't one.
+    fn from_value(value: &JsonValue) -> Option<Self> {
+        let value = serde_json::to_value(value).ok()?;
+        let object = value.as_object()?;
+        let map = |key: &str| {
+            object
+                .get(key)
+                .and_then(Json::as_object)
+                .into_iter()
+                .flatten()
+        };
+        let count = |value: &Json| value.as_u64().and_then(|n| u32::try_from(n).ok());
+        Some(Self {
+            counts: map("counts")
+                .filter_map(|(name, n)| Some((name.clone(), count(n)?)))
+                .collect(),
+            retried: map("retried")
+                .map(|(id, name)| (id.clone(), name.as_str().map(str::to_owned)))
+                .collect(),
+            last_step_event: map("lastStepEvent")
+                .filter_map(|(id, event)| Some((id.clone(), event.as_str()?.to_owned())))
+                .collect(),
+            starts: map("starts")
+                .map(|(id, starts)| {
+                    let by_owner = starts
+                        .get("byOwner")
+                        .and_then(Json::as_object)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(owner, n)| Some((owner.clone(), count(n)?)))
+                        .collect();
+                    let bare = starts.get("bare").and_then(count).unwrap_or(0);
+                    (id.clone(), StartCounts { bare, by_owner })
+                })
+                .collect(),
+            through_slot: object.get("throughSlot").and_then(Json::as_u64),
+        })
+    }
+
+    /// Continues `self` over `events`, as the SDK's `scanRetryExhaustions`
+    /// counts a step that failed on its last attempt after a retry and a
+    /// new start. `max_retries` is the step's retries, `None` when the
+    /// step isn't registered, which counts any such failure.
+    fn scan<'a>(
+        mut self,
+        events: impl Iterator<Item = &'a Event>,
+        max_retries: impl Fn(&str) -> Option<u32>,
+    ) -> Self {
+        let from_through = self.through_slot;
+        let mut unnamed: Vec<(String, u32)> = Vec::new();
+        let mut scanned: Vec<&Event> = Vec::new();
+        for event in events {
+            if let Some(slot) = event.event_id.slot() {
+                if from_through.is_some_and(|through| slot <= through) {
+                    continue;
+                }
+                if self.through_slot.is_none_or(|through| slot > through) {
+                    self.through_slot = Some(slot);
+                }
+            }
+            scanned.push(event);
+            let id = event.correlation_id.as_str();
+            if id.is_empty() {
+                continue;
+            }
+            let (step_name, attempt) = match &event.kind {
+                EventKind::StepStarted(data) => (data.step_name.as_str(), data.attempt),
+                EventKind::StepCompleted(data)
+                | EventKind::StepFailed(data)
+                | EventKind::StepRetrying(data) => (data.step_name.as_str(), data.attempt),
+                _ => continue,
+            };
+            let name = (!step_name.is_empty()).then(|| step_name.to_owned());
+            match event.kind.event_type() {
+                EventType::StepRetrying => {
+                    let known = self.retried.get(id).cloned().flatten();
+                    self.retried.insert(id.to_owned(), name.or(known));
+                    self.last_step_event
+                        .insert(id.to_owned(), "step_retrying".to_owned());
+                }
+                EventType::StepStarted => {
+                    self.starts.entry(id.to_owned()).or_default().bare += 1;
+                    if let Some(known) = self.retried.get_mut(id) {
+                        self.last_step_event
+                            .insert(id.to_owned(), "step_started".to_owned());
+                        if known.is_none() {
+                            *known = name;
+                        }
+                    }
+                }
+                EventType::StepFailed => {
+                    let retried = self.retried.remove(id);
+                    let last = self.last_step_event.remove(id);
+                    let starts = self.starts.remove(id);
+                    let Some(retried_name) = retried else {
+                        continue;
+                    };
+                    if last.as_deref() != Some("step_started") {
+                        continue;
+                    }
+                    let attempt = if attempt > 0 {
+                        attempt
+                    } else {
+                        starts.map_or(0, |starts| {
+                            starts.bare + starts.by_owner.values().copied().max().unwrap_or(0)
+                        })
+                    };
+                    match name.or(retried_name) {
+                        Some(name) => self.count(name, attempt, &max_retries),
+                        None => unnamed.push((id.to_owned(), attempt)),
+                    }
+                }
+                EventType::StepCompleted => {
+                    self.retried.remove(id);
+                    self.last_step_event.remove(id);
+                    self.starts.remove(id);
+                }
+                _ => {}
+            }
+        }
+        // A failure no retry, start or failure event named takes the name
+        // of its step_created or first step_started.
+        for (id, attempt) in unnamed {
+            let name = scanned.iter().find_map(|event| {
+                if event.correlation_id.as_str() != id {
+                    return None;
+                }
+                let name = match &event.kind {
+                    EventKind::StepCreated(data) => data.step_name.as_str(),
+                    EventKind::StepStarted(data) => data.step_name.as_str(),
+                    _ => return None,
+                };
+                (!name.is_empty()).then(|| name.to_owned())
+            });
+            if let Some(name) = name {
+                self.count(name, attempt, &max_retries);
+            }
+        }
+        self
+    }
+
+    /// Counts a failure of `name` on `attempt` when it used every attempt.
+    fn count(&mut self, name: String, attempt: u32, max_retries: &impl Fn(&str) -> Option<u32>) {
+        if max_retries(&name).is_none_or(|retries| attempt > retries) {
+            *self.counts.entry(name).or_default() += 1;
+        }
     }
 }

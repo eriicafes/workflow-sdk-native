@@ -1478,7 +1478,8 @@ SDK's oversized latch), whether it parks heaps (`parking`, a parked cache
 with room) and from how many events (`parkingMinEvents`), and the heap it
 parked for the run (`parked`): its cursor and event count, why it is
 unusable when the host can tell (`unusable`, such as `format_mismatch`),
-and the events since its snapshot was last stored (`eventsSincePersisted`).
+the events since its snapshot was last stored (`eventsSincePersisted`), and
+the retry-exhaustion scan of the log it consumed (`scan`).
 
 Looking for a checkpoint. Once the delivery has read the run, the core
 takes a parked heap when the delivery holds no divergence, run input, hook
@@ -1513,7 +1514,10 @@ ahead to, and the marks of its writes. The events before the cursor it
 needs it reads by correlation (`events.listByCorrelationId`), as the SDK's
 `hydratePreSnapshotCorrelations`: the declarations of open steps, and of
 waits when one is due and another is open; the warning scans leave them
-out. A sleep the heap holds whose creation is before the cursor completes
+out. A delivery restored from a parked heap continues the retry-exhaustion
+scan the heap carried over the tail, as the SDK's parked cache carries
+`retryExhaustionScan`, so exhaustions before the cursor still count; from a
+stored snapshot, only those after it count. A sleep the heap holds whose creation is before the cursor completes
 when due, from the heap's operations. An event of another delivery handed
 to a restored workflow whose `consumedThrough` mark is below a position the
 workflow consumed unmarked restarts the delivery from a fresh load, as the
@@ -1530,7 +1534,10 @@ core hands the workflow the delivery's own writes it hasn't consumed, as
 the SDK's log view hands its VM its own creations, so the heap covers them.
 The capture names the cursor and count of the delivery's last read, the
 highest position the workflow consumed (`fedThroughSlot`), and whether the
-log's IDs are positions and the run can never write a mark; the host
+log's IDs are positions and the run can never write a mark, and, when it
+parks with the retry-exhaustion warning on, the scan through the positions
+the workflow consumed (`scan`), which the host keeps with the parked heap;
+the host
 places the heap at the cursor through exactly those positions (the SDK's
 `positionCoveringHeap`), parks it at once when that cursor covers it, and
 stores it after the response (`safeWaitUntil`), deleting it again when the
