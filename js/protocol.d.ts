@@ -4988,6 +4988,10 @@ export type RunsGetInput = {
    * The run.
    */
   runId: RunId;
+  /**
+   * Whether the run carries its payloads, its input and output.
+   */
+  resolveData?: ResolveData;
 };
 
 /**

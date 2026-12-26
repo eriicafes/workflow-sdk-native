@@ -10371,6 +10371,10 @@
         "runId": {
           "$ref": "#/$defs/RunId",
           "description": "The run."
+        },
+        "resolveData": {
+          "$ref": "#/$defs/ResolveData",
+          "description": "Whether the run carries its payloads, its input and output."
         }
       },
       "required": [

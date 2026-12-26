@@ -338,6 +338,7 @@ impl LocalWorld {
     fn read_run(&self, run_id: &RunId) -> Result<Run, WorldError> {
         let call = WorldCall::RunsGet(RunsGetInput {
             run_id: run_id.clone(),
+            ..RunsGetInput::default()
         });
         match self.storage().call(self.now(), call)? {
             WorldResult::Run(run) => Ok(*run),

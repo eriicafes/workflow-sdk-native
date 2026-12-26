@@ -121,6 +121,7 @@ async fn read_run(world: &AppendOnlyWorld, id: &str) -> RunEntity {
         .runs()
         .get(RunsGetInput {
             run_id: RunId(id.to_owned()),
+            ..Default::default()
         })
         .await
         .unwrap()

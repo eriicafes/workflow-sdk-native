@@ -162,7 +162,7 @@ const SDK_CODES = { "run-already-started": "run_already_started" };
 async function answer(world, { method, input }) {
   switch (method) {
     case "runs.get":
-      return { run: await world.runs.get(input.runId, { resolveData: "all" }) };
+      return { run: await world.runs.get(input.runId, { resolveData: input.resolveData ?? "all" }) };
     case "events.list": {
       const pagination = { sortOrder: "asc", ...input.pagination };
       const page = await world.events.list({ runId: input.runId, pagination, resolveData: "all" });

@@ -338,7 +338,13 @@ impl Runs for AppendOnlyWorld {
             .records()
             .runs
             .get(&input.run_id.0)
-            .map(|record| record.run.clone())
+            .map(|record| {
+                let mut run = record.run.clone();
+                if input.resolve_data.is_none() {
+                    run.strip_data();
+                }
+                run
+            })
             .ok_or_else(|| errors::run_not_found(&input.run_id.0));
         Box::pin(std::future::ready(run))
     }

@@ -162,10 +162,8 @@ impl RemoteWorld {
 
     async fn world_call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
         match call {
-            WorldCall::RunsGet(RunsGetInput { run_id }) => {
-                let output = self
-                    .rpc("runs.get", map(vec![("runId", Value::Text(run_id.0))]))
-                    .await?;
+            WorldCall::RunsGet(input) => {
+                let output = self.rpc("runs.get", to_wire(&input)).await?;
                 Ok(WorldResult::Run(Box::new(read(fill_run(output))?)))
             }
             WorldCall::EventsList(input) => {
@@ -294,9 +292,11 @@ impl RemoteWorld {
                 let call = ClientCall::RunsSetAttributes(input);
                 let (method, input) = split(&call);
                 self.rpc(method, input).await?;
-                let output = self
-                    .rpc("runs.get", map(vec![("runId", Value::Text(run_id.0))]))
-                    .await?;
+                let get = RunsGetInput {
+                    run_id,
+                    resolve_data: ResolveData::None,
+                };
+                let output = self.rpc("runs.get", to_wire(&get)).await?;
                 let run: workflow_native_core::protocol::entities::Run = read(fill_run(output))?;
                 Ok(ClientResult::Attributes(run.attributes))
             }

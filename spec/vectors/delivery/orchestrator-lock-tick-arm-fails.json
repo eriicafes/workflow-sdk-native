@@ -49,7 +49,8 @@
             "call": {
               "method": "runs.get",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
               }
             }
           }
@@ -117,7 +118,7 @@
                   "data": [
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000235",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000238",
                       "eventType": "run_created",
                       "data": {
                         "workflowName": "order",
@@ -128,7 +129,7 @@
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000236",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000239",
                       "eventType": "run_started",
                       "createdAt": 1742984105126,
                       "specVersion": 9
@@ -248,7 +249,7 @@
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000237",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000240",
                     "eventType": "lock_created",
                     "data": {
                       "key": "db",

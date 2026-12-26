@@ -992,7 +992,10 @@ mod tests {
             .unwrap();
         let run = world
             .runs()
-            .get(crate::worlds::RunsGetInput { run_id })
+            .get(crate::worlds::RunsGetInput {
+                run_id,
+                ..Default::default()
+            })
             .await
             .unwrap();
         assert_eq!(

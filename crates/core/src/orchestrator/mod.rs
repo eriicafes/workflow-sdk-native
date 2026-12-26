@@ -31,7 +31,7 @@ use crate::delivery::{
 };
 use crate::envelope::{Entropy, RunKeys};
 use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
-use crate::protocol::client::Pagination;
+use crate::protocol::client::{Pagination, ResolveData};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
     AttrSetData, Event, EventKind, LockCreatedData, LockReleasedData, NewEvent, RateCreatedData,
@@ -1722,6 +1722,7 @@ impl OrchestratorDelivery {
         self.state = State::ReadRun;
         let mut call = WorldCall::RunsGet(RunsGetInput {
             run_id: self.message.run_id.clone(),
+            resolve_data: ResolveData::None,
         });
         if !self.ahead.is_empty() {
             call = self.after_ahead(call);
@@ -1862,6 +1863,7 @@ impl OrchestratorDelivery {
             };
             return Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
                 run_id: self.message.run_id.clone(),
+                resolve_data: ResolveData::None,
             })]);
         }
         self.fail_world(now, error)

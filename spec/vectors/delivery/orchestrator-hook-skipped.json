@@ -47,7 +47,8 @@
             "call": {
               "method": "runs.get",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
               }
             }
           }
@@ -115,7 +116,7 @@
                   "data": [
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000291",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000294",
                       "eventType": "run_created",
                       "data": {
                         "workflowName": "order",
@@ -126,14 +127,14 @@
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000292",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000295",
                       "eventType": "run_started",
                       "createdAt": 1742984105126,
                       "specVersion": 9
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000293",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000296",
                       "eventType": "hook_created",
                       "data": {
                         "isWebhook": false,
@@ -276,7 +277,7 @@
                       "ok": {
                         "event": {
                           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                          "eventId": "evnt_01JQ8Z5K3M00000000000000295",
+                          "eventId": "evnt_01JQ8Z5K3M00000000000000298",
                           "eventType": "step_created",
                           "data": {
                             "stepName": "charge",
@@ -295,7 +296,7 @@
                   "events": [
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000294",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000297",
                       "eventType": "hook_received",
                       "data": {
                         "payload": "ZGV2bFs1XQ==",
@@ -329,7 +330,7 @@
                       "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
                       "stepName": "charge",
                       "stepCreatedAt": 1742984115076,
-                      "stepCreatedEventId": "evnt_01JQ8Z5K3M00000000000000295",
+                      "stepCreatedEventId": "evnt_01JQ8Z5K3M00000000000000298",
                       "stepInput": {
                         "input": "ZGV2bFtbN11d"
                       },
@@ -440,7 +441,7 @@
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000296",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000299",
                     "eventType": "run_completed",
                     "data": {
                       "output": "ZGV2bFsxXQ=="

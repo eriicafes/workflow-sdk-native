@@ -342,7 +342,8 @@ environment (see Waits in the worker protocol). The calls map as follows:
 - The in-band fence (`inBand`, `expectedSeqInBand`), a page's `snapshot`
   (`seq`, `seqInBand`) and a write's `allocated` and `hasMore` are the
   SDK's, passed as they are.
-- `runs.get`, `events.list` and `events.get` read with `resolveData: "all"`.
+- `runs.get` reads with the call's `resolveData`, `"all"` when it names
+  none; `events.list` and `events.get` read with `resolveData: "all"`.
   `events.list` reads the log in ascending order unless its pagination asks
   for `desc`. `events.create` asks for no preload (`skipPreload`), so a
   `run_started` answers no events.
@@ -413,7 +414,9 @@ sending each request and waiting out its retries as the client does. It
 maps calls and errors as
 the SDK's World interface above does, and speaks the World's wire:
 
-- `runs.get` is `GET /v2/runs/<id>` in CBOR. Event calls go through
+- `runs.get` is `GET /v2/runs/<id>` in CBOR, with `remoteRefBehavior`
+  `lazy` and the payloads left out for `resolveData: "none"`, and `resolve`
+  otherwise. Event calls go through
   `/v5/runs/<id>/events` for runs of spec version 9 and later and `/v4`
   before; `events.list` and `events.get` take the client's spec version,
   writes their event's.

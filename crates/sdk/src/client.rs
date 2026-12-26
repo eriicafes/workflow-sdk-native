@@ -59,6 +59,7 @@ impl Client {
     pub(crate) async fn run_finished(&self, run_id: &str) -> Result<bool, Error> {
         let input = RunsGetInput {
             run_id: RunId(run_id.to_owned()),
+            resolve_data: ResolveData::None,
         };
         match self.world.runs().get(input).await {
             Ok(run) => Ok(!matches!(run.status, Status::Pending | Status::Running)),
@@ -297,7 +298,7 @@ impl<T: DeserializeOwned> Run<T> {
 
 impl<T> Run<T> {
     pub(crate) async fn read_status(&self) -> Result<WorkflowRunStatus, Error> {
-        Ok(status(&self.read().await?))
+        Ok(status(&self.read(ResolveData::None).await?))
     }
 
     /// Waits for the run to end and returns how it ended, as the Workflow
@@ -325,7 +326,7 @@ impl<T> Run<T> {
             };
             match self.world.runs().wait_for_terminal_status(wait).await {
                 Ok(run) if run.status.is_terminal() => {
-                    let run = self.read().await?;
+                    let run = self.read(ResolveData::All).await?;
                     return self.ended(&run).await;
                 }
                 Ok(_) => {
@@ -387,9 +388,10 @@ impl<T> Run<T> {
         }
     }
 
-    async fn read(&self) -> Result<entities::Run, Error> {
+    async fn read(&self, resolve_data: ResolveData) -> Result<entities::Run, Error> {
         let input = RunsGetInput {
             run_id: self.id.clone(),
+            resolve_data,
         };
         match self.world.runs().get(input).await {
             Ok(run) => Ok(run),

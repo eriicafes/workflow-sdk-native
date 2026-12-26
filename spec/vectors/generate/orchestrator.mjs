@@ -233,7 +233,9 @@ const eventsPage = ({ data, cursor, seqInBand, maxEvents }) => ({
 });
 
 const call = {
-  runsGet: () => ({ method: 'runs.get', input: { runId: RUN_ID } }),
+  // The run's metadata, without its payloads, as the SDK's delivery reads
+  // it (`runs.get(runId, { resolveData: 'none' })`).
+  runsGet: () => ({ method: 'runs.get', input: { runId: RUN_ID, resolveData: 'none' } }),
   list: () => ({ method: 'events.list', input: { runId: RUN_ID } }),
   key: (deploymentId = '') => ({ method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId } }),
   create: (newEvent, eventCount, seqInBand) => ({ method: 'events.create', input: { runId: RUN_ID, event: newEvent, options: { eventCount, inBand: true, expectedSeqInBand: seqInBand } } }),
@@ -1954,11 +1956,13 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
   // recorded, from the SDK's own code on a World answering as the vectors
   // do, at the vectors' time.
   const { resumeHookOnWorld } = await import(`${SDK}/@workflow/core/dist/runtime/resume-hook.js`);
+  // The params the SDK's resumeHook reads a hook's run with.
+  let runRead;
   const sdkWake = async (status, answered = hook, parentRun) => {
     let wake;
     const world = {
       hooks: { getByToken: async () => answered },
-      runs: { get: async () => parentRun },
+      runs: { get: async (_runId, params) => ((runRead = params), parentRun) },
       getEncryptionKeyForRun: async () => undefined,
       events: { create: async () => ({ event: { eventId: WAKE_EVENT } }) },
       queue: async (queueName, message, opts) => {
@@ -2030,7 +2034,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
     v.answer(c, eventResult(event('run_completed', end.data, NOW)));
     const [g] = v.calls(getHook);
     v.answer(g, ok({ hook: bareHook }));
-    const [r] = v.calls({ method: 'runs.get', input: { runId: PARENT } });
+    const [r] = v.calls({ method: 'runs.get', input: { runId: PARENT, ...runRead } });
     v.answer(r, ok({ run: parentRun }));
     const [k] = v.calls(getKey);
     v.answer(k, ok({ encryptionKey: null }));
@@ -2049,7 +2053,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
     v.answer(c, eventResult(event('run_completed', end.data, NOW)));
     const [g] = v.calls(getHook);
     v.answer(g, ok({ hook: bareHook }));
-    const [r] = v.calls({ method: 'runs.get', input: { runId: PARENT } });
+    const [r] = v.calls({ method: 'runs.get', input: { runId: PARENT, ...runRead } });
     v.answer(r, ok({ run: { ...parentRun, status: 'completed', completedAt: NOW } }));
     v.done({ type: 'ack' }).write(SOURCE);
   }

@@ -436,7 +436,10 @@ impl Notify {
                     let run_id = hook.run_id.clone();
                     self.hook = Some(hook);
                     self.step = NotifyStep::Run;
-                    WorldCall::RunsGet(RunsGetInput { run_id })
+                    WorldCall::RunsGet(RunsGetInput {
+                        run_id,
+                        resolve_data: ResolveData::None,
+                    })
                 }
                 Ok(WorldResult::Hook(hook)) => {
                     self.hook = Some(hook);

@@ -157,14 +157,12 @@ impl VercelWorld {
     /// Reads a run with `runs.get`, without its payloads unless
     /// `resolve_data` asks for them.
     async fn plain_read(&self, id: &RunId, resolve_data: ResolveData) -> Result<Run, WorldError> {
-        let call = WorldCall::RunsGet(RunsGetInput { run_id: id.clone() });
+        let call = WorldCall::RunsGet(RunsGetInput {
+            run_id: id.clone(),
+            resolve_data,
+        });
         match self.storage_call(call).await? {
-            WorldResult::Run(mut run) => {
-                if resolve_data.is_none() {
-                    run.strip_data();
-                }
-                Ok(*run)
-            }
+            WorldResult::Run(run) => Ok(*run),
             other => Err(crate::worlds::unexpected("runs.get", &other)),
         }
     }

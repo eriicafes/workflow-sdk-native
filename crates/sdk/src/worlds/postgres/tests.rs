@@ -304,6 +304,7 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
                     Timestamp(t0),
                     WorldCall::RunsGet(workflow_native_protocol::world::RunsGetInput {
                         run_id: RunId(id.into()),
+                        ..Default::default()
                     }),
                 )
                 .await

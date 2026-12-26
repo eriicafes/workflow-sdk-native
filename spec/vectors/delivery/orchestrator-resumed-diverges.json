@@ -47,7 +47,8 @@
             "call": {
               "method": "runs.get",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
               }
             }
           }
@@ -115,7 +116,7 @@
                   "data": [
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000310",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000313",
                       "eventType": "run_created",
                       "data": {
                         "workflowName": "order",
@@ -126,7 +127,7 @@
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000311",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000314",
                       "eventType": "run_started",
                       "createdAt": 1742984105126,
                       "specVersion": 9
@@ -248,7 +249,7 @@
                       "ok": {
                         "event": {
                           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                          "eventId": "evnt_01JQ8Z5K3M00000000000000312",
+                          "eventId": "evnt_01JQ8Z5K3M00000000000000315",
                           "eventType": "step_started",
                           "data": {
                             "stepName": "charge",
@@ -358,7 +359,7 @@
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000314",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000317",
                     "eventType": "step_completed",
                     "data": {
                       "stepName": "charge",
@@ -373,7 +374,7 @@
                   "events": [
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000313",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000316",
                       "eventType": "step_created",
                       "data": {
                         "stepName": "refund",
@@ -438,7 +439,8 @@
             "call": {
               "method": "runs.get",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
               }
             }
           }
@@ -495,7 +497,7 @@
                   "data": [
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000315",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000318",
                       "eventType": "run_created",
                       "data": {
                         "workflowName": "order",
@@ -506,14 +508,14 @@
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000316",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000319",
                       "eventType": "run_started",
                       "createdAt": 1742984105126,
                       "specVersion": 9
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000312",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000315",
                       "eventType": "step_started",
                       "data": {
                         "stepName": "charge",
@@ -528,7 +530,7 @@
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000314",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000317",
                       "eventType": "step_completed",
                       "data": {
                         "stepName": "charge",
@@ -541,7 +543,7 @@
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000317",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000320",
                       "eventType": "step_created",
                       "data": {
                         "stepName": "charge",

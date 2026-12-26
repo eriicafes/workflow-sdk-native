@@ -10,7 +10,9 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use workflow_native_core::envelope::{self, RunKeys};
-use workflow_native_core::protocol::client::{StreamChunk, StreamRef, StreamsGetChunksInput};
+use workflow_native_core::protocol::client::{
+    ResolveData, StreamChunk, StreamRef, StreamsGetChunksInput,
+};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{RunsGetInput, WorldError};
@@ -699,6 +701,7 @@ pub(crate) async fn lookup_keys(
         None => {
             let input = RunsGetInput {
                 run_id: run_id.clone(),
+                resolve_data: ResolveData::None,
             };
             world
                 .runs()

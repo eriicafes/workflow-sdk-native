@@ -11,6 +11,7 @@ use std::marker::PhantomData;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use workflow_native_core::protocol::client::ResolveData;
 use workflow_native_core::protocol::entities;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::world::{
@@ -436,6 +437,7 @@ static GET_HOOK_BY_TOKEN: StepEntry = StepEntry {
 async fn run_info(client: Client, run_id: String) -> Result<Option<RunInfo>, Error> {
     let input = RunsGetInput {
         run_id: RunId(run_id),
+        resolve_data: ResolveData::None,
     };
     match client.world.runs().get(input).await {
         Ok(run) => Ok(Some(RunInfo {

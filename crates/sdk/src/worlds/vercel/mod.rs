@@ -39,6 +39,7 @@ mod testing;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
+use workflow_native_core::protocol::client::ResolveData;
 use workflow_native_core::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
 
 pub use self::storage::Project;
@@ -1002,6 +1003,7 @@ impl VercelWorld {
             if hook.resume_context.workflow_name.is_empty() {
                 let call = WorldCall::RunsGet(RunsGetInput {
                     run_id: hook.run_id.clone(),
+                    resolve_data: ResolveData::None,
                 });
                 if let WorldResult::Run(run) = self.storage_call(call).await? {
                     hook.resume_context.workflow_name = run.workflow_name;

@@ -18,7 +18,7 @@ use crate::delivery::{
 use crate::devalue::Spliceable;
 use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::{ErrorRecord, PLAIN_ERROR};
-use crate::protocol::client::{Pagination, SortOrder};
+use crate::protocol::client::{Pagination, ResolveData, SortOrder};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
     Event, EventKind, NewEvent, RunFailedData, StepResultData, StepStartedData,
@@ -232,6 +232,7 @@ impl StepDelivery {
         }
         let call = WorldCall::RunsGet(RunsGetInput {
             run_id: machine.message.run_id.clone(),
+            resolve_data: ResolveData::None,
         });
         Ok((machine, Action::Effects(vec![call])))
     }
@@ -789,6 +790,7 @@ impl StepDelivery {
                     };
                     return Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
                         run_id: self.message.run_id.clone(),
+                        resolve_data: ResolveData::All,
                     })]);
                 }
                 self.run_attempt(attempt, started_at, input, run, context)

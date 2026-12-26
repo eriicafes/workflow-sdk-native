@@ -15,6 +15,7 @@ use crate::worlds::{
 pub(crate) async fn run_usage(world: &dyn World, run_id: &RunId) -> Result<Value, Failure> {
     let input = RunsGetInput {
         run_id: run_id.clone(),
+        resolve_data: ResolveData::None,
     };
     let run = world.runs().get(input).await?;
     let mut counts = Counts::default();

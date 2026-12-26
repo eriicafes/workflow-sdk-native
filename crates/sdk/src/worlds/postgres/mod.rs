@@ -199,11 +199,15 @@ impl Storage {
     /// than the queue's.
     async fn call(&self, now: Timestamp, call: WorldCall) -> Result<WorldResult, WorldError> {
         match call {
-            WorldCall::RunsGet(RunsGetInput { run_id }) => self
-                .db
-                .get_run(&run_id.0)
-                .await
-                .map(|run| WorldResult::Run(Box::new(run))),
+            WorldCall::RunsGet(RunsGetInput {
+                run_id,
+                resolve_data,
+            }) => self.db.get_run(&run_id.0).await.map(|mut run| {
+                if resolve_data.is_none() {
+                    run.strip_data();
+                }
+                WorldResult::Run(Box::new(run))
+            }),
             WorldCall::EventsList(input) => {
                 self.db.list_events(input).await.map(WorldResult::Events)
             }

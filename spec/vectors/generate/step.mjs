@@ -105,7 +105,9 @@ const eventsPage = ({ data, cursor, seqInBand, maxEvents }) => ({
 });
 
 const call = {
-  runsGet: () => ({ method: 'runs.get', input: { runId: RUN_ID } }),
+  // The run's metadata, without its payloads, as the SDK's step handler
+  // reads it (`runs.get(runId, { resolveData: 'none' })`).
+  runsGet: () => ({ method: 'runs.get', input: { runId: RUN_ID, resolveData: 'none' } }),
   list: (cursor) => ({ method: 'events.list', input: { runId: RUN_ID, ...(cursor ? { pagination: { cursor } } : {}) } }),
   key: () => ({ method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId: '' } }),
   get: (eventId) => ({ method: 'events.get', input: { runId: RUN_ID, eventId } }),

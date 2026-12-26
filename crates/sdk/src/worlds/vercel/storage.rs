@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use ciborium::value::Value;
 use serde::de::DeserializeOwned;
-use workflow_native_protocol::entities::Hook;
+use workflow_native_protocol::client::ResolveData;
+use workflow_native_protocol::entities::{Hook, Run};
 use workflow_native_protocol::event::{Event, EventType};
 use workflow_native_protocol::ids::RunId;
 use workflow_native_protocol::payload::Payload;
@@ -274,7 +275,7 @@ struct Operation {
 }
 
 enum Call {
-    RunsGet(RunId),
+    RunsGet(RunId, ResolveData),
     List {
         input: EventsListInput,
         /// Events of a full-log read whose stream was cut, kept across
@@ -337,7 +338,10 @@ impl Operation {
     /// Prepares a World call.
     fn new(config: Config, call: WorldCall, now: Timestamp) -> Self {
         let call = match call {
-            WorldCall::RunsGet(RunsGetInput { run_id }) => Call::RunsGet(run_id),
+            WorldCall::RunsGet(RunsGetInput {
+                run_id,
+                resolve_data,
+            }) => Call::RunsGet(run_id, resolve_data),
             WorldCall::EventsList(input) => Call::List {
                 input,
                 events: Vec::new(),
@@ -414,7 +418,7 @@ impl Operation {
                     headers.push(("Content-Type".into(), "application/octet-stream".into()))
                 }
                 (Method::Put, _) => headers.push(("X-Stream-Multi".into(), "true".into())),
-                (Method::Get, Call::RunsGet(_)) => {
+                (Method::Get, Call::RunsGet(..)) => {
                     headers.push(("Accept".into(), "application/cbor".into()))
                 }
                 _ => {}
@@ -428,11 +432,12 @@ impl Operation {
             }
         };
         match &self.call {
-            Call::RunsGet(run) => request(
+            Call::RunsGet(run, resolve) => request(
                 Method::Get,
                 format!(
-                    "{base}/v2/runs/{}?remoteRefBehavior=resolve",
-                    component(run.as_str())
+                    "{base}/v2/runs/{}?remoteRefBehavior={}",
+                    component(run.as_str()),
+                    client::ref_behavior(*resolve)
                 ),
                 Vec::new(),
             ),
@@ -589,12 +594,18 @@ impl Operation {
             return Handled::Fault(self.refused(refusal(response, self.operation_name(), now)));
         }
         match &mut self.call {
-            Call::RunsGet(_) => {
+            Call::RunsGet(_, resolve) => {
                 let value = match body_value(response) {
                     Ok(value) => normalize(value),
                     Err(error) => return Handled::Fault(parse_fault(error)),
                 };
-                Handled::Done(entity(value, "run").map(|run| WorldResult::Run(Box::new(run))))
+                let strip = resolve.is_none();
+                Handled::Done(entity(value, "run").map(|mut run: Run| {
+                    if strip {
+                        run.strip_data();
+                    }
+                    WorldResult::Run(Box::new(run))
+                }))
             }
             Call::List {
                 input,
@@ -796,7 +807,9 @@ impl Operation {
         } = refused;
         {
             match &self.call {
-                Call::RunsGet(run) if status == 404 => error = errors::run_not_found(run.as_str()),
+                Call::RunsGet(run, _) if status == 404 => {
+                    error = errors::run_not_found(run.as_str())
+                }
                 Call::Create(input)
                     if status == 404
                         && code.is_some()
@@ -933,13 +946,13 @@ impl Operation {
     fn is_read(&self) -> bool {
         matches!(
             self.call,
-            Call::RunsGet(_) | Call::List { .. } | Call::Get(..)
+            Call::RunsGet(..) | Call::List { .. } | Call::Get(..)
         )
     }
 
     fn operation_name(&self) -> &'static str {
         match &self.call {
-            Call::RunsGet(_) => "GET /v2/runs",
+            Call::RunsGet(..) => "GET /v2/runs",
             Call::List { .. } => "v4 listEvents",
             Call::Get(..) => "v4 getEvent",
             Call::Create(_) => "v4 createEvent",

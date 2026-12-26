@@ -289,7 +289,7 @@ export class RemoteWorld implements World {
 				? {
 						experimentalSetAttributes: async (runId, changes, options) => {
 							await client.call<RPC.Empty>("runs.setAttributes", { runId, changes, ...(options?.allowReservedAttributes ? { allowReservedAttributes: true } : {}) });
-							const run = await client.call<Pick<RPC.Run, "attributes">>("runs.get", { runId });
+							const run = await client.call<Pick<RPC.Run, "attributes">>("runs.get", { runId, resolveData: "none" });
 							return { attributes: run.attributes };
 						},
 					}

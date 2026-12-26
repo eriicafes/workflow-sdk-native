@@ -304,12 +304,18 @@ impl Storage {
     /// no queue and encrypts nothing.
     pub fn call(&mut self, now: Timestamp, call: WorldCall) -> Result<WorldResult, WorldError> {
         match call {
-            WorldCall::RunsGet(RunsGetInput { run_id }) => {
-                let row = self
+            WorldCall::RunsGet(RunsGetInput {
+                run_id,
+                resolve_data,
+            }) => {
+                let mut row = self
                     .store()
                     .get_run(&run_id.0)
                     .map_err(store_error)?
                     .ok_or_else(|| errors::run_not_found(&run_id.0))?;
+                if resolve_data.is_none() {
+                    row.run.strip_data();
+                }
                 Ok(WorldResult::Run(Box::new(row.run)))
             }
             WorldCall::EventsList(input) => self.list_events(input).map(WorldResult::Events),

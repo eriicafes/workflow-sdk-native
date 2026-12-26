@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use workflow_native_core::envelope::Compression;
+use workflow_native_core::protocol::client::ResolveData;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::world::{RunsGetInput, WorldError};
@@ -132,6 +133,7 @@ pub(crate) async fn outside_key(
     };
     let input = RunsGetInput {
         run_id: run_id.clone(),
+        resolve_data: ResolveData::None,
     };
     let run = match world.runs().get(input).await {
         Ok(run) => run,
@@ -232,6 +234,7 @@ impl<T> Run<T> {
         }
         let input = RunsGetInput {
             run_id: self.id.clone(),
+            resolve_data: ResolveData::None,
         };
         let run = self
             .world

@@ -161,6 +161,7 @@ async fn reserved_attributes_need_permission() {
         .runs()
         .get(RunsGetInput {
             run_id: RunId(run.run_id().to_owned()),
+            ..Default::default()
         })
         .await
         .unwrap();

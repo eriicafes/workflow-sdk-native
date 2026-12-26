@@ -269,6 +269,21 @@ test("a run_started of a running run passes to the core as the World answers it"
   assert.equal(err.sentinel, "run_already_started");
 });
 
+test("runs.get reads the run with the payloads the core asks for", async () => {
+  const asked = [];
+  const world = {
+    runs: {
+      async get(id, params) {
+        asked.push(params.resolveData);
+        return { runId: id };
+      },
+    },
+  };
+  await callWorld(world, { method: "runs.get", input: { runId, resolveData: "none" } });
+  await callWorld(world, { method: "runs.get", input: { runId } });
+  assert.deepEqual(asked, ["none", "all"]);
+});
+
 test("runs.getEncryptionKey answers the World's key for the run's deployment", async () => {
   const key = new Uint8Array(32).fill(7);
   let asked;

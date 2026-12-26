@@ -58,6 +58,7 @@ pub(crate) async fn cancel_run(
 ) -> Result<(), WorldError> {
     let get = RunsGetInput {
         run_id: run_id.clone(),
+        resolve_data: ResolveData::None,
     };
     let run = match world.runs().get(get).await {
         Ok(run) => Some(run),
@@ -361,6 +362,7 @@ pub(crate) async fn wake_up_run(
         .runs()
         .get(RunsGetInput {
             run_id: run_id.clone(),
+            resolve_data: ResolveData::None,
         })
         .await?;
     let mut created = Vec::new();
@@ -504,6 +506,7 @@ pub(crate) async fn cancel_runs(
             .for_each_concurrent(CANCEL_RUNS_FALLBACK_CONCURRENCY, |result| async move {
                 let get = RunsGetInput {
                     run_id: result.run_id.clone(),
+                    resolve_data: ResolveData::None,
                 };
                 match world.runs().get(get).await {
                     Ok(run) => notify_parent(world, &run, "cancelled").await,
@@ -860,7 +863,10 @@ mod tests {
         assert_eq!(result.results[1].outcome, CancelOutcome::NotFound);
         let run = world
             .runs()
-            .get(RunsGetInput { run_id: child })
+            .get(RunsGetInput {
+                run_id: child,
+                ..RunsGetInput::default()
+            })
             .await
             .unwrap();
         assert_eq!(run.status, Status::Cancelled);

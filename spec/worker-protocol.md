@@ -313,7 +313,9 @@ orchestrator. Its writes are **in-band**: fenced by the run's in-band count,
 so when two orchestrators of a run overlap, the World refuses the later
 writer.
 
-1. Read the run (`runs.get`). A terminal run ends the delivery with `Ack`.
+1. Read the run (`runs.get`, its metadata only, `resolveData: "none"`, as
+   the SDK reads it; the core reads every run so). A terminal run ends the
+   delivery with `Ack`.
    The delivery of an intermediate hop of a wait's timer reads nothing: it
    queues the next hop and acknowledges (see Waits). A run of a spec version
    before 9 belongs to the Workflow SDK's earlier orchestrator: the

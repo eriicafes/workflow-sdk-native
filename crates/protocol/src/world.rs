@@ -90,6 +90,9 @@ impl WorldCall {
 pub struct RunsGetInput {
     /// The run.
     pub run_id: RunId,
+    /// Whether the run carries its payloads, its input and output.
+    #[serde(default, skip_serializing_if = "crate::client::is_all")]
+    pub resolve_data: crate::client::ResolveData,
 }
 
 /// The arguments of `runs.getEncryptionKey`.

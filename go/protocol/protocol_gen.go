@@ -3763,6 +3763,8 @@ type RunsGetEncryptionKeyInput struct {
 type RunsGetInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
+	// Whether the run carries its payloads, its input and output.
+	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
 
 // RunsListInput is the arguments of `runs.list`.
@@ -23933,12 +23935,19 @@ func (v *RunsGetInput) encodeCBOR(e *encoder) {
 
 func (v *RunsGetInput) fieldCount() int {
 	n := 1
+	if v.ResolveData != "" {
+		n++
+	}
 	return n
 }
 
 func (v *RunsGetInput) encodeFields(e *encoder) {
 	e.text("runId")
 	e.text(string(v.RunID))
+	if v.ResolveData != "" {
+		e.text("resolveData")
+		e.text(string(v.ResolveData))
+	}
 }
 
 func (v *RunsGetInput) decodeCBOR(d *decoder) {
@@ -23952,6 +23961,8 @@ func (v *RunsGetInput) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "runId":
 			v.RunID = RunID(d.text())
+		case "resolveData":
+			v.ResolveData = ResolveData(d.text())
 		default:
 			d.skip()
 		}

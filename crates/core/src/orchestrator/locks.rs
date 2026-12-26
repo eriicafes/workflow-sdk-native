@@ -11,6 +11,7 @@
 //! `lock_acquired` naming the request's slot. A lock write that hands slots
 //! to other runs' waiting calls wakes those runs.
 
+use crate::protocol::client::ResolveData;
 use crate::protocol::world::RunsGetInput;
 use std::collections::HashSet;
 
@@ -379,6 +380,7 @@ impl OrchestratorDelivery {
                         };
                         return Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
                             run_id: self.message.run_id.clone(),
+                            resolve_data: ResolveData::None,
                         })]);
                     }
                     CallWrite::Lock(..) if validation_failure(&error) || lock_refusal(&error) => {

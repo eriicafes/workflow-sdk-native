@@ -49,7 +49,8 @@
             "call": {
               "method": "runs.get",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
               }
             }
           }
@@ -117,7 +118,7 @@
                   "data": [
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000453",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000456",
                       "eventType": "run_created",
                       "data": {
                         "workflowName": "order",
@@ -128,7 +129,7 @@
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000454",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000457",
                       "eventType": "run_started",
                       "createdAt": 1742984105126,
                       "specVersion": 9
@@ -291,7 +292,7 @@
                       "ok": {
                         "event": {
                           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                          "eventId": "evnt_01JQ8Z5K3M00000000000000455",
+                          "eventId": "evnt_01JQ8Z5K3M00000000000000458",
                           "eventType": "wait_created",
                           "data": {
                             "resumeAt": 1743164115076,

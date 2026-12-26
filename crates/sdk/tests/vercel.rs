@@ -629,6 +629,7 @@ impl Fake {
     async fn run(&self, id: &str) -> workflow::worlds::Run {
         let input = RunsGetInput {
             run_id: RunId(id.to_owned()),
+            ..Default::default()
         };
         self.state.store.runs().get(input).await.unwrap()
     }
@@ -1155,6 +1156,7 @@ async fn get_event(state: &State, run: &str, event: &str) -> HttpResponse {
 async fn get_run(state: &State, run: &str) -> HttpResponse {
     let input = RunsGetInput {
         run_id: RunId(run.to_owned()),
+        ..Default::default()
     };
     match state.store.runs().get(input).await {
         Ok(run) => HttpResponse::cbor(&Value::serialized(&run).unwrap()),

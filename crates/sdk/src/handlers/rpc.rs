@@ -77,11 +77,12 @@ impl Server {
             "runs.get" => {
                 let input = incoming(input, None);
                 let run_id = run_id(&input)?;
-                let mut run = self.run(&run_id).await?;
-                if resolve_none(&input) {
-                    run.strip_data();
-                }
-                Ok(to_wire(&run))
+                let resolve_data = if resolve_none(&input) {
+                    ResolveData::None
+                } else {
+                    ResolveData::All
+                };
+                Ok(to_wire(&self.run(&run_id, resolve_data).await?))
             }
             "runs.list" => {
                 let mut input = incoming(input, None);
@@ -365,10 +366,16 @@ impl Server {
         Ok(client_output(result))
     }
 
-    /// Reads a run.
-    pub(crate) async fn run(&self, run_id: &RunId) -> Result<entities::Run, Failure> {
+    /// Reads a run, with its payloads unless `resolve_data` leaves them
+    /// out.
+    pub(crate) async fn run(
+        &self,
+        run_id: &RunId,
+        resolve_data: ResolveData,
+    ) -> Result<entities::Run, Failure> {
         let input = RunsGetInput {
             run_id: run_id.clone(),
+            resolve_data,
         };
         Ok(self.world.runs().get(input).await?)
     }
@@ -405,7 +412,7 @@ impl Server {
                 Ok(event_result(&result))
             }
             Err(error) if error.sentinel == "run_already_started" => {
-                let run = self.run(run_id).await?;
+                let run = self.run(run_id, ResolveData::All).await?;
                 Ok(map(vec![("run", to_wire(&run)), ("allocated", int(0))]))
             }
             Err(error) => Err(self.detailed(run_id, error).await),
@@ -415,7 +422,7 @@ impl Server {
     /// Adds the details of an error that has some.
     async fn detailed(&self, run_id: &RunId, error: WorldError) -> Failure {
         let details = match error.sentinel.as_str() {
-            "run_expired" => match self.run(run_id).await {
+            "run_expired" => match self.run(run_id, ResolveData::None).await {
                 Ok(run) => Some(map(vec![
                     ("runId", Value::Text(run.run_id.0.clone())),
                     ("runStatus", to_wire(&run.status)),

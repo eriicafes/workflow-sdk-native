@@ -51,7 +51,8 @@
             "call": {
               "method": "runs.get",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
               }
             }
           }
@@ -213,7 +214,7 @@
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000207",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000210",
                     "eventType": "rate_acquired",
                     "data": {
                       "createdSlot": 3
@@ -325,7 +326,7 @@
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000208",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000211",
                     "eventType": "run_completed",
                     "data": {
                       "output": "ZGV2bFsxXQ=="

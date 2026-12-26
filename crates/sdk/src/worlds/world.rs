@@ -264,9 +264,10 @@ pub trait Runs: Send + Sync {
         Box::pin(async move {
             let deadline = tokio::time::Instant::now() + input.timeout;
             let mut delay = Duration::from_millis(50);
-            let mut run = loop {
+            Ok(loop {
                 let get = RunsGetInput {
                     run_id: input.run_id.clone(),
+                    resolve_data: input.resolve_data,
                 };
                 let run = self.get(get).await?;
                 let now = tokio::time::Instant::now();
@@ -275,11 +276,7 @@ pub trait Runs: Send + Sync {
                 }
                 tokio::time::sleep_until((now + delay).min(deadline)).await;
                 delay = (delay * 2).min(Duration::from_secs(1));
-            };
-            if input.resolve_data.is_none() {
-                run.strip_data();
-            }
-            Ok(run)
+            })
         })
     }
 
@@ -393,19 +390,16 @@ pub async fn get_each<R: Runs + ?Sized>(
     runs: &R,
     input: RunsGetManyInput,
 ) -> Result<Vec<Option<Run>>, WorldError> {
-    let reads = input
-        .run_ids
-        .into_iter()
-        .map(|run_id| runs.get(RunsGetInput { run_id }));
+    let reads = input.run_ids.into_iter().map(|run_id| {
+        runs.get(RunsGetInput {
+            run_id,
+            resolve_data: input.resolve_data,
+        })
+    });
     let mut found = Vec::new();
     for read in futures_util::future::join_all(reads).await {
         match read {
-            Ok(mut run) => {
-                if input.resolve_data.is_none() {
-                    run.strip_data();
-                }
-                found.push(Some(run));
-            }
+            Ok(run) => found.push(Some(run)),
             Err(error) if error.code == WorldErrorCode::NotFound => found.push(None),
             Err(error) => return Err(error),
         }

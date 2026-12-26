@@ -397,7 +397,10 @@ async fn workflows_start_and_await_child_runs() {
     for id in ids {
         let child = world
             .runs()
-            .get(RunsGetInput { run_id: RunId(id) })
+            .get(RunsGetInput {
+                run_id: RunId(id),
+                ..Default::default()
+            })
             .await
             .unwrap();
         assert_eq!(child.attributes["$parentRunId"], run.run_id());
