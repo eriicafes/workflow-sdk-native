@@ -448,12 +448,14 @@ impl Session {
                         engine,
                         run,
                         restore,
+                        tail_load,
                         events,
                     } = *ask;
                     actions.push(Action::SandboxReplay {
                         engine,
                         run,
                         restore,
+                        tail_load,
                         events,
                     });
                 }

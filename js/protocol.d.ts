@@ -58,6 +58,12 @@ export type Action = {
    */
   restore?: CheckpointSource | null;
   /**
+   * With `restore`, the delivery read only the log after the
+   * checkpoint's cursor, rather than finding the checkpoint once it
+   * read the whole log (the SDK's `tailLoaded`).
+   */
+  tailLoad?: boolean;
+  /**
    * The events, their payloads opened, in the order the workflow
    * consumes them.
    */

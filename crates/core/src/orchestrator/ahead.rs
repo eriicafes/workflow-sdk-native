@@ -388,6 +388,9 @@ impl OrchestratorDelivery {
         let ahead = std::mem::take(&mut self.ahead);
         let committed = self.log.events.len() - ahead.len();
         self.log.events.truncate(committed);
+        // The log positions before the outcomes, counting those a restored
+        // checkpoint holds.
+        let committed_positions = self.log.positions() as usize;
         let mut batch = match result {
             Some(Ok(WorldResult::EventBatch(batch))) => batch,
             Some(Err(error)) => return Err(self.refused(now, CALL, &error)),
@@ -432,7 +435,7 @@ impl OrchestratorDelivery {
             .iter()
             .enumerate()
             .map(|(index, outcome)| {
-                let slot = (committed + 1 + index) as u64;
+                let slot = (committed_positions + 1 + index) as u64;
                 (slot, outcome.event.kind.event_type().as_str())
             })
             .collect();
@@ -513,7 +516,7 @@ impl OrchestratorDelivery {
     /// writer displaced an outcome written ahead, with no run-ahead for the
     /// rest of it, as the SDK's QuickJS orchestrator does (exit
     /// `run-ahead-restart`).
-    fn restart_after_displacement(&mut self, reason: String) {
+    pub(super) fn restart_after_displacement(&mut self, reason: String) {
         self.reload_log = true;
         self.run_ahead_restarts += 1;
         self.info(

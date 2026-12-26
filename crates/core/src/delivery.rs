@@ -146,6 +146,7 @@ pub(crate) struct SandboxAsk {
     pub(crate) engine: WorkflowVm,
     pub(crate) run: Option<Box<Run>>,
     pub(crate) restore: Option<CheckpointSource>,
+    pub(crate) tail_load: bool,
     pub(crate) events: Vec<Event>,
 }
 

@@ -73,6 +73,11 @@ pub(super) struct Checkpoints {
     final_feed: Option<crate::protocol::worker::DeliveryOutcome>,
     /// The delivery handed the workflow its own writes before it ended.
     fed_final: bool,
+    /// The engine couldn't restore the parked heap the delivery handed it.
+    offered_parked: bool,
+    /// The highest position a restored workflow consumed an event with no
+    /// `consumedThrough` mark at (the SDK's `consumedUnmarkedSlot`).
+    consumed_unmarked: u64,
     /// The sleeps of a restored workflow created before its checkpoint's
     /// cursor, which the log the delivery read doesn't hold: the SDK's
     /// QuickJS orchestrator completes them from its VM's pending
@@ -877,10 +882,55 @@ impl OrchestratorDelivery {
         self.checkpoint.fallback = Some(reason);
         if self.checkpoint.restored == Some(CheckpointSource::Parked) {
             self.checkpoint.evict = true;
+            self.checkpoint.offered_parked = true;
         }
         self.checkpoint.restored = None;
         self.full_loads();
         self.read_run()
+    }
+
+    /// Whether the delivery read only the log after the checkpoint it
+    /// restores from.
+    pub(super) fn checkpoint_tail_loaded(&self) -> bool {
+        !self.checkpoint.loaded_after_load
+    }
+
+    /// Checks the events at `order` of the log, about to be handed to a
+    /// workflow restored from a checkpoint, against what it consumed, as
+    /// the SDK's QuickJS orchestrator checks what it feeds its VM
+    /// (`checkFedOrder`): another delivery's event whose mark is below a
+    /// position the workflow consumed unmarked was consumed before it, so
+    /// the workflow's state is not a prefix of the run's consumption order.
+    /// The reason the delivery starts over from a fresh load, which drops a
+    /// checkpoint the write crossed; `None` when nothing crosses.
+    pub(super) fn crosses_restored(&mut self, order: &[usize], held: bool) -> Option<String> {
+        if self.log.restored == 0 {
+            return None;
+        }
+        if !held {
+            // The tail the workflow is restored with was checked as read.
+            self.checkpoint.consumed_unmarked = self.log.restored;
+        }
+        for &index in order {
+            let event = &self.log.events[index];
+            let Some(slot) = event.event_id.slot() else {
+                continue;
+            };
+            match event.consumed_through {
+                None => {
+                    self.checkpoint.consumed_unmarked = self.checkpoint.consumed_unmarked.max(slot);
+                }
+                Some(mark) if held && mark < self.checkpoint.consumed_unmarked => {
+                    return Some(format!(
+                        "the {} at {} is ordered before an event the VM already consumed",
+                        event.kind.event_type().as_str(),
+                        event.event_id.0
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+        None
     }
 
     /// Takes where the workflow stopped, for the checkpoint the delivery
@@ -1051,11 +1101,12 @@ impl OrchestratorDelivery {
         });
         let policy = self.policy_threshold();
         let total = self.total_events();
-        let restored_parked = self.checkpoint.restored == Some(CheckpointSource::Parked);
+        let restored_parked = self.checkpoint.restored == Some(CheckpointSource::Parked)
+            || self.checkpoint.offered_parked;
         if self.handler_threshold() > 0 || restored_parked {
             done.telemetry = Some(CheckpointTelemetry {
                 restored: self.checkpoint.restored,
-                tail_load: self.checkpoint.restored.is_some() && !self.checkpoint.loaded_after_load,
+                tail_load: self.checkpoint.restored.is_some() && self.checkpoint_tail_loaded(),
                 fallback_reason: self.checkpoint.fallback.clone().or_else(|| {
                     self.checkpoint
                         .probed

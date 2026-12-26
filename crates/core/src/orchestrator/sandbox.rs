@@ -83,6 +83,12 @@ impl OrchestratorDelivery {
         if let Some(resume) = &mut self.resume {
             resume.replay_started(now);
         }
+        if let Some(reason) = self.crosses_restored(&order[fed.unwrap_or(0)..], fed.is_some()) {
+            self.restart_after_displacement(reason);
+            self.restart = true;
+            self.sandbox_fed = None;
+            return self.read_run();
+        }
         let mut events = Vec::with_capacity(order.len() - fed.unwrap_or(0));
         for &index in &order[fed.unwrap_or(0)..] {
             match open_event(&self.log.events[index], self.keys.as_ref()) {
@@ -95,10 +101,12 @@ impl OrchestratorDelivery {
         self.unseen_events = false;
         self.state = State::Replaying;
         let run = fed.is_none().then(|| Box::new(self.run().clone()));
+        let tail_load = restore.is_some() && self.checkpoint_tail_loaded();
         Action::SandboxReplay(Box::new(SandboxAsk {
             engine,
             run,
             restore,
+            tail_load,
             events,
         }))
     }

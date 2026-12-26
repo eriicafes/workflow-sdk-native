@@ -100,6 +100,10 @@ type ActionSandboxReplay struct {
 	Restore *CheckpointSource `cbor:"restore,omitempty"`
 	// The run, when the replay starts the workflow over.
 	Run *Run `cbor:"run,omitempty"`
+	// With `restore`, the delivery read only the log after the
+	// checkpoint's cursor, rather than finding the checkpoint once it
+	// read the whole log (the SDK's `tailLoaded`).
+	TailLoad bool `cbor:"tailLoad,omitempty"`
 }
 
 type ActionLoadCheckpoint struct {
@@ -5942,6 +5946,9 @@ func (v *ActionSandboxReplay) fieldCount() int {
 	if v.Restore != nil {
 		n++
 	}
+	if v.TailLoad {
+		n++
+	}
 	return n
 }
 
@@ -5959,6 +5966,10 @@ func (v *ActionSandboxReplay) encodeFields(e *encoder) {
 	if v.Restore != nil {
 		e.text("restore")
 		e.text(string((*v.Restore)))
+	}
+	if v.TailLoad {
+		e.text("tailLoad")
+		e.bool(bool(v.TailLoad))
 	}
 	e.text("events")
 	e.arrayHeader(len(v.Events))
@@ -5994,6 +6005,8 @@ func (v *ActionSandboxReplay) decodeCBOR(d *decoder) {
 				(*p0) = CheckpointSource(d.text())
 				v.Restore = p0
 			}
+		case "tailLoad":
+			v.TailLoad = d.boolean()
 		case "events":
 			if n0, ok := d.arrayHeader(); ok {
 				list0 := make([]Event, 0, capacity(n0))

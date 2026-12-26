@@ -1647,12 +1647,14 @@ fn sandbox_messages_round_trip() {
             start_hook: None,
         })),
         restore: Some(CheckpointSource::Storage),
+        tail_load: true,
         events: vec![step_created_event()],
     });
     round_trip(&Action::SandboxReplay {
         engine: WorkflowVm::Quickjs,
         run: None,
         restore: None,
+        tail_load: false,
         events: Vec::new(),
     });
     round_trip(&Action::LoadCheckpoint {

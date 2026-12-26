@@ -523,6 +523,11 @@ pub enum Action {
         /// the run's start: `events` are those after it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         restore: Option<crate::sandbox::CheckpointSource>,
+        /// With `restore`, the delivery read only the log after the
+        /// checkpoint's cursor, rather than finding the checkpoint once it
+        /// read the whole log (the SDK's `tailLoaded`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tail_load: bool,
         /// The events, their payloads opened, in the order the workflow
         /// consumes them.
         events: Vec<Event>,

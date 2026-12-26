@@ -190,6 +190,10 @@
               ],
               "description": "With `run`, the checkpoint the workflow starts from instead of\nthe run's start: `events` are those after it."
             },
+            "tailLoad": {
+              "type": "boolean",
+              "description": "With `restore`, the delivery read only the log after the\ncheckpoint's cursor, rather than finding the checkpoint once it\nread the whole log (the SDK's `tailLoaded`)."
+            },
             "events": {
               "type": "array",
               "items": {
