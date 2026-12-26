@@ -20,6 +20,7 @@ mod children;
 mod first;
 mod hooks;
 mod inline;
+mod latency;
 pub(crate) mod locks;
 mod replay;
 mod timers;
@@ -49,8 +50,8 @@ use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
-    CHILD_RUN_COMPLETION_TOKEN_PREFIX, Command, CommandReply, DeliveryOutcome, DeliveryStart,
-    InlinePolicy, ReplayResult, RunInfo, StepOutcome,
+    ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, Command, CommandReply, DeliveryOutcome,
+    DeliveryStart, InlinePolicy, ReplayResult, RunInfo, StepOutcome,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
@@ -239,6 +240,17 @@ pub(crate) struct OrchestratorDelivery {
     /// The claims made again of the rate limit slot being claimed, which
     /// the World found too early.
     rate_retries: usize,
+    /// Whether the delivery's first read of the log held nothing but the
+    /// run's creation and start and attribute writes, once read.
+    started_clean: Option<bool>,
+    /// When the answer to the `run_started` the delivery wrote arrived.
+    run_started_at: Option<Timestamp>,
+    /// When the replay of the current pass began, and whether it resumed
+    /// the workflow the SDK held rather than replaying it from its start.
+    replay_began: Timestamp,
+    replay_retained: bool,
+    /// What the first inline step of the pass's batch measures.
+    batch_tracking: Option<latency::Tracking>,
     state: State,
 }
 
@@ -522,6 +534,11 @@ impl OrchestratorDelivery {
             lock_wakes: Vec::new(),
             lock_tick_arms: Vec::new(),
             rate_retries: 0,
+            started_clean: None,
+            run_started_at: None,
+            replay_began: start.now,
+            replay_retained: false,
+            batch_tracking: None,
             state: State::ReadRun,
             start,
             message,
@@ -658,6 +675,9 @@ impl OrchestratorDelivery {
                 if self.stopped_at_limit {
                     return self.fail_max_events();
                 }
+                if self.started_clean.is_none() {
+                    self.started_clean = Some(self.log.started_clean());
+                }
                 if self.run().status == Status::Pending {
                     let event = self.run_started(now);
                     self.state = State::StartRun;
@@ -682,10 +702,14 @@ impl OrchestratorDelivery {
                         self.run = Some(run);
                     }
                     self.merge(*result);
+                    self.run_started_at = Some(now);
                     self.resume_hook(now)
                 }
                 result => match self.written(now, result) {
-                    Ok(()) => self.resume_hook(now),
+                    Ok(()) => {
+                        self.run_started_at = Some(now);
+                        self.resume_hook(now)
+                    }
                     Err(action) => action,
                 },
             },
@@ -699,10 +723,14 @@ impl OrchestratorDelivery {
             }
             State::ResilientStart => match results.next() {
                 Some(Ok(WorldResult::Event(result))) if result.run.is_some() => {
+                    self.run_started_at = Some(now);
                     let run = result.run.expect("the answer holds the run");
                     self.run_found(run)
                 }
-                Some(Ok(_)) => self.read_run(),
+                Some(Ok(_)) => {
+                    self.run_started_at = Some(now);
+                    self.read_run()
+                }
                 Some(Err(error)) if error.sentinel == RUN_ALREADY_STARTED => self.read_run(),
                 Some(Err(error)) if self.start_hook_refused(&error) => {
                     Action::Done(DeliveryOutcome::Ack)
@@ -1109,6 +1137,7 @@ impl OrchestratorDelivery {
     /// Records what the workflow declared, as in-band writes: its hooks one
     /// at a time, then its steps and waits.
     fn declare(&mut self, now: Timestamp, pass: Pass) -> Action {
+        self.batch_tracking = self.latency_tracking(now, &pass);
         if Self::has_hook_writes(&pass) {
             return self.begin_hook_writes(now, pass, None);
         }
@@ -1133,6 +1162,7 @@ impl OrchestratorDelivery {
             .partition(|step| step.input_error.is_some());
         let policies: Vec<InlinePolicy> = steps.iter().map(|step| step.inline).collect();
         let inline = self.plan_inline(now, &policies);
+        let first_inline = self.inline_queue.len();
         let mut events = Vec::new();
         self.wrote_attributes = !pass.attributes.is_empty() || !failed.is_empty();
         for (id, data) in &pass.attributes {
@@ -1153,6 +1183,10 @@ impl OrchestratorDelivery {
                     started: true,
                     input: step.input.clone(),
                     step_state: None,
+                    preclaimed: true,
+                    start_sent: Some(now),
+                    code_started: None,
+                    tracking: None,
                 });
                 EventKind::StepStarted(StepStartedData {
                     step_name: step.name.clone(),
@@ -1174,6 +1208,10 @@ impl OrchestratorDelivery {
         }
         if let Err(action) = self.queue_open_inline() {
             return action;
+        }
+        let tracking = self.batch_tracking.take();
+        if let Some(first) = self.inline_queue.get_mut(first_inline) {
+            first.tracking = tracking.map(Box::new);
         }
         for (id, resume_at) in &pass.waits {
             let kind = EventKind::WaitCreated(WaitCreatedData {
@@ -1216,6 +1254,72 @@ impl OrchestratorDelivery {
         let call = self.create_batch(chunk);
         self.state = State::Declare { rest: chunks };
         Action::Effects(vec![call])
+    }
+
+    /// Decides what the first step the pass's batch runs inline measures,
+    /// from the log as the replay saw it.
+    fn latency_tracking(&self, now: Timestamp, pass: &Pass) -> Option<latency::Tracking> {
+        let (has_waits, has_hooks) = self.holds_waits_and_hooks(pass);
+        let run = self.run();
+        latency::tracking(latency::Scheduling {
+            events: &self.log.events,
+            started_clean: self.started_clean == Some(true),
+            run_created_at: Some(
+                crate::seed::run_created_at(&run.run_id.0)
+                    .map_or(run.created_at, |time| Timestamp(time as i64)),
+            ),
+            run_started_at: self.run_started_at,
+            replay_ms: now.0 - self.replay_began.0,
+            has_waits,
+            has_hooks,
+            retained: self.replay_retained,
+        })
+    }
+
+    /// Reports whether the workflow holds a wait that is not over, and a
+    /// hook it has not disposed of, as the Workflow SDK counts the waits and
+    /// hooks of a suspension.
+    fn holds_waits_and_hooks(&self, pass: &Pass) -> (bool, bool) {
+        let mut waits: HashSet<&str> = HashSet::new();
+        let mut hooks: HashSet<&str> = HashSet::new();
+        let mut aborts: HashSet<&str> = HashSet::new();
+        for event in &self.log.events {
+            let id = event.correlation_id.as_str();
+            match &event.kind {
+                EventKind::WaitCreated(_) => {
+                    waits.insert(id);
+                }
+                EventKind::WaitCompleted(_) => {
+                    waits.remove(id);
+                }
+                EventKind::HookCreated(data) => {
+                    hooks.insert(id);
+                    if data.token.starts_with(ABORT_TOKEN_PREFIX) {
+                        aborts.insert(id);
+                    }
+                }
+                EventKind::HookDisposed(_) | EventKind::HookConflict(_) => {
+                    hooks.remove(id);
+                }
+                // An abort controller's hook ends with its abort.
+                EventKind::HookReceived(_) if aborts.contains(id) => {
+                    hooks.remove(id);
+                }
+                _ => {}
+            }
+        }
+        for hook in &pass.hooks {
+            let id = hook.id.0.as_str();
+            if hook.dispose || hook.abort.is_some() {
+                hooks.remove(id);
+            } else if hook.create.is_some() {
+                hooks.insert(id);
+            }
+        }
+        (
+            !waits.is_empty() || !pass.waits.is_empty(),
+            !hooks.is_empty(),
+        )
     }
 
     /// Queues the messages of the steps the delivery created, and on a
@@ -2048,6 +2152,20 @@ impl OrchestratorDelivery {
 }
 
 impl Log {
+    /// Reports whether the log holds nothing but the run's creation and
+    /// start, attribute writes and noops, as a run's first steps find it.
+    fn started_clean(&self) -> bool {
+        self.events.iter().all(|event| {
+            matches!(
+                event.kind,
+                EventKind::RunCreated(_)
+                    | EventKind::RunStarted(_)
+                    | EventKind::AttrSet(_)
+                    | EventKind::Noop
+            )
+        })
+    }
+
     /// Appends an event read in log order.
     fn push(&mut self, event: Event) {
         let declares = match &event.kind {

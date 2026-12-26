@@ -372,7 +372,12 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxXQ=="
+                      "result": "ZGV2bFsxXQ==",
+                      "ttfs": 10000,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                     "occurredAt": 1742984115076,
@@ -418,7 +423,12 @@
                           "data": {
                             "stepName": "charge",
                             "workflowName": "order",
-                            "result": "ZGV2bFsxXQ=="
+                            "result": "ZGV2bFsxXQ==",
+                            "ttfs": 10000,
+                            "finalSchedulingReplay": 0,
+                            "optimizations": [
+                              "preclaimedStart"
+                            ]
                           },
                           "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                           "createdAt": 1742984115076,
@@ -540,7 +550,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyXQ=="
+                      "result": "ZGV2bFsyXQ==",
+                      "stso": 0,
+                      "stepCount": 1,
+                      "eventCount": 4,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
                     "occurredAt": 1742984115076,
@@ -581,7 +599,15 @@
                           "data": {
                             "stepName": "charge",
                             "workflowName": "order",
-                            "result": "ZGV2bFsyXQ=="
+                            "result": "ZGV2bFsyXQ==",
+                            "stso": 0,
+                            "stepCount": 1,
+                            "eventCount": 4,
+                            "finalSchedulingReplay": 0,
+                            "optimizations": [
+                              "preclaimedStart",
+                              "retained"
+                            ]
                           },
                           "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
                           "createdAt": 1742984115076,

@@ -4006,26 +4006,32 @@ type StepResultData struct {
 	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
 	// The step's error, on step_failed and step_retrying.
 	Error Payload `cbor:"error,omitempty"`
-	// Events the run had recorded.
+	// The events in the log when the step was scheduled; set with `stso`.
 	EventCount *uint32 `cbor:"eventCount,omitempty"`
-	// The final scheduling replay's duration.
-	FinalSchedulingReplay *float64 `cbor:"finalSchedulingReplay,omitempty"`
-	// The optimizations the delivery used, such as inline execution.
+	// How long the replay that scheduled the step ran: its last pass only.
+	FinalSchedulingReplay *uint64 `cbor:"finalSchedulingReplay,omitempty"`
+	// The runtime's modes the measurement ran under, such as
+	// `preclaimedStart` (the step's start was written with its creation)
+	// and `retained` (the workflow was resumed rather than replayed).
 	Optimizations []string `cbor:"optimizations,omitempty"`
 	// The step's return value, on step_completed.
 	Result Payload `cbor:"result,omitempty"`
 	// When the next attempt may start, on step_retrying.
 	RetryAfter *Timestamp `cbor:"retryAfter,omitempty"`
-	// Replay start to first step.
-	Rsfs *float64 `cbor:"rsfs,omitempty"`
-	// Steps the run had recorded.
+	// From the answer to the delivery's `run_started` to the write of the
+	// step's start, when the delivery started the run.
+	Rsfs *uint64 `cbor:"rsfs,omitempty"`
+	// The steps with an outcome in the log when the step was scheduled; set
+	// with `stso`.
 	StepCount *uint32 `cbor:"stepCount,omitempty"`
 	// The step's name.
 	StepName string `cbor:"stepName,omitempty"`
-	// Step-to-step overhead.
-	Stso *float64 `cbor:"stso,omitempty"`
-	// Time to first step: from the run's start to the step's.
-	Ttfs *float64 `cbor:"ttfs,omitempty"`
+	// Step-to-step overhead: from the previous step's outcome to the start
+	// of the step's code, when the two ran back to back.
+	Stso *uint64 `cbor:"stso,omitempty"`
+	// Time to first step: from the run's creation to the start of the
+	// step's code, when nothing but the runtime stood between them.
+	Ttfs *uint64 `cbor:"ttfs,omitempty"`
 	// The workflow of the step's run.
 	WorkflowName string `cbor:"workflowName,omitempty"`
 }
@@ -25010,7 +25016,7 @@ func (v *StepResultData) fieldCount() int {
 	if v.FinalSchedulingReplay != nil {
 		n++
 	}
-	if len(v.Optimizations) != 0 {
+	if v.Optimizations != nil {
 		n++
 	}
 	return n
@@ -25055,11 +25061,11 @@ func (v *StepResultData) encodeFields(e *encoder) {
 	}
 	if v.Ttfs != nil {
 		e.text("ttfs")
-		e.float(float64((*v.Ttfs)))
+		e.uint(uint64((*v.Ttfs)))
 	}
 	if v.Stso != nil {
 		e.text("stso")
-		e.float(float64((*v.Stso)))
+		e.uint(uint64((*v.Stso)))
 	}
 	if v.StepCount != nil {
 		e.text("stepCount")
@@ -25071,17 +25077,21 @@ func (v *StepResultData) encodeFields(e *encoder) {
 	}
 	if v.Rsfs != nil {
 		e.text("rsfs")
-		e.float(float64((*v.Rsfs)))
+		e.uint(uint64((*v.Rsfs)))
 	}
 	if v.FinalSchedulingReplay != nil {
 		e.text("finalSchedulingReplay")
-		e.float(float64((*v.FinalSchedulingReplay)))
+		e.uint(uint64((*v.FinalSchedulingReplay)))
 	}
-	if len(v.Optimizations) != 0 {
+	if v.Optimizations != nil {
 		e.text("optimizations")
-		e.arrayHeader(len(v.Optimizations))
-		for _, item := range v.Optimizations {
-			e.text(item)
+		if v.Optimizations == nil {
+			e.null()
+		} else {
+			e.arrayHeader(len(v.Optimizations))
+			for _, item := range v.Optimizations {
+				e.text(item)
+			}
 		}
 	}
 }
@@ -25119,16 +25129,16 @@ func (v *StepResultData) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Ttfs = nil
 			} else {
-				p0 := new(float64)
-				(*p0) = float64(d.float())
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
 				v.Ttfs = p0
 			}
 		case "stso":
 			if d.null() {
 				v.Stso = nil
 			} else {
-				p0 := new(float64)
-				(*p0) = float64(d.float())
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
 				v.Stso = p0
 			}
 		case "stepCount":
@@ -25151,16 +25161,16 @@ func (v *StepResultData) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Rsfs = nil
 			} else {
-				p0 := new(float64)
-				(*p0) = float64(d.float())
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
 				v.Rsfs = p0
 			}
 		case "finalSchedulingReplay":
 			if d.null() {
 				v.FinalSchedulingReplay = nil
 			} else {
-				p0 := new(float64)
-				(*p0) = float64(d.float())
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
 				v.FinalSchedulingReplay = p0
 			}
 		case "optimizations":

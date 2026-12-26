@@ -174,8 +174,8 @@ fn step_telemetry_sits_beside_the_result() {
         attempt: 1,
         result: Some(Payload::from(vec![0])),
         telemetry: StepTelemetry {
-            ttfs: Some(0.5),
-            optimizations: vec!["inline".into()],
+            ttfs: Some(12),
+            optimizations: Some(vec!["preclaimedStart".into()]),
             ..Default::default()
         },
         ..Default::default()
@@ -183,9 +183,16 @@ fn step_telemetry_sits_beside_the_result() {
     let value = serde_json::to_value(&data).unwrap();
     assert_eq!(
         value,
-        json!({"attempt": 1, "result": "AA==", "ttfs": 0.5, "optimizations": ["inline"]})
+        json!({"attempt": 1, "result": "AA==", "ttfs": 12, "optimizations": ["preclaimedStart"]})
     );
     round_trip(&data);
+    // A float from an encoder that writes every number as one reads as
+    // whole milliseconds.
+    let read: StepResultData = serde_json::from_value(json!({"stso": 3.0, "rsfs": 2.6})).unwrap();
+    assert_eq!(
+        (read.telemetry.stso, read.telemetry.rsfs),
+        (Some(3), Some(3))
+    );
 }
 
 #[test]

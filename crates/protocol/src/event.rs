@@ -439,33 +439,58 @@ pub struct StepResultData {
     pub telemetry: StepTelemetry,
 }
 
-/// Latency telemetry a step's final event records, in seconds. Every field is
-/// optional; tools read them, replay ignores them.
+/// Latency telemetry a step's final event records, in milliseconds, as the
+/// Workflow SDK's `StepLatencyEventData`: an orchestrator writes it on the
+/// outcome of the first attempt of the first step of a batch it runs inline,
+/// when the step's start was measurable. Every field is optional; tools read
+/// them, replay ignores them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StepTelemetry {
-    /// Time to first step: from the run's start to the step's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ttfs: Option<f64>,
-    /// Step-to-step overhead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stso: Option<f64>,
-    /// Steps the run had recorded.
+    /// Time to first step: from the run's creation to the start of the
+    /// step's code, when nothing but the runtime stood between them.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "millis"
+    )]
+    pub ttfs: Option<u64>,
+    /// Step-to-step overhead: from the previous step's outcome to the start
+    /// of the step's code, when the two ran back to back.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "millis"
+    )]
+    pub stso: Option<u64>,
+    /// The steps with an outcome in the log when the step was scheduled; set
+    /// with `stso`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_count: Option<u32>,
-    /// Events the run had recorded.
+    /// The events in the log when the step was scheduled; set with `stso`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_count: Option<u32>,
-    /// Replay start to first step.
+    /// From the answer to the delivery's `run_started` to the write of the
+    /// step's start, when the delivery started the run.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "millis"
+    )]
+    pub rsfs: Option<u64>,
+    /// How long the replay that scheduled the step ran: its last pass only.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "millis"
+    )]
+    pub final_scheduling_replay: Option<u64>,
+    /// The runtime's modes the measurement ran under, such as
+    /// `preclaimedStart` (the step's start was written with its creation)
+    /// and `retained` (the workflow was resumed rather than replayed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rsfs: Option<f64>,
-    /// The final scheduling replay's duration.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub final_scheduling_replay: Option<f64>,
-    /// The optimizations the delivery used, such as inline execution.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub optimizations: Vec<String>,
+    pub optimizations: Option<Vec<String>>,
 }
 
 /// The data of a hook_created event.
@@ -767,6 +792,49 @@ fn is_zero(value: &u32) -> bool {
 
 fn default_true() -> bool {
     true
+}
+
+/// Reads a duration in milliseconds written as an integer or, by an
+/// encoder that writes numbers as floats, as a float.
+fn millis<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    struct Millis;
+
+    impl<'de> serde::de::Visitor<'de> for Millis {
+        type Value = Option<u64>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a number of milliseconds")
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D: serde::Deserializer<'de>>(
+            self,
+            deserializer: D,
+        ) -> Result<Self::Value, D::Error> {
+            deserializer.deserialize_any(self)
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(Some(v.max(0) as u64))
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+            Ok(Some(v.max(0.0).round() as u64))
+        }
+    }
+
+    deserializer.deserialize_option(Millis)
 }
 
 /// Reads an [`EventKind`] whose data is under `eventData`, as the Workflow

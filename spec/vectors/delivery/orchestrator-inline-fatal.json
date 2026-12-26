@@ -331,7 +331,12 @@
                     "stepName": "charge",
                     "workflowName": "order",
                     "attempt": 1,
-                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJkZWNsaW5lZCIsIkZhdGFsRXJyb3I6IGRlY2xpbmVkIl0="
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJkZWNsaW5lZCIsIkZhdGFsRXJyb3I6IGRlY2xpbmVkIl0=",
+                    "ttfs": 10000,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                   "occurredAt": 1742984115076,
@@ -367,7 +372,12 @@
                       "stepName": "charge",
                       "workflowName": "order",
                       "attempt": 1,
-                      "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJkZWNsaW5lZCIsIkZhdGFsRXJyb3I6IGRlY2xpbmVkIl0="
+                      "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJkZWNsaW5lZCIsIkZhdGFsRXJyb3I6IGRlY2xpbmVkIl0=",
+                      "ttfs": 10000,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                     "createdAt": 1742984115076,

@@ -1449,11 +1449,30 @@ every language read alike:
   `step.status`, and the histogram `workflow.step.execute.duration`.
 
 World calls have no spans of their own. A first `step_started` carries the
-step's `stepCreatedAt` option, as the SDK's does. The SDK also writes
-latency fields (`ttfs`, `stso`, `rsfs` and others) on the outcome of an
-inline step's first attempt, measured from its own wall clock around the
-replay; the core, which sees time only in the host's feeds, writes none, and
-tools read their absence as not measured.
+step's `stepCreatedAt` option, as the SDK's does.
+
+The core writes the Workflow SDK's step latency fields
+(`StepLatencyEventData`) on the `step_completed` or `step_failed` of the
+first attempt of the first step of each batch an orchestrator runs inline,
+with the SDK's rules (`runtime/step-latency.ts`), so a backend reads a run's
+latencies from its events: `ttfs` (from the run's creation to the step's
+start, for a run's first steps when the delivery's first read of the log
+held nothing but the run's creation and start and attribute writes, ending
+at the first attribute write when there is one), `stso`, `stepCount` and
+`eventCount` (from the previous step's outcome to the step's start, when
+that outcome is the last event of the log and the workflow holds no open
+wait or hook), `rsfs` (from the answer to the `run_started` the delivery
+wrote to the write of the step's start), `finalSchedulingReplay` (the replay
+that scheduled the step) and `optimizations` (`preclaimedStart`, the start
+written with the step's creation, and `retained`, a workflow the SDK held
+rather than replayed). The core sees time only in the host's feeds, so each
+instant is the `now` of the feed the core acted on: a step starts when the
+core has the host start it, a write is sent in the turn that holds it, and
+a replay runs from the turn that activates the workflow to the feed that
+reports it yielded. The core starts no step before its start is written, so
+it reports neither `turbo` nor `optimisticStart`; step deliveries, as the
+SDK's, record none. The SDK also sets these values as attributes of the
+step's span (`step.ttfs_ms` and others); the host's spans don't carry them.
 
 ## Open questions
 

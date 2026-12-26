@@ -93,9 +93,11 @@ impl OrchestratorDelivery {
             Some(Err(error)) => return retry(call_failed("events.create", &error)),
             _ => return retry("events.create returned no event"),
         };
+        self.run_started_at = Some(now);
         match self.first_log(result) {
             Some(result) => {
                 self.merge(result);
+                self.started_clean = Some(self.log.started_clean());
                 self.resume_hook(now)
             }
             None => self.read_run(),

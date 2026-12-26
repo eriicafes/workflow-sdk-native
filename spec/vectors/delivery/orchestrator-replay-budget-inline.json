@@ -330,7 +330,12 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs5XQ=="
+                    "result": "ZGV2bFs5XQ==",
+                    "ttfs": 30000,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                   "occurredAt": 1742984435076,
@@ -364,7 +369,12 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs5XQ=="
+                      "result": "ZGV2bFs5XQ==",
+                      "ttfs": 30000,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                     "createdAt": 1742984435076,

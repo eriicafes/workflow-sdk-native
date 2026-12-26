@@ -59,9 +59,16 @@ impl OrchestratorDelivery {
         self.rename_ahead();
         let jobs = self.job_events();
         let restart = std::mem::take(&mut self.restart);
+        self.replay_began = now;
         match self.pass.take() {
-            Some(pass) if !restart && self.in_step(&pass, &jobs) => self.resume(now, pass, &jobs),
-            _ => self.start_over(&jobs),
+            Some(pass) if !restart && self.in_step(&pass, &jobs) => {
+                self.replay_retained = true;
+                self.resume(now, pass, &jobs)
+            }
+            _ => {
+                self.replay_retained = false;
+                self.start_over(&jobs)
+            }
         }
     }
 

@@ -11005,19 +11005,21 @@
         },
         "ttfs": {
           "type": [
-            "number",
+            "integer",
             "null"
           ],
-          "format": "double",
-          "description": "Time to first step: from the run's start to the step's."
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Time to first step: from the run's creation to the start of the\nstep's code, when nothing but the runtime stood between them."
         },
         "stso": {
           "type": [
-            "number",
+            "integer",
             "null"
           ],
-          "format": "double",
-          "description": "Step-to-step overhead."
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Step-to-step overhead: from the previous step's outcome to the start\nof the step's code, when the two ran back to back."
         },
         "stepCount": {
           "type": [
@@ -11026,7 +11028,7 @@
           ],
           "format": "uint32",
           "minimum": 0,
-          "description": "Steps the run had recorded."
+          "description": "The steps with an outcome in the log when the step was scheduled; set\nwith `stso`."
         },
         "eventCount": {
           "type": [
@@ -11035,30 +11037,35 @@
           ],
           "format": "uint32",
           "minimum": 0,
-          "description": "Events the run had recorded."
+          "description": "The events in the log when the step was scheduled; set with `stso`."
         },
         "rsfs": {
           "type": [
-            "number",
+            "integer",
             "null"
           ],
-          "format": "double",
-          "description": "Replay start to first step."
+          "format": "uint64",
+          "minimum": 0,
+          "description": "From the answer to the delivery's `run_started` to the write of the\nstep's start, when the delivery started the run."
         },
         "finalSchedulingReplay": {
           "type": [
-            "number",
+            "integer",
             "null"
           ],
-          "format": "double",
-          "description": "The final scheduling replay's duration."
+          "format": "uint64",
+          "minimum": 0,
+          "description": "How long the replay that scheduled the step ran: its last pass only."
         },
         "optimizations": {
-          "type": "array",
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "type": "string"
           },
-          "description": "The optimizations the delivery used, such as inline execution."
+          "description": "The runtime's modes the measurement ran under, such as\n`preclaimedStart` (the step's start was written with its creation)\nand `retained` (the workflow was resumed rather than replayed)."
         }
       },
       "description": "The data of a step_completed, step_failed or step_retrying event.",

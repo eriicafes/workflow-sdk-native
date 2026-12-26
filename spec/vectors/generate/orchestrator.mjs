@@ -12,6 +12,7 @@ const errs = await import(`${SDK}/@workflow/errors/dist/index.js`);
 const worldPkg = await import(`${SDK}/@workflow/world/dist/index.js`);
 const { runIdCreatedAt } = await import(`${SDK}/@workflow/core/dist/runtime/run-id-time.js`);
 const { stepDispatchIdempotencyKey } = await import(`${SDK}/@workflow/core/dist/runtime/helpers.js`);
+const { computeStepLatencyTracking, computeStepLatencyEventData } = await import(`${SDK}/@workflow/core/dist/runtime/step-latency.js`);
 
 mkdirSync(OUT, { recursive: true });
 for (const f of readdirSync(OUT)) if (f.startsWith('orchestrator-')) unlinkSync(`${OUT}/${f}`);
@@ -1041,21 +1042,43 @@ const declareInline = (v, steps, eventCount, seqInBand) => {
 };
 const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: e, options: { eventCount, inBand: true, expectedSeqInBand: seqInBand, ...options } } });
-  v.answer(c, eventResult(event(e.eventType, e.data, NOW, e.correlationId)));
+  const written = event(e.eventType, e.data, NOW, e.correlationId);
+  v.answer(c, eventResult(written));
+  return written;
+};
+// The latency telemetry the SDK's orchestrator records on the outcome of the
+// first step of a batch it runs inline (runtime/step-latency.js), from the
+// log as the replay that scheduled the batch saw it and the times of the
+// feeds: the replay runs from the activation that began it until the
+// workflow yields, the batch holding the step's start is sent, and the step
+// starts once the batch is written. The core starts no body before its
+// start is written, so the start is always its creation's.
+const latency = ({ events, clean = true, runStartedAt, replayed = [NOW, NOW], waits = false, hooks = false, retained = false, startSentAt = NOW, codeStartedAt = NOW, attempt = 1, preclaimed = true }) => {
+  const tracking = computeStepLatencyTracking({
+    events, invocationStartedClean: clean, runCreatedAtMs: runIdCreatedAt(RUN_ID) ?? run().createdAt,
+    runStartedReceivedAtMs: runStartedAt, replayMs: replayed[1] - replayed[0],
+    preStepBlockingMs: 0, preStepBlockingBeforeAttrMs: undefined,
+    suspensionHasWaits: waits, suspensionCreatedHooks: hooks, turbo: false, retained,
+  });
+  return computeStepLatencyEventData({
+    tracking, stepCodeStartedAtMs: codeStartedAt, stepStartPostSentAtMs: startSentAt, attempt,
+    lazyStepStart: false, optimisticStart: false, preclaimedStart: preclaimed,
+  }) ?? {};
 };
 
 // A new step runs inline, and the workflow takes its result in the same delivery.
 {
   const [s] = idsOf('step');
   const v = new Vector('orchestrator-inline-step', 'a new step runs inline: its first start creates it, and the workflow takes its result in the same delivery', inlineStart());
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s));
   v.replayed({ type: 'suspended' });
   declareInline(v, [[s, true]], 2, 2);
   v.steps(runStep(s, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[9]') });
-  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s), 3, 3);
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...latency({ events: log }) }, s), 3, 3);
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
   completeRun(v, 4, 4);
   v.write(`${INLINE_SOURCE}; ${GW} durable_inline_step_test.go TestDurableInlineStepRecordsItsResultInOneAttempt`);
@@ -1065,7 +1088,8 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
 {
   const [s1, s2] = idsOf('step', 'step');
   const v = new Vector('orchestrator-inline-limit', 'steps past the inline limit are created and queued, and the orchestrator runs the rest', inlineStart({ limits: { maxInlineSteps: 1 } }));
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s1));
   v.command(schedule(), scheduled(s2));
@@ -1074,7 +1098,7 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   queue(v, [stepMessage(s2)]);
   v.steps(runStep(s1, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[9]') });
-  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s1), 4, 4);
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...latency({ events: log }) }, s1), 4, 4);
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[9]') }));
   v.replayed({ type: 'suspended' });
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (inlineSlots); ${GW} runtime_test.go TestFlowRunsTheFirstStepsInlineAndQueuesTheRest`);
@@ -1084,7 +1108,8 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
 {
   const [s1, s2] = idsOf('step', 'step');
   const v = new Vector('orchestrator-inline-parallel', 'inline steps run at the same time: the workflow replays as soon as one returns, while the other still runs', inlineStart());
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s1));
   v.command(schedule(), scheduled(s2));
@@ -1093,7 +1118,7 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   v.steps([...runStep(s1, 1, NOW), ...runStep(s2, 1, NOW)]);
   awaitedStep = s1;
   stepOutcome(v, { type: 'completed', output: val('[1]') });
-  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[1]') }, s1), 4, 4);
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[1]'), ...latency({ events: log }) }, s1), 4, 4);
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
   v.replayed({ type: 'suspended' });
   v.steps();
@@ -1109,7 +1134,8 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
 {
   const [s1, s2] = idsOf('step', 'step');
   const v = new Vector('orchestrator-inline-race', 'a run that ends while an inline step still runs, as a race loser, waits for the step and records its outcome before the delivery acknowledges', inlineStart());
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s1));
   v.command(schedule(), scheduled(s2));
@@ -1118,7 +1144,7 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   v.steps([...runStep(s1, 1, NOW), ...runStep(s2, 1, NOW)]);
   awaitedStep = s1;
   stepOutcome(v, { type: 'completed', output: val('[1]') });
-  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[1]') }, s1), 4, 4);
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[1]'), ...latency({ events: log }) }, s1), 4, 4);
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
   v.replayed({ type: 'completed', output: val('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') });
@@ -1198,14 +1224,15 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
 {
   const [s] = idsOf('step');
   const v = new Vector('orchestrator-inline-always', 'a step declared to run inline does so whatever the limits', inlineStart({ limits: { maxInlineSteps: 0, maxInlineStepsDuration: 0 } }));
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command({ ...schedule(), inline: 'always' }, scheduled(s));
   v.replayed({ type: 'suspended' });
   declareInline(v, [[s, true]], 2, 2);
   v.steps(runStep(s, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[9]') });
-  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s), 3, 3);
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...latency({ events: log }) }, s), 3, 3);
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
   v.replayed({ type: 'suspended' });
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (planStepsAndWaits, inline: 'always')`);
@@ -1237,14 +1264,15 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   const [s] = idsOf('step');
   const declined = await stepErrorText(new errs.FatalError('declined'));
   const v = new Vector('orchestrator-inline-fatal', 'a fatal inline failure is recorded and resolves the step as an error', inlineStart());
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s));
   v.replayed({ type: 'suspended' });
   declareInline(v, [[s, true]], 2, 2);
   v.steps(runStep(s, 1, NOW));
   stepOutcome(v, { type: 'failed', error: val(declined), message: 'declined', fatal: true });
-  writeOutcome(v, newEvent('step_failed', { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: b64('devl' + declined) }, s), 3, 3, { afterStepBody: true });
+  writeOutcome(v, newEvent('step_failed', { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: b64('devl' + declined), ...latency({ events: log }) }, s), 3, 3, { afterStepBody: true });
   v.replay(resumed({ type: 'stepFailed', at: NOW, correlationId: s, error: val(declined) }));
   v.replayed({ type: 'suspended' });
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (isFatal); ${GW} durable_step_test.go TestInlineStepTellsTheWorldItRanAndMarksItsFailure`);
@@ -1398,17 +1426,19 @@ const readLate = (v, at, events) => {
 {
   const [s] = idsOf('step');
   const v = new Vector('orchestrator-replay-budget-inline', "inline steps are not charged to the replay budget, and a host's budget below 30 seconds is raised to it", inlineStart({ limits: { replayTimeout: 1000 } }));
-  readLate(v, NOW + 20_000, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  readLate(v, NOW + 20_000, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s));
   v.replayed({ type: 'suspended' });
+  const telemetry = latency({ events: log, replayed: [v.now, v.now], startSentAt: v.now, codeStartedAt: v.now });
   const started = newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s, v.now);
   const [b] = v.calls(call.batch([started], 2, 2));
   v.answer(b, batchResult([inlineStarted(s, v.now)]));
   v.steps(runStep(s, 1, v.now));
   v.now = NOW + 320_000;
   stepOutcome(v, { type: 'completed', output: val('[9]') });
-  const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s, v.now);
+  const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...telemetry }, s, v.now);
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
   v.answer(c, eventResult(event('step_completed', done.data, v.now, s)));
   v.replay(resumed({ type: 'stepCompleted', at: v.now, correlationId: s, output: val('[9]') }));
@@ -2833,7 +2863,8 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
 {
   const [s1, s2] = idsOf('step', 'step');
   const v = new Vector('orchestrator-resumed-diverges', 'a command of a resumed workflow that the log records otherwise diverges, and the workflow replays from its start', inlineStart({ limits: { maxInlineSteps: 1 } }));
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s1));
   v.replayed({ type: 'suspended' });
@@ -2842,7 +2873,7 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
   stepOutcome(v, { type: 'completed', output: val('[9]') });
   // The outcome's write reports another writer's record of the next step,
   // under another name.
-  const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s1);
+  const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...latency({ events: log }) }, s1);
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
   const refund = stepCreated(s2, NOW, 'refund');
   const completed = event('step_completed', done.data, NOW, s1);
@@ -2865,14 +2896,15 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
 {
   const [s1, s2] = idsOf('step', 'step');
   const v = new Vector('orchestrator-cancelled-mid-delivery', 'a run cancelled while the SDK holds its resumed workflow is acknowledged, and the workflow discarded with the delivery', inlineStart());
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s1));
   v.replayed({ type: 'suspended' });
   declareInline(v, [[s1, true]], 2, 2);
   v.steps(runStep(s1, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[9]') });
-  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s1), 3, 3);
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...latency({ events: log }) }, s1), 3, 3);
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[9]') }));
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
@@ -2891,16 +2923,22 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
   const STEPS = 50;
   const steps = idsOf(...Array.from({ length: STEPS }, () => 'step'));
   const v = new Vector('orchestrator-incremental-linear', `${STEPS} inline steps in one delivery activate the workflow once each, with only the new step's result`, inlineStart({ limits: { maxInlineSteps: STEPS } }));
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   let count = 2;
+  const seen = [...log];
   steps.forEach((s, i) => {
     v.command(schedule(), scheduled(s));
     v.replayed({ type: 'suspended' });
+    // The first step measures TTFS, and each after it, from the workflow
+    // the SDK holds, STSO.
+    const telemetry = latency({ events: [...seen], retained: i > 0 });
     declareInline(v, [[s, true]], count, count);
     v.steps(runStep(s, 1, NOW));
     stepOutcome(v, { type: 'completed', output: val(`[${i}]`) });
-    writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64(`devl[${i}]`) }, s), count + 1, count + 1);
+    const written = writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64(`devl[${i}]`), ...telemetry }, s), count + 1, count + 1);
+    seen.push(createdEvents[s], written);
     count += 2;
     v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val(`[${i}]`) }));
   });
@@ -2920,7 +2958,8 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
 {
   const [s1, s2] = idsOf('step', 'step');
   const v = new Vector('orchestrator-run-ahead', "the workflow takes an inline step's result before its step_completed is written, which goes in one batch with the next step's start, and with the run's end", aheadStart());
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s1));
   v.replayed({ type: 'suspended' });
@@ -2930,7 +2969,11 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
-  const done1 = newEvent('step_completed', completedData('[1]'), s1);
+  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
+  // The next step follows the outcome the workflow took ahead, which the
+  // log holds until the batch carries it.
+  const ahead1 = { eventType: 'step_completed', correlationId: s1, createdAt: NOW, occurredAt: NOW };
+  const telemetry2 = latency({ events: [...log, createdEvents[s1], ahead1], retained: true });
   const start2 = newEvent('step_started', inlineStartedData(), s2);
   const [b] = v.calls(call.batch([done1, start2], 3, 3));
   v.answer(b, batchResult([event('step_completed', done1.data, NOW, s1), inlineStarted(s2)]));
@@ -2938,7 +2981,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   stepOutcome(v, { type: 'completed', output: val('[2]') });
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
   v.replayed({ type: 'completed', output: val('[1]') });
-  const done2 = newEvent('step_completed', completedData('[2]'), s2);
+  const done2 = newEvent('step_completed', { ...completedData('[2]'), ...telemetry2 }, s2);
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [c] = v.calls(call.batch([done2, end], 5, 5));
   v.answer(c, batchResult([event('step_completed', done2.data, NOW, s2), event('run_completed', end.data, NOW)]));
@@ -2950,7 +2993,8 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
 {
   const [s1, s2] = idsOf('step', 'step');
   const v = new Vector('orchestrator-run-ahead-refused', "a batch that refuses the outcome the workflow ran ahead of refuses the start it decided from it, and the delivery ends as a refused outcome write ends it", aheadStart());
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s1));
   v.replayed({ type: 'suspended' });
@@ -2960,7 +3004,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
-  const [b] = v.calls(call.batch([newEvent('step_completed', completedData('[1]'), s1), newEvent('step_started', inlineStartedData(), s2)], 3, 3));
+  const [b] = v.calls(call.batch([newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1), newEvent('step_started', inlineStartedData(), s2)], 3, 3));
   v.answer(b, ok({ eventBatch: { results: [err('run_expired', 'run is cancelled'), err('batch-earlier-position-failed', 'An earlier outcome in this batch was refused')] } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run({ status: 'cancelled' }) }));
@@ -2972,7 +3016,8 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
 {
   const [s1, [h, t]] = drawsOf('step', 'hook');
   const v = new Vector('orchestrator-run-ahead-alone', "the outcome the workflow ran ahead of is written alone before a hook's write, which cannot carry it", aheadStart());
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s1));
   v.replayed({ type: 'suspended' });
@@ -2982,7 +3027,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
   v.command(createHook(), hookCreated(h, t));
   v.replayed({ type: 'suspended' });
-  const done1 = newEvent('step_completed', completedData('[1]'), s1);
+  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
   const [a] = v.calls(call.batch([done1], 3, 3));
   v.answer(a, batchResult([event('step_completed', done1.data, NOW, s1)]));
   writeHook(v, newEvent('hook_created', { token: t, isWebhook: false }, h), 4, 4);
@@ -3015,7 +3060,8 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
 {
   const [s1, s2] = idsOf('step', 'step');
   const v = new Vector('orchestrator-run-ahead-parallel', "a result the workflow took ahead of its write, from which it declares nothing, is written before the delivery waits for the step still running", aheadStart());
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s1));
   v.command(schedule(), scheduled(s2));
@@ -3026,7 +3072,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   stepOutcome(v, { type: 'completed', output: val('[1]') });
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
   v.replayed({ type: 'suspended' });
-  const done1 = newEvent('step_completed', completedData('[1]'), s1);
+  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
   const [a] = v.calls(call.batch([done1], 4, 4));
   v.answer(a, batchResult([event('step_completed', done1.data, NOW, s1)]));
   v.steps();
@@ -3168,6 +3214,98 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.command({ type: 'abort', token, reason: val(reason) }, { type: 'ok' });
   completeRun(v, 5, 5);
   v.write(`${ABORT_SOURCE}; ${GW} cancellation_test.go`);
+}
+
+// The latency telemetry of a delivery that starts its run and runs its
+// steps inline, as the host's feeds time it: the first step measures TTFS
+// and RSFS from the answer to run_started, the second STSO from the first's
+// outcome, each with the replay that scheduled it.
+{
+  const [s1, s2] = idsOf('step', 'step');
+  const input = runInput();
+  const v = new Vector('orchestrator-inline-latency', "a delivery that starts its run records the latency of its first inline step from the run's creation and start, and of the next from the previous step's outcome, with the replay that scheduled each", inlineStart({ message: { runInput: input } }));
+  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const created = slotEvent(1, 'run_created', creationData(input), T0);
+  const started = slotEvent(2, 'run_started', undefined, T0 + 50);
+  v.now = NOW + 5;
+  v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
+  const runStartedAt = v.now;
+  v.replay(activation());
+  v.command(schedule(), scheduled(s1));
+  v.now = NOW + 12;
+  v.replayed({ type: 'suspended' });
+  const first = latency({ events: [created, started], runStartedAt, replayed: [runStartedAt, v.now], startSentAt: v.now, codeStartedAt: NOW + 20 });
+  const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1, v.now)], 2, 2));
+  v.now = NOW + 20;
+  v.answer(b1, batchResult([inlineStarted(s1, NOW + 12)]));
+  v.steps(runStep(s1, 1, NOW + 12));
+  v.now = NOW + 50;
+  stepOutcome(v, { type: 'completed', output: val('[1]') });
+  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...first }, s1, v.now);
+  const [c1] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done1, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
+  const completed1 = event('step_completed', done1.data, v.now, s1);
+  v.now = NOW + 60;
+  v.answer(c1, eventResult(completed1));
+  const resumedAt = v.now;
+  v.replay(resumed({ type: 'stepCompleted', at: NOW + 50, correlationId: s1, output: val('[1]') }));
+  v.command(schedule(), scheduled(s2));
+  v.now = NOW + 63;
+  v.replayed({ type: 'suspended' });
+  const second = latency({ events: [created, started, createdEvents[s1], completed1], runStartedAt, replayed: [resumedAt, v.now], retained: true, startSentAt: v.now, codeStartedAt: NOW + 70 });
+  const [b2] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s2, v.now)], 4, 4));
+  v.now = NOW + 70;
+  v.answer(b2, batchResult([inlineStarted(s2, NOW + 63)]));
+  v.steps(runStep(s2, 1, NOW + 63));
+  v.now = NOW + 90;
+  stepOutcome(v, { type: 'completed', output: val('[2]') });
+  const done2 = newEvent('step_completed', { ...completedData('[2]'), ...second }, s2, v.now);
+  const [c2] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done2, options: { eventCount: 5, inBand: true, expectedSeqInBand: 5 } } });
+  v.answer(c2, eventResult(event('step_completed', done2.data, v.now, s2)));
+  v.replay(resumed({ type: 'stepCompleted', at: NOW + 90, correlationId: s2, output: val('[2]') }));
+  v.replayed({ type: 'completed', output: val('[1]') });
+  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, v.now);
+  const [e] = v.calls(call.create(end, 6, 6));
+  v.answer(e, eventResult(event('run_completed', end.data, v.now)));
+  v.done({ type: 'ack' }).write(`${INLINE_SOURCE}; runtime/step-latency.js > computeStepLatencyTracking, computeStepLatencyEventData`);
+}
+
+// A workflow that writes attributes before its first step replays once
+// more to take them: the step's TTFS ends at the attribute write, so the
+// write and its replay are not counted.
+{
+  const [a, s1] = idsOf('attr', 'step');
+  const changes = [{ key: 'phase', value: 'init' }];
+  const v = new Vector('orchestrator-inline-latency-attributes', "a first inline step after an attribute write measures its TTFS up to the write", inlineStart());
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
+  v.replay(activation());
+  v.command(setAttrs(changes), { type: 'attributesScheduled', attributesId: a });
+  v.replayed({ type: 'suspended' });
+  const [b] = v.calls(call.batch([newEvent('attr_set', attrData(changes), a)], 2, 2));
+  const attr = event('attr_set', attrData(changes), NOW, a);
+  v.now = NOW + 3;
+  v.answer(b, batchResult([attr]));
+  const resumedAt = v.now;
+  v.replay(resumed({ type: 'attributesSet', attributesId: a }));
+  v.command(schedule(), scheduled(s1));
+  v.now = NOW + 5;
+  v.replayed({ type: 'suspended' });
+  const telemetry = latency({ events: [...log, attr], replayed: [resumedAt, v.now], retained: true, startSentAt: v.now, codeStartedAt: NOW + 10 });
+  const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1, v.now)], 3, 3));
+  v.now = NOW + 10;
+  v.answer(b1, batchResult([inlineStarted(s1, NOW + 5)]));
+  v.steps(runStep(s1, 1, NOW + 5));
+  v.now = NOW + 30;
+  stepOutcome(v, { type: 'completed', output: val('[1]') });
+  const done = newEvent('step_completed', { ...completedData('[1]'), ...telemetry }, s1, v.now);
+  const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 4, inBand: true, expectedSeqInBand: 4 } } });
+  v.answer(c, eventResult(event('step_completed', done.data, v.now, s1)));
+  v.replay(resumed({ type: 'stepCompleted', at: v.now, correlationId: s1, output: val('[1]') }));
+  v.replayed({ type: 'completed', output: val('[1]') });
+  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, v.now);
+  const [e] = v.calls(call.create(end, 5, 5));
+  v.answer(e, eventResult(event('run_completed', end.data, v.now)));
+  v.done({ type: 'ack' }).write(`${INLINE_SOURCE}; runtime/step-latency.js > computeStepLatencyTracking (preStepAttrStartMs)`);
 }
 
 // A health check is answered by the core: it writes the answer to the

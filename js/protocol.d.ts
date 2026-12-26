@@ -5383,33 +5383,39 @@ export type StepResultData = {
    */
   creatorMessageId?: string;
   /**
-   * Time to first step: from the run's start to the step's.
+   * Time to first step: from the run's creation to the start of the
+   * step's code, when nothing but the runtime stood between them.
    */
   ttfs?: number | null;
   /**
-   * Step-to-step overhead.
+   * Step-to-step overhead: from the previous step's outcome to the start
+   * of the step's code, when the two ran back to back.
    */
   stso?: number | null;
   /**
-   * Steps the run had recorded.
+   * The steps with an outcome in the log when the step was scheduled; set
+   * with `stso`.
    */
   stepCount?: number | null;
   /**
-   * Events the run had recorded.
+   * The events in the log when the step was scheduled; set with `stso`.
    */
   eventCount?: number | null;
   /**
-   * Replay start to first step.
+   * From the answer to the delivery's `run_started` to the write of the
+   * step's start, when the delivery started the run.
    */
   rsfs?: number | null;
   /**
-   * The final scheduling replay's duration.
+   * How long the replay that scheduled the step ran: its last pass only.
    */
   finalSchedulingReplay?: number | null;
   /**
-   * The optimizations the delivery used, such as inline execution.
+   * The runtime's modes the measurement ran under, such as
+   * `preclaimedStart` (the step's start was written with its creation)
+   * and `retained` (the workflow was resumed rather than replayed).
    */
-  optimizations?: string[];
+  optimizations?: string[] | null;
 };
 
 /**

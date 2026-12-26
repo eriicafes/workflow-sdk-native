@@ -34,7 +34,7 @@
 
 use std::collections::HashSet;
 
-use super::inline::log_steps;
+use super::inline::{log_steps, step_telemetry};
 use super::{
     BATCH_EVENT_ALLOWANCE, MAX_BATCH_BYTES, MAX_BATCH_EVENTS, OrchestratorDelivery, payload_size,
 };
@@ -108,6 +108,7 @@ impl OrchestratorDelivery {
                 step_name: run.name.clone(),
                 workflow_name: self.run().workflow_name.clone(),
                 result: Some(result),
+                telemetry: step_telemetry(&run),
                 ..Default::default()
             });
             let event = self.new_event(kind, run.id.0.clone(), now);

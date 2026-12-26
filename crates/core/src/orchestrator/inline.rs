@@ -14,12 +14,12 @@
 
 use std::collections::HashMap;
 
-use super::{OrchestratorDelivery, State, carried_input, step_message_key};
+use super::{OrchestratorDelivery, State, carried_input, latency, step_message_key};
 use crate::delivery::StepCompletion;
 use crate::delivery::run_context;
 use crate::delivery::{Action, delay_seconds, devalue_text, retry};
 use crate::envelope;
-use crate::protocol::event::{Event, EventKind, StepResultData, StepStartedData};
+use crate::protocol::event::{Event, EventKind, StepResultData, StepStartedData, StepTelemetry};
 use crate::protocol::ids::{EventId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::{QueueInput, QueueOptions, WorkflowInvokePayload};
@@ -58,6 +58,14 @@ pub(super) struct InlineRun {
     pub(super) input: EncodedValue,
     /// What the step's output is written with, once its input was read.
     pub(super) step_state: Option<StepState>,
+    /// The attempt's start was written with the step's creation.
+    pub(super) preclaimed: bool,
+    /// When the delivery sent the write of the attempt's start.
+    pub(super) start_sent: Option<Timestamp>,
+    /// When the delivery had the host start the attempt.
+    pub(super) code_started: Option<Timestamp>,
+    /// What the attempt measures, when it is the first its batch runs.
+    pub(super) tracking: Option<Box<latency::Tracking>>,
 }
 
 /// A step as the log records it.
@@ -138,6 +146,10 @@ impl OrchestratorDelivery {
                 started: false,
                 input,
                 step_state: None,
+                preclaimed: false,
+                start_sent: None,
+                code_started: None,
+                tracking: None,
             });
         }
         for run in open {
@@ -218,6 +230,8 @@ impl OrchestratorDelivery {
             });
             let event = self.new_event(kind, run.id.0.clone(), now);
             let call = self.create_event(event);
+            let mut run = run;
+            run.start_sent = Some(now);
             self.state = State::StartInline(Box::new(run));
             return Action::Effects(vec![call]);
         }
@@ -264,8 +278,11 @@ impl OrchestratorDelivery {
     /// the delivery reads or replays the log without waiting for them.
     pub(super) fn wait_inline(&mut self, now: Timestamp) -> Action {
         self.pause_budget(now);
-        let starting = std::mem::take(&mut self.starting);
+        let mut starting = std::mem::take(&mut self.starting);
         let start = starting.iter().map(|run| self.invocation(run)).collect();
+        for run in &mut starting {
+            run.code_started = Some(now);
+        }
         self.running.extend(starting);
         let until = if self.unseen_events || self.reload_log {
             Some(now)
@@ -371,6 +388,7 @@ impl OrchestratorDelivery {
                     step_name: run.name.clone(),
                     workflow_name: self.run().workflow_name.clone(),
                     result: Some(result),
+                    telemetry: step_telemetry(&run),
                     ..Default::default()
                 });
                 self.write_inline_outcome(now, &run, kind, false, None)
@@ -527,6 +545,7 @@ impl OrchestratorDelivery {
             workflow_name: self.run().workflow_name.clone(),
             attempt: run.attempt,
             error: Some(error),
+            telemetry: step_telemetry(run),
             ..Default::default()
         });
         self.write_inline_outcome(now, run, kind, after_step_body, None)
@@ -587,6 +606,21 @@ impl OrchestratorDelivery {
             .iter()
             .filter(move |event| event.correlation_id == id)
     }
+}
+
+/// Returns the latency telemetry the outcome of an attempt records: what the
+/// first step of its batch measures, once its code started.
+pub(super) fn step_telemetry(run: &InlineRun) -> StepTelemetry {
+    let (Some(tracking), Some(code_started)) = (&run.tracking, run.code_started) else {
+        return StepTelemetry::default();
+    };
+    let attempt = latency::Attempt {
+        attempt: run.attempt,
+        code_started,
+        start_sent: run.start_sent,
+        preclaimed: run.preclaimed,
+    };
+    latency::telemetry(tracking, &attempt).unwrap_or_default()
 }
 
 /// Returns the log's steps in the order they were created, as the Workflow

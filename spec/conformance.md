@@ -435,7 +435,6 @@ once its vectors are converted.
 
 | Test | Why |
 |---|---|
-| go-workflow `durable_inline_step_test.go` `TestInlineStepsRecordLatencyTelemetryOnTheirFinalEvent` | Step telemetry is not written yet. |
 | go-workflow `durable_inline_step_test.go` `TestFlowWaitingOnAnInlineStepTakesAPushedPayloadBeforeItReadsTheLog`, `TestFlowWaitingOnAnInlineStepPollsTheLogWithoutAPush` | Waiting on another delivery's inline step is go-workflow's own; the core runs an open inline step again. |
 | go-workflow `runtime_test.go` `TestFlowStopsRunningStepsInlineHalfwayToItsDeadline` | Not in the Workflow SDK, which stops `inlineStepDeadlineMargin` before the end of its `maxInlineStepsDuration` window (`orchestrator-inline-margin`). |
 | go-workflow `runtime_test.go` `TestRunCanCancelItselfThroughAnInlineStep` | Cancellation in the core is a later topic. |

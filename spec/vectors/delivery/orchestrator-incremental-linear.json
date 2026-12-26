@@ -330,7 +330,12 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFswXQ=="
+                    "result": "ZGV2bFswXQ==",
+                    "ttfs": 10000,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                   "occurredAt": 1742984115076,
@@ -364,7 +369,12 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFswXQ=="
+                      "result": "ZGV2bFswXQ==",
+                      "ttfs": 10000,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                     "createdAt": 1742984115076,
@@ -540,7 +550,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsxXQ=="
+                    "result": "ZGV2bFsxXQ==",
+                    "stso": 0,
+                    "stepCount": 1,
+                    "eventCount": 4,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
                   "occurredAt": 1742984115076,
@@ -574,7 +592,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxXQ=="
+                      "result": "ZGV2bFsxXQ==",
+                      "stso": 0,
+                      "stepCount": 1,
+                      "eventCount": 4,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
                     "createdAt": 1742984115076,
@@ -750,7 +776,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyXQ=="
+                    "result": "ZGV2bFsyXQ==",
+                    "stso": 0,
+                    "stepCount": 2,
+                    "eventCount": 6,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1E",
                   "occurredAt": 1742984115076,
@@ -784,7 +818,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyXQ=="
+                      "result": "ZGV2bFsyXQ==",
+                      "stso": 0,
+                      "stepCount": 2,
+                      "eventCount": 6,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1E",
                     "createdAt": 1742984115076,
@@ -960,7 +1002,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFszXQ=="
+                    "result": "ZGV2bFszXQ==",
+                    "stso": 0,
+                    "stepCount": 3,
+                    "eventCount": 8,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1F",
                   "occurredAt": 1742984115076,
@@ -994,7 +1044,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFszXQ=="
+                      "result": "ZGV2bFszXQ==",
+                      "stso": 0,
+                      "stepCount": 3,
+                      "eventCount": 8,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1F",
                     "createdAt": 1742984115076,
@@ -1170,7 +1228,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs0XQ=="
+                    "result": "ZGV2bFs0XQ==",
+                    "stso": 0,
+                    "stepCount": 4,
+                    "eventCount": 10,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1G",
                   "occurredAt": 1742984115076,
@@ -1204,7 +1270,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs0XQ=="
+                      "result": "ZGV2bFs0XQ==",
+                      "stso": 0,
+                      "stepCount": 4,
+                      "eventCount": 10,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1G",
                     "createdAt": 1742984115076,
@@ -1380,7 +1454,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs1XQ=="
+                    "result": "ZGV2bFs1XQ==",
+                    "stso": 0,
+                    "stepCount": 5,
+                    "eventCount": 12,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1H",
                   "occurredAt": 1742984115076,
@@ -1414,7 +1496,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs1XQ=="
+                      "result": "ZGV2bFs1XQ==",
+                      "stso": 0,
+                      "stepCount": 5,
+                      "eventCount": 12,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1H",
                     "createdAt": 1742984115076,
@@ -1590,7 +1680,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs2XQ=="
+                    "result": "ZGV2bFs2XQ==",
+                    "stso": 0,
+                    "stepCount": 6,
+                    "eventCount": 14,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1J",
                   "occurredAt": 1742984115076,
@@ -1624,7 +1722,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs2XQ=="
+                      "result": "ZGV2bFs2XQ==",
+                      "stso": 0,
+                      "stepCount": 6,
+                      "eventCount": 14,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1J",
                     "createdAt": 1742984115076,
@@ -1800,7 +1906,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs3XQ=="
+                    "result": "ZGV2bFs3XQ==",
+                    "stso": 0,
+                    "stepCount": 7,
+                    "eventCount": 16,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1K",
                   "occurredAt": 1742984115076,
@@ -1834,7 +1948,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs3XQ=="
+                      "result": "ZGV2bFs3XQ==",
+                      "stso": 0,
+                      "stepCount": 7,
+                      "eventCount": 16,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1K",
                     "createdAt": 1742984115076,
@@ -2010,7 +2132,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs4XQ=="
+                    "result": "ZGV2bFs4XQ==",
+                    "stso": 0,
+                    "stepCount": 8,
+                    "eventCount": 18,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1M",
                   "occurredAt": 1742984115076,
@@ -2044,7 +2174,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs4XQ=="
+                      "result": "ZGV2bFs4XQ==",
+                      "stso": 0,
+                      "stepCount": 8,
+                      "eventCount": 18,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1M",
                     "createdAt": 1742984115076,
@@ -2220,7 +2358,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs5XQ=="
+                    "result": "ZGV2bFs5XQ==",
+                    "stso": 0,
+                    "stepCount": 9,
+                    "eventCount": 20,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1N",
                   "occurredAt": 1742984115076,
@@ -2254,7 +2400,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs5XQ=="
+                      "result": "ZGV2bFs5XQ==",
+                      "stso": 0,
+                      "stepCount": 9,
+                      "eventCount": 20,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1N",
                     "createdAt": 1742984115076,
@@ -2430,7 +2584,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsxMF0="
+                    "result": "ZGV2bFsxMF0=",
+                    "stso": 0,
+                    "stepCount": 10,
+                    "eventCount": 22,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1P",
                   "occurredAt": 1742984115076,
@@ -2464,7 +2626,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxMF0="
+                      "result": "ZGV2bFsxMF0=",
+                      "stso": 0,
+                      "stepCount": 10,
+                      "eventCount": 22,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1P",
                     "createdAt": 1742984115076,
@@ -2640,7 +2810,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsxMV0="
+                    "result": "ZGV2bFsxMV0=",
+                    "stso": 0,
+                    "stepCount": 11,
+                    "eventCount": 24,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1Q",
                   "occurredAt": 1742984115076,
@@ -2674,7 +2852,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxMV0="
+                      "result": "ZGV2bFsxMV0=",
+                      "stso": 0,
+                      "stepCount": 11,
+                      "eventCount": 24,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1Q",
                     "createdAt": 1742984115076,
@@ -2850,7 +3036,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsxMl0="
+                    "result": "ZGV2bFsxMl0=",
+                    "stso": 0,
+                    "stepCount": 12,
+                    "eventCount": 26,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1R",
                   "occurredAt": 1742984115076,
@@ -2884,7 +3078,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxMl0="
+                      "result": "ZGV2bFsxMl0=",
+                      "stso": 0,
+                      "stepCount": 12,
+                      "eventCount": 26,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1R",
                     "createdAt": 1742984115076,
@@ -3060,7 +3262,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsxM10="
+                    "result": "ZGV2bFsxM10=",
+                    "stso": 0,
+                    "stepCount": 13,
+                    "eventCount": 28,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1S",
                   "occurredAt": 1742984115076,
@@ -3094,7 +3304,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxM10="
+                      "result": "ZGV2bFsxM10=",
+                      "stso": 0,
+                      "stepCount": 13,
+                      "eventCount": 28,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1S",
                     "createdAt": 1742984115076,
@@ -3270,7 +3488,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsxNF0="
+                    "result": "ZGV2bFsxNF0=",
+                    "stso": 0,
+                    "stepCount": 14,
+                    "eventCount": 30,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1T",
                   "occurredAt": 1742984115076,
@@ -3304,7 +3530,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxNF0="
+                      "result": "ZGV2bFsxNF0=",
+                      "stso": 0,
+                      "stepCount": 14,
+                      "eventCount": 30,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1T",
                     "createdAt": 1742984115076,
@@ -3480,7 +3714,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsxNV0="
+                    "result": "ZGV2bFsxNV0=",
+                    "stso": 0,
+                    "stepCount": 15,
+                    "eventCount": 32,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1V",
                   "occurredAt": 1742984115076,
@@ -3514,7 +3756,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxNV0="
+                      "result": "ZGV2bFsxNV0=",
+                      "stso": 0,
+                      "stepCount": 15,
+                      "eventCount": 32,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1V",
                     "createdAt": 1742984115076,
@@ -3690,7 +3940,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsxNl0="
+                    "result": "ZGV2bFsxNl0=",
+                    "stso": 0,
+                    "stepCount": 16,
+                    "eventCount": 34,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1W",
                   "occurredAt": 1742984115076,
@@ -3724,7 +3982,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxNl0="
+                      "result": "ZGV2bFsxNl0=",
+                      "stso": 0,
+                      "stepCount": 16,
+                      "eventCount": 34,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1W",
                     "createdAt": 1742984115076,
@@ -3900,7 +4166,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsxN10="
+                    "result": "ZGV2bFsxN10=",
+                    "stso": 0,
+                    "stepCount": 17,
+                    "eventCount": 36,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1X",
                   "occurredAt": 1742984115076,
@@ -3934,7 +4208,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxN10="
+                      "result": "ZGV2bFsxN10=",
+                      "stso": 0,
+                      "stepCount": 17,
+                      "eventCount": 36,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1X",
                     "createdAt": 1742984115076,
@@ -4110,7 +4392,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsxOF0="
+                    "result": "ZGV2bFsxOF0=",
+                    "stso": 0,
+                    "stepCount": 18,
+                    "eventCount": 38,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1Y",
                   "occurredAt": 1742984115076,
@@ -4144,7 +4434,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxOF0="
+                      "result": "ZGV2bFsxOF0=",
+                      "stso": 0,
+                      "stepCount": 18,
+                      "eventCount": 38,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1Y",
                     "createdAt": 1742984115076,
@@ -4320,7 +4618,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsxOV0="
+                    "result": "ZGV2bFsxOV0=",
+                    "stso": 0,
+                    "stepCount": 19,
+                    "eventCount": 40,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1Z",
                   "occurredAt": 1742984115076,
@@ -4354,7 +4660,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsxOV0="
+                      "result": "ZGV2bFsxOV0=",
+                      "stso": 0,
+                      "stepCount": 19,
+                      "eventCount": 40,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1Z",
                     "createdAt": 1742984115076,
@@ -4530,7 +4844,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyMF0="
+                    "result": "ZGV2bFsyMF0=",
+                    "stso": 0,
+                    "stepCount": 20,
+                    "eventCount": 42,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE20",
                   "occurredAt": 1742984115076,
@@ -4564,7 +4886,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyMF0="
+                      "result": "ZGV2bFsyMF0=",
+                      "stso": 0,
+                      "stepCount": 20,
+                      "eventCount": 42,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE20",
                     "createdAt": 1742984115076,
@@ -4740,7 +5070,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyMV0="
+                    "result": "ZGV2bFsyMV0=",
+                    "stso": 0,
+                    "stepCount": 21,
+                    "eventCount": 44,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE21",
                   "occurredAt": 1742984115076,
@@ -4774,7 +5112,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyMV0="
+                      "result": "ZGV2bFsyMV0=",
+                      "stso": 0,
+                      "stepCount": 21,
+                      "eventCount": 44,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE21",
                     "createdAt": 1742984115076,
@@ -4950,7 +5296,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyMl0="
+                    "result": "ZGV2bFsyMl0=",
+                    "stso": 0,
+                    "stepCount": 22,
+                    "eventCount": 46,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE22",
                   "occurredAt": 1742984115076,
@@ -4984,7 +5338,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyMl0="
+                      "result": "ZGV2bFsyMl0=",
+                      "stso": 0,
+                      "stepCount": 22,
+                      "eventCount": 46,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE22",
                     "createdAt": 1742984115076,
@@ -5160,7 +5522,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyM10="
+                    "result": "ZGV2bFsyM10=",
+                    "stso": 0,
+                    "stepCount": 23,
+                    "eventCount": 48,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE23",
                   "occurredAt": 1742984115076,
@@ -5194,7 +5564,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyM10="
+                      "result": "ZGV2bFsyM10=",
+                      "stso": 0,
+                      "stepCount": 23,
+                      "eventCount": 48,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE23",
                     "createdAt": 1742984115076,
@@ -5370,7 +5748,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyNF0="
+                    "result": "ZGV2bFsyNF0=",
+                    "stso": 0,
+                    "stepCount": 24,
+                    "eventCount": 50,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE24",
                   "occurredAt": 1742984115076,
@@ -5404,7 +5790,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyNF0="
+                      "result": "ZGV2bFsyNF0=",
+                      "stso": 0,
+                      "stepCount": 24,
+                      "eventCount": 50,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE24",
                     "createdAt": 1742984115076,
@@ -5580,7 +5974,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyNV0="
+                    "result": "ZGV2bFsyNV0=",
+                    "stso": 0,
+                    "stepCount": 25,
+                    "eventCount": 52,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE25",
                   "occurredAt": 1742984115076,
@@ -5614,7 +6016,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyNV0="
+                      "result": "ZGV2bFsyNV0=",
+                      "stso": 0,
+                      "stepCount": 25,
+                      "eventCount": 52,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE25",
                     "createdAt": 1742984115076,
@@ -5790,7 +6200,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyNl0="
+                    "result": "ZGV2bFsyNl0=",
+                    "stso": 0,
+                    "stepCount": 26,
+                    "eventCount": 54,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE26",
                   "occurredAt": 1742984115076,
@@ -5824,7 +6242,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyNl0="
+                      "result": "ZGV2bFsyNl0=",
+                      "stso": 0,
+                      "stepCount": 26,
+                      "eventCount": 54,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE26",
                     "createdAt": 1742984115076,
@@ -6000,7 +6426,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyN10="
+                    "result": "ZGV2bFsyN10=",
+                    "stso": 0,
+                    "stepCount": 27,
+                    "eventCount": 56,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE27",
                   "occurredAt": 1742984115076,
@@ -6034,7 +6468,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyN10="
+                      "result": "ZGV2bFsyN10=",
+                      "stso": 0,
+                      "stepCount": 27,
+                      "eventCount": 56,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE27",
                     "createdAt": 1742984115076,
@@ -6210,7 +6652,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyOF0="
+                    "result": "ZGV2bFsyOF0=",
+                    "stso": 0,
+                    "stepCount": 28,
+                    "eventCount": 58,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE28",
                   "occurredAt": 1742984115076,
@@ -6244,7 +6694,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyOF0="
+                      "result": "ZGV2bFsyOF0=",
+                      "stso": 0,
+                      "stepCount": 28,
+                      "eventCount": 58,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE28",
                     "createdAt": 1742984115076,
@@ -6420,7 +6878,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyOV0="
+                    "result": "ZGV2bFsyOV0=",
+                    "stso": 0,
+                    "stepCount": 29,
+                    "eventCount": 60,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE29",
                   "occurredAt": 1742984115076,
@@ -6454,7 +6920,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyOV0="
+                      "result": "ZGV2bFsyOV0=",
+                      "stso": 0,
+                      "stepCount": 29,
+                      "eventCount": 60,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE29",
                     "createdAt": 1742984115076,
@@ -6630,7 +7104,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFszMF0="
+                    "result": "ZGV2bFszMF0=",
+                    "stso": 0,
+                    "stepCount": 30,
+                    "eventCount": 62,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2A",
                   "occurredAt": 1742984115076,
@@ -6664,7 +7146,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFszMF0="
+                      "result": "ZGV2bFszMF0=",
+                      "stso": 0,
+                      "stepCount": 30,
+                      "eventCount": 62,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2A",
                     "createdAt": 1742984115076,
@@ -6840,7 +7330,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFszMV0="
+                    "result": "ZGV2bFszMV0=",
+                    "stso": 0,
+                    "stepCount": 31,
+                    "eventCount": 64,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2B",
                   "occurredAt": 1742984115076,
@@ -6874,7 +7372,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFszMV0="
+                      "result": "ZGV2bFszMV0=",
+                      "stso": 0,
+                      "stepCount": 31,
+                      "eventCount": 64,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2B",
                     "createdAt": 1742984115076,
@@ -7050,7 +7556,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFszMl0="
+                    "result": "ZGV2bFszMl0=",
+                    "stso": 0,
+                    "stepCount": 32,
+                    "eventCount": 66,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2C",
                   "occurredAt": 1742984115076,
@@ -7084,7 +7598,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFszMl0="
+                      "result": "ZGV2bFszMl0=",
+                      "stso": 0,
+                      "stepCount": 32,
+                      "eventCount": 66,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2C",
                     "createdAt": 1742984115076,
@@ -7260,7 +7782,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFszM10="
+                    "result": "ZGV2bFszM10=",
+                    "stso": 0,
+                    "stepCount": 33,
+                    "eventCount": 68,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2D",
                   "occurredAt": 1742984115076,
@@ -7294,7 +7824,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFszM10="
+                      "result": "ZGV2bFszM10=",
+                      "stso": 0,
+                      "stepCount": 33,
+                      "eventCount": 68,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2D",
                     "createdAt": 1742984115076,
@@ -7470,7 +8008,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFszNF0="
+                    "result": "ZGV2bFszNF0=",
+                    "stso": 0,
+                    "stepCount": 34,
+                    "eventCount": 70,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2E",
                   "occurredAt": 1742984115076,
@@ -7504,7 +8050,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFszNF0="
+                      "result": "ZGV2bFszNF0=",
+                      "stso": 0,
+                      "stepCount": 34,
+                      "eventCount": 70,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2E",
                     "createdAt": 1742984115076,
@@ -7680,7 +8234,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFszNV0="
+                    "result": "ZGV2bFszNV0=",
+                    "stso": 0,
+                    "stepCount": 35,
+                    "eventCount": 72,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2F",
                   "occurredAt": 1742984115076,
@@ -7714,7 +8276,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFszNV0="
+                      "result": "ZGV2bFszNV0=",
+                      "stso": 0,
+                      "stepCount": 35,
+                      "eventCount": 72,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2F",
                     "createdAt": 1742984115076,
@@ -7890,7 +8460,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFszNl0="
+                    "result": "ZGV2bFszNl0=",
+                    "stso": 0,
+                    "stepCount": 36,
+                    "eventCount": 74,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2G",
                   "occurredAt": 1742984115076,
@@ -7924,7 +8502,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFszNl0="
+                      "result": "ZGV2bFszNl0=",
+                      "stso": 0,
+                      "stepCount": 36,
+                      "eventCount": 74,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2G",
                     "createdAt": 1742984115076,
@@ -8100,7 +8686,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFszN10="
+                    "result": "ZGV2bFszN10=",
+                    "stso": 0,
+                    "stepCount": 37,
+                    "eventCount": 76,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2H",
                   "occurredAt": 1742984115076,
@@ -8134,7 +8728,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFszN10="
+                      "result": "ZGV2bFszN10=",
+                      "stso": 0,
+                      "stepCount": 37,
+                      "eventCount": 76,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2H",
                     "createdAt": 1742984115076,
@@ -8310,7 +8912,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFszOF0="
+                    "result": "ZGV2bFszOF0=",
+                    "stso": 0,
+                    "stepCount": 38,
+                    "eventCount": 78,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2J",
                   "occurredAt": 1742984115076,
@@ -8344,7 +8954,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFszOF0="
+                      "result": "ZGV2bFszOF0=",
+                      "stso": 0,
+                      "stepCount": 38,
+                      "eventCount": 78,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2J",
                     "createdAt": 1742984115076,
@@ -8520,7 +9138,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFszOV0="
+                    "result": "ZGV2bFszOV0=",
+                    "stso": 0,
+                    "stepCount": 39,
+                    "eventCount": 80,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2K",
                   "occurredAt": 1742984115076,
@@ -8554,7 +9180,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFszOV0="
+                      "result": "ZGV2bFszOV0=",
+                      "stso": 0,
+                      "stepCount": 39,
+                      "eventCount": 80,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2K",
                     "createdAt": 1742984115076,
@@ -8730,7 +9364,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs0MF0="
+                    "result": "ZGV2bFs0MF0=",
+                    "stso": 0,
+                    "stepCount": 40,
+                    "eventCount": 82,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2M",
                   "occurredAt": 1742984115076,
@@ -8764,7 +9406,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs0MF0="
+                      "result": "ZGV2bFs0MF0=",
+                      "stso": 0,
+                      "stepCount": 40,
+                      "eventCount": 82,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2M",
                     "createdAt": 1742984115076,
@@ -8940,7 +9590,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs0MV0="
+                    "result": "ZGV2bFs0MV0=",
+                    "stso": 0,
+                    "stepCount": 41,
+                    "eventCount": 84,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2N",
                   "occurredAt": 1742984115076,
@@ -8974,7 +9632,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs0MV0="
+                      "result": "ZGV2bFs0MV0=",
+                      "stso": 0,
+                      "stepCount": 41,
+                      "eventCount": 84,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2N",
                     "createdAt": 1742984115076,
@@ -9150,7 +9816,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs0Ml0="
+                    "result": "ZGV2bFs0Ml0=",
+                    "stso": 0,
+                    "stepCount": 42,
+                    "eventCount": 86,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2P",
                   "occurredAt": 1742984115076,
@@ -9184,7 +9858,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs0Ml0="
+                      "result": "ZGV2bFs0Ml0=",
+                      "stso": 0,
+                      "stepCount": 42,
+                      "eventCount": 86,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2P",
                     "createdAt": 1742984115076,
@@ -9360,7 +10042,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs0M10="
+                    "result": "ZGV2bFs0M10=",
+                    "stso": 0,
+                    "stepCount": 43,
+                    "eventCount": 88,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2Q",
                   "occurredAt": 1742984115076,
@@ -9394,7 +10084,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs0M10="
+                      "result": "ZGV2bFs0M10=",
+                      "stso": 0,
+                      "stepCount": 43,
+                      "eventCount": 88,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2Q",
                     "createdAt": 1742984115076,
@@ -9570,7 +10268,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs0NF0="
+                    "result": "ZGV2bFs0NF0=",
+                    "stso": 0,
+                    "stepCount": 44,
+                    "eventCount": 90,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2R",
                   "occurredAt": 1742984115076,
@@ -9604,7 +10310,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs0NF0="
+                      "result": "ZGV2bFs0NF0=",
+                      "stso": 0,
+                      "stepCount": 44,
+                      "eventCount": 90,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2R",
                     "createdAt": 1742984115076,
@@ -9780,7 +10494,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs0NV0="
+                    "result": "ZGV2bFs0NV0=",
+                    "stso": 0,
+                    "stepCount": 45,
+                    "eventCount": 92,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2S",
                   "occurredAt": 1742984115076,
@@ -9814,7 +10536,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs0NV0="
+                      "result": "ZGV2bFs0NV0=",
+                      "stso": 0,
+                      "stepCount": 45,
+                      "eventCount": 92,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2S",
                     "createdAt": 1742984115076,
@@ -9990,7 +10720,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs0Nl0="
+                    "result": "ZGV2bFs0Nl0=",
+                    "stso": 0,
+                    "stepCount": 46,
+                    "eventCount": 94,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2T",
                   "occurredAt": 1742984115076,
@@ -10024,7 +10762,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs0Nl0="
+                      "result": "ZGV2bFs0Nl0=",
+                      "stso": 0,
+                      "stepCount": 46,
+                      "eventCount": 94,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2T",
                     "createdAt": 1742984115076,
@@ -10200,7 +10946,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs0N10="
+                    "result": "ZGV2bFs0N10=",
+                    "stso": 0,
+                    "stepCount": 47,
+                    "eventCount": 96,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2V",
                   "occurredAt": 1742984115076,
@@ -10234,7 +10988,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs0N10="
+                      "result": "ZGV2bFs0N10=",
+                      "stso": 0,
+                      "stepCount": 47,
+                      "eventCount": 96,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2V",
                     "createdAt": 1742984115076,
@@ -10410,7 +11172,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs0OF0="
+                    "result": "ZGV2bFs0OF0=",
+                    "stso": 0,
+                    "stepCount": 48,
+                    "eventCount": 98,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2W",
                   "occurredAt": 1742984115076,
@@ -10444,7 +11214,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs0OF0="
+                      "result": "ZGV2bFs0OF0=",
+                      "stso": 0,
+                      "stepCount": 48,
+                      "eventCount": 98,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2W",
                     "createdAt": 1742984115076,
@@ -10620,7 +11398,15 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFs0OV0="
+                    "result": "ZGV2bFs0OV0=",
+                    "stso": 0,
+                    "stepCount": 49,
+                    "eventCount": 100,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart",
+                      "retained"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2X",
                   "occurredAt": 1742984115076,
@@ -10654,7 +11440,15 @@
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFs0OV0="
+                      "result": "ZGV2bFs0OV0=",
+                      "stso": 0,
+                      "stepCount": 49,
+                      "eventCount": 100,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart",
+                        "retained"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE2X",
                     "createdAt": 1742984115076,
