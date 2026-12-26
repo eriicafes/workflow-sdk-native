@@ -293,6 +293,11 @@ pub(crate) fn mark_reaches_below_first(events: &[Event]) -> bool {
 }
 
 impl OrchestratorDelivery {
+    /// The run whose checkpoint the host loads.
+    pub(crate) fn checkpoint_run(&self) -> &crate::protocol::entities::Run {
+        self.run()
+    }
+
     /// The host's QuickJS settings, for a run on QuickJS.
     fn quickjs(&self) -> Option<&QuickJsSettings> {
         self.start

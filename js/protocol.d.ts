@@ -69,9 +69,11 @@ export type Action = {
    */
   engine: WorkflowVm;
   /**
-   * The run.
+   * The run, as the delivery read it: its workflow, whose baseline
+   * heap a snapshot may be compressed against, and the snapshot
+   * threshold it records.
    */
-  runId: RunId;
+  run: Run;
 } | StepInvocation & {
   type: "startStep";
 } | {

@@ -1652,7 +1652,26 @@ fn sandbox_messages_round_trip() {
     });
     round_trip(&Action::LoadCheckpoint {
         engine: WorkflowVm::Quickjs,
-        run_id: RunId::from("wrun_01J"),
+        run: Box::new(Run {
+            run_id: RunId::from("wrun_01J"),
+            workflow_name: "onboard".into(),
+            status: Status::Running,
+            input: None,
+            output: None,
+            error: None,
+            error_code: String::new(),
+            attributes: Default::default(),
+            deployment_id: "dpl_1".into(),
+            encryption_public_key: String::new(),
+            spec_version: 9,
+            created_at: Timestamp(10),
+            updated_at: Timestamp(10),
+            started_at: Some(Timestamp(11)),
+            completed_at: None,
+            execution_context: Default::default(),
+            expired_at: None,
+            start_hook: None,
+        }),
     });
     for result in [
         CheckpointLoad::Missing,

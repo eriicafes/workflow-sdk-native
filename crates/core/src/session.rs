@@ -457,8 +457,8 @@ impl Session {
                         events,
                     });
                 }
-                Asked::LoadCheckpoint(engine, run_id) => {
-                    actions.push(Action::LoadCheckpoint { engine, run_id })
+                Asked::LoadCheckpoint(engine, run) => {
+                    actions.push(Action::LoadCheckpoint { engine, run })
                 }
                 Asked::Step(invocation) => actions.push(Action::StartStep(invocation)),
                 // A read's deadline follows the read.

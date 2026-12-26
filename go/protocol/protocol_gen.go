@@ -105,8 +105,10 @@ type ActionSandboxReplay struct {
 type ActionLoadCheckpoint struct {
 	// The engine.
 	Engine WorkflowVm `cbor:"engine"`
-	// The run.
-	RunID RunID `cbor:"runId"`
+	// The run, as the delivery read it: its workflow, whose baseline
+	// heap a snapshot may be compressed against, and the snapshot
+	// threshold it records.
+	Run Run `cbor:"run"`
 }
 
 type ActionTimer struct {
@@ -5341,6 +5343,7 @@ type WorldResult struct {
 var FieldKinds = map[string]map[string]string{
 	"ActionCommit":                                 {"commit": "object:StoreCommit"},
 	"ActionDone":                                   {"checkpoint": "object:CheckpointDone", "lingered": "object:LingerTimes", "logs": "array:object:LogRecord", "runEnded": "array:object:RunEnded"},
+	"ActionLoadCheckpoint":                         {"run": "object:Run"},
 	"ActionSandboxReplay":                          {"events": "array:object:Event", "run": "object:Run"},
 	"ActionTimer":                                  {"at": "time"},
 	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
@@ -6007,8 +6010,8 @@ func (v *ActionLoadCheckpoint) fieldCount() int {
 func (v *ActionLoadCheckpoint) encodeFields(e *encoder) {
 	e.text("engine")
 	e.text(string(v.Engine))
-	e.text("runId")
-	e.text(string(v.RunID))
+	e.text("run")
+	v.Run.encodeCBOR(e)
 }
 
 func (v *ActionLoadCheckpoint) decodeCBOR(d *decoder) {
@@ -6022,8 +6025,8 @@ func (v *ActionLoadCheckpoint) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "engine":
 			v.Engine = WorkflowVm(d.text())
-		case "runId":
-			v.RunID = RunID(d.text())
+		case "run":
+			v.Run.decodeCBOR(d)
 		default:
 			d.skip()
 		}

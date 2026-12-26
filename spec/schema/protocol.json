@@ -216,15 +216,15 @@
               "$ref": "#/$defs/WorkflowVm",
               "description": "The engine."
             },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
+            "run": {
+              "$ref": "#/$defs/Run",
+              "description": "The run, as the delivery read it: its workflow, whose baseline\nheap a snapshot may be compressed against, and the snapshot\nthreshold it records."
             }
           },
           "required": [
             "type",
             "engine",
-            "runId"
+            "run"
           ],
           "description": "Load the snapshot the World stores for a run on a sandboxed engine\n(`experimental_snapshots.load`), check it, open it with the run's\nkey and hold it for the delivery's restore. The host answers with\n[`Answer::CheckpointLoaded`]."
         },

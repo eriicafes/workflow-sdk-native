@@ -534,8 +534,10 @@ pub enum Action {
     LoadCheckpoint {
         /// The engine.
         engine: WorkflowVm,
-        /// The run.
-        run_id: RunId,
+        /// The run, as the delivery read it: its workflow, whose baseline
+        /// heap a snapshot may be compressed against, and the snapshot
+        /// threshold it records.
+        run: Box<crate::entities::Run>,
     },
     /// A step function to start, alongside the steps already running. The
     /// host answers [`Answer::StepDone`] once it returns; its code sends its

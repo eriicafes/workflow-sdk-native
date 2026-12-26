@@ -88,7 +88,7 @@ pub(crate) enum Asked {
     /// A replay of the workflow on a sandboxed engine.
     SandboxReplay(Box<SandboxAsk>),
     /// The load of a run's stored checkpoint.
-    LoadCheckpoint(WorkflowVm, RunId),
+    LoadCheckpoint(WorkflowVm, Box<Run>),
     /// A step to start.
     Step(StepInvocation),
     /// A timer: the deadline of a read the orchestrator makes.
@@ -548,8 +548,8 @@ impl Delivery {
                 let Machine::Orchestrator(orchestrator) = &self.machine else {
                     unreachable!("only an orchestrator loads checkpoints")
                 };
-                let run_id = orchestrator.run_id().clone();
-                self.asked.push(Asked::LoadCheckpoint(*engine, run_id));
+                let run = Box::new(orchestrator.checkpoint_run().clone());
+                self.asked.push(Asked::LoadCheckpoint(*engine, run));
             }
             Action::AwaitSteps { start, .. } => {
                 self.running.extend(start.iter().cloned());
