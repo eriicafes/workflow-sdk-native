@@ -375,7 +375,11 @@ environment (see Waits in the worker protocol), and `optimizations` reads
   `resumeId`, `resumePayloadDigest`, `afterStepBody`, `stepCreatedAt`).
 - The in-band fence (`inBand`, `expectedSeqInBand`), a page's `snapshot`
   (`seq`, `seqInBand`) and a write's `allocated` and `hasMore` are the
-  SDK's, passed as they are.
+  SDK's, passed as they are. An `events.create` that is not in-band, other
+  than a `run_created`, says so (`inBand: false`), as the SDK marks the
+  writes it makes outside the run's orchestrator.
+- A run, step or hook the World answers without a `specVersion` is a
+  legacy one (1), as the SDK reads it (`SPEC_VERSION_LEGACY`).
 - `runs.get` reads with the call's `resolveData`, `"all"` when it names
   none; `events.list` and `events.get` read with `resolveData: "all"`.
   `events.list` reads the log in ascending order unless its pagination asks
