@@ -84,7 +84,11 @@
 //! - resuming hooks: [`resume_hook`], [`Client::resume_hook`],
 //!   [`TypedHook::resume`] and `resume_on`, `resume_webhook`;
 //! - Tokio's and futures' `select!`, which pick a ready future at random,
-//!   unless Tokio's starts with `biased;`.
+//!   unless Tokio's starts with `biased;`, and Tokio's `join!` and
+//!   `try_join!`, which poll in a rotating order.
+//!
+//! A bare `join!`, `select!` or `try_join!` in a workflow body is the
+//! SDK's, whatever the module imports.
 //!
 //! ```compile_fail
 //! #[workflow::workflow]
@@ -143,9 +147,10 @@
 //!
 //! `cargo clippy` then refuses `go(..)` in a workflow body after
 //! `use tokio::spawn as go;` at the top of a module, but not in a step. It
-//! still doesn't follow calls into helpers, and it misses Tokio's macros in
-//! a workflow body: it checks a macro whose expansion holds attributes at
-//! the crate's lint level, where the lint is allowed.
+//! still doesn't follow calls into helpers, and it misses a Tokio macro
+//! imported under another name outside the body, such as
+//! `use tokio::select as pick;`: it checks a macro whose expansion holds
+//! attributes at the crate's lint level, where the lint is allowed.
 //!
 //! ## At run time
 //!

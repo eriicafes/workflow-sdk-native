@@ -283,8 +283,11 @@ the system clock (`SystemTime::now`, `Instant::now`, `Utc::now`); randomness
 (`rand`, `fastrand`, `getrandom`, `Uuid::new_v4`); Tokio's timers and
 `std::thread::sleep`; file, process and socket I/O and the HTTP clients
 `reqwest`, `ureq` and `hyper`; resuming hooks (`resume_hook`,
-`TypedHook::resume`); and Tokio's and futures' `select!`, which pick at
-random, though a `tokio::select!` with `biased;` is accepted.
+`TypedHook::resume`); Tokio's and futures' `select!`, which pick at
+random, though a `tokio::select!` with `biased;` is accepted; and Tokio's
+`join!` and `try_join!`, which poll in a rotating order. A bare `join!`,
+`select!` or `try_join!` in a workflow body is the SDK's, whatever the module
+imports.
 
 The macro has no name resolution, so it misses a name imported or
 re-exported outside the body and calls in helpers. Clippy resolves names: the
@@ -304,8 +307,9 @@ disallowed_macros = "allow"
 ```
 
 `cargo clippy` then refuses `go(..)` in a workflow body after
-`use tokio::spawn as go;`, and accepts it in a step. It misses Tokio's
-macros in a workflow body: clippy checks a macro whose expansion holds
+`use tokio::spawn as go;`, and accepts it in a step. It misses a Tokio
+macro imported under another name outside the body, such as
+`use tokio::select as pick;`: clippy checks a macro whose expansion holds
 attributes at the crate's lint level, where the lint is allowed.
 
 **At run time**, workflow code runs on a thread of its own outside Tokio's

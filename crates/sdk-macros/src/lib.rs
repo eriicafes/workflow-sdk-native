@@ -277,7 +277,13 @@ fn workflow_function(
         // The calls and macros a workflow crate's clippy.toml lists, as the
         // SDK's `clippy/clippy.toml` does, are refused in the body only.
         #[deny(clippy::disallowed_methods, clippy::disallowed_types, clippy::disallowed_macros)]
-        async fn #body_ident(#(#arg_names: #arg_types),*) -> #output #block
+        async fn #body_ident(#(#arg_names: #arg_types),*) -> #output {
+            // A bare `join!`, `select!` or `try_join!` in the body is the
+            // SDK's, whatever the module imports.
+            #[allow(unused_imports)]
+            use ::workflow::{join, select, try_join};
+            #block
+        }
 
         #[allow(non_snake_case)]
         #[doc(hidden)]
@@ -847,8 +853,9 @@ fn entry_ident(name: &Ident) -> Ident {
 /// Rejects what workflow code may not do, as far as the body shows it:
 /// spawning tasks or threads, reading the system clock or randomness,
 /// Tokio's timers, blocking sleeps, file, network and process I/O, HTTP
-/// clients, resuming hooks, and Tokio's and futures' `select!`, which pick
-/// at random (a `tokio::select!` with `biased;` is accepted). Each error
+/// clients, resuming hooks, Tokio's and futures' `select!`, which pick
+/// at random (a `tokio::select!` with `biased;` is accepted), and Tokio's
+/// `join!` and `try_join!`, which poll in a rotating order. Each error
 /// names what workflow code cannot do. The check reads paths
 /// as written, so it also catches a refused path the body imports under
 /// another name; a name imported outside the body, or a call in a helper,
@@ -949,6 +956,8 @@ impl<'ast> Visit<'ast> for Finder {
             && !is_biased(mac);
         if random_select {
             self.refuse(mac.path.span(), RANDOM_SELECT.to_owned());
+        } else if let Some(message) = tokio_join(&segments) {
+            self.refuse(mac.path.span(), message);
         }
         self.visit_macro_tokens(mac);
         syn::visit::visit_macro(self, mac);
@@ -990,6 +999,10 @@ impl Finder {
             self.refuse(ident.span(), RANDOM_SELECT.to_owned());
             return;
         }
+        if let Some(message) = tokio_join(&segments) {
+            self.refuse(ident.span(), message);
+            return;
+        }
         // A bare name is checked where it is used; an imported one is
         // checked by the path it imports.
         if segments.len() > 1 {
@@ -1006,6 +1019,19 @@ const RANDOM: &str = "workflow code cannot draw its own randomness";
 const TIMER: &str = "workflow code cannot use Tokio's timers or block its thread";
 const IO: &str = "workflow code cannot do file, network or process I/O";
 const HTTP: &str = "workflow code cannot make HTTP requests";
+
+/// The error of Tokio's `join!` or `try_join!`, written as a path from
+/// `tokio`, which poll their futures in a rotating order.
+fn tokio_join(segments: &[String]) -> Option<String> {
+    if segments.len() < 2 || segments[0] != "tokio" {
+        return None;
+    }
+    match segments.last()?.as_str() {
+        "join" => Some("workflow code cannot use tokio::join!".to_owned()),
+        "try_join" => Some("workflow code cannot use tokio::try_join!".to_owned()),
+        _ => None,
+    }
+}
 
 /// The crates whose `select!` picks a ready future at random.
 const RANDOM_SELECT_CRATES: &[&str] = &["tokio", "futures", "futures_util", "futures_lite"];
@@ -1128,6 +1154,21 @@ mod tests {
                 "at random",
             ),
             (quote!(futures::select! { a = one => a };), "at random"),
+            (quote!(tokio::join!(one, two);), "tokio::join!"),
+            (quote!(tokio::try_join!(one, two);), "tokio::try_join!"),
+            (quote!(::tokio::join!(one, two);), "tokio::join!"),
+            (
+                quote!(
+                    use tokio::join;
+                ),
+                "tokio::join!",
+            ),
+            (
+                quote!(
+                    use tokio::try_join as both;
+                ),
+                "tokio::try_join!",
+            ),
             (
                 quote!(
                     use tokio::spawn as go;
@@ -1186,6 +1227,9 @@ mod tests {
             quote!(select! { biased; Some(a) = one, if ready => a, else => 0 };),
             quote!(tokio::select! { biased; a = one => a, b = two => b };),
             quote!(futures::select_biased! { a = one => a };),
+            quote!(join!(one, two);),
+            quote!(workflow::try_join!(one, two);),
+            quote!(futures::join!(one, two);),
             quote!(let address = std::net::Ipv4Addr::new(127, 0, 0, 1);),
             quote!(generator.resume(value);),
             quote!(let signal = workflow::AbortSignal::timeout(duration);),

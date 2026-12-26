@@ -172,6 +172,43 @@ async fn macros(key: String) -> Result<Vec<String>, workflow::Error> {
     Ok(trace)
 }
 
+/// A module that imports Tokio's `join!`, `select!` and `try_join!`: a bare
+/// macro in a workflow body is still the SDK's.
+mod tokio_names {
+    // The workflow body's own import shadows these.
+    #[allow(unused_imports)]
+    use tokio::{join, select, try_join};
+
+    use super::{counted, fail_after};
+    use workflow::workflow;
+
+    /// Joins, try-joins and selects with the bare macros.
+    #[workflow]
+    pub async fn bare_macros(key: String) -> Result<Vec<String>, workflow::Error> {
+        let mut trace = Vec::new();
+        let (value, ()) = join!(
+            counted(format!("{key}:join"), 10),
+            workflow::sleep(std::time::Duration::from_millis(5)),
+        );
+        trace.push(format!("join:{}", value?));
+        let failed = try_join!(fail_after(300, "slow".into()), fail_after(0, "fast".into()));
+        trace.push(format!("try_join:{}", failed.unwrap_err().message()));
+        // Both are ready at once: the SDK's picks the first every time,
+        // where Tokio's would pick at random.
+        let mut picks = String::new();
+        for _ in 0..16 {
+            let pick = select! {
+                one = async { 1 } => one,
+                two = async { 2 } => two,
+            };
+            picks.push_str(&pick.to_string());
+        }
+        trace.push(format!("select:{picks}"));
+        workflow::sleep(std::time::Duration::from_millis(1)).await;
+        Ok(trace)
+    }
+}
+
 /// How many attempts of steps the run's log started.
 async fn starts(world: &AppendOnlyWorld, run_id: &str) -> usize {
     let input = EventsListInput {
@@ -312,4 +349,25 @@ async fn macros_with_inline_steps() {
 #[tokio::test(flavor = "multi_thread")]
 async fn macros_with_queued_steps() {
     macros_case("macros-queued", 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_macros_are_the_sdks_despite_tokio_imports() {
+    let (_world, client) = worker(3);
+    let run = client
+        .start(tokio_names::bare_macros, "bare-macros".to_owned())
+        .await
+        .unwrap();
+    let trace = tokio::time::timeout(Duration::from_secs(60), run.return_value())
+        .await
+        .expect("the run ends")
+        .unwrap();
+    assert_eq!(
+        trace,
+        [
+            "join:10".to_owned(),
+            "try_join:fast".to_owned(),
+            format!("select:{}", "1".repeat(16)),
+        ]
+    );
 }
