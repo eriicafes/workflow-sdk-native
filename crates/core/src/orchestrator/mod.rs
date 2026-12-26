@@ -512,6 +512,9 @@ enum State {
     Mismatch,
     /// Waiting for the run's `MAX_DELIVERIES_EXCEEDED` failure.
     MaxDeliveries,
+    /// Waiting for the run whose `MAX_DELIVERIES_EXCEEDED` failure was
+    /// answered without it, for its parent.
+    MaxDeliveriesRun,
     /// Waiting for the key of a run of an earlier spec version whose
     /// message is past the most deliveries, then fail it with
     /// `spec_version`'s payloads.
@@ -805,7 +808,10 @@ impl OrchestratorDelivery {
                 Some(spec) if spec < SINGLE_ORCHESTRATOR_SPEC => {
                     machine.read_earlier_spec_key(spec)
                 }
-                _ => machine.read_run(),
+                // As the SDK's `writeMaxDeliveriesFailure`, a run of this
+                // spec is failed from its log and key alone.
+                Some(_) => machine.read_max_deliveries_log(),
+                None => machine.read_run(),
             };
             return Ok((machine, action));
         }
@@ -1254,12 +1260,49 @@ impl OrchestratorDelivery {
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) => self.max_deliveries_unwritten("events.create", &error),
                 Some(Ok(WorldResult::Event(result))) => {
-                    self.parent_notice = parent_notice(self.run(), &result.appended().kind);
+                    // The run the write answered with, or the one read; a
+                    // delivery that read neither reads it for its parent.
+                    let ended = result.appended().kind.clone();
+                    let run = result.run.as_ref().or(self.run.as_ref());
+                    let notice = run.map(|run| parent_notice(run, &ended));
                     self.merge(*result);
-                    Action::Done(DeliveryOutcome::Ack)
+                    match notice {
+                        Some(notice) => {
+                            self.parent_notice = notice;
+                            Action::Done(DeliveryOutcome::Ack)
+                        }
+                        None => {
+                            self.state = State::MaxDeliveriesRun;
+                            Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
+                                run_id: self.message.run_id.clone(),
+                                resolve_data: ResolveData::None,
+                            })])
+                        }
+                    }
                 }
                 _ => retry("events.create returned no event"),
             },
+            // A run whose parent can't be read is not notified, as the
+            // SDK's `notifyParentOfRunCompletion` gives up.
+            State::MaxDeliveriesRun => {
+                match results.next() {
+                    Some(Ok(WorldResult::Run(run))) => {
+                        let failed = EventKind::RunFailed(RunFailedData::default());
+                        self.parent_notice = parent_notice(&run, &failed);
+                    }
+                    Some(Err(error)) => self.log(
+                        LogRecord::new(
+                            LogLevel::Error,
+                            "Failed to resume the parent workflow's child-run completion hook. A parent waiting on this run notices it finished at its next safety-net check.",
+                        )
+                        .with("workflowRunId", self.message.run_id.0.clone())
+                        .with("status", "failed")
+                        .with("error", error.message.clone()),
+                    ),
+                    _ => {}
+                }
+                Action::Done(DeliveryOutcome::Ack)
+            }
             // Another writer ended the run first.
             State::Mismatch | State::End => match results.next() {
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
@@ -2322,7 +2365,19 @@ impl OrchestratorDelivery {
                 self.start.meta.attempt
             ),
         );
-        let error = self.wrap(error.to_devalue().as_bytes());
+        // Without the run, its payloads are of this orchestrator's spec.
+        let spec_version = self
+            .run
+            .as_ref()
+            .map_or(crate::protocol::SPEC_VERSION, |run| run.spec_version);
+        let compression = crate::pure::compression(spec_version, self.codec);
+        let encryption = self.keys.as_ref().map_or(Encryption::None, Encryption::Run);
+        let error = Payload::from(envelope::wrap(
+            error.to_devalue().as_bytes(),
+            compression,
+            encryption,
+            &mut self.entropy,
+        ));
         let kind = EventKind::RunFailed(RunFailedData {
             error: Some(error),
             error_code: MAX_DELIVERIES_EXCEEDED.into(),
@@ -2330,6 +2385,23 @@ impl OrchestratorDelivery {
         let event = self.new_event(kind, String::new(), now);
         self.state = State::MaxDeliveries;
         Action::Effects(vec![self.create_event(event)])
+    }
+
+    /// Reads the log and key of a run past the most deliveries, without the
+    /// run, as the SDK's `writeMaxDeliveriesFailure` loads the log for the
+    /// fence of its write and reads the key by the run's ID alone.
+    fn read_max_deliveries_log(&mut self) -> Action {
+        self.state = State::ReadLog {
+            first: true,
+            key: true,
+        };
+        Action::Effects(vec![
+            self.list_events(None),
+            WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
+                run_id: self.message.run_id.clone(),
+                deployment_id: String::new(),
+            }),
+        ])
     }
 
     /// Reads the key of a run of an earlier spec version past the most

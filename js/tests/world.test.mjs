@@ -341,6 +341,12 @@ test("events.create answers without the payloads the World answered as reference
   assert.deepEqual(answer.ok.event.event.eventData, { stepName: "add", error: bytes });
 });
 
+test("runs.get answers a run the World doesn't return as not found", async () => {
+  const world = { runs: { async get() { return undefined; } } };
+  const answer = await callWorld(world, { method: "runs.get", input: { runId } });
+  assert.deepEqual(answer.err, { code: "not_found", message: `Workflow run "${runId}" not found`, sentinel: "run_not_found", name: "WorkflowRunNotFoundError" });
+});
+
 test("a run_started of a running run passes to the core as the World answers it", async () => {
   const run = { runId, status: "running", specVersion: 9 };
   const world = { events: { async create() { return { run, maxEvents: 25000 }; } } };

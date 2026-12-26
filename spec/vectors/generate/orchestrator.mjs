@@ -4750,3 +4750,25 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
   completeRun(v, 4, 4);
   v.write(`${SPEC9} in-band-writer.js > withWrittenEventData`);
 }
+
+// A message stamped with this spec past the most deliveries fails its run
+// from the log and key alone, without reading the run: the parent is taken
+// from the run the write answers with, or read when it answers none.
+for (const [file, title, answersRun] of [
+  ['orchestrator-max-deliveries-stamped', "a message stamped with this spec past the most deliveries fails its run from its log and key, without reading the run", true],
+  ['orchestrator-max-deliveries-stamped-unanswered', "a message stamped with this spec past the most deliveries reads its run for the parent when the failure is answered without it", false],
+]) {
+  eventSeq = 110;
+  const v = new Vector(file, title, deliveryStart({ meta: { attempt: 49, deliveryCount: 49 }, message: { runSpecVersion: 9 } }));
+  const [list, k] = v.calls(call.list(), call.key());
+  v.answer(list, ok({ events: eventsPage({ data: [runCreated(), runStarted()], seqInBand: 2 }) })).answer(k, ok({ encryptionKey: null }));
+  const end = newEvent('run_failed', { error: await runError(new errs.FatalError('Workflow exceeded maximum queue deliveries (49/48)')), errorCode: 'MAX_DELIVERIES_EXCEEDED' });
+  const [c] = v.calls(call.create(end, 2, 2));
+  const failed = event('run_failed', end.data, NOW);
+  v.answer(c, answersRun ? ok({ event: { event: failed, run: run({ status: 'failed' }), allocated: 1 } }) : eventResult(failed));
+  if (!answersRun) {
+    const [get] = v.calls(call.runsGet());
+    v.answer(get, ok({ run: run({ status: 'failed' }) }));
+  }
+  v.maxDeliveries(49, 48).done({ type: 'ack' }).write('@workflow/core 5.13.0 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec (stamped); runtime/spec9/delivery.js > writeMaxDeliveriesFailure; runtime/child-run-completion-notify.js > notifyParentOfRunCompletion');
+}

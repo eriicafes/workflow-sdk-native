@@ -668,11 +668,15 @@ An orchestrator message whose `meta.attempt` is past `Limits.maxDeliveries`
 `WORKFLOW_MAX_QUEUE_DELIVERIES`) does nothing but fail the run, as the
 SDK's `writeMaxDeliveriesFailure`, before it hops a wait's timer or starts
 a run. It logs "Workflow handler exceeded max deliveries ({attempt}/{max})"
-at the error level, reads the run and its log as step 1 and 2 do, and writes a
-`run_failed` with a `FatalError` ("Workflow exceeded maximum queue
-deliveries ({attempt}/{max})", `MAX_DELIVERIES_EXCEEDED`), in-band, without
-replaying. A terminal run, a write refused because the run ended, and the
-write's success end the delivery with `Ack`. A refusal by the in-band fence
+at the error level, reads the run's log and its key by the run's ID alone,
+and writes a `run_failed` with a `FatalError` ("Workflow exceeded maximum
+queue deliveries ({attempt}/{max})", `MAX_DELIVERIES_EXCEEDED`), in-band,
+without replaying. It reads the run first only when the message is
+stamped with no spec (see below), as step 1 does, and then reads the key
+with the run's deployment. A terminal run, a write refused because the run
+ended, and the write's success end the delivery with `Ack`. The run the
+write answers with, or the one read, names the parent to notify; a write
+answered without either has the delivery read the run for it. A refusal by the in-band fence
 ends it with `Retry`, so its redelivery, still past the limit, tries the
 failure again from a fresh read, logging the SDK's warning; so does a
 retryable World error, with the SDK's "Transient error marking run as
