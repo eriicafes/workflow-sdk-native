@@ -185,7 +185,9 @@ async fn queued_step_wins_then_is_awaited() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn queued_step_loses_then_is_awaited() {
-    select_case("queued-sleep-first", 0, 1_500, 100, "sleep").await;
+    // A queued wait's timer is delayed by whole seconds, as the Workflow
+    // SDK's, so the step outlasts the second its sleep's timer takes.
+    select_case("queued-sleep-first", 0, 2_500, 100, "sleep").await;
 }
 
 async fn combinators_case(key: &str, inline: u32, step_ms: u64, sleep_ms: u64, winner: &str) {
@@ -230,5 +232,7 @@ async fn combinators_with_queued_steps_that_win() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn combinators_with_queued_steps_that_lose() {
-    combinators_case("combinators-queued-sleep", 0, 1_000, 100, "sleep").await;
+    // A queued wait's timer is delayed by whole seconds, as the Workflow
+    // SDK's, so the step outlasts the second its sleep's timer takes.
+    combinators_case("combinators-queued-sleep", 0, 2_500, 100, "sleep").await;
 }
