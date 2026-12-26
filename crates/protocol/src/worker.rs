@@ -376,6 +376,12 @@ pub struct Limits {
     /// when unset, and never less than `orchestrator_poll_interval`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrator_feed_poll_interval: Option<Millis>,
+    /// How many inline step outcomes an orchestrator hands its workflow
+    /// before they are written, as the Workflow SDK's
+    /// `WORKFLOW_RUN_AHEAD_DEPTH` sets it: 10 when unset, at most 16, and
+    /// `0` turns running ahead off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_ahead_depth: Option<u32>,
     /// How long an orchestrator's poll of its run's log may take before it
     /// is abandoned and the next poll is armed, as the Workflow SDK's
     /// `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS` sets it: 5 seconds when

@@ -73,6 +73,9 @@ export function describeWorld(world) {
  *   keeps repeating, a nonnegative integer; 0 turns the warning off.
  * - `WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD`: when it warns of a step that keeps running
  *   out of retries, a nonnegative integer; 0 turns the warning off.
+ * - `WORKFLOW_RUN_AHEAD_DEPTH`: how many inline step outcomes an orchestrator
+ *   hands its workflow before they are written, an integer the core caps at 16; 0
+ *   turns running ahead off.
  *
  * As the SDK's `envNumber`, a value that isn't a finite number, or an integer
  * where one is wanted, is ignored, and one below the minimum is clamped to
@@ -122,6 +125,8 @@ export function limits(env = process.env) {
   if (repeated !== undefined) out.repeatedStepWarningThreshold = repeated;
   const exhausted = envInteger(env, "WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD", { min: 0 });
   if (exhausted !== undefined) out.retryExhaustionWarningThreshold = exhausted;
+  const runAhead = envInteger(env, "WORKFLOW_RUN_AHEAD_DEPTH", { min: 0, clampMin: true });
+  if (runAhead !== undefined) out.runAheadDepth = runAhead;
   return out;
 }
 

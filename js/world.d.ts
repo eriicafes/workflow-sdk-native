@@ -39,6 +39,7 @@ export declare function limits(env?: Record<string, string | undefined>): {
   orchestratorReadTimeout?: number;
   repeatedStepWarningThreshold?: number;
   retryExhaustionWarningThreshold?: number;
+  runAheadDepth?: number;
 };
 
 /**

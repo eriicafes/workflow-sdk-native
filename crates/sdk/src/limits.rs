@@ -100,6 +100,9 @@ fn codec_from(var: impl Fn(&str) -> Option<String>) -> Codec {
 /// - `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`: how far ahead a rate limit slot
 ///   may be for an orchestrator to wait for it, a nonnegative number of
 ///   milliseconds; 0 turns the wait off.
+/// - `WORKFLOW_RUN_AHEAD_DEPTH`: how many inline step outcomes an
+///   orchestrator hands its workflow before they are written, an integer
+///   the core caps at 16; 0 turns running ahead off.
 /// - `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS`: how long an orchestrator's poll
 ///   of its run's log may take before it is abandoned, a nonnegative number
 ///   of milliseconds; 0 reads without a deadline.
@@ -199,6 +202,9 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
     limits.rate_wait = limits
         .rate_wait
         .or_else(|| var("WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS").and_then(|raw| millis(&raw)));
+    limits.run_ahead_depth = limits
+        .run_ahead_depth
+        .or_else(|| var("WORKFLOW_RUN_AHEAD_DEPTH").and_then(|raw| count(&raw)));
     limits.orchestrator_read_timeout = limits
         .orchestrator_read_timeout
         .or_else(|| var("WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS").and_then(|raw| millis(&raw)));

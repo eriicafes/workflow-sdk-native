@@ -713,8 +713,14 @@ next step's `step_started`, or with the run's `run_completed` or
 instead of two. The log holds the same events in the same order as when
 each outcome is written before the replay.
 
-It runs ahead only when every attempt that returned completed, the
-workflow the SDK holds is in step with the log (no write reported another
+It runs ahead of at most `Limits.runAheadDepth` outcomes at once (10 by
+default, at most 16, `0` for never), as the SDK's `WORKFLOW_RUN_AHEAD_DEPTH`
+bounds its unconfirmed outcomes, and not again in a delivery whose replay
+diverged, as the SDK stops running ahead once a delivery restarts. The core
+makes one write at a time, so on a World without the barrier running ahead
+would save no write, and the core doesn't. It runs ahead only when every
+attempt that returned completed, the workflow the SDK holds is in step with
+the log (no write reported another
 writer's events since, none was reported incompletely), the replay budget
 and the event ceiling allow the pass, and the boundary is inert: every step
 the log leaves open runs in this delivery, and the run has no open hook

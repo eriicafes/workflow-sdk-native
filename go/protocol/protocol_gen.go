@@ -2328,6 +2328,11 @@ type Limits struct {
 	// `WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD` sets it: 10 when
 	// unset; `0` turns the warning off.
 	RetryExhaustionWarningThreshold *uint32 `cbor:"retryExhaustionWarningThreshold,omitempty"`
+	// How many inline step outcomes an orchestrator hands its workflow
+	// before they are written, as the Workflow SDK's
+	// `WORKFLOW_RUN_AHEAD_DEPTH` sets it: 10 when unset, at most 16, and
+	// `0` turns running ahead off.
+	RunAheadDepth *uint32 `cbor:"runAheadDepth,omitempty"`
 	// The longest hop of a wait's timer, as the Workflow SDK's
 	// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
 	// unset (WAIT_CONTINUATION_MAX_DELAY_MS). A World's
@@ -16352,6 +16357,9 @@ func (v *Limits) fieldCount() int {
 	if v.OrchestratorFeedPollInterval != nil {
 		n++
 	}
+	if v.RunAheadDepth != nil {
+		n++
+	}
 	if v.OrchestratorReadTimeout != nil {
 		n++
 	}
@@ -16432,6 +16440,10 @@ func (v *Limits) encodeFields(e *encoder) {
 	if v.OrchestratorFeedPollInterval != nil {
 		e.text("orchestratorFeedPollInterval")
 		e.int(int64((*v.OrchestratorFeedPollInterval)))
+	}
+	if v.RunAheadDepth != nil {
+		e.text("runAheadDepth")
+		e.uint(uint64((*v.RunAheadDepth)))
 	}
 	if v.OrchestratorReadTimeout != nil {
 		e.text("orchestratorReadTimeout")
@@ -16591,6 +16603,14 @@ func (v *Limits) decodeCBOR(d *decoder) {
 				p0 := new(Millis)
 				(*p0) = Millis(d.millis())
 				v.OrchestratorFeedPollInterval = p0
+			}
+		case "runAheadDepth":
+			if d.null() {
+				v.RunAheadDepth = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.RunAheadDepth = p0
 			}
 		case "orchestratorReadTimeout":
 			if d.null() {

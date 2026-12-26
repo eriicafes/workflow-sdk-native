@@ -5,10 +5,15 @@
 //! which the orchestrator writes in turn: two writes for each step of a
 //! sequence. On a World whose batches stop at a refused outcome (one that
 //! declares `batchOutcomeBarrier`, and every Store World, whose writes the
-//! core decides), the orchestrator instead hands a completed attempt's
-//! result to the workflow before its `step_completed` is written, and writes
-//! the outcome in the same batch as the declarations the workflow then
-//! makes: one write for each step.
+//! core decides), the orchestrator instead hands up to
+//! [`Limits::run_ahead_depth`] completed attempts' results to the workflow
+//! before their `step_completed`s are written, as the SDK's run-ahead does,
+//! and writes the outcomes in the same batch as the declarations the
+//! workflow then makes: one write for each step. The core makes one write
+//! at a time, so on any other World running ahead would save no write: the
+//! outcomes would still go alone, before the write the workflow decided.
+//!
+//! [`Limits::run_ahead_depth`]: crate::protocol::worker::Limits::run_ahead_depth
 //!
 //! The workflow runs ahead only on what no other writer can change, and
 //! nothing it does becomes visible before the outcome commits:
@@ -45,6 +50,13 @@ use crate::protocol::time::Timestamp;
 use crate::protocol::worker::StepOutcome;
 use crate::protocol::world::{EventBatchResult, WorldCall, WorldError, WorldResult};
 
+/// How many outcomes a delivery runs ahead of when the limits leave it
+/// unset, as the SDK's `RUN_AHEAD_DEPTH`.
+const RUN_AHEAD_DEPTH: u32 = 10;
+/// The most outcomes a delivery runs ahead of, as the SDK's
+/// `MAX_RUN_AHEAD_DEPTH`.
+const MAX_RUN_AHEAD_DEPTH: u32 = 16;
+
 /// An outcome the workflow took before it was written.
 pub(super) struct Ahead {
     /// The ID the workflow took it under, until the World gives it one.
@@ -65,14 +77,23 @@ pub(super) enum Carried {
 
 impl OrchestratorDelivery {
     /// Reports whether the workflow may take the results of the attempts
-    /// that returned before their outcomes are written: each completed, the
-    /// World, or the core on a Store World, stops a batch at a refused
-    /// outcome, the workflow the SDK holds is in step with the log, and the
-    /// boundary is inert.
+    /// that returned before their outcomes are written: each completed, they
+    /// are within the run-ahead depth, the World, or the core on a Store
+    /// World, stops a batch at a refused outcome, the delivery's replay
+    /// never diverged, the workflow the SDK holds is in step with the log,
+    /// and the boundary is inert.
     pub(super) fn runs_ahead(&self, now: Timestamp) -> bool {
         let start = &self.start;
         let barrier = start.capabilities().batch_outcome_barrier || start.store.is_some();
+        let depth = self
+            .start
+            .limits
+            .run_ahead_depth
+            .unwrap_or(RUN_AHEAD_DEPTH)
+            .min(MAX_RUN_AHEAD_DEPTH);
         if !barrier
+            || self.outcomes.len() > depth as usize
+            || !self.divergences.is_empty()
             || !self.create_batch
             || self.outcomes.is_empty()
             || !self.ahead.is_empty()

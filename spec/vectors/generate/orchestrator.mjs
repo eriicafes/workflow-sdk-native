@@ -3208,6 +3208,31 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.write(RUN_AHEAD_SOURCE);
 }
 
+// WORKFLOW_RUN_AHEAD_DEPTH=0 turns running ahead off, as the SDK's
+// getRunAheadDepth reads it.
+{
+  const { getRunAheadDepth } = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
+  const saved = process.env.WORKFLOW_RUN_AHEAD_DEPTH;
+  process.env.WORKFLOW_RUN_AHEAD_DEPTH = '0';
+  const runAheadDepth = getRunAheadDepth();
+  if (saved === undefined) delete process.env.WORKFLOW_RUN_AHEAD_DEPTH; else process.env.WORKFLOW_RUN_AHEAD_DEPTH = saved;
+  if (runAheadDepth !== 0) throw new Error('a depth of 0 turns running ahead off');
+  const [s] = idsOf('step');
+  const v = new Vector('orchestrator-run-ahead-off', "with a run-ahead depth of 0, an inline step's outcome is written before the workflow takes it", aheadStart({ limits: { runAheadDepth } }));
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
+  v.replay(activation());
+  v.command(schedule(), scheduled(s));
+  v.replayed({ type: 'suspended' });
+  declareInline(v, [[s, true]], 2, 2);
+  v.steps(runStep(s, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: val('[9]') });
+  writeOutcome(v, newEvent('step_completed', { ...completedData('[9]'), ...latency({ events: log }) }, s), 3, 3);
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
+  completeRun(v, 4, 4);
+  v.write(`${RUN_AHEAD_SOURCE}; runtime/constants.js > getRunAheadDepth`);
+}
+
 // With another inline step still running, a result the workflow takes
 // without declaring anything is written alone before the delivery waits
 // again.
