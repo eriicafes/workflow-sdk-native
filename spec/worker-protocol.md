@@ -1318,8 +1318,9 @@ capabilities creates runs with), `workflowCoreVersion`, `nodeVersion` when the h
 on Node.js (`DeliveryStart.nodeVersion`), `hookResumeInputVersion` and
 `childRunCompletionVersion` (both 1), `dynamicWorkflowVersion` (1) when
 the host executes dynamic workflows (`DeliveryStart.dynamicWorkflows`),
-`encryptionPublicKey` when published, the World's `capabilities`, and
-`timestamp`, the delivery's `now`. `workflowCoreVersion` is the
+`encryptionPublicKey` when published, the World's `capabilities` when it
+declares them, as it declares them, and `timestamp`, the delivery's
+`now`. `workflowCoreVersion` is the
 `@workflow/core` release whose payload formats the core reads
 (`WORKFLOW_CORE_VERSION`, 5.13.0), which callers detect the deployment's
 formats by. A host on another runtime leaves `nodeVersion` empty, and the
@@ -1338,12 +1339,14 @@ callers write that deployment gzip rather than zstd.
 
 `DeliveryStart.capabilities` tells the core what the World supports. It
 is the SDK World's own `capabilities` object, passed as the World declares
-it: the SDK's `WorldCapabilities` in their names and shapes
-(`hookRetention` and `atomicStartHook` are `{active}`, the others
-booleans). As there, an unset capability is unsupported, and the core
-ignores a capability it doesn't know and reads one of another shape as
-unset. A health check answers with every capability of the SDK's
-`WorldCapabilities` the World declares on. Those the core reads:
+it, and left unset when the World declares none: the SDK's
+`WorldCapabilities` in their names and shapes (`hookRetention` and
+`atomicStartHook` are `{active}`, the others booleans). As there, an unset
+capability is unsupported, and the core ignores a capability it doesn't
+know and reads one of another shape as unset. A health check answers with
+the object as the World declares it, its unknown and malformed keys
+included, in its order, and leaves it out when the World declares none,
+as the SDK does. Those the core reads:
 
 | Capability | What it changes |
 |---|---|

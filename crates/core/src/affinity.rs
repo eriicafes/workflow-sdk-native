@@ -34,7 +34,7 @@ pub(crate) enum Guard {
 /// Checks that the delivery runs on its run's deployment. `input` is the
 /// message to queue again, which the guard addresses and delays.
 pub(crate) fn guard(start: &DeliveryStart, run: &Run, mut input: QueueInput) -> Guard {
-    if !start.capabilities.deployment_affinity || run.deployment_id == start.deployment_id {
+    if !start.capabilities().deployment_affinity || run.deployment_id == start.deployment_id {
         return Guard::Continue;
     }
     let retries = start

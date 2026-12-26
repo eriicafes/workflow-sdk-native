@@ -16,7 +16,7 @@
  */
 export function describeWorld(world) {
   const description = { methods: methods(world) };
-  if (world?.capabilities != null) description.capabilities = world.capabilities;
+  if (world?.capabilities) description.capabilities = world.capabilities;
   if (typeof world?.specVersion === "number") description.specVersion = world.specVersion;
   const environment = world?.getEnvironment?.();
   if (typeof environment === "string" && environment !== "") description.environment = environment;

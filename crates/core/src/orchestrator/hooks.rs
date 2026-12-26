@@ -141,7 +141,7 @@ impl OrchestratorDelivery {
         }
         // The World's capabilities, checked as the SDK checks them, after
         // the start hook and before the hook draws an ID.
-        let capabilities = &self.start.capabilities;
+        let capabilities = self.start.capabilities();
         if options.token_retention_until.is_some() && !capabilities.hook_retention() {
             return Ok(CommandReply::Rejected {
                 message: "The configured World does not support `minRetention` for Hooks.".into(),

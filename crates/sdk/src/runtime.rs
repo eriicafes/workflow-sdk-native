@@ -336,7 +336,7 @@ impl Runtime {
             codec: crate::limits::codec(),
             node_version: String::new(),
             dynamic_workflows: false,
-            capabilities: self.world.capabilities(),
+            capabilities: Some(self.world.capabilities().into()),
             spec_version: Some(self.world.spec_version()),
             methods: features.methods(),
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),

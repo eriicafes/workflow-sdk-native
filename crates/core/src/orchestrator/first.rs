@@ -40,11 +40,11 @@ impl OrchestratorDelivery {
         let start = &self.start;
         let first = start.meta.attempt == 1
             && start.meta.delivery_count == 1
-            && start.capabilities.in_band_fence
+            && start.capabilities().in_band_fence
             && input.start_hook.is_none()
             && self.message.hook_input.is_none()
             && (input.spec_version == 0 || input.spec_version >= SINGLE_ORCHESTRATOR_SPEC)
-            && (!start.capabilities.deployment_affinity
+            && (!start.capabilities().deployment_affinity
                 || input.deployment_id == start.deployment_id);
         if !first {
             return None;

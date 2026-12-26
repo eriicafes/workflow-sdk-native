@@ -295,7 +295,7 @@ impl OrchestratorDelivery {
             }
             return self.declare_steps(now, *writes.pass);
         };
-        let lock_ticks = self.start.capabilities.lock_ticks;
+        let lock_ticks = self.start.capabilities().lock_ticks;
         let (kind, id, spec_version) = match write {
             CallWrite::Attributes(id, data) => (EventKind::AttrSet(data.clone()), id.clone(), None),
             CallWrite::Rate(id, data) => (
@@ -456,7 +456,7 @@ impl OrchestratorDelivery {
         self.own_handoffs.remove(id);
         let kind = EventKind::LockAcquired(LockAcquiredData {
             created_slot: Some(created_slot),
-            lock_ticks: self.start.capabilities.lock_ticks,
+            lock_ticks: self.start.capabilities().lock_ticks,
             ..Default::default()
         });
         let mut event = self.new_event(kind, id.to_owned(), now);
@@ -518,7 +518,7 @@ impl OrchestratorDelivery {
         let Some(tick) = tick else {
             return;
         };
-        if !self.start.capabilities.lock_ticks || !lock_tick::valid(tick) {
+        if !self.start.capabilities().lock_ticks || !lock_tick::valid(tick) {
             return;
         }
         let tick = LockTickRef {

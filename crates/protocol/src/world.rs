@@ -556,136 +556,61 @@ pub struct Capabilities {
 
 impl<'de> Deserialize<'de> for Capabilities {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let declared = match Declared::deserialize(deserializer)? {
-            Declared::Map(entries) => entries,
-            _ => return Ok(Capabilities::default()),
-        };
-        let mut capabilities = Capabilities::default();
-        for (name, value) in declared {
-            let flag = match value {
-                Declared::Bool(on) => Some(on),
-                _ => None,
-            };
-            let active = match value {
-                Declared::Active(active) => Some(Active { active }),
-                _ => None,
-            };
-            let field = match name.as_str() {
-                "hookRetention" => {
-                    capabilities.hook_retention = active;
-                    continue;
-                }
-                "atomicStartHook" => {
-                    capabilities.atomic_start_hook = active;
-                    continue;
-                }
-                "invoke" => &mut capabilities.invoke,
-                "maxConcurrency" => &mut capabilities.max_concurrency,
-                "experimental_queueHold" => &mut capabilities.experimental_queue_hold,
-                "inBandFence" => &mut capabilities.in_band_fence,
-                "consumedThrough" => &mut capabilities.consumed_through,
-                "batchOutcomeBarrier" => &mut capabilities.batch_outcome_barrier,
-                "rateLimits" => &mut capabilities.rate_limits,
-                "rateEventsInBatch" => &mut capabilities.rate_events_in_batch,
-                "locks" => &mut capabilities.locks,
-                "lockTicks" => &mut capabilities.lock_ticks,
-                "hookResumeDedup" => &mut capabilities.hook_resume_dedup,
-                "resolvedHookResume" => &mut capabilities.resolved_hook_resume,
-                "hookForceClaim" => &mut capabilities.hook_force_claim,
-                "deploymentAffinity" => &mut capabilities.deployment_affinity,
-                "dynamicWorkflowCode" => &mut capabilities.dynamic_workflow_code,
-                _ => continue,
-            };
-            *field = flag.unwrap_or(false);
-        }
-        Ok(capabilities)
+        Declaration::deserialize(deserializer).map(|declaration| read_capabilities(&declaration))
     }
 }
 
-/// A value of a World's capabilities declaration, as far as the core reads
-/// it: a boolean, an `{active}` object, or anything else.
-enum Declared {
-    Bool(bool),
-    Active(bool),
-    Map(Vec<(String, Declared)>),
-    Other,
+/// A World's capabilities as it declares them: the Workflow SDK World's
+/// `capabilities` object, which the core reads as [`Capabilities`] and a
+/// health check answers with as the World wrote it, its unknown and
+/// malformed keys included, in its order. Ones made from [`Capabilities`]
+/// are declared as they serialize.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeclaredCapabilities {
+    capabilities: Capabilities,
+    declaration: Option<Declaration>,
 }
 
-impl<'de> Deserialize<'de> for Declared {
+impl DeclaredCapabilities {
+    /// The capabilities as the core reads them.
+    pub fn capabilities(&self) -> &Capabilities {
+        &self.capabilities
+    }
+
+    /// The capabilities of a World that declares `declared`, or none when
+    /// it declares none.
+    pub fn or_none(declared: Option<&DeclaredCapabilities>) -> &Capabilities {
+        static NONE: std::sync::LazyLock<Capabilities> =
+            std::sync::LazyLock::new(Capabilities::default);
+        declared.map_or(&NONE, DeclaredCapabilities::capabilities)
+    }
+}
+
+impl From<Capabilities> for DeclaredCapabilities {
+    fn from(capabilities: Capabilities) -> Self {
+        DeclaredCapabilities {
+            capabilities,
+            declaration: None,
+        }
+    }
+}
+
+impl Serialize for DeclaredCapabilities {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match &self.declaration {
+            Some(declaration) => declaration.serialize(serializer),
+            None => self.capabilities.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DeclaredCapabilities {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(DeclaredVisitor)
-    }
-}
-
-struct DeclaredVisitor;
-
-impl<'de> serde::de::Visitor<'de> for DeclaredVisitor {
-    type Value = Declared;
-
-    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("a capabilities declaration")
-    }
-
-    fn visit_bool<E>(self, v: bool) -> Result<Declared, E> {
-        Ok(Declared::Bool(v))
-    }
-
-    fn visit_i64<E>(self, _: i64) -> Result<Declared, E> {
-        Ok(Declared::Other)
-    }
-
-    fn visit_u64<E>(self, _: u64) -> Result<Declared, E> {
-        Ok(Declared::Other)
-    }
-
-    fn visit_i128<E>(self, _: i128) -> Result<Declared, E> {
-        Ok(Declared::Other)
-    }
-
-    fn visit_u128<E>(self, _: u128) -> Result<Declared, E> {
-        Ok(Declared::Other)
-    }
-
-    fn visit_f64<E>(self, _: f64) -> Result<Declared, E> {
-        Ok(Declared::Other)
-    }
-
-    fn visit_str<E>(self, _: &str) -> Result<Declared, E> {
-        Ok(Declared::Other)
-    }
-
-    fn visit_bytes<E>(self, _: &[u8]) -> Result<Declared, E> {
-        Ok(Declared::Other)
-    }
-
-    fn visit_none<E>(self) -> Result<Declared, E> {
-        Ok(Declared::Other)
-    }
-
-    fn visit_unit<E>(self) -> Result<Declared, E> {
-        Ok(Declared::Other)
-    }
-
-    fn visit_some<D: serde::Deserializer<'de>>(self, d: D) -> Result<Declared, D::Error> {
-        Declared::deserialize(d)
-    }
-
-    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Declared, A::Error> {
-        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
-        Ok(Declared::Other)
-    }
-
-    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Declared, A::Error> {
-        let mut entries = Vec::new();
-        while let Some(key) = map.next_key::<String>()? {
-            entries.push((key, map.next_value::<Declared>()?));
-        }
-        // `{active: <boolean>}` is an active flag; any other object holds
-        // capabilities, or is malformed and read as such.
-        match entries.as_slice() {
-            [(key, Declared::Bool(active))] if key == "active" => Ok(Declared::Active(*active)),
-            _ => Ok(Declared::Map(entries)),
-        }
+        let declaration = Declaration::deserialize(deserializer)?;
+        Ok(DeclaredCapabilities {
+            capabilities: read_capabilities(&declaration),
+            declaration: Some(declaration),
+        })
     }
 }
 
@@ -871,6 +796,176 @@ pub struct LockTickResult {
     /// ended runs are left to close.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<LockTickRef>,
+}
+
+/// Reads a World's capabilities from its declaration as the Workflow SDK's
+/// `parseWorldCapabilities` does: anything but an object declares none, an
+/// unknown key is ignored, and a capability of another shape than its own
+/// reads as unset.
+fn read_capabilities(declaration: &Declaration) -> Capabilities {
+    let mut capabilities = Capabilities::default();
+    let Declaration::Object(entries) = declaration else {
+        return capabilities;
+    };
+    for (name, value) in entries {
+        let flag = matches!(value, Declaration::Bool(true));
+        let active = match value {
+            Declaration::Object(fields) => match fields.as_slice() {
+                [(key, Declaration::Bool(active))] if key == "active" => {
+                    Some(Active { active: *active })
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let field = match name.as_str() {
+            "hookRetention" => {
+                capabilities.hook_retention = active;
+                continue;
+            }
+            "atomicStartHook" => {
+                capabilities.atomic_start_hook = active;
+                continue;
+            }
+            "invoke" => &mut capabilities.invoke,
+            "maxConcurrency" => &mut capabilities.max_concurrency,
+            "experimental_queueHold" => &mut capabilities.experimental_queue_hold,
+            "inBandFence" => &mut capabilities.in_band_fence,
+            "consumedThrough" => &mut capabilities.consumed_through,
+            "batchOutcomeBarrier" => &mut capabilities.batch_outcome_barrier,
+            "rateLimits" => &mut capabilities.rate_limits,
+            "rateEventsInBatch" => &mut capabilities.rate_events_in_batch,
+            "locks" => &mut capabilities.locks,
+            "lockTicks" => &mut capabilities.lock_ticks,
+            "hookResumeDedup" => &mut capabilities.hook_resume_dedup,
+            "resolvedHookResume" => &mut capabilities.resolved_hook_resume,
+            "hookForceClaim" => &mut capabilities.hook_force_claim,
+            "deploymentAffinity" => &mut capabilities.deployment_affinity,
+            "dynamicWorkflowCode" => &mut capabilities.dynamic_workflow_code,
+            _ => continue,
+        };
+        *field = flag;
+    }
+    capabilities
+}
+
+/// A value of a World's capabilities declaration, as the World wrote it,
+/// its objects' keys in their order. A value JSON has no form for reads as
+/// `null`.
+#[derive(Clone, Debug, PartialEq)]
+enum Declaration {
+    Null,
+    Bool(bool),
+    Integer(i64),
+    Unsigned(u64),
+    Float(f64),
+    String(String),
+    Array(Vec<Declaration>),
+    Object(Vec<(String, Declaration)>),
+}
+
+impl Serialize for Declaration {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{SerializeMap, SerializeSeq};
+        match self {
+            Declaration::Null => serializer.serialize_unit(),
+            Declaration::Bool(value) => serializer.serialize_bool(*value),
+            Declaration::Integer(value) => serializer.serialize_i64(*value),
+            Declaration::Unsigned(value) => serializer.serialize_u64(*value),
+            Declaration::Float(value) => serializer.serialize_f64(*value),
+            Declaration::String(value) => serializer.serialize_str(value),
+            Declaration::Array(values) => {
+                let mut seq = serializer.serialize_seq(Some(values.len()))?;
+                for value in values {
+                    seq.serialize_element(value)?;
+                }
+                seq.end()
+            }
+            Declaration::Object(entries) => {
+                let mut map = serializer.serialize_map(Some(entries.len()))?;
+                for (key, value) in entries {
+                    map.serialize_entry(key, value)?;
+                }
+                map.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Declaration {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(DeclarationVisitor)
+    }
+}
+
+struct DeclarationVisitor;
+
+impl<'de> serde::de::Visitor<'de> for DeclarationVisitor {
+    type Value = Declaration;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a capabilities declaration")
+    }
+
+    fn visit_bool<E>(self, v: bool) -> Result<Declaration, E> {
+        Ok(Declaration::Bool(v))
+    }
+
+    fn visit_i64<E>(self, v: i64) -> Result<Declaration, E> {
+        Ok(Declaration::Integer(v))
+    }
+
+    fn visit_u64<E>(self, v: u64) -> Result<Declaration, E> {
+        Ok(Declaration::Unsigned(v))
+    }
+
+    fn visit_i128<E>(self, v: i128) -> Result<Declaration, E> {
+        Ok(Declaration::Float(v as f64))
+    }
+
+    fn visit_u128<E>(self, v: u128) -> Result<Declaration, E> {
+        Ok(Declaration::Float(v as f64))
+    }
+
+    fn visit_f64<E>(self, v: f64) -> Result<Declaration, E> {
+        Ok(Declaration::Float(v))
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<Declaration, E> {
+        Ok(Declaration::String(v.to_owned()))
+    }
+
+    fn visit_bytes<E>(self, _: &[u8]) -> Result<Declaration, E> {
+        Ok(Declaration::Null)
+    }
+
+    fn visit_none<E>(self) -> Result<Declaration, E> {
+        Ok(Declaration::Null)
+    }
+
+    fn visit_unit<E>(self) -> Result<Declaration, E> {
+        Ok(Declaration::Null)
+    }
+
+    fn visit_some<D: serde::Deserializer<'de>>(self, d: D) -> Result<Declaration, D::Error> {
+        Declaration::deserialize(d)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Declaration, A::Error> {
+        let mut values = Vec::new();
+        while let Some(value) = seq.next_element::<Declaration>()? {
+            values.push(value);
+        }
+        Ok(Declaration::Array(values))
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Declaration, A::Error> {
+        let mut entries = Vec::new();
+        while let Some(key) = map.next_key::<String>()? {
+            entries.push((key, map.next_value::<Declaration>()?));
+        }
+        Ok(Declaration::Object(entries))
+    }
 }
 
 fn is_false(value: &bool) -> bool {

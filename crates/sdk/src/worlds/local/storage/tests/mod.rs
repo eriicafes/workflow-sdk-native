@@ -580,7 +580,7 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
         "limits": { "maxInlineSteps": 0 }
     }))
     .unwrap();
-    start.capabilities = world.capabilities();
+    start.capabilities = Some(world.capabilities().into());
     let run_id = start.invoke().unwrap().run_id.clone();
     let now = start.now;
     let created: EventsCreateInput = serde_json::from_value(serde_json::json!({

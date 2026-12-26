@@ -71,7 +71,7 @@ impl OrchestratorDelivery {
     /// boundary is inert.
     pub(super) fn runs_ahead(&self, now: Timestamp) -> bool {
         let start = &self.start;
-        let barrier = start.capabilities.batch_outcome_barrier || start.store.is_some();
+        let barrier = start.capabilities().batch_outcome_barrier || start.store.is_some();
         if !barrier
             || !self.create_batch
             || self.outcomes.is_empty()

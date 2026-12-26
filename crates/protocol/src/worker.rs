@@ -72,7 +72,7 @@ use crate::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
 use crate::rules::RulesRead;
 use crate::store::{StoreAnswer, StoreCommit, StoreConfig};
 use crate::time::{Millis, Timestamp};
-use crate::world::{Capabilities, WorldCall, WorldError, WorldResult};
+use crate::world::{Capabilities, DeclaredCapabilities, WorldCall, WorldError, WorldResult};
 
 #[cfg(doc)]
 use crate::world::Features;
@@ -126,11 +126,13 @@ pub struct DeliveryStart {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dynamic_workflows: bool,
     /// What the World supports: the Workflow SDK World's `capabilities`
-    /// object as the World declares it. The core reads it as the SDK does,
-    /// tolerantly: an unknown key is ignored and a malformed one reads as
-    /// unsupported.
-    #[serde(default)]
-    pub capabilities: Capabilities,
+    /// object as the World declares it, unset when it declares none. The
+    /// core reads it as the SDK does, tolerantly: an unknown key is ignored
+    /// and a malformed one reads as unsupported. A health check answers with
+    /// it as declared, and leaves it out when it is unset, as the SDK does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Capabilities>"))]
+    pub capabilities: Option<DeclaredCapabilities>,
     /// The spec version the World declares, its Workflow SDK `specVersion`:
     /// the version it creates runs with, which a health check answers with.
     /// Unset, the version a World of its capabilities creates runs with
@@ -166,6 +168,12 @@ impl DeliveryStart {
     /// The delivered run message, when it is one.
     pub fn invoke(&self) -> Option<&WorkflowInvokePayload> {
         self.message.invoke()
+    }
+
+    /// The World's capabilities as the core reads them, none when it
+    /// declares none.
+    pub fn capabilities(&self) -> &Capabilities {
+        DeclaredCapabilities::or_none(self.capabilities.as_ref())
     }
 }
 

@@ -3586,9 +3586,15 @@
           "description": "Reports that the host executes dynamic workflows, which a health\ncheck answers with its `dynamicWorkflowVersion`."
         },
         "capabilities": {
-          "$ref": "#/$defs/Capabilities",
-          "description": "What the World supports: the Workflow SDK World's `capabilities`\nobject as the World declares it. The core reads it as the SDK does,\ntolerantly: an unknown key is ignored and a malformed one reads as\nunsupported.",
-          "default": {}
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capabilities"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the World supports: the Workflow SDK World's `capabilities`\nobject as the World declares it, unset when it declares none. The\ncore reads it as the SDK does, tolerantly: an unknown key is ignored\nand a malformed one reads as unsupported. A health check answers with\nit as declared, and leaves it out when it is unset, as the SDK does."
         },
         "specVersion": {
           "type": [

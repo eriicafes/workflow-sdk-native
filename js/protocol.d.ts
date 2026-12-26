@@ -1626,11 +1626,12 @@ export type DeliveryStart = {
   dynamicWorkflows?: boolean;
   /**
    * What the World supports: the Workflow SDK World's `capabilities`
-   * object as the World declares it. The core reads it as the SDK does,
-   * tolerantly: an unknown key is ignored and a malformed one reads as
-   * unsupported.
+   * object as the World declares it, unset when it declares none. The
+   * core reads it as the SDK does, tolerantly: an unknown key is ignored
+   * and a malformed one reads as unsupported. A health check answers with
+   * it as declared, and leaves it out when it is unset, as the SDK does.
    */
-  capabilities?: Capabilities;
+  capabilities?: Capabilities | null;
   /**
    * The spec version the World declares, its Workflow SDK `specVersion`:
    * the version it creates runs with, which a health check answers with.

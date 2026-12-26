@@ -3176,22 +3176,27 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
 // `@workflow/core` release whose formats the core reads as its
 // `workflowCoreVersion`, the spec version the host's World declares as its
 // `specVersion` (the version a World of its capabilities creates runs with
-// when the host names none), with `nodeVersion` only from a host on Node.js
-// and `dynamicWorkflowVersion` only from one that executes dynamic workflows.
+// when the host names none), with `nodeVersion` only from a host on Node.js,
+// `dynamicWorkflowVersion` only from one that executes dynamic workflows, and
+// `capabilities` only when the World declares them, as it declares them.
 {
   const { deriveRunKeyPair, bytesToBase64 } = await import(`${SDK}/@workflow/core/dist/sealed-box.js`);
   const { DYNAMIC_WORKFLOW_VERSION } = await import(`${SDK}/@workflow/core/dist/runtime/helpers.js`);
   const SOURCE = '@workflow/core 5.13.0 runtime/helpers.js > handleHealthCheckMessage';
   const CHECK = 'hc_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
-  const check = (probe, host = {}) => {
-    const start = { ...deliveryStart(), ...host };
+  // A World of `capabilities`, or of none when it is null.
+  const check = (probe, host = {}, capabilities = { inBandFence: true }) => {
+    const start = { ...deliveryStart(), ...host, capabilities };
+    if (!capabilities) delete start.capabilities;
     return { ...start, message: { __healthCheck: true, correlationId: CHECK, ...(probe ? { probeRunId: RUN_ID } : {}) }, meta: meta({ queueName: '__wkf_workflow_health_check' }) };
   };
   const stream = { runId: `wrun_hc_${CHECK}`, name: `__health_check__${CHECK}` };
-  const answerOf = (publicKey, nodeVersion, dynamic, specVersion = 9) => JSON.stringify({
+  const answerOf = (publicKey, nodeVersion, dynamic, specVersion = 9, capabilities = { inBandFence: true }) => JSON.stringify({
     healthy: true, correlationId: CHECK, specVersion, workflowCoreVersion: '5.13.0', nodeVersion, hookResumeInputVersion: 1, childRunCompletionVersion: 1,
     ...(dynamic ? { dynamicWorkflowVersion: DYNAMIC_WORKFLOW_VERSION } : {}),
-    ...(publicKey ? { encryptionPublicKey: publicKey } : {}), capabilities: { inBandFence: true }, timestamp: NOW,
+    ...(publicKey ? { encryptionPublicKey: publicKey } : {}),
+    ...(capabilities ? { capabilities } : {}),
+    timestamp: NOW,
   });
   {
     const v = new Vector('health-check-probe', "a health check publishes the probed run's public key", check(true));
@@ -3208,6 +3213,23 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   {
     const v = new Vector('health-check-node', "a health check of a host on Node.js that executes dynamic workflows names its Node.js version, the dynamic-workflow version and its World's spec version", check(false, { nodeVersion: '24.11.0', dynamicWorkflows: true, specVersion: 11 }));
     const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(undefined, '24.11.0', true, 11))] } });
+    v.answer(w, ok('done'));
+    const [c] = v.calls({ method: 'streams.close', input: stream });
+    v.answer(c, ok('done'));
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const v = new Vector('health-check-no-capabilities', 'a health check of a World that declares no capabilities answers without them', check(false, {}, null));
+    const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(undefined, undefined, false, 9, null))] } });
+    v.answer(w, ok('done'));
+    const [c] = v.calls({ method: 'streams.close', input: stream });
+    v.answer(c, ok('done'));
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const declared = { lockTicks: true, experimental_flag: false, inBandFence: true, hookRetention: { active: true } };
+    const v = new Vector('health-check-declared-capabilities', 'a health check answers with the capabilities as the World declares them, in its order and with those the core does not know', check(false, {}, declared));
+    const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(undefined, undefined, false, 9, declared))] } });
     v.answer(w, ok('done'));
     const [c] = v.calls({ method: 'streams.close', input: stream });
     v.answer(c, ok('done'));

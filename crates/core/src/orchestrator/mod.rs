@@ -1646,7 +1646,7 @@ impl OrchestratorDelivery {
         }
         // As the SDK's in-band writer, refuse to drive the run
         // on a World that cannot fence its writes.
-        if !self.start.capabilities.in_band_fence {
+        if !self.start.capabilities().in_band_fence {
             return retry(IN_BAND_FENCE_MISSING);
         }
         self.run = Some(run);
@@ -1685,7 +1685,7 @@ impl OrchestratorDelivery {
     /// holds no position yet, so the write is fenced at the count right after
     /// the run's creation, as the SDK's resilient start is.
     fn start_resilient(&mut self, now: Timestamp) -> Action {
-        if !self.start.capabilities.in_band_fence {
+        if !self.start.capabilities().in_band_fence {
             return retry(IN_BAND_FENCE_MISSING);
         }
         self.in_band = IN_BAND_COUNT_AT_RUN_CREATION;

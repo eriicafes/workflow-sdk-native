@@ -1351,9 +1351,10 @@ type DeliveryStart struct {
 	// none.
 	BaseURL string `cbor:"baseUrl,omitempty"`
 	// What the World supports: the Workflow SDK World's `capabilities`
-	// object as the World declares it. The core reads it as the SDK does,
-	// tolerantly: an unknown key is ignored and a malformed one reads as
-	// unsupported.
+	// object as the World declares it, unset when it declares none. The
+	// core reads it as the SDK does, tolerantly: an unknown key is ignored
+	// and a malformed one reads as unsupported. A health check answers with
+	// it as declared, and leaves it out when it is unset, as the SDK does.
 	Capabilities *Capabilities `cbor:"capabilities,omitempty"`
 	// The codec the host compresses payloads with, as its environment
 	// chooses it: the core compresses the run's payloads and those it
@@ -11996,7 +11997,7 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	if v.Capabilities != nil {
 		e.text("capabilities")
 		if v.Capabilities == nil {
-			(&Capabilities{}).encodeCBOR(e)
+			e.null()
 		} else {
 			v.Capabilities.encodeCBOR(e)
 		}

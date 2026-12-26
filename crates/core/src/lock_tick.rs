@@ -50,6 +50,7 @@ enum State {
 impl LockTickDelivery {
     /// Starts the delivery of `start`'s lock tick, `tick`.
     pub(crate) fn start(start: DeliveryStart, tick: LockTickPayload) -> (Self, Action) {
+        let lock_ticks = start.capabilities().lock_ticks;
         let mut delivery = LockTickDelivery {
             tick,
             prefix: delivery_prefix(&start).to_owned(),
@@ -57,7 +58,7 @@ impl LockTickDelivery {
             state: State::Tick,
         };
         // A World that runs no ticks has nothing to run.
-        if !start.capabilities.lock_ticks {
+        if !lock_ticks {
             return (delivery, Action::Done(DeliveryOutcome::Ack));
         }
         let call = WorldCall::LocksTick(LockTickParams {

@@ -28,8 +28,8 @@ use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{ActionId, DeliveryOutcome};
 use crate::protocol::world::StreamsWriteMultiInput;
 use crate::protocol::world::{
-    Capabilities, EventsCreateInput, EventsCreateOptions, RunsGetEncryptionKeyInput, RunsGetInput,
-    WorldCall, WorldError, WorldResult,
+    Capabilities, DeclaredCapabilities, EventsCreateInput, EventsCreateOptions,
+    RunsGetEncryptionKeyInput, RunsGetInput, WorldCall, WorldError, WorldResult,
 };
 use crate::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY};
 use crate::rules;
@@ -81,7 +81,7 @@ pub(crate) struct ParentNotice {
 
 /// What every aside needs of the delivery's start.
 pub(crate) struct Context {
-    pub(crate) capabilities: Capabilities,
+    pub(crate) capabilities: Option<DeclaredCapabilities>,
     pub(crate) spec_version: u32,
     pub(crate) codec: Codec,
     pub(crate) node_version: String,
@@ -89,6 +89,13 @@ pub(crate) struct Context {
     pub(crate) deployment_id: String,
     pub(crate) queue_prefix: String,
     pub(crate) entropy: Entropy,
+}
+
+impl Context {
+    /// The World's capabilities as the core reads them.
+    fn capabilities(&self) -> &Capabilities {
+        DeclaredCapabilities::or_none(self.capabilities.as_ref())
+    }
 }
 
 /// The work beside a delivery's machine.
@@ -295,7 +302,7 @@ impl Health {
             self.public_key.as_deref(),
             &self.context.node_version,
             self.context.dynamic_workflows,
-            &self.context.capabilities,
+            self.context.capabilities.as_ref(),
             now,
         );
         WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
@@ -314,14 +321,15 @@ impl Health {
 /// capabilities by. It holds `nodeVersion` only for a host on Node.js, a
 /// non-empty `node_version`, as the SDK leaves it out where it cannot read
 /// one, and `dynamicWorkflowVersion` only for a host that executes dynamic
-/// workflows.
+/// workflows. It holds `capabilities` only when the World declares them, as
+/// the World declares them.
 pub fn health_answer(
     correlation_id: &str,
     spec_version: u32,
     encryption_public_key: Option<&str>,
     node_version: &str,
     dynamic_workflows: bool,
-    capabilities: &Capabilities,
+    capabilities: Option<&DeclaredCapabilities>,
     now: Timestamp,
 ) -> String {
     let json = |value: serde_json::Value| value.to_string();
@@ -344,11 +352,11 @@ pub fn health_answer(
     if let Some(key) = encryption_public_key {
         answer.push_str(&format!(",\"encryptionPublicKey\":{}", json(key.into())));
     }
-    let capabilities = serde_json::to_string(capabilities).expect("capabilities serialize");
-    answer.push_str(&format!(
-        ",\"capabilities\":{capabilities},\"timestamp\":{}}}",
-        now.0
-    ));
+    if let Some(capabilities) = capabilities {
+        let capabilities = serde_json::to_string(capabilities).expect("capabilities serialize");
+        answer.push_str(&format!(",\"capabilities\":{capabilities}"));
+    }
+    answer.push_str(&format!(",\"timestamp\":{}}}", now.0));
     answer
 }
 
@@ -586,7 +594,7 @@ impl Notify {
         // which keys the payload, from spec 9.
         let run_spec_version = hook.resume_context.run_spec_version;
         let legacy = hook.spec_version <= SPEC_VERSION_LEGACY;
-        self.claimed = (self.context.capabilities.hook_resume_dedup || attested) && !legacy;
+        self.claimed = (self.context.capabilities().hook_resume_dedup || attested) && !legacy;
         if self.claimed {
             options.resume_id = Some(self.resume_id.clone());
             options.resume_payload_digest = Some(hex(&Sha256::digest(&payload)));
@@ -643,7 +651,7 @@ impl Notify {
         } else {
             String::new()
         };
-        let deployment_id = if self.context.capabilities.deployment_affinity {
+        let deployment_id = if self.context.capabilities().deployment_affinity {
             hook.resume_context.deployment_id.clone()
         } else {
             String::new()
@@ -794,25 +802,30 @@ mod tests {
             Some("a2V5"),
             "",
             false,
-            &Capabilities::default(),
+            Some(&Capabilities::default().into()),
             Timestamp(5),
         );
         assert_eq!(
             answer,
             r#"{"healthy":true,"correlationId":"c1","specVersion":11,"workflowCoreVersion":"5.13.0","hookResumeInputVersion":1,"childRunCompletionVersion":1,"encryptionPublicKey":"a2V5","capabilities":{},"timestamp":5}"#
         );
-        let answer = health_answer(
-            "c1",
-            9,
-            None,
-            "24.11.0",
-            true,
-            &Capabilities::default(),
-            Timestamp(5),
-        );
+        let answer = health_answer("c1", 9, None, "24.11.0", true, None, Timestamp(5));
         assert_eq!(
             answer,
-            r#"{"healthy":true,"correlationId":"c1","specVersion":9,"workflowCoreVersion":"5.13.0","nodeVersion":"24.11.0","hookResumeInputVersion":1,"childRunCompletionVersion":1,"dynamicWorkflowVersion":1,"capabilities":{},"timestamp":5}"#
+            r#"{"healthy":true,"correlationId":"c1","specVersion":9,"workflowCoreVersion":"5.13.0","nodeVersion":"24.11.0","hookResumeInputVersion":1,"childRunCompletionVersion":1,"dynamicWorkflowVersion":1,"timestamp":5}"#
+        );
+    }
+
+    #[test]
+    fn answers_health_checks_with_capabilities_as_declared() {
+        let declared = r#"{"locks":"yes","inBandFence":true,"custom":{"b":1,"a":[null,1.5]}}"#;
+        let declared: DeclaredCapabilities = serde_json::from_str(declared).unwrap();
+        assert!(declared.capabilities().in_band_fence);
+        assert!(!declared.capabilities().locks);
+        let answer = health_answer("c1", 9, None, "", false, Some(&declared), Timestamp(5));
+        assert_eq!(
+            answer,
+            r#"{"healthy":true,"correlationId":"c1","specVersion":9,"workflowCoreVersion":"5.13.0","hookResumeInputVersion":1,"childRunCompletionVersion":1,"capabilities":{"locks":"yes","inBandFence":true,"custom":{"b":1,"a":[null,1.5]}},"timestamp":5}"#
         );
     }
 }

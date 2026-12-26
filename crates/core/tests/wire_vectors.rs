@@ -38,7 +38,13 @@ fn wire_vectors_are_current() {
     let mut wire = Wire::default();
     for path in vector_files("delivery") {
         let vector = read(&path);
-        wire.add::<DeliveryStart>(&vector["start"]);
+        // A binding's host declares its World's capabilities from its
+        // `Capabilities`, so they go on the wire in that type's order.
+        let mut start: DeliveryStart = serde_json::from_value(vector["start"].clone()).unwrap();
+        start.capabilities = start
+            .capabilities
+            .map(|declared| declared.capabilities().clone().into());
+        wire.keep(&start);
         for entry in vector["script"].as_array().unwrap() {
             if let Some(turn) = entry.get("turn") {
                 wire.add::<Turn>(turn);

@@ -613,7 +613,7 @@ fn aside_context(start: &DeliveryStart) -> aside::Context {
         capabilities: start.capabilities.clone(),
         spec_version: start
             .spec_version
-            .unwrap_or_else(|| start.capabilities.minted_spec_version()),
+            .unwrap_or_else(|| start.capabilities().minted_spec_version()),
         codec: start.codec,
         node_version: start.node_version.clone(),
         dynamic_workflows: start.dynamic_workflows,
@@ -654,7 +654,7 @@ mod tests {
             codec: Default::default(),
             node_version: String::new(),
             dynamic_workflows: false,
-            capabilities: Default::default(),
+            capabilities: None,
             spec_version: None,
             methods: Vec::new(),
             max_queue_delay_ms: None,
