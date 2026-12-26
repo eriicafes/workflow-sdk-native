@@ -342,8 +342,9 @@ may log and never stores. Each recovery logs the SDK's warning "Workflow
 replay diverged; replaying again from a fresh load before declaring the
 event log corrupted", and the failure the error "Error while running
 workflow", with the SDK's fields (`divergenceEventId`, `divergenceCount`,
-`isRecoveryReplay` and the rest; `loopIteration` only for a run on a
-sandboxed engine, where the SDK's is 0).
+`isRecoveryReplay` and the rest, with `loopIteration` the passes the
+delivery began, 0 on a sandboxed engine, as the SDK's), the failure also
+with the error's `errorStack` and `errorCause`, the divergence it wraps.
 
 The core sends a workflow the SDK holds only the jobs it has not taken, as
 the Workflow SDK keeps its VM session between the passes of a delivery. The

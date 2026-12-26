@@ -19,6 +19,7 @@ const { stepDispatchIdempotencyKey } = await import(`${SDK}/@workflow/core/dist/
 const { computeStepLatencyTracking, computeStepLatencyEventData } = await import(`${SDK}/@workflow/core/dist/runtime/step-latency.js`);
 const { reportedDivergenceEventIds } = await import(`${SDK}/@workflow/core/dist/runtime/replay-recovery-reporter.js`);
 const { isTurboFirstDeliveryAgeAdmitted } = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
+const { formatErrorCauseChain } = await import(`${SDK}/@workflow/core/dist/types.js`);
 
 mkdirSync(OUT, { recursive: true });
 for (const f of readdirSync(OUT)) if (f.startsWith('orchestrator-')) unlinkSync(`${OUT}/${f}`);
@@ -139,8 +140,8 @@ class Vector {
   // The warning the SDK's `recordDivergence` logs through the run's logger
   // as a replay that diverged replays again from a fresh load, its fields as
   // it builds them (`logFields`, undefined ones dropped). On node:vm its
-  // `loopIteration` counts the orchestrator loop's passes, which the core
-  // doesn't, so it is left out there. `log` is the log the replay held.
+  // `loopIteration` counts the orchestrator loop's passes, each of which
+  // replays. `log` is the log the replay held.
   diverged({ eventId, log, message, prior = [] }) {
     const divergenceEventIds = [...prior, eventId].slice(-(MAX_RECOVERY_REPLAYS + 1));
     return this.log({
@@ -155,6 +156,7 @@ class Vector {
         divergenceEventIds,
         divergenceCount: prior.length + 1,
         maxRecoveryReplays: MAX_RECOVERY_REPLAYS,
+        loopIteration: this.passes(),
         deliveryAttempt: this.start.meta.attempt,
         eventLogLength: log.length,
         ...(log.length > 0 ? { eventLogLastEventId: log.at(-1).eventId } : {}),
@@ -164,6 +166,10 @@ class Vector {
         errorMessage: message,
       },
     });
+  }
+  // The passes over the log the delivery began: its replays so far.
+  passes() {
+    return this.script.flatMap((step) => step.turn?.actions ?? []).filter((action) => action.type === 'replay').length;
   }
   // An info record of how the delivery went, as the SDK's runtime.info.
   info(message, attributes) { return this.log({ level: 'info', message, attributes }); }
@@ -635,8 +641,7 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   const ids4 = [bad.eventId, bad.eventId, bad.eventId, bad.eventId];
   const error = new errs.CorruptedEventLogError(`Workflow replay diverged 4 times after 3 recovery replays; latest divergent event was ${bad.eventId}; divergent event ids: ${ids4.join(', ')}. Last divergence: ${noStack(cause).message}`, { cause });
   // As the SDK's `failRun` logs the failure: the divergence's log fields,
-  // then the error's. Its `errorStack` and `errorCause` are the JavaScript
-  // error's, which the core doesn't build.
+  // then the error's.
   v.log({
     level: 'error',
     message: 'Error while running workflow',
@@ -647,6 +652,7 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
       divergenceEventIds: ids4,
       divergenceCount: 4,
       maxRecoveryReplays: MAX_RECOVERY_REPLAYS,
+      loopIteration: v.passes(),
       deliveryAttempt: v.start.meta.attempt,
       eventLogLength: 3,
       eventLogLastEventId: bad.eventId,
@@ -656,6 +662,8 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
       workflowRunId: RUN_ID,
       errorName: error.name,
       errorMessage: error.message,
+      errorStack: noStack(error).stack,
+      errorCause: formatErrorCauseChain(error),
     },
   });
   const end = newEvent('run_failed', { error: await runError(error), errorCode: 'CORRUPTED_EVENT_LOG' });

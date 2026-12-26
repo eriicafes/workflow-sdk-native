@@ -677,6 +677,7 @@
                   ],
                   "divergenceCount": 1,
                   "maxRecoveryReplays": 3,
+                  "loopIteration": 2,
                   "deliveryAttempt": 1,
                   "eventLogLength": 5,
                   "eventLogLastEventId": "evnt_01JQ8Z5K3M00000000000000317",

@@ -777,6 +777,7 @@
                   ],
                   "divergenceCount": 1,
                   "maxRecoveryReplays": 3,
+                  "loopIteration": 1,
                   "deliveryAttempt": 1,
                   "eventLogLength": 3,
                   "eventLogLastEventId": "evnt_01JQ8Z5K3M0000000000000011",
@@ -801,6 +802,7 @@
                   ],
                   "divergenceCount": 2,
                   "maxRecoveryReplays": 3,
+                  "loopIteration": 2,
                   "deliveryAttempt": 1,
                   "eventLogLength": 3,
                   "eventLogLastEventId": "evnt_01JQ8Z5K3M0000000000000011",
@@ -826,6 +828,7 @@
                   ],
                   "divergenceCount": 3,
                   "maxRecoveryReplays": 3,
+                  "loopIteration": 3,
                   "deliveryAttempt": 1,
                   "eventLogLength": 3,
                   "eventLogLastEventId": "evnt_01JQ8Z5K3M0000000000000011",
@@ -850,6 +853,7 @@
                   ],
                   "divergenceCount": 4,
                   "maxRecoveryReplays": 3,
+                  "loopIteration": 4,
                   "deliveryAttempt": 1,
                   "eventLogLength": 3,
                   "eventLogLastEventId": "evnt_01JQ8Z5K3M0000000000000011",
@@ -858,7 +862,9 @@
                   "hasWaitContinuation": false,
                   "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                   "errorName": "CorruptedEventLogError",
-                  "errorMessage": "Workflow replay diverged 4 times after 3 recovery replays; latest divergent event was evnt_01JQ8Z5K3M0000000000000011; divergent event ids: evnt_01JQ8Z5K3M0000000000000011, evnt_01JQ8Z5K3M0000000000000011, evnt_01JQ8Z5K3M0000000000000011, evnt_01JQ8Z5K3M0000000000000011. Last divergence: Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\"\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence\n╰▶ docs: https://workflow-sdk.dev/err/corrupted-event-log"
+                  "errorMessage": "Workflow replay diverged 4 times after 3 recovery replays; latest divergent event was evnt_01JQ8Z5K3M0000000000000011; divergent event ids: evnt_01JQ8Z5K3M0000000000000011, evnt_01JQ8Z5K3M0000000000000011, evnt_01JQ8Z5K3M0000000000000011, evnt_01JQ8Z5K3M0000000000000011. Last divergence: Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\"\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence\n╰▶ docs: https://workflow-sdk.dev/err/corrupted-event-log",
+                  "errorStack": "Error: Workflow replay diverged 4 times after 3 recovery replays; latest divergent event was evnt_01JQ8Z5K3M0000000000000011; divergent event ids: evnt_01JQ8Z5K3M0000000000000011, evnt_01JQ8Z5K3M0000000000000011, evnt_01JQ8Z5K3M0000000000000011, evnt_01JQ8Z5K3M0000000000000011. Last divergence: Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\"\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence\n╰▶ docs: https://workflow-sdk.dev/err/corrupted-event-log\nCaused by: ReplayDivergenceError: Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\"\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence",
+                  "errorCause": "ReplayDivergenceError: Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\"\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence"
                 }
               }
             ]

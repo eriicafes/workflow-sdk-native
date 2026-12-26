@@ -2340,11 +2340,10 @@ impl OrchestratorDelivery {
             ("divergenceCount", count.into()),
             ("maxRecoveryReplays", max.into()),
         ]);
-        // The SDK's QuickJS orchestrator replays before the loop that
-        // counts iterations on `node`, which the core doesn't count.
-        if self.sandboxed() {
-            fields.push(("loopIteration", 0u32.into()));
-        }
+        // The pass that diverged, as the SDK's `loopIteration`; its QuickJS
+        // orchestrator replays before the loop that counts them.
+        let iteration = if self.sandboxed() { 0 } else { self.passes };
+        fields.push(("loopIteration", iteration.into()));
         fields.extend([
             ("deliveryAttempt", self.start.meta.attempt.into()),
             ("eventLogLength", self.log.events.len().into()),
@@ -2385,6 +2384,7 @@ impl OrchestratorDelivery {
             ids.join(", "),
             cause.message
         );
+        let cause_link = format!("ReplayDivergenceError: {}", cause.message);
         let error = ErrorRecord::runtime("CorruptedEventLogError", message, "corrupted-event-log")
             .with_cause(cause);
         fields.extend([
@@ -2392,6 +2392,9 @@ impl OrchestratorDelivery {
             ("errorCode", "CORRUPTED_EVENT_LOG".into()),
             ("errorName", "CorruptedEventLogError".into()),
             ("errorMessage", error.message.clone().into()),
+            ("errorStack", error.stack().into()),
+            // The SDK's `formatErrorCauseChain`: the divergence it wraps.
+            ("errorCause", cause_link.into()),
         ]);
         let record = LogRecord {
             level: LogLevel::Error,
