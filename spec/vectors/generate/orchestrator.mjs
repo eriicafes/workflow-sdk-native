@@ -4457,3 +4457,27 @@ const setupFailed = (message) => `Fatal runtime error during workflow setup: ${m
   v.answer(e, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }, { exitReason: `run-ahead-restart:${reason}`, disableRunAhead: true }).write(`${RUN_AHEAD_SOURCE}; runtime/spec9/run-ahead.js > disableRunAheadFor`);
 }
+
+// While a hook the workflow waits on is unrecorded, an open inline step
+// waits for the pass that delivers the hook's creation.
+{
+  const [s, [h, t]] = drawsOf('step', 'hook');
+  const v = new Vector('orchestrator-hook-awaited-open-inline', "an inline step a stopped delivery left runs again only once the hook creation the workflow waits on is recorded", inlineStart());
+  const log = [runCreated(), runStarted(), inlineStarted(s, T0 + 60)];
+  read(v, {}, log, 3);
+  v.replay(activation());
+  v.command(schedule(), scheduled(s));
+  v.command(createHook(), hookCreated(h, t));
+  v.command({ type: 'awaitHookCreation', hookId: h }, { type: 'ok' });
+  v.replayed({ type: 'suspended' });
+  writeHook(v, newEvent('hook_created', { token: t, isWebhook: false }, h), 3, 3);
+  v.replay(resumed(createdJob(h, NOW)));
+  v.replayed({ type: 'suspended' });
+  writeOutcome(v, newEvent('step_started', { stepName: STEP, attempt: 2 }, s), 4, 4);
+  v.steps(runStep(s, 2, T0 + 60));
+  stepOutcome(v, { type: 'completed', output: val('[9]') });
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s), 5, 5);
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
+  completeRun(v, 6, 6);
+  v.write(`${AWAIT_SOURCE}; ${INLINE_SOURCE} (runnableInline)`);
+}
