@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use workflow_sdk_rs_core::envelope;
 use workflow_sdk_rs_ffi::session::{Format, Session, Status};
 use workflow_sdk_rs_ffi::{
-    WfnOutput, wfs_call_free, wfs_call_new, wfs_call_send, wfs_call_start, wfs_delivery_command,
-    wfs_delivery_feed, wfs_delivery_free, wfs_delivery_new, wfs_delivery_start,
-    wfs_delivery_step_command,
+    WfnOutput, wdk_call_free, wdk_call_new, wdk_call_send, wdk_call_start, wdk_delivery_command,
+    wdk_delivery_feed, wdk_delivery_free, wdk_delivery_new, wdk_delivery_start,
+    wdk_delivery_step_command,
 };
 use workflow_sdk_rs_protocol::worker::{
     Command, CommandReply, DeliveryStart, Feed, StepCommand, Turn,
@@ -62,12 +62,12 @@ fn vectors_over_each_format() {
 fn vectors_over_the_c_abi() {
     for vector in vectors() {
         let name = &vector.name;
-        let session = wfs_delivery_new(0);
+        let session = wdk_delivery_new(0);
         assert!(!session.is_null());
         let start = cbor(&vector.start);
         // SAFETY: the session is live and the buffers are the test's.
         unsafe {
-            let mut output = wfs_delivery_start(session, start.as_ptr(), start.len());
+            let mut output = wdk_delivery_start(session, start.as_ptr(), start.len());
             assert_eq!(status(output), 0, "{name}: {}", message(output));
             for (index, step) in vector.script.iter().enumerate() {
                 match step {
@@ -77,7 +77,7 @@ fn vectors_over_the_c_abi() {
                     }
                     Entry::Feed { feed, turn: want } => {
                         let input = cbor(feed);
-                        output = wfs_delivery_feed(session, input.as_ptr(), input.len());
+                        output = wdk_delivery_feed(session, input.as_ptr(), input.len());
                         assert_eq!(status(output), 0, "{name}: step {index}");
                         let turn: Turn = reply(output);
                         assert_eq!(opened(&turn), opened(want), "{name}: step {index}");
@@ -87,7 +87,7 @@ fn vectors_over_the_c_abi() {
                         reply: want,
                     } => {
                         let input = cbor(command);
-                        let got = wfs_delivery_command(session, input.as_ptr(), input.len());
+                        let got = wdk_delivery_command(session, input.as_ptr(), input.len());
                         assert_eq!(status(got), 0, "{name}: step {index}");
                         let got: CommandReply = reply(got);
                         assert_eq!(opened(&got), opened(want), "{name}: step {index}");
@@ -97,14 +97,14 @@ fn vectors_over_the_c_abi() {
                         reply: want,
                     } => {
                         let input = cbor(step_command);
-                        let got = wfs_delivery_step_command(session, input.as_ptr(), input.len());
+                        let got = wdk_delivery_step_command(session, input.as_ptr(), input.len());
                         assert_eq!(status(got), 0, "{name}: step {index}");
                         let got: CommandReply = reply(got);
                         assert_eq!(opened(&got), opened(want), "{name}: step {index}");
                     }
                 }
             }
-            wfs_delivery_free(session);
+            wdk_delivery_free(session);
         }
     }
 }
@@ -131,12 +131,12 @@ fn a_call_over_the_c_abi() {
     .unwrap();
     // As the core's own encoder writes it: whole floats stay floats.
     let start = cbor4ii::serde::to_vec(Vec::new(), &start).unwrap();
-    let session = wfs_call_new(0);
+    let session = wdk_call_new(0);
     assert!(!session.is_null());
     let mut committed = None;
     // SAFETY: the session is live and the buffers are the test's.
     unsafe {
-        let mut output = wfs_call_start(session, start.as_ptr(), start.len());
+        let mut output = wdk_call_start(session, start.as_ptr(), start.len());
         assert_eq!(status(output), 0, "{}", message(output));
         let result = loop {
             let answer = match reply(output) {
@@ -150,10 +150,10 @@ fn a_call_over_the_c_abi() {
                 CallNext::Done { result, .. } => break result,
             };
             let answer = cbor(&answer);
-            output = wfs_call_send(session, answer.as_ptr(), answer.len());
+            output = wdk_call_send(session, answer.as_ptr(), answer.len());
             assert_eq!(status(output), 0, "{}", message(output));
         };
-        wfs_call_free(session);
+        wdk_call_free(session);
         let commit = committed.expect("a commit");
         assert_eq!(commit.events.len(), 1);
         assert_eq!(
@@ -219,21 +219,21 @@ fn cbor_errors_are_described_in_words() {
 
 #[test]
 fn invalid_arguments_are_refused() {
-    assert!(wfs_delivery_new(7).is_null());
+    assert!(wdk_delivery_new(7).is_null());
     #[cfg(not(feature = "json"))]
-    assert!(wfs_delivery_new(1).is_null());
+    assert!(wdk_delivery_new(1).is_null());
     // SAFETY: null sessions are allowed and nothing is read.
     unsafe {
-        let output = wfs_delivery_feed(std::ptr::null_mut(), std::ptr::null(), 0);
+        let output = wdk_delivery_feed(std::ptr::null_mut(), std::ptr::null(), 0);
         assert_eq!(status(output), 3);
         assert_eq!(message(output), "the session is null");
-        wfs_delivery_free(std::ptr::null_mut());
+        wdk_delivery_free(std::ptr::null_mut());
 
-        let session = wfs_delivery_new(0);
-        let output = wfs_delivery_start(session, std::ptr::null(), 4);
+        let session = wdk_delivery_new(0);
+        let output = wdk_delivery_start(session, std::ptr::null(), 4);
         assert_eq!(status(output), 3);
         assert_eq!(message(output), "the input is null");
-        wfs_delivery_free(session);
+        wdk_delivery_free(session);
     }
 }
 

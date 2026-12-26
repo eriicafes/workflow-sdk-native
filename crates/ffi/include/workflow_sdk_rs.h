@@ -35,109 +35,109 @@ extern "C" {
 
 // Returns the worker protocol version the core speaks, so a host can refuse
 // a core it does not match.
-uint32_t wfs_protocol_version(void);
+uint32_t wdk_protocol_version(void);
 
 // Returns the World spec version the core follows.
-uint32_t wfs_spec_version(void);
+uint32_t wdk_spec_version(void);
 
 // Creates a session whose messages are encoded in `format`: 0 for CBOR, 1
 // for JSON when the library is built with JSON. Returns null for another
 // format. Free it with
-// `wfs_delivery_free`. In WebAssembly it first installs the host's zstd in
+// `wdk_delivery_free`. In WebAssembly it first installs the host's zstd in
 // the core.
-WfnSession *wfs_delivery_new(uint32_t format);
+WfnSession *wdk_delivery_new(uint32_t format);
 
 // Starts the session's delivery from the encoded `DeliveryStart` at
 // `input`, `len` bytes long, and returns the first `Turn`.
 //
 // # Safety
 //
-// `session` is null or a live session from `wfs_delivery_new`, used by one
+// `session` is null or a live session from `wdk_delivery_new`, used by one
 // thread at a time. `input` points to `len` readable bytes, or `len` is 0.
-WfnOutput wfs_delivery_start(WfnSession *session, const uint8_t *input, size_t len);
+WfnOutput wdk_delivery_start(WfnSession *session, const uint8_t *input, size_t len);
 
 // Feeds the session's delivery the encoded `Feed` at `input`, `len` bytes
 // long, and returns the next `Turn`.
 //
 // # Safety
 //
-// As for `wfs_delivery_start`.
-WfnOutput wfs_delivery_feed(WfnSession *session, const uint8_t *input, size_t len);
+// As for `wdk_delivery_start`.
+WfnOutput wdk_delivery_feed(WfnSession *session, const uint8_t *input, size_t len);
 
 // Sends the encoded `Command` at `input`, `len` bytes long, of the workflow
 // the delivery replays, and returns the `CommandReply`.
 //
 // # Safety
 //
-// As for `wfs_delivery_start`.
-WfnOutput wfs_delivery_command(WfnSession *session, const uint8_t *input, size_t len);
+// As for `wdk_delivery_start`.
+WfnOutput wdk_delivery_command(WfnSession *session, const uint8_t *input, size_t len);
 
 // Sends the encoded `StepCommand` at `input`, `len` bytes long, of a step
 // the host runs for the delivery, and returns the `CommandReply`.
 //
 // # Safety
 //
-// As for `wfs_delivery_start`.
-WfnOutput wfs_delivery_step_command(WfnSession *session, const uint8_t *input, size_t len);
+// As for `wdk_delivery_start`.
+WfnOutput wdk_delivery_step_command(WfnSession *session, const uint8_t *input, size_t len);
 
 // Frees a session. Null is ignored.
 //
 // # Safety
 //
-// `session` is null or a live session from `wfs_delivery_new`, not used
+// `session` is null or a live session from `wdk_delivery_new`, not used
 // again after this call.
-void wfs_delivery_free(WfnSession *session);
+void wdk_delivery_free(WfnSession *session);
 
 // Creates a call session whose messages are encoded in `format`, as
-// `wfs_delivery_new` does. Free it with `wfs_call_free`.
-CallSession *wfs_call_new(uint32_t format);
+// `wdk_delivery_new` does. Free it with `wdk_call_free`.
+CallSession *wdk_call_new(uint32_t format);
 
 // Starts the session's call from the encoded `CallStart` at `input`,
 // `len` bytes long, and returns the first `CallNext`.
 //
 // # Safety
 //
-// `session` is null or a live session from `wfs_call_new`, used by one
+// `session` is null or a live session from `wdk_call_new`, used by one
 // thread at a time. `input` points to `len` readable bytes, or `len` is 0.
-WfnOutput wfs_call_start(CallSession *session, const uint8_t *input, size_t len);
+WfnOutput wdk_call_start(CallSession *session, const uint8_t *input, size_t len);
 
 // Answers the session's request with the encoded `StoreAnswer` at
 // `input`, `len` bytes long, and returns the next `CallNext`.
 //
 // # Safety
 //
-// As for `wfs_call_start`.
-WfnOutput wfs_call_send(CallSession *session, const uint8_t *input, size_t len);
+// As for `wdk_call_start`.
+WfnOutput wdk_call_send(CallSession *session, const uint8_t *input, size_t len);
 
 // Frees a call session. Null is ignored.
 //
 // # Safety
 //
-// `session` is null or a live session from `wfs_call_new`, not used again
+// `session` is null or a live session from `wdk_call_new`, not used again
 // after this call.
-void wfs_call_free(CallSession *session);
+void wdk_call_free(CallSession *session);
 
 // Creates a session for pure calls encoded in `format`, as
-// `wfs_delivery_new` does, installing the host's zstd in WebAssembly as it
-// does. Free it with `wfs_pure_free`.
-PureSession *wfs_pure_new(uint32_t format);
+// `wdk_delivery_new` does, installing the host's zstd in WebAssembly as it
+// does. Free it with `wdk_pure_free`.
+PureSession *wdk_pure_new(uint32_t format);
 
 // Answers the encoded `PureCall` at `input`, `len` bytes long, with its
 // `PureReply`.
 //
 // # Safety
 //
-// `session` is null or a live session from `wfs_pure_new`, used by one
+// `session` is null or a live session from `wdk_pure_new`, used by one
 // thread at a time. `input` points to `len` readable bytes, or `len` is 0.
-WfnOutput wfs_pure_call(PureSession *session, const uint8_t *input, size_t len);
+WfnOutput wdk_pure_call(PureSession *session, const uint8_t *input, size_t len);
 
 // Frees a pure session. Null is ignored.
 //
 // # Safety
 //
-// `session` is null or a live session from `wfs_pure_new`, not used again
+// `session` is null or a live session from `wdk_pure_new`, not used again
 // after this call.
-void wfs_pure_free(PureSession *session);
+void wdk_pure_free(PureSession *session);
 
 #ifdef __cplusplus
 }  // extern "C"

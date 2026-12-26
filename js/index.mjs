@@ -80,7 +80,7 @@ export class Instance {
 
   /** The worker protocol version the module speaks. */
   protocolVersion() {
-    return this.exports.wfs_protocol_version();
+    return this.exports.wdk_protocol_version();
   }
 
   /**
@@ -88,11 +88,11 @@ export class Instance {
    * the encoded first Turn.
    */
   start(bytes) {
-    const handle = this.exports.wfs_delivery_new(0);
+    const handle = this.exports.wdk_delivery_new(0);
     if (handle === 0) throw new Error("the core refused CBOR");
     const session = new Session(this, handle);
     try {
-      return [session, session.call(this.exports.wfs_delivery_start, bytes)];
+      return [session, session.call(this.exports.wdk_delivery_start, bytes)];
     } catch (error) {
       session.free();
       throw error;
@@ -104,11 +104,11 @@ export class Instance {
    * encoded CallStart; returns its session and the encoded first CallNext.
    */
   startCall(bytes) {
-    const handle = this.exports.wfs_call_new(0);
+    const handle = this.exports.wdk_call_new(0);
     if (handle === 0) throw new Error("the core refused CBOR");
     const session = new CallSession(this, handle);
     try {
-      return [session, session.call(this.exports.wfs_call_start, bytes)];
+      return [session, session.call(this.exports.wdk_call_start, bytes)];
     } catch (error) {
       session.free();
       throw error;
@@ -121,19 +121,19 @@ export class Instance {
    */
   pure(bytes) {
     if (!this.pureSession) {
-      const handle = this.exports.wfs_pure_new(0);
+      const handle = this.exports.wdk_pure_new(0);
       if (handle === 0) throw new Error("the core refused CBOR");
       this.pureSession = { instance: this, handle };
     }
-    return call(this.pureSession, this.exports.wfs_pure_call, bytes);
+    return call(this.pureSession, this.exports.wdk_pure_call, bytes);
   }
 
   // Copies bytes into the module's input buffer, growing it as needed.
   write(bytes) {
     if (bytes.length > this.inputCap) {
-      if (this.input) this.exports.wfs_free(this.input, this.inputCap);
+      if (this.input) this.exports.wdk_free(this.input, this.inputCap);
       this.inputCap = Math.max(bytes.length, 4096);
-      this.input = this.exports.wfs_alloc(this.inputCap);
+      this.input = this.exports.wdk_alloc(this.inputCap);
     }
     new Uint8Array(this.exports.memory.buffer, this.input, bytes.length).set(bytes);
     return this.input;
@@ -149,22 +149,22 @@ export class Session {
 
   /** Feeds the session an encoded Feed of answers; returns the encoded next Turn. */
   feed(bytes) {
-    return this.call(this.instance.exports.wfs_delivery_feed, bytes);
+    return this.call(this.instance.exports.wdk_delivery_feed, bytes);
   }
 
   /** Answers a Command the workflow sent; returns the encoded CommandReply. */
   command(bytes) {
-    return this.call(this.instance.exports.wfs_delivery_command, bytes);
+    return this.call(this.instance.exports.wdk_delivery_command, bytes);
   }
 
   /** Answers a StepCommand a running step sent; returns the encoded CommandReply. */
   stepCommand(bytes) {
-    return this.call(this.instance.exports.wfs_delivery_step_command, bytes);
+    return this.call(this.instance.exports.wdk_delivery_step_command, bytes);
   }
 
   /** Releases the session. */
   free() {
-    this.instance.exports.wfs_delivery_free(this.handle);
+    this.instance.exports.wdk_delivery_free(this.handle);
   }
 
   call(fn, bytes) {
@@ -181,12 +181,12 @@ export class CallSession {
 
   /** Answers a read or a commit with an encoded StoreAnswer; returns the encoded CallNext. */
   send(bytes) {
-    return this.call(this.instance.exports.wfs_call_send, bytes);
+    return this.call(this.instance.exports.wdk_call_send, bytes);
   }
 
   /** Releases the session. */
   free() {
-    this.instance.exports.wfs_call_free(this.handle);
+    this.instance.exports.wdk_call_free(this.handle);
   }
 
   call(fn, bytes) {
@@ -221,8 +221,8 @@ function zstdImports(exports) {
   function give(bytes, out) {
     const length = bytes.length;
     if (length > 0) {
-      const { wfs_alloc, memory } = exports();
-      const pointer = wfs_alloc(length) >>> 0;
+      const { wdk_alloc, memory } = exports();
+      const pointer = wdk_alloc(length) >>> 0;
       new Uint8Array(memory.buffer, pointer, length).set(bytes);
       new DataView(memory.buffer).setUint32(out >>> 0, pointer, true);
     }

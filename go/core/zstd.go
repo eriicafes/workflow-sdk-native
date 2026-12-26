@@ -160,10 +160,10 @@ func give(ctx context.Context, module api.Module, data []byte, out uint32) bool 
 	return module.Memory().Write(pointer, data) && module.Memory().WriteUint32Le(out, pointer)
 }
 
-// alloc allocates size bytes in the module with wfs_alloc.
+// alloc allocates size bytes in the module with wdk_alloc.
 func alloc(ctx context.Context, module api.Module, size uint32) (uint32, bool) {
 	stack := []uint64{uint64(size)}
-	if err := module.ExportedFunction("wfs_alloc").CallWithStack(ctx, stack); err != nil {
+	if err := module.ExportedFunction("wdk_alloc").CallWithStack(ctx, stack); err != nil {
 		return 0, false
 	}
 	return uint32(stack[0]), stack[0] != 0
@@ -171,5 +171,5 @@ func alloc(ctx context.Context, module api.Module, size uint32) (uint32, bool) {
 
 // dealloc frees size bytes alloc allocated.
 func dealloc(ctx context.Context, module api.Module, pointer, size uint32) {
-	_, _ = module.ExportedFunction("wfs_free").Call(ctx, uint64(pointer), uint64(size))
+	_, _ = module.ExportedFunction("wdk_free").Call(ctx, uint64(pointer), uint64(size))
 }

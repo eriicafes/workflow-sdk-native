@@ -100,14 +100,14 @@ session holds one delivery:
 
 | Call | Does |
 |---|---|
-| `wfs_delivery_new(format)` | Creates a session. Format 0 is CBOR, and 1 JSON in a build with the `json` feature; another format gives null. |
-| `wfs_delivery_start(session, input, len)` | Starts the delivery from a `DeliveryStart`. |
-| `wfs_delivery_feed(session, input, len)` | Feeds a `Feed`. |
-| `wfs_delivery_command(session, input, len)` | Answers a `Command` with its `CommandReply`, while a `Replay` is outstanding. |
-| `wfs_delivery_step_command(session, input, len)` | Answers a `StepCommand` with its `CommandReply`, while the step it names runs. |
-| `wfs_delivery_free(session)` | Frees the session. |
-| `wfs_pure_new(format)`, `wfs_pure_call(session, input, len)`, `wfs_pure_free(session)` | Answers a `PureCall` with its `PureReply`: the core's pure functions (below). |
-| `wfs_alloc(len)`, `wfs_free(ptr, len)` | wasm only: memory for the host's input. |
+| `wdk_delivery_new(format)` | Creates a session. Format 0 is CBOR, and 1 JSON in a build with the `json` feature; another format gives null. |
+| `wdk_delivery_start(session, input, len)` | Starts the delivery from a `DeliveryStart`. |
+| `wdk_delivery_feed(session, input, len)` | Feeds a `Feed`. |
+| `wdk_delivery_command(session, input, len)` | Answers a `Command` with its `CommandReply`, while a `Replay` is outstanding. |
+| `wdk_delivery_step_command(session, input, len)` | Answers a `StepCommand` with its `CommandReply`, while the step it names runs. |
+| `wdk_delivery_free(session)` | Frees the session. |
+| `wdk_pure_new(format)`, `wdk_pure_call(session, input, len)`, `wdk_pure_free(session)` | Answers a `PureCall` with its `PureReply`: the core's pure functions (below). |
+| `wdk_alloc(len)`, `wdk_free(ptr, len)` | wasm only: memory for the host's input. |
 
 - Each call returns its output in one value, `WfnOutput`: its address and
   length, a `{ptr, len}` struct natively, and in wasm a `u64` with the
@@ -142,10 +142,10 @@ session holds one delivery:
 
   | Import | Does |
   |---|---|
-  | `zstd_compress(data, len, out)` | Compresses the `len` bytes at `data`. Allocates the frame's `n` bytes with `wfs_alloc(n)`, writes them there and their address at `out`, and returns `n`; -1 when the host has no zstd, and the core then writes the payload with gzip, as the SDK does where its runtime lacks zstd. |
+  | `zstd_compress(data, len, out)` | Compresses the `len` bytes at `data`. Allocates the frame's `n` bytes with `wdk_alloc(n)`, writes them there and their address at `out`, and returns `n`; -1 when the host has no zstd, and the core then writes the payload with gzip, as the SDK does where its runtime lacks zstd. |
   | `zstd_decompress(data, len, max, out)` | Decompresses the frames in the `len` bytes at `data` in the same way, leaving `out` alone for 0 bytes. Returns -1 when the host has no zstd, and the module then decodes them itself; -2 when they are not valid zstd; -3 when they open to more than `max` bytes. |
 
-  The host reads `data` before it calls `wfs_alloc`, which can grow the
+  The host reads `data` before it calls `wdk_alloc`, which can grow the
   memory. Payload bytes cross once each way: the host compresses from the
   module's memory and writes only the result into it.
 - Commands cross one per call. A call costs decoding its message and
@@ -1287,7 +1287,7 @@ Step code talks to the World without the core, except for attributes:
 
 - **Attributes.** Step code sends `SetAttributes` as a `StepCommand` with
   its step ID while it runs, in a step delivery or an orchestrator's inline
-  step (`wfs_delivery_step_command`); several steps may send them at once. The core
+  step (`wdk_delivery_step_command`); several steps may send them at once. The core
   checks the changes as for the workflow, without the run's existing keys,
   and answers `Rejected{message}` or `Call{call}`: the out-of-band
   `events.create` of `attr_set{changes, writer: {type: step, stepId,
@@ -1440,7 +1440,7 @@ queue's concurrency.
 ## Pure functions
 
 What every host needs outside a delivery, and must do exactly as the SDK
-does, is a pure function of the core, which a host calls (`wfs_pure_call`
+does, is a pure function of the core, which a host calls (`wdk_pure_call`
 with a `PureCall`) rather than keep a copy of:
 
 | Call | Answers |

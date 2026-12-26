@@ -175,21 +175,21 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 	}
 	instance := &Instance{module: module, memory: module.Memory(), stack: make([]uint64, 3)}
 	for name, fn := range map[string]*api.Function{
-		"wfs_protocol_version":      &instance.fns.version,
-		"wfs_delivery_new":          &instance.fns.new,
-		"wfs_delivery_start":        &instance.fns.start,
-		"wfs_delivery_feed":         &instance.fns.feed,
-		"wfs_delivery_command":      &instance.fns.command,
-		"wfs_delivery_step_command": &instance.fns.stepCommand,
-		"wfs_delivery_free":         &instance.fns.free,
-		"wfs_call_new":              &instance.fns.callNew,
-		"wfs_call_start":            &instance.fns.callStart,
-		"wfs_call_send":             &instance.fns.callSend,
-		"wfs_call_free":             &instance.fns.callFree,
-		"wfs_pure_new":              &instance.fns.pureNew,
-		"wfs_pure_call":             &instance.fns.pureCall,
-		"wfs_alloc":                 &instance.fns.alloc,
-		"wfs_free":                  &instance.fns.dealloc,
+		"wdk_protocol_version":      &instance.fns.version,
+		"wdk_delivery_new":          &instance.fns.new,
+		"wdk_delivery_start":        &instance.fns.start,
+		"wdk_delivery_feed":         &instance.fns.feed,
+		"wdk_delivery_command":      &instance.fns.command,
+		"wdk_delivery_step_command": &instance.fns.stepCommand,
+		"wdk_delivery_free":         &instance.fns.free,
+		"wdk_call_new":              &instance.fns.callNew,
+		"wdk_call_start":            &instance.fns.callStart,
+		"wdk_call_send":             &instance.fns.callSend,
+		"wdk_call_free":             &instance.fns.callFree,
+		"wdk_pure_new":              &instance.fns.pureNew,
+		"wdk_pure_call":             &instance.fns.pureCall,
+		"wdk_alloc":                 &instance.fns.alloc,
+		"wdk_free":                  &instance.fns.dealloc,
 	} {
 		if *fn = module.ExportedFunction(name); *fn == nil {
 			module.Close(ctx)
