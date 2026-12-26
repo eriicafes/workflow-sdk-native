@@ -201,7 +201,7 @@ async fn a_pending_hook_is_found_and_resumed() {
     let run = world.start(review, "42".to_owned()).await.unwrap();
     let hook = wait_for_hook(&run).await.unwrap();
     assert_eq!(hook.token, "approve:42");
-    let same = wait_for_hook_with(&run, WaitForHookOptions::token("approve:42"))
+    let same = wait_for_hook_with(&run, WaitForHookOptions::new().token("approve:42"))
         .await
         .unwrap();
     assert_eq!(same.hook_id, hook.hook_id);
@@ -251,11 +251,7 @@ async fn the_wait_helpers_time_out() {
     assert!(error.to_string().contains("no pending sleep"), "{error}");
     let error = wait_for_hook_with(
         &run,
-        WaitForHookOptions {
-            token: Some("approve:other".into()),
-            wait: quick,
-            ..Default::default()
-        },
+        WaitForHookOptions::new().token("approve:other").wait(quick),
     )
     .await
     .unwrap_err();

@@ -51,10 +51,24 @@ pub enum RespondWith {
 /// Options of a webhook, as the Workflow SDK's `WebhookOptions`. A
 /// webhook's token is always drawn from the run's seed, since its URL is
 /// public, and it neither keeps its token after its run nor takes one over.
+/// [`WebhookOptions::new`] makes a webhook as [`create_webhook`] does, and
+/// each method sets one option.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WebhookOptions {
-    /// How the webhook answers its requests.
-    pub respond_with: RespondWith,
+    respond_with: RespondWith,
+}
+
+impl WebhookOptions {
+    /// Returns the options of a webhook that answers 202 Accepted.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets how the webhook answers its requests.
+    pub fn respond_with(mut self, respond_with: RespondWith) -> Self {
+        self.respond_with = respond_with;
+        self
+    }
 }
 
 /// Creates a webhook that answers 202 Accepted, as the Workflow SDK's

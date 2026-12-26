@@ -73,9 +73,8 @@ async fn answers_statically() -> Result<String, workflow::Error> {
     let mut response = Response::new(201);
     response.headers.set("x-answer", "static");
     response.body = Some(body_from_text("created"));
-    let webhook = create_webhook_with(WebhookOptions {
-        respond_with: RespondWith::Response(response),
-    });
+    let webhook =
+        create_webhook_with(WebhookOptions::new().respond_with(RespondWith::Response(response)));
     let request = webhook.await?;
     Ok(request.method().to_owned())
 }
@@ -94,9 +93,7 @@ async fn echo(request: WebhookRequest) -> Result<(), workflow::Error> {
 
 #[workflow]
 async fn answers_manually() -> Result<u32, workflow::Error> {
-    let mut webhook = create_webhook_with(WebhookOptions {
-        respond_with: RespondWith::Manual,
-    });
+    let mut webhook = create_webhook_with(WebhookOptions::new().respond_with(RespondWith::Manual));
     for _ in 0..2 {
         let request = webhook.next().await?;
         assert!(request.responds_manually());

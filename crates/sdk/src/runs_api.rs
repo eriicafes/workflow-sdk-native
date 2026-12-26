@@ -44,12 +44,25 @@ pub struct StopSleepOptions {
 }
 
 /// The options of [`Run::cancel_with`] and [`cancel_runs`], as the
-/// Workflow SDK's `CancelRunOptions` holds them.
+/// Workflow SDK's `CancelRunOptions` holds them: [`CancelRunOptions::new`]
+/// cancels as [`Run::cancel`] does, and each method sets one option.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CancelRunOptions {
-    /// The reason recorded on each `run_cancelled`, at most 512
+    cancel_reason: Option<String>,
+}
+
+impl CancelRunOptions {
+    /// Returns the options of a cancel without a reason.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the reason recorded on each `run_cancelled`, at most 512
     /// characters.
-    pub cancel_reason: Option<String>,
+    pub fn cancel_reason(mut self, reason: impl Into<String>) -> Self {
+        self.cancel_reason = Some(reason.into());
+        self
+    }
 }
 
 /// What [`Run::wake_up`] did.

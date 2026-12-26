@@ -292,25 +292,39 @@ impl Default for WaitOptions {
 }
 
 /// Which hook [`wait_for_hook_with`] waits for, how long, and how often it
-/// reads the run.
+/// reads the run: [`WaitForHookOptions::new`] waits as [`wait_for_hook`]
+/// does, and each method sets one option.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WaitForHookOptions {
-    /// Waits only for a hook with this token.
-    pub token: Option<String>,
-    /// Skips the hook with this ID, one seen before, when a workflow
-    /// creates several hooks with the same token.
-    pub not_hook_id: Option<String>,
-    /// How long to wait and how often to read.
-    pub wait: WaitOptions,
+    token: Option<String>,
+    not_hook_id: Option<String>,
+    wait: WaitOptions,
 }
 
 impl WaitForHookOptions {
-    /// Waits for a hook with `token`.
-    pub fn token(token: impl Into<String>) -> Self {
-        WaitForHookOptions {
-            token: Some(token.into()),
-            ..Self::default()
-        }
+    /// Returns the options of a wait for any hook, as long and as often as
+    /// [`WaitOptions::default`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Waits only for a hook with `token`.
+    pub fn token(mut self, token: impl Into<String>) -> Self {
+        self.token = Some(token.into());
+        self
+    }
+
+    /// Skips the hook with this ID, one seen before, when a workflow
+    /// creates several hooks with the same token.
+    pub fn not_hook_id(mut self, hook_id: impl Into<String>) -> Self {
+        self.not_hook_id = Some(hook_id.into());
+        self
+    }
+
+    /// Sets how long to wait and how often to read.
+    pub fn wait(mut self, wait: WaitOptions) -> Self {
+        self.wait = wait;
+        self
     }
 }
 

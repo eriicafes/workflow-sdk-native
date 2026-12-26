@@ -88,9 +88,7 @@ World stores.
 ```rust
 let run = workflow::get_run::<String>(run_id)?;
 if run.exists().await? && run.completed_at().await?.is_none() {
-    let options = workflow::CancelRunOptions {
-        cancel_reason: Some("superseded".into()),
-    };
+    let options = workflow::CancelRunOptions::new().cancel_reason("superseded");
     run.cancel_with(options).await?;
 }
 let outcomes = client.cancel_runs(["wrun_a", "wrun_b"], Default::default()).await?;
@@ -489,7 +487,7 @@ it with a `WebhookRequest`: its method, URL and headers read anywhere, and
 its body, a stream of the run, read in a step with `bytes()`, `text()` or
 `json::<T>()`.
 
-`create_webhook_with(WebhookOptions { respond_with })` says how requests
+`create_webhook_with(WebhookOptions::new().respond_with(..))` says how requests
 are answered, as the SDK's `respondWith` does: `RespondWith::Accepted` (202,
 the default), `RespondWith::Response(response)`, the same
 `workflow::devalue::Response` for every request, with its body from
@@ -509,9 +507,8 @@ async fn handle(request: workflow::WebhookRequest) -> Result<(), workflow::Error
 
 #[workflow]
 async fn listen() -> Result<(), workflow::Error> {
-    let mut webhook = workflow::create_webhook_with(workflow::WebhookOptions {
-        respond_with: workflow::RespondWith::Manual,
-    });
+    let options = workflow::WebhookOptions::new().respond_with(workflow::RespondWith::Manual);
+    let mut webhook = workflow::create_webhook_with(options);
     register_callback(webhook.url().to_owned()).await?;
     let request = webhook.next().await?;
     handle(request).await

@@ -58,9 +58,7 @@ async fn cancels_child(token: String) -> Result<(String, bool, bool, String), wo
     let exists = child.exists().await?;
     let started = child.started_at().await?.is_some();
     child
-        .cancel_with(workflow::CancelRunOptions {
-            cancel_reason: Some("no longer needed".into()),
-        })
+        .cancel_with(workflow::CancelRunOptions::new().cancel_reason("no longer needed"))
         .await?;
     let ended = match child.return_value().await {
         Ok(_) => "returned".to_owned(),
@@ -203,11 +201,9 @@ async fn cancel_records_its_reason() {
     let (world, client) = worker();
     let run = client.start(waits, "cancel:1".to_owned()).await.unwrap();
     wait_for_event(&world, run.run_id(), EventType::HookCreated).await;
-    run.cancel_with(workflow::CancelRunOptions {
-        cancel_reason: Some("stop".into()),
-    })
-    .await
-    .unwrap();
+    run.cancel_with(workflow::CancelRunOptions::new().cancel_reason("stop"))
+        .await
+        .unwrap();
     let error = run.return_value().await.unwrap_err();
     assert_eq!(error.name(), "WorkflowRunCancelledError");
     let input = EventsListInput {
@@ -251,9 +247,7 @@ async fn cancel_runs_reports_each_run() {
     let result = client
         .cancel_runs(
             [first.run_id(), missing, second.run_id()],
-            workflow::CancelRunOptions {
-                cancel_reason: Some("bulk".into()),
-            },
+            workflow::CancelRunOptions::new().cancel_reason("bulk"),
         )
         .await
         .unwrap();
