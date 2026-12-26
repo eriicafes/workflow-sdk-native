@@ -291,7 +291,14 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "ttfs": 10000,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart"
+              ]
+            }
           },
           {
             "type": "timer",
@@ -484,7 +491,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 1,
+              "eventCount": 4,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }

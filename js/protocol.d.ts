@@ -1678,6 +1678,12 @@ export type DeliveryStart = {
    * Execution limits; defaults apply to unset fields.
    */
   limits?: Limits;
+  /**
+   * The runtime optimizations the host's environment turns on or off, as
+   * the Workflow SDK's environment variables do; unset fields take the
+   * SDK's defaults.
+   */
+  optimizations?: Optimizations;
 };
 
 /**
@@ -3392,6 +3398,36 @@ export type NewEvent = {
   eventType: "lock_failed";
   data: LockFailedData;
 });
+
+/**
+ * The runtime optimizations a host's environment sets, as the Workflow
+ * SDK's environment variables set them.
+ */
+export type Optimizations = {
+  /**
+   * Turbo mode, as `WORKFLOW_TURBO` sets it: on unless set to false. The
+   * first delivery of a run's first message, queued at most 15 seconds
+   * before (the SDK's `TURBO_FIRST_DELIVERY_MAX_AGE_MS`), then starts
+   * the run without reading it, and starts its new inline steps' bodies
+   * while their creation is written. Off, a start hook candidate's
+   * first delivery also reads the run before starting it.
+   */
+  turbo?: boolean | null;
+  /**
+   * Optimistic inline start, as `WORKFLOW_OPTIMISTIC_INLINE_START` sets
+   * it. Only `false` changes anything: turbo then writes each inline
+   * step's start before its body runs, and a background step's first
+   * delivery does too whatever `optimistic_background_start` says.
+   */
+  optimisticInlineStart?: boolean | null;
+  /**
+   * Optimistic background start, as `WORKFLOW_OPTIMISTIC_BACKGROUND_START`
+   * sets it: off unless set to true. A step's first delivery that reads
+   * no log then starts the body of a step that allows retries while its
+   * `step_started` is written.
+   */
+  optimisticBackgroundStart?: boolean | null;
+};
 
 /**
  * The time window a list searched, from a World that limits how far back
@@ -5284,6 +5320,14 @@ export type StepInvocation = {
    * Reports that the orchestrator runs the attempt inline.
    */
   inline: boolean;
+  /**
+   * The step latency telemetry the attempt's outcome records, when the
+   * attempt measures it. The host sets it on the attempt's span, as the
+   * Workflow SDK sets `step.ttfs_ms`, `step.stso_ms`, `step.rsfs_ms`,
+   * `step.final_scheduling_replay_ms` and `step.latency_optimizations`
+   * before the step's code runs.
+   */
+  latency?: StepTelemetry | null;
 };
 
 /**
@@ -5443,6 +5487,50 @@ export type StepStartedData = {
    * Marks an inline step's first start.
    */
   inline?: boolean;
+};
+
+/**
+ * Latency telemetry a step's final event records, in milliseconds, as the
+ * Workflow SDK's `StepLatencyEventData`: an orchestrator writes it on the
+ * outcome of the first attempt of the first step of a batch it runs inline,
+ * when the step's start was measurable. Every field is optional; tools read
+ * them, replay ignores them.
+ */
+export type StepTelemetry = {
+  /**
+   * Time to first step: from the run's creation to the start of the
+   * step's code, when nothing but the runtime stood between them.
+   */
+  ttfs?: number | null;
+  /**
+   * Step-to-step overhead: from the previous step's outcome to the start
+   * of the step's code, when the two ran back to back.
+   */
+  stso?: number | null;
+  /**
+   * The steps with an outcome in the log when the step was scheduled; set
+   * with `stso`.
+   */
+  stepCount?: number | null;
+  /**
+   * The events in the log when the step was scheduled; set with `stso`.
+   */
+  eventCount?: number | null;
+  /**
+   * From the answer to the delivery's `run_started` to the write of the
+   * step's start, when the delivery started the run.
+   */
+  rsfs?: number | null;
+  /**
+   * How long the replay that scheduled the step ran: its last pass only.
+   */
+  finalSchedulingReplay?: number | null;
+  /**
+   * The runtime's modes the measurement ran under, such as
+   * `preclaimedStart` (the step's start was written with its creation)
+   * and `retained` (the workflow was resumed rather than replayed).
+   */
+  optimizations?: string[] | null;
 };
 
 /**

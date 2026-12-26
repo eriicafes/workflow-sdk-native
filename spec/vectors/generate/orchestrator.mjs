@@ -243,9 +243,23 @@ const call = {
   batch: (events, eventCount, seqInBand) => ({ method: 'events.createBatch', input: { runId: RUN_ID, inBand: true, expectedSeqInBand: seqInBand, eventCount, events } }),
   queueBatch: (items) => ({ method: 'queue.queueBatch', input: { queueName: QUEUE, items } }),
 };
-const newEvent = (eventType, data, correlationId, occurredAt = NOW) => ({
-  eventType, ...(data === undefined ? {} : { data }), ...(correlationId ? { correlationId } : {}), occurredAt, specVersion: 9,
-});
+const newEvent = (eventType, data, correlationId, occurredAt = NOW) => {
+  measured(eventType, data, correlationId);
+  return { eventType, ...(data === undefined ? {} : { data }), ...(correlationId ? { correlationId } : {}), occurredAt, specVersion: 9 };
+};
+// Sets the latency telemetry of a start whose outcome records none, as the
+// SDK sets it on the span of any attempt that measures it.
+const spanLatency = (start, telemetry) => { start[0].latency = telemetry; return start; };
+// The host's latest start of each step, and the latency telemetry it
+// carries for the step's span: the telemetry its outcome records, as the
+// SDK sets it on the span before the step's code runs.
+const startActions = new Map();
+const LATENCY_FIELDS = ['ttfs', 'stso', 'stepCount', 'eventCount', 'rsfs', 'finalSchedulingReplay', 'optimizations'];
+const measured = (eventType, data, correlationId) => {
+  if ((eventType !== 'step_completed' && eventType !== 'step_failed') || !data?.optimizations) return;
+  const start = startActions.get(correlationId);
+  if (start) start.latency = Object.fromEntries(LATENCY_FIELDS.filter((k) => data[k] !== undefined).map((k) => [k, data[k]]));
+};
 const eventResult = (e) => ok({ event: { event: e, allocated: 1 } });
 const batchResult = (events) => ok({ eventBatch: { results: events.map((e) => ({ ok: { event: e, allocated: 1 } })) } });
 // A step's message, as the SDK's stepDispatchMessage builds it.
@@ -1027,11 +1041,16 @@ const inlineStarted = (id, at = NOW) => createdEvents[id] = event('step_started'
 let awaitedStep;
 const runStep = (id, attempt, startedAt, inline = true) => {
   awaitedStep = id;
-  return [{ type: 'startStep', run: runInfo(), stepId: id, stepName: STEP, input: val(STEP_INPUT), attempt, maxAttempts: 3, startedAt, inline }];
+  const start = { type: 'startStep', run: runInfo(), stepId: id, stepName: STEP, input: val(STEP_INPUT), attempt, maxAttempts: 3, startedAt, inline };
+  startActions.set(id, start);
+  return [start];
 };
 const stepOutcome = (v, outcome) => {
   v.stepDone(awaitedStep, outcome);
 };
+// The host starts steps whose start the batch in flight writes, as turbo
+// does, before the orchestrator waits on them.
+const startAhead = (v, start) => { v.turn.actions.push(...start); };
 // Writes the inline batch of `steps`: inline ones started, the rest created.
 const declareInline = (v, steps, eventCount, seqInBand) => {
   const events = steps.map(([id, inline]) => inline
@@ -1053,18 +1072,22 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
 // workflow yields, the batch holding the step's start is sent, and the step
 // starts once the batch is written. The core starts no body before its
 // start is written, so the start is always its creation's.
-const latency = ({ events, clean = true, runStartedAt, replayed = [NOW, NOW], waits = false, hooks = false, retained = false, startSentAt = NOW, codeStartedAt = NOW, attempt = 1, preclaimed = true }) => {
+const latency = ({ events, clean = true, runStartedAt, replayed = [NOW, NOW], waits = false, hooks = false, retained = false, startSentAt = NOW, codeStartedAt = NOW, attempt = 1, preclaimed = true, turbo = false, optimistic = false }) => {
   const tracking = computeStepLatencyTracking({
     events, invocationStartedClean: clean, runCreatedAtMs: runIdCreatedAt(RUN_ID) ?? run().createdAt,
     runStartedReceivedAtMs: runStartedAt, replayMs: replayed[1] - replayed[0],
     preStepBlockingMs: 0, preStepBlockingBeforeAttrMs: undefined,
-    suspensionHasWaits: waits, suspensionCreatedHooks: hooks, turbo: false, retained,
+    suspensionHasWaits: waits, suspensionCreatedHooks: hooks, turbo, retained,
   });
   return computeStepLatencyEventData({
     tracking, stepCodeStartedAtMs: codeStartedAt, stepStartPostSentAtMs: startSentAt, attempt,
-    lazyStepStart: false, optimisticStart: false, preclaimedStart: preclaimed,
+    lazyStepStart: false, optimisticStart: optimistic, preclaimedStart: preclaimed,
   }) ?? {};
 };
+// Whether a suspension holding `items`, as the SDK's workflow queue holds
+// them, has hooks for the latency tracking: its `hookCount`.
+const { WorkflowSuspension } = await import(`${SDK}/@workflow/core/dist/global.js`);
+const suspensionHooks = (items) => new WorkflowSuspension(new Map(items.map((item, i) => [item.correlationId ?? String(i), item])), globalThis).hookCount > 0;
 
 // A new step runs inline, and the workflow takes its result in the same delivery.
 {
@@ -1243,12 +1266,14 @@ const latency = ({ events, clean = true, runStartedAt, replayed = [NOW, NOW], wa
   const [s] = idsOf('step');
   const boom = await stepErrorText(new Error('boom'));
   const v = new Vector('orchestrator-inline-retry', 'an inline attempt that fails with a retry records it and hands the step to a step delivery', inlineStart());
-  read(v, {}, [runCreated(), runStarted()]);
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
   v.replay(activation());
   v.command(schedule(), scheduled(s));
   v.replayed({ type: 'suspended' });
   declareInline(v, [[s, true]], 2, 2);
-  v.steps(runStep(s, 1, NOW));
+  // The retry records no latency, but the attempt's span carries it.
+  v.steps(spanLatency(runStep(s, 1, NOW), latency({ events: log })));
   stepOutcome(v, { type: 'failed', error: val(boom), message: 'boom', fatal: false });
   writeOutcome(v, newEvent('step_retrying', { stepName: STEP, attempt: 1, error: b64('devl' + boom), retryAfter: NOW + 1000, creatorMessageId: MSG }, s), 3, 3);
   const { idempotencyKey, ...retained } = stepOpts(s);
@@ -2622,12 +2647,20 @@ for (const [file, error] of [
   ['orchestrator-resilient-start-hook-rejected', { err: { code: 'invalid_argument', sentinel: 'START_HOOK_ADMISSION_REJECTED', message: 'start hook rejected' } }],
 ]) {
   const input = runInput({ startHook: { token: 'order-1' } });
-  const v = new Vector(file, 'a start hook candidate the World refuses never becomes a run, and its message is acknowledged', deliveryStart({ message: { runInput: input } }));
+  // With turbo off, the first delivery reads the run before it starts it.
+  const v = new Vector(file, 'a start hook candidate the World refuses never becomes a run, and its message is acknowledged', deliveryStart({ message: { runInput: input }, optimizations: { turbo: false } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, notFound());
   const [s] = v.calls(call.create(newEvent('run_started', creationData(input)), 0, 1));
   v.answer(s, error);
   v.done({ type: 'ack' }).write(`${SPEC9} > orchestrate; runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
+  // Otherwise its first delivery starts the run without reading it, as
+  // the SDK's start hook first delivery does, and the refusal of that
+  // start acknowledges the message.
+  const w = new Vector(file.replace('resilient-start', 'first-start'), "a start hook candidate's first delivery starts the run without reading it, and a refusal of that start acknowledges its message", deliveryStart({ message: { runInput: input } }));
+  const [f, k] = w.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  w.answer(f, error).answer(k, ok({ encryptionKey: null }));
+  w.done({ type: 'ack' }).write(`${SPEC9} > orchestrate (startHookFirstDelivery); runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
 }
 
 // A run's first message from a client in another environment is refused
@@ -3219,11 +3252,15 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
 // The latency telemetry of a delivery that starts its run and runs its
 // steps inline, as the host's feeds time it: the first step measures TTFS
 // and RSFS from the answer to run_started, the second STSO from the first's
-// outcome, each with the replay that scheduled it.
+// outcome, each with the replay that scheduled it. The delivery takes the
+// SDK's turbo path, so each body starts while the batch creating it is
+// written (`optimisticCreation`), its code and its start both at the batch's
+// send; its outcome is written once the batch committed, whether it
+// returned before the batch's answer, as the first does, or after it.
 {
   const [s1, s2] = idsOf('step', 'step');
   const input = runInput();
-  const v = new Vector('orchestrator-inline-latency', "a delivery that starts its run records the latency of its first inline step from the run's creation and start, and of the next from the previous step's outcome, with the replay that scheduled each", inlineStart({ message: { runInput: input } }));
+  const v = new Vector('orchestrator-inline-latency', "a turbo delivery runs each new inline step while the batch creating it is written, and records the latency of its first step from the run's creation and start, and of the next from the previous step's outcome, with the replay that scheduled each", inlineStart({ message: { runInput: input } }));
   const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
   const created = slotEvent(1, 'run_created', creationData(input), T0);
   const started = slotEvent(2, 'run_started', undefined, T0 + 50);
@@ -3234,28 +3271,31 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.command(schedule(), scheduled(s1));
   v.now = NOW + 12;
   v.replayed({ type: 'suspended' });
-  const first = latency({ events: [created, started], runStartedAt, replayed: [runStartedAt, v.now], startSentAt: v.now, codeStartedAt: NOW + 20 });
+  const first = latency({ events: [created, started], runStartedAt, replayed: [runStartedAt, v.now], startSentAt: v.now, codeStartedAt: v.now, turbo: true, optimistic: true, preclaimed: false });
+  startAhead(v, runStep(s1, 1, v.now));
   const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1, v.now)], 2, 2));
+  // The step returns before the batch's answer: its outcome waits for it.
+  v.now = NOW + 15;
+  stepOutcome(v, { type: 'completed', output: val('[1]') });
   v.now = NOW + 20;
   v.answer(b1, batchResult([inlineStarted(s1, NOW + 12)]));
-  v.steps(runStep(s1, 1, NOW + 12));
-  v.now = NOW + 50;
-  stepOutcome(v, { type: 'completed', output: val('[1]') });
   const done1 = newEvent('step_completed', { ...completedData('[1]'), ...first }, s1, v.now);
   const [c1] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done1, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
   const completed1 = event('step_completed', done1.data, v.now, s1);
   v.now = NOW + 60;
   v.answer(c1, eventResult(completed1));
   const resumedAt = v.now;
-  v.replay(resumed({ type: 'stepCompleted', at: NOW + 50, correlationId: s1, output: val('[1]') }));
+  v.replay(resumed({ type: 'stepCompleted', at: NOW + 20, correlationId: s1, output: val('[1]') }));
   v.command(schedule(), scheduled(s2));
   v.now = NOW + 63;
   v.replayed({ type: 'suspended' });
-  const second = latency({ events: [created, started, createdEvents[s1], completed1], runStartedAt, replayed: [resumedAt, v.now], retained: true, startSentAt: v.now, codeStartedAt: NOW + 70 });
+  const second = latency({ events: [created, started, createdEvents[s1], completed1], runStartedAt, replayed: [resumedAt, v.now], retained: true, startSentAt: v.now, codeStartedAt: v.now, turbo: true, optimistic: true, preclaimed: false });
+  startAhead(v, runStep(s2, 1, v.now));
   const [b2] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s2, v.now)], 4, 4));
   v.now = NOW + 70;
   v.answer(b2, batchResult([inlineStarted(s2, NOW + 63)]));
-  v.steps(runStep(s2, 1, NOW + 63));
+  // The step still runs once the batch committed: the delivery waits on it.
+  v.steps();
   v.now = NOW + 90;
   stepOutcome(v, { type: 'completed', output: val('[2]') });
   const done2 = newEvent('step_completed', { ...completedData('[2]'), ...second }, s2, v.now);
@@ -3266,7 +3306,177 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, v.now);
   const [e] = v.calls(call.create(end, 6, 6));
   v.answer(e, eventResult(event('run_completed', end.data, v.now)));
-  v.done({ type: 'ack' }).write(`${INLINE_SOURCE}; runtime/step-latency.js > computeStepLatencyTracking, computeStepLatencyEventData`);
+  v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (turbo, optimisticCreation, reconcileOptimisticStart); runtime/step-latency.js > computeStepLatencyTracking, computeStepLatencyEventData`);
+}
+
+// With `WORKFLOW_OPTIMISTIC_INLINE_START=0` turbo keeps its other
+// shortcuts, and each inline body starts once the batch creating it
+// committed, its start preclaimed by the batch.
+{
+  const [s1] = idsOf('step');
+  const input = runInput();
+  const v = new Vector('orchestrator-turbo-optimistic-start-off', "a turbo delivery whose optimistic inline start is turned off starts its inline step once the batch creating it committed", inlineStart({ message: { runInput: input }, optimizations: { optimisticInlineStart: false } }));
+  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const created = slotEvent(1, 'run_created', creationData(input), T0);
+  const started = slotEvent(2, 'run_started', undefined, T0 + 50);
+  v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
+  v.replay(activation());
+  v.command(schedule(), scheduled(s1));
+  v.replayed({ type: 'suspended' });
+  const telemetry = latency({ events: [created, started], runStartedAt: NOW, turbo: true });
+  const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1)], 2, 2));
+  v.answer(b1, batchResult([inlineStarted(s1)]));
+  v.steps(runStep(s1, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: val('[1]') });
+  writeOutcome(v, newEvent('step_completed', { ...completedData('[1]'), ...telemetry }, s1), 3, 3);
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
+  completeRun(v, 4, 4);
+  v.write(`${INLINE_SOURCE} (turbo, turboOptimistic); runtime/constants.js > isOptimisticInlineStartExplicitlyDisabled`);
+}
+
+// A turbo fan-out (`optimisticFanOut`): the inline body starts while the
+// batch creating it and the background step is written, and the
+// background step's message goes out once the batch committed.
+{
+  const [s1, s2] = idsOf('step', 'step');
+  const input = runInput();
+  const v = new Vector('orchestrator-turbo-fan-out', "a turbo fan-out starts its inline step while the batch creating both steps is written, and queues the background step once it committed", inlineStart({ message: { runInput: input }, limits: { maxInlineSteps: 1 } }));
+  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const created = slotEvent(1, 'run_created', creationData(input), T0);
+  const started = slotEvent(2, 'run_started', undefined, T0 + 50);
+  v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
+  v.replay(activation());
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  v.replayed({ type: 'suspended' });
+  const telemetry = latency({ events: [created, started], runStartedAt: NOW, turbo: true, optimistic: true, preclaimed: false });
+  startAhead(v, runStep(s1, 1, NOW));
+  declareInline(v, [[s1, true], [s2, false]], 2, 2);
+  queue(v, [stepMessage(s2)]);
+  v.steps();
+  stepOutcome(v, { type: 'completed', output: val('[1]') });
+  writeOutcome(v, newEvent('step_completed', { ...completedData('[1]'), ...telemetry }, s1), 4, 4);
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
+  v.replayed({ type: 'suspended' });
+  v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (turbo, optimisticFanOut)`);
+}
+
+// A body that started ahead of a batch the fence then refuses ran outside
+// the log: the delivery waits for it, drops its outcome and asks for its
+// message again, as the SDK's creation gate fails the attempt.
+{
+  const [s1] = idsOf('step');
+  const input = runInput();
+  const v = new Vector('orchestrator-turbo-start-refused', "a turbo delivery whose batch the fence refuses after its inline body started waits for the body, drops its outcome and asks for its message again", inlineStart({ message: { runInput: input } }));
+  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const started = slotEvent(2, 'run_started', undefined, T0 + 50);
+  v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
+  v.replay(activation());
+  v.command(schedule(), scheduled(s1));
+  v.replayed({ type: 'suspended' });
+  // The attempt's span carries its latency, though no outcome records it.
+  const created = slotEvent(1, 'run_created', creationData(input), T0);
+  const telemetry = latency({ events: [created, started], runStartedAt: NOW, replayed: [NOW, NOW], startSentAt: NOW, codeStartedAt: NOW, turbo: true, optimistic: true, preclaimed: false });
+  startAhead(v, spanLatency(runStep(s1, 1, NOW), telemetry));
+  const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1)], 2, 2));
+  v.answer(b1, ok({ eventBatch: { results: [err('in_band_superseded', 'in-band count 2 is behind 3')] } }));
+  v.steps();
+  stepOutcome(v, { type: 'completed', output: val('[1]') });
+  v.done({ type: 'redeliver', after: 1000 }, { errors: [`Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log: step ${s1} (${STEP}) of run ${RUN_ID}`] });
+  v.write(`${INLINE_SOURCE} (turbo, optimisticCreation: creationGate); runtime/spec9/step-executor.js > START_REFUSED_WARNING`);
+}
+
+// `WORKFLOW_TURBO=0` turns the turbo path off: the first delivery reads the
+// run and its log before it starts the run, and records no turbo.
+{
+  const [s1] = idsOf('step');
+  const input = runInput();
+  const v = new Vector('orchestrator-turbo-off', "a first delivery with turbo turned off reads the run and its log before starting it, and its inline step runs once the batch creating it committed", inlineStart({ message: { runInput: input }, optimizations: { turbo: false } }));
+  read(v, { status: 'pending' }, [runCreated()], 1);
+  const [s] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1));
+  v.answer(s, eventResult(runStarted()));
+  v.replay(activation());
+  v.command(schedule(), scheduled(s1));
+  v.replayed({ type: 'suspended' });
+  const telemetry = latency({ events: [runCreated(), runStarted()], runStartedAt: NOW });
+  declareInline(v, [[s1, true]], 2, 2);
+  v.steps(runStep(s1, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: val('[1]') });
+  writeOutcome(v, newEvent('step_completed', { ...completedData('[1]'), ...telemetry }, s1), 3, 3);
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
+  completeRun(v, 4, 4);
+  v.write(`${SPEC9} > runWorkflowDelivery (turbo); runtime/constants.js > isTurboEnabled`);
+}
+
+// A first message older than a first delivery can be may be a platform's
+// replay of one that already ran: its delivery reads the run first.
+{
+  const input = runInput();
+  const v = new Vector('orchestrator-turbo-old-message', "a first delivery of a message queued more than 15 seconds before reads the run and its log before starting it", deliveryStart({ message: { runInput: input }, meta: { createdAt: NOW - 15_001 } }));
+  read(v, { status: 'pending' }, [runCreated()], 1);
+  const [s] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1));
+  v.answer(s, eventResult(runStarted()));
+  v.replay(activation());
+  v.replayed({ type: 'suspended' });
+  v.done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery (turbo); runtime/constants.js > TURBO_FIRST_DELIVERY_MAX_AGE_MS, isTurboFirstDeliveryAgeAdmitted`);
+}
+
+// Whether the workflow holds a live hook decides whether a step measures
+// STSO, as the SDK's suspension counts its hooks (`hookCount`): a hook the
+// workflow created and disposed of in the delivery is disposed in its queue
+// item, and one a previous delivery disposed of left the queue with its
+// `hook_disposed`; neither counts, so the step measures STSO.
+{
+  const [h, s1, s2] = drawsOf('hook!', 'step', 'step');
+  const token = 'order-1';
+  const v = new Vector('orchestrator-inline-latency-hook-disposed-before', "a step after a hook a previous delivery disposed of measures STSO", inlineStart());
+  const ran = inlineStarted(s1, T0 + 70);
+  const log = [runCreated(), runStarted(), hookCreatedEvent(h, { token }), event('hook_disposed', { token }, T0 + 65, h), ran, stepCompleted(s1, '[1]', T0 + 80)];
+  read(v, {}, log, 6);
+  v.replay(activation(createdJob(h), { type: 'stepCompleted', at: T0 + 80, correlationId: s1, output: val('[1]') }));
+  v.command(createHook({ token }), hookCreated(h, token));
+  v.command({ type: 'disposeHook', hookId: h }, { type: 'ok' });
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  v.replayed({ type: 'suspended' });
+  // The SDK's queue: the new step; the hook left it with its hook_disposed.
+  const hooks = suspensionHooks([{ type: 'step', correlationId: s2 }]);
+  const telemetry = latency({ events: log, hooks });
+  declareInline(v, [[s2, true]], 6, 6);
+  v.steps(runStep(s2, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: val('[2]') });
+  writeOutcome(v, newEvent('step_completed', { ...completedData('[2]'), ...telemetry }, s2), 7, 7);
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
+  completeRun(v, 8, 8);
+  v.write(`${HOOK_SOURCE} (hook_disposed leaves the queue); global.js > WorkflowSuspension (hookCount); runtime/step-latency.js > computeStepLatencyTracking`);
+}
+{
+  const [s1, h, s2] = drawsOf('step', 'hook!', 'step');
+  const token = 'order-1';
+  const v = new Vector('orchestrator-inline-latency-hook-disposed-now', "a step after a hook the workflow created and disposed of in the same delivery measures STSO", inlineStart());
+  const ran = inlineStarted(s1, T0 + 70);
+  const log = [runCreated(), runStarted(), ran, stepCompleted(s1, '[1]', T0 + 80)];
+  read(v, {}, log, 4);
+  v.replay(activation({ type: 'stepCompleted', at: T0 + 80, correlationId: s1, output: val('[1]') }));
+  v.command(schedule(), scheduled(s1));
+  v.command(createHook({ token }), hookCreated(h, token));
+  v.command({ type: 'disposeHook', hookId: h }, { type: 'ok' });
+  v.command(schedule(), scheduled(s2));
+  v.replayed({ type: 'suspended' });
+  // The SDK's queue: the hook's item, disposed, and the new step.
+  const hooks = suspensionHooks([{ type: 'hook', correlationId: h, token, disposed: true }, { type: 'step', correlationId: s2 }]);
+  const telemetry = latency({ events: log, hooks });
+  // A hook born and disposed of in one suspension is created, then disposed.
+  writeHook(v, newEvent('hook_created', { token, isWebhook: false }, h), 4, 4);
+  writeHook(v, newEvent('hook_disposed', { token }, h), 5, 5);
+  declareInline(v, [[s2, true]], 6, 6);
+  v.steps(runStep(s2, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: val('[2]') });
+  writeOutcome(v, newEvent('step_completed', { ...completedData('[2]'), ...telemetry }, s2), 7, 7);
+  // The workflow takes the hook's creation it wrote, then the result.
+  v.replay(resumed(createdJob(h, NOW), { type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
+  completeRun(v, 8, 8);
+  v.write(`${HOOK_SOURCE} (disposeHook marks the queue item disposed); runtime/suspension-hooks.js (created before disposed); global.js > WorkflowSuspension (hookCount); runtime/step-latency.js > computeStepLatencyTracking`);
 }
 
 // A workflow that writes attributes before its first step replays once

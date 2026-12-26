@@ -393,6 +393,11 @@ fn worker_messages_round_trip() {
             }],
         },
         limits: Default::default(),
+        optimizations: workflow_native_protocol::worker::Optimizations {
+            turbo: Some(false),
+            optimistic_inline_start: Some(false),
+            optimistic_background_start: Some(true),
+        },
     });
     round_trip(&Action::Replay {
         jobs: vec![
@@ -529,6 +534,14 @@ fn worker_messages_round_trip() {
                 max_attempts: 1,
                 started_at: Timestamp(10),
                 inline: true,
+                latency: Some(Box::new(workflow_native_protocol::event::StepTelemetry {
+                    stso: Some(4),
+                    step_count: Some(1),
+                    event_count: Some(3),
+                    final_scheduling_replay: Some(1),
+                    optimizations: Some(vec!["turbo".into(), "optimisticStart".into()]),
+                    ..Default::default()
+                })),
             }),
             Action::Timer {
                 id: ActionId(4),

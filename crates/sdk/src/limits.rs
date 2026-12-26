@@ -1,5 +1,5 @@
-//! The execution limits and the payload codec a delivery reads from the
-//! environment, as the Workflow SDK sets them.
+//! The execution limits, runtime optimizations and payload codec a delivery
+//! reads from the environment, as the Workflow SDK sets them.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
@@ -7,6 +7,7 @@ use std::sync::{Mutex, OnceLock};
 use crate::Limits;
 use workflow_native_core::protocol::pure::Codec;
 use workflow_native_core::protocol::time::Millis;
+use workflow_native_core::protocol::worker::Optimizations;
 
 /// The most steps `WORKFLOW_MAX_INLINE_STEPS` may set, as the Workflow SDK's
 /// `MAX_MAX_INLINE_STEPS`.
@@ -21,6 +22,35 @@ pub(crate) fn with_env(limits: &Limits) -> Limits {
 /// The codec payloads are compressed with, as the environment chooses it.
 pub(crate) fn codec() -> Codec {
     codec_from(|name| std::env::var(name).ok())
+}
+
+/// The runtime optimizations the environment turns on or off.
+pub(crate) fn optimizations() -> Optimizations {
+    optimizations_from(|name| std::env::var(name).ok())
+}
+
+/// The runtime optimizations the variables `var` reads set, as the Workflow
+/// SDK reads them: `WORKFLOW_TURBO` is on unless `0` or `false`, and
+/// `WORKFLOW_OPTIMISTIC_INLINE_START` and
+/// `WORKFLOW_OPTIMISTIC_BACKGROUND_START` are set by `0`, `1`, `false` or
+/// `true`, in any case. An empty or other value leaves a setting to the
+/// SDK's default.
+fn optimizations_from(var: impl Fn(&str) -> Option<String>) -> Optimizations {
+    let flag = |name: &str| {
+        let raw = var(name)?.to_ascii_lowercase();
+        match raw.as_str() {
+            "0" | "false" => Some(false),
+            "1" | "true" => Some(true),
+            _ => None,
+        }
+    };
+    Optimizations {
+        turbo: var("WORKFLOW_TURBO")
+            .filter(|raw| !raw.is_empty())
+            .map(|_| flag("WORKFLOW_TURBO") != Some(false)),
+        optimistic_inline_start: flag("WORKFLOW_OPTIMISTIC_INLINE_START"),
+        optimistic_background_start: flag("WORKFLOW_OPTIMISTIC_BACKGROUND_START"),
+    }
 }
 
 /// The codec the variables `var` reads choose, as the Workflow SDK's
@@ -219,6 +249,39 @@ mod tests {
                 ("WORKFLOW_COMPRESSION_CODEC", "gzip")
             ])),
             Codec::None
+        );
+    }
+
+    #[test]
+    fn reads_the_optimizations_from_the_environment() {
+        let vars = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            }
+        };
+        assert_eq!(optimizations_from(vars(&[])), Optimizations::default());
+        assert!(optimizations_from(vars(&[])).turbo());
+        assert!(!optimizations_from(vars(&[("WORKFLOW_TURBO", "FALSE")])).turbo());
+        assert!(!optimizations_from(vars(&[("WORKFLOW_TURBO", "0")])).turbo());
+        assert!(optimizations_from(vars(&[("WORKFLOW_TURBO", "yes")])).turbo());
+        assert!(optimizations_from(vars(&[("WORKFLOW_TURBO", "")])).turbo());
+        assert!(
+            optimizations_from(vars(&[("WORKFLOW_OPTIMISTIC_INLINE_START", "false")]))
+                .optimistic_inline_start_disabled()
+        );
+        assert!(
+            optimizations_from(vars(&[("WORKFLOW_OPTIMISTIC_BACKGROUND_START", "TRUE")]))
+                .optimistic_background_start()
+        );
+        assert!(
+            !optimizations_from(vars(&[
+                ("WORKFLOW_OPTIMISTIC_BACKGROUND_START", "1"),
+                ("WORKFLOW_OPTIMISTIC_INLINE_START", "0")
+            ]))
+            .optimistic_background_start()
         );
     }
 

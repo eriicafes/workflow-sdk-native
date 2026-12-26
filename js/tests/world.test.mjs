@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { decode, encode, Instance } from "@workflow/native";
-import { callWorld, describeWorld, limits, methods } from "@workflow/native/world";
+import { callWorld, describeWorld, limits, methods, optimizations } from "@workflow/native/world";
 import { CreateEventSchema, QueuePayloadSchema } from "@workflow/world";
 
 const vectorDir = new URL("../../spec/vectors/delivery/", import.meta.url);
@@ -77,6 +77,19 @@ test("the poll intervals are read from the environment in milliseconds", () => {
     { orchestratorPollInterval: 0, orchestratorFeedPollInterval: 2_500 },
   );
   assert.deepEqual(limits({ WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS: "-1", WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS: "soon" }), {});
+});
+
+test("the optimizations are read from the environment as the SDK reads them", () => {
+  assert.deepEqual(optimizations({}), {});
+  assert.deepEqual(
+    optimizations({ WORKFLOW_TURBO: "FALSE", WORKFLOW_OPTIMISTIC_INLINE_START: "0", WORKFLOW_OPTIMISTIC_BACKGROUND_START: "True" }),
+    { turbo: false, optimisticInlineStart: false, optimisticBackgroundStart: true },
+  );
+  // Values that keep the SDK's defaults are left out.
+  assert.deepEqual(
+    optimizations({ WORKFLOW_TURBO: "1", WORKFLOW_OPTIMISTIC_INLINE_START: "true", WORKFLOW_OPTIMISTIC_BACKGROUND_START: "0" }),
+    {},
+  );
 });
 
 test("the wait limits are read from the environment as the SDK reads them", () => {

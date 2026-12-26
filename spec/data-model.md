@@ -362,8 +362,10 @@ through: the core reads the SDK's shapes as they are, ignoring fields the
 protocol doesn't define (`ownerId`, `projectId`, `environment` on hooks),
 and reads an event's `eventData` as its `data`. `describeWorld` gives the
 core the World's `capabilities` object and its methods, and no
-`maxQueueDelayMs`, as the SDK's Worlds declare no queue limit, and `limits` reads the SDK's wait hop variables from the
-environment (see Waits in the worker protocol). The calls map as follows:
+`maxQueueDelayMs`, as the SDK's Worlds declare no queue limit, `limits` reads the SDK's wait hop and poll variables from the
+environment (see Waits in the worker protocol), and `optimizations` reads
+`WORKFLOW_TURBO`, `WORKFLOW_OPTIMISTIC_INLINE_START` and
+`WORKFLOW_OPTIMISTIC_BACKGROUND_START` (see Optimistic starts). The calls map as follows:
 
 - An event's `data` is the SDK's `eventData`, and its `occurredAt`,
   `consumedThrough` and the options of `events.create` are the SDK's create

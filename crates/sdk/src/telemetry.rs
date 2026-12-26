@@ -77,7 +77,7 @@ mod imp {
     use opentelemetry::baggage::BaggageExt;
     use opentelemetry::context::FutureExt;
     use opentelemetry::trace::{Link, SpanContext, SpanKind, Status, TraceContextExt, Tracer};
-    use opentelemetry::{Context, KeyValue, global};
+    use opentelemetry::{Array, Context, KeyValue, StringValue, Value, global};
     use workflow_native_core::protocol::entities::{Hook, Run};
     use workflow_native_core::protocol::event::JsonValue;
     use workflow_native_core::protocol::ids::RunId;
@@ -425,23 +425,55 @@ mod imp {
         /// Starts the `step.execute` span of a step attempt.
         pub(crate) fn step(&self, invocation: &StepInvocation) -> StepSpan {
             let tracer = tracer();
+            let mut attributes = vec![
+                KeyValue::new("step.name", invocation.step_name.clone()),
+                KeyValue::new("workflow.name", invocation.run.workflow_name.clone()),
+                KeyValue::new("workflow.run.id", invocation.run.run_id.0.clone()),
+                KeyValue::new("step.id", invocation.step_id.0.clone()),
+                KeyValue::new("step.attempt", i64::from(invocation.attempt)),
+                KeyValue::new(
+                    "step.max_retries",
+                    i64::from(invocation.max_attempts.saturating_sub(1)),
+                ),
+                KeyValue::new("step.inline", invocation.inline),
+            ];
+            // The step latency the core measured, as the SDK sets it before
+            // the step's code runs.
+            if let Some(latency) = &invocation.latency {
+                let millis = [
+                    ("step.ttfs_ms", latency.ttfs),
+                    ("step.stso_ms", latency.stso),
+                    ("step.rsfs_ms", latency.rsfs),
+                    (
+                        "step.final_scheduling_replay_ms",
+                        latency.final_scheduling_replay,
+                    ),
+                ];
+                for (name, value) in millis {
+                    if let Some(value) = value {
+                        attributes.push(KeyValue::new(
+                            name,
+                            i64::try_from(value).unwrap_or(i64::MAX),
+                        ));
+                    }
+                }
+                let optimizations: Vec<StringValue> = latency
+                    .optimizations
+                    .iter()
+                    .flatten()
+                    .map(|name| name.clone().into())
+                    .collect();
+                attributes.push(KeyValue::new(
+                    "step.latency_optimizations",
+                    Value::Array(Array::String(optimizations)),
+                ));
+            }
             let span = tracer
                 .span_builder(format!(
                     "step.execute {}",
                     display_name(&invocation.step_name)
                 ))
-                .with_attributes(vec![
-                    KeyValue::new("step.name", invocation.step_name.clone()),
-                    KeyValue::new("workflow.name", invocation.run.workflow_name.clone()),
-                    KeyValue::new("workflow.run.id", invocation.run.run_id.0.clone()),
-                    KeyValue::new("step.id", invocation.step_id.0.clone()),
-                    KeyValue::new("step.attempt", i64::from(invocation.attempt)),
-                    KeyValue::new(
-                        "step.max_retries",
-                        i64::from(invocation.max_attempts.saturating_sub(1)),
-                    ),
-                    KeyValue::new("step.inline", invocation.inline),
-                ])
+                .with_attributes(attributes)
                 .start_with_context(&tracer, &self.cx);
             StepSpan {
                 cx: self.cx.with_span(span),

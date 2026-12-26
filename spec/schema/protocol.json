@@ -3647,6 +3647,10 @@
           "$ref": "#/$defs/Limits",
           "description": "Execution limits; defaults apply to unset fields.",
           "default": {}
+        },
+        "optimizations": {
+          "$ref": "#/$defs/Optimizations",
+          "description": "The runtime optimizations the host's environment turns on or off, as\nthe Workflow SDK's environment variables do; unset fields take the\nSDK's defaults."
         }
       },
       "required": [
@@ -7185,6 +7189,33 @@
         "specVersion"
       ],
       "x-flatten": ""
+    },
+    "Optimizations": {
+      "type": "object",
+      "properties": {
+        "turbo": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Turbo mode, as `WORKFLOW_TURBO` sets it: on unless set to false. The\nfirst delivery of a run's first message, queued at most 15 seconds\nbefore (the SDK's `TURBO_FIRST_DELIVERY_MAX_AGE_MS`), then starts\nthe run without reading it, and starts its new inline steps' bodies\nwhile their creation is written. Off, a start hook candidate's\nfirst delivery also reads the run before starting it."
+        },
+        "optimisticInlineStart": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Optimistic inline start, as `WORKFLOW_OPTIMISTIC_INLINE_START` sets\nit. Only `false` changes anything: turbo then writes each inline\nstep's start before its body runs, and a background step's first\ndelivery does too whatever `optimistic_background_start` says."
+        },
+        "optimisticBackgroundStart": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Optimistic background start, as `WORKFLOW_OPTIMISTIC_BACKGROUND_START`\nsets it: off unless set to true. A step's first delivery that reads\nno log then starts the body of a step that allows retries while its\n`step_started` is written."
+        }
+      },
+      "description": "The runtime optimizations a host's environment sets, as the Workflow\nSDK's environment variables set them."
     },
     "PageInfo": {
       "type": "object",
@@ -10829,6 +10860,17 @@
         "inline": {
           "type": "boolean",
           "description": "Reports that the orchestrator runs the attempt inline."
+        },
+        "latency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepTelemetry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step latency telemetry the attempt's outcome records, when the\nattempt measures it. The host sets it on the attempt's span, as the\nWorkflow SDK sets `step.ttfs_ms`, `step.stso_ms`, `step.rsfs_ms`,\n`step.final_scheduling_replay_ms` and `step.latency_optimizations`\nbefore the step's code runs."
         }
       },
       "required": [
@@ -11105,6 +11147,76 @@
         }
       },
       "description": "The data of a step_started event."
+    },
+    "StepTelemetry": {
+      "type": "object",
+      "properties": {
+        "ttfs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Time to first step: from the run's creation to the start of the\nstep's code, when nothing but the runtime stood between them."
+        },
+        "stso": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Step-to-step overhead: from the previous step's outcome to the start\nof the step's code, when the two ran back to back."
+        },
+        "stepCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The steps with an outcome in the log when the step was scheduled; set\nwith `stso`."
+        },
+        "eventCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The events in the log when the step was scheduled; set with `stso`."
+        },
+        "rsfs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "From the answer to the delivery's `run_started` to the write of the\nstep's start, when the delivery started the run."
+        },
+        "finalSchedulingReplay": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "How long the replay that scheduled the step ran: its last pass only."
+        },
+        "optimizations": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "The runtime's modes the measurement ran under, such as\n`preclaimedStart` (the step's start was written with its creation)\nand `retained` (the workflow was resumed rather than replayed)."
+        }
+      },
+      "description": "Latency telemetry a step's final event records, in milliseconds, as the\nWorkflow SDK's `StepLatencyEventData`: an orchestrator writes it on the\noutcome of the first attempt of the first step of a batch it runs inline,\nwhen the step's start was measurable. Every field is optional; tools read\nthem, replay ignores them."
     },
     "StepsGetInput": {
       "type": "object",

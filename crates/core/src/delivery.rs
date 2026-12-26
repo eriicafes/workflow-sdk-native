@@ -94,6 +94,13 @@ pub(crate) enum Action {
     /// The time, or another writer's event.
     Wait(Timestamp),
     Done(DeliveryOutcome),
+    /// World calls, as [`Action::Effects`], with steps the host starts
+    /// beside them. The machine takes the calls' results first, and the
+    /// steps' completions once it next awaits steps.
+    EffectsAndSteps {
+        calls: Vec<WorldCall>,
+        start: Vec<StepInvocation>,
+    },
 }
 
 /// A step attempt that returned.
@@ -385,6 +392,11 @@ impl Delivery {
                 debug_assert!(!self.running.is_empty(), "a machine awaits running steps");
             }
             Action::Wait(_) => {}
+            Action::EffectsAndSteps { calls, start } => {
+                self.running.extend(start.iter().cloned());
+                self.asked.extend(start.iter().cloned().map(Asked::Step));
+                return self.enter(Action::Effects(calls.clone()));
+            }
             Action::Done(outcome) => {
                 if !self.running.is_empty() {
                     // Every step the host runs returns before the delivery
@@ -403,6 +415,7 @@ impl Delivery {
                         return self.enter(owed);
                     }
                     self.parent_notice = orchestrator.take_parent_notice();
+                    self.errors.extend(orchestrator.take_errors());
                 }
                 self.machine = Machine::Done;
             }

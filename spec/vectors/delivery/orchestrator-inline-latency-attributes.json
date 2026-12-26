@@ -114,7 +114,7 @@
                   "data": [
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000487",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000520",
                       "eventType": "run_created",
                       "data": {
                         "workflowName": "order",
@@ -125,7 +125,7 @@
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000488",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000521",
                       "eventType": "run_started",
                       "createdAt": 1742984105126,
                       "specVersion": 9
@@ -255,7 +255,7 @@
                       "ok": {
                         "event": {
                           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                          "eventId": "evnt_01JQ8Z5K3M00000000000000489",
+                          "eventId": "evnt_01JQ8Z5K3M00000000000000522",
                           "eventType": "attr_set",
                           "data": {
                             "changes": [
@@ -367,7 +367,7 @@
                       "ok": {
                         "event": {
                           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                          "eventId": "evnt_01JQ8Z5K3M00000000000000490",
+                          "eventId": "evnt_01JQ8Z5K3M00000000000000523",
                           "eventType": "step_started",
                           "data": {
                             "stepName": "charge",
@@ -410,7 +410,15 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115081,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "ttfs": 10000,
+              "finalSchedulingReplay": 2,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           },
           {
             "type": "timer",
@@ -483,7 +491,7 @@
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000491",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000524",
                     "eventType": "step_completed",
                     "data": {
                       "stepName": "charge",
@@ -576,7 +584,7 @@
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000492",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000525",
                     "eventType": "run_completed",
                     "data": {
                       "output": "ZGV2bFsxXQ=="

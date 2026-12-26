@@ -585,6 +585,9 @@ Workflow SDK does. A limit set with `Registry::limits` takes precedence.
 | `WORKFLOW_MAX_EVENTS_OVERRIDE` | the World's | The most events a run may record. It only lowers the World's limit. |
 | `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` | 23 hours | The longest hop of a wait's timer, an integer of at least 1 second. The Vercel World's queue limit, 23 hours or `VERCEL_QUEUE_MAX_DELAY_SECONDS`, caps it; the Local and Postgres Worlds have none. |
 | `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` | 2 seconds | How close to due a wait is for a redelivered orchestrator to arm its timer again whatever delivery owns it, when above 5 seconds. |
+| `WORKFLOW_TURBO` | on | Turbo mode, off for `0` or `false`: a run's first delivery, within 15 seconds of its start, starts the run without reading it and starts its new inline steps while their creation is written. |
+| `WORKFLOW_OPTIMISTIC_INLINE_START` | on | `0` or `false` turns off starting steps while their start is written, in turbo and in step deliveries. |
+| `WORKFLOW_OPTIMISTIC_BACKGROUND_START` | off | `1` or `true` has a step delivery's first attempt start the step while its start is written, for a step that may retry. |
 
 ## Live event feed
 

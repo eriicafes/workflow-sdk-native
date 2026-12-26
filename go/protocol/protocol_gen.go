@@ -1392,6 +1392,10 @@ type DeliveryStart struct {
 	// `getCurrentNodeVersion` reads it, which a health check answers with;
 	// empty on any other runtime.
 	NodeVersion string `cbor:"nodeVersion,omitempty"`
+	// The runtime optimizations the host's environment turns on or off, as
+	// the Workflow SDK's environment variables do; unset fields take the
+	// SDK's defaults.
+	Optimizations *Optimizations `cbor:"optimizations,omitempty"`
 	// The spec version the World declares, its Workflow SDK `specVersion`:
 	// the version it creates runs with, which a health check answers with.
 	// Unset when the World declares none, when a health check answers with
@@ -2469,6 +2473,28 @@ type NewEvent struct {
 	// When the writer decided the event. A World stores an in-band write's
 	// `occurredAt` as the event's `createdAt`.
 	OccurredAt *Timestamp `cbor:"occurredAt,omitempty"`
+}
+
+// Optimizations is the runtime optimizations a host's environment sets, as the Workflow
+// SDK's environment variables set them.
+type Optimizations struct {
+	// Optimistic background start, as `WORKFLOW_OPTIMISTIC_BACKGROUND_START`
+	// sets it: off unless set to true. A step's first delivery that reads
+	// no log then starts the body of a step that allows retries while its
+	// `step_started` is written.
+	OptimisticBackgroundStart *bool `cbor:"optimisticBackgroundStart,omitempty"`
+	// Optimistic inline start, as `WORKFLOW_OPTIMISTIC_INLINE_START` sets
+	// it. Only `false` changes anything: turbo then writes each inline
+	// step's start before its body runs, and a background step's first
+	// delivery does too whatever `optimistic_background_start` says.
+	OptimisticInlineStart *bool `cbor:"optimisticInlineStart,omitempty"`
+	// Turbo mode, as `WORKFLOW_TURBO` sets it: on unless set to false. The
+	// first delivery of a run's first message, queued at most 15 seconds
+	// before (the SDK's `TURBO_FIRST_DELIVERY_MAX_AGE_MS`), then starts
+	// the run without reading it, and starts its new inline steps' bodies
+	// while their creation is written. Off, a start hook candidate's
+	// first delivery also reads the run before starting it.
+	Turbo *bool `cbor:"turbo,omitempty"`
 }
 
 // PageInfo is the time window a list searched, from a World that limits how far back
@@ -3949,6 +3975,12 @@ type StepInvocation struct {
 	StartedAt Timestamp `cbor:"startedAt"`
 	// Reports that the orchestrator runs the attempt inline.
 	Inline bool `cbor:"inline"`
+	// The step latency telemetry the attempt's outcome records, when the
+	// attempt measures it. The host sets it on the attempt's span, as the
+	// Workflow SDK sets `step.ttfs_ms`, `step.stso_ms`, `step.rsfs_ms`,
+	// `step.final_scheduling_replay_ms` and `step.latency_optimizations`
+	// before the step's code runs.
+	Latency *StepTelemetry `cbor:"latency,omitempty"`
 }
 
 // StepList is a page of a list of items.
@@ -4049,6 +4081,34 @@ type StepStartedData struct {
 	StepName string `cbor:"stepName,omitempty"`
 	// The workflow of the step's run, on an inline step's first start.
 	WorkflowName string `cbor:"workflowName,omitempty"`
+}
+
+// StepTelemetry is latency telemetry a step's final event records, in milliseconds, as the
+// Workflow SDK's `StepLatencyEventData`: an orchestrator writes it on the
+// outcome of the first attempt of the first step of a batch it runs inline,
+// when the step's start was measurable. Every field is optional; tools read
+// them, replay ignores them.
+type StepTelemetry struct {
+	// The events in the log when the step was scheduled; set with `stso`.
+	EventCount *uint32 `cbor:"eventCount,omitempty"`
+	// How long the replay that scheduled the step ran: its last pass only.
+	FinalSchedulingReplay *uint64 `cbor:"finalSchedulingReplay,omitempty"`
+	// The runtime's modes the measurement ran under, such as
+	// `preclaimedStart` (the step's start was written with its creation)
+	// and `retained` (the workflow was resumed rather than replayed).
+	Optimizations []string `cbor:"optimizations,omitempty"`
+	// From the answer to the delivery's `run_started` to the write of the
+	// step's start, when the delivery started the run.
+	Rsfs *uint64 `cbor:"rsfs,omitempty"`
+	// The steps with an outcome in the log when the step was scheduled; set
+	// with `stso`.
+	StepCount *uint32 `cbor:"stepCount,omitempty"`
+	// Step-to-step overhead: from the previous step's outcome to the start
+	// of the step's code, when the two ran back to back.
+	Stso *uint64 `cbor:"stso,omitempty"`
+	// Time to first step: from the run's creation to the start of the
+	// step's code, when nothing but the runtime stood between them.
+	Ttfs *uint64 `cbor:"ttfs,omitempty"`
 }
 
 // StepsGetInput is the arguments of `steps.get`.
@@ -4588,7 +4648,7 @@ var FieldKinds = map[string]map[string]string{
 	"CommandSleep":                                 {"until": "time"},
 	"CommandStep":                                  {"input": "bytes", "inputError": "bytes"},
 	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
-	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "registry": "object:Registry", "store": "object:StoreConfig"},
+	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "registry": "object:Registry", "store": "object:StoreConfig"},
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                             {"events": "array:object:Event"},
 	"EventList":                                    {"data": "array:object:Event", "pageInfo": "object:PageInfo"},
@@ -4704,7 +4764,7 @@ var FieldKinds = map[string]map[string]string{
 	"Step":                                         {"completedAt": "time", "createdAt": "time", "error": "bytes", "input": "bytes", "output": "bytes", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
 	"StepCreatedData":                              {"input": "bytes"},
 	"StepDispatchInput":                            {"input": "bytes"},
-	"StepInvocation":                               {"input": "bytes", "run": "object:RunInfo", "startedAt": "time"},
+	"StepInvocation":                               {"input": "bytes", "latency": "object:StepTelemetry", "run": "object:RunInfo", "startedAt": "time"},
 	"StepList":                                     {"data": "array:object:Step", "pageInfo": "object:PageInfo"},
 	"StepOutcomeCompleted":                         {"output": "bytes"},
 	"StepOutcomeFailed":                            {"error": "bytes"},
@@ -11975,6 +12035,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.Limits != nil {
 		n++
 	}
+	if v.Optimizations != nil {
+		n++
+	}
 	return n
 }
 
@@ -12052,6 +12115,14 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 			(&Limits{}).encodeCBOR(e)
 		} else {
 			v.Limits.encodeCBOR(e)
+		}
+	}
+	if v.Optimizations != nil {
+		e.text("optimizations")
+		if v.Optimizations == nil {
+			(&Optimizations{}).encodeCBOR(e)
+		} else {
+			v.Optimizations.encodeCBOR(e)
 		}
 	}
 }
@@ -12142,6 +12213,14 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 				p0 := new(Limits)
 				p0.decodeCBOR(d)
 				v.Limits = p0
+			}
+		case "optimizations":
+			if d.null() {
+				v.Optimizations = nil
+			} else {
+				p0 := new(Optimizations)
+				p0.decodeCBOR(d)
+				v.Optimizations = p0
 			}
 		default:
 			d.skip()
@@ -17049,6 +17128,83 @@ func (v *NewEvent) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("NewEvent", key)
+			return
+		}
+	}
+}
+
+func (v *Optimizations) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Optimizations) fieldCount() int {
+	n := 0
+	if v.Turbo != nil {
+		n++
+	}
+	if v.OptimisticInlineStart != nil {
+		n++
+	}
+	if v.OptimisticBackgroundStart != nil {
+		n++
+	}
+	return n
+}
+
+func (v *Optimizations) encodeFields(e *encoder) {
+	if v.Turbo != nil {
+		e.text("turbo")
+		e.bool(bool((*v.Turbo)))
+	}
+	if v.OptimisticInlineStart != nil {
+		e.text("optimisticInlineStart")
+		e.bool(bool((*v.OptimisticInlineStart)))
+	}
+	if v.OptimisticBackgroundStart != nil {
+		e.text("optimisticBackgroundStart")
+		e.bool(bool((*v.OptimisticBackgroundStart)))
+	}
+}
+
+func (v *Optimizations) decodeCBOR(d *decoder) {
+	*v = Optimizations{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "turbo":
+			if d.null() {
+				v.Turbo = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.Turbo = p0
+			}
+		case "optimisticInlineStart":
+			if d.null() {
+				v.OptimisticInlineStart = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.OptimisticInlineStart = p0
+			}
+		case "optimisticBackgroundStart":
+			if d.null() {
+				v.OptimisticBackgroundStart = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.OptimisticBackgroundStart = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Optimizations", key)
 			return
 		}
 	}
@@ -24694,6 +24850,9 @@ func (v *StepInvocation) encodeCBOR(e *encoder) {
 
 func (v *StepInvocation) fieldCount() int {
 	n := 8
+	if v.Latency != nil {
+		n++
+	}
 	return n
 }
 
@@ -24714,6 +24873,14 @@ func (v *StepInvocation) encodeFields(e *encoder) {
 	e.time(int64(v.StartedAt))
 	e.text("inline")
 	e.bool(bool(v.Inline))
+	if v.Latency != nil {
+		e.text("latency")
+		if v.Latency == nil {
+			e.null()
+		} else {
+			v.Latency.encodeCBOR(e)
+		}
+	}
 }
 
 func (v *StepInvocation) decodeCBOR(d *decoder) {
@@ -24741,6 +24908,14 @@ func (v *StepInvocation) decodeCBOR(d *decoder) {
 			v.StartedAt = Timestamp(d.time())
 		case "inline":
 			v.Inline = d.boolean()
+		case "latency":
+			if d.null() {
+				v.Latency = nil
+			} else {
+				p0 := new(StepTelemetry)
+				p0.decodeCBOR(d)
+				v.Latency = p0
+			}
 		default:
 			d.skip()
 		}
@@ -25271,6 +25446,154 @@ func (v *StepStartedData) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("StepStartedData", key)
+			return
+		}
+	}
+}
+
+func (v *StepTelemetry) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepTelemetry) fieldCount() int {
+	n := 0
+	if v.Ttfs != nil {
+		n++
+	}
+	if v.Stso != nil {
+		n++
+	}
+	if v.StepCount != nil {
+		n++
+	}
+	if v.EventCount != nil {
+		n++
+	}
+	if v.Rsfs != nil {
+		n++
+	}
+	if v.FinalSchedulingReplay != nil {
+		n++
+	}
+	if v.Optimizations != nil {
+		n++
+	}
+	return n
+}
+
+func (v *StepTelemetry) encodeFields(e *encoder) {
+	if v.Ttfs != nil {
+		e.text("ttfs")
+		e.uint(uint64((*v.Ttfs)))
+	}
+	if v.Stso != nil {
+		e.text("stso")
+		e.uint(uint64((*v.Stso)))
+	}
+	if v.StepCount != nil {
+		e.text("stepCount")
+		e.uint(uint64((*v.StepCount)))
+	}
+	if v.EventCount != nil {
+		e.text("eventCount")
+		e.uint(uint64((*v.EventCount)))
+	}
+	if v.Rsfs != nil {
+		e.text("rsfs")
+		e.uint(uint64((*v.Rsfs)))
+	}
+	if v.FinalSchedulingReplay != nil {
+		e.text("finalSchedulingReplay")
+		e.uint(uint64((*v.FinalSchedulingReplay)))
+	}
+	if v.Optimizations != nil {
+		e.text("optimizations")
+		if v.Optimizations == nil {
+			e.null()
+		} else {
+			e.arrayHeader(len(v.Optimizations))
+			for _, item := range v.Optimizations {
+				e.text(item)
+			}
+		}
+	}
+}
+
+func (v *StepTelemetry) decodeCBOR(d *decoder) {
+	*v = StepTelemetry{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "ttfs":
+			if d.null() {
+				v.Ttfs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Ttfs = p0
+			}
+		case "stso":
+			if d.null() {
+				v.Stso = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Stso = p0
+			}
+		case "stepCount":
+			if d.null() {
+				v.StepCount = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.StepCount = p0
+			}
+		case "eventCount":
+			if d.null() {
+				v.EventCount = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.EventCount = p0
+			}
+		case "rsfs":
+			if d.null() {
+				v.Rsfs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Rsfs = p0
+			}
+		case "finalSchedulingReplay":
+			if d.null() {
+				v.FinalSchedulingReplay = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.FinalSchedulingReplay = p0
+			}
+		case "optimizations":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]string, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 string
+					value0 = d.text()
+					list0 = append(list0, value0)
+				}
+				v.Optimizations = list0
+			} else {
+				v.Optimizations = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepTelemetry", key)
 			return
 		}
 	}
@@ -29349,6 +29672,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case Optimizations:
+		v.encodeCBOR(e)
+	case *Optimizations:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case PageInfo:
 		v.encodeCBOR(e)
 	case *PageInfo:
@@ -30561,6 +30892,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case StepTelemetry:
+		v.encodeCBOR(e)
+	case *StepTelemetry:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case StepsGetInput:
 		v.encodeCBOR(e)
 	case *StepsGetInput:
@@ -31289,6 +31628,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = Millis(d.millis())
 	case *NewEvent:
 		v.decodeCBOR(d)
+	case *Optimizations:
+		v.decodeCBOR(d)
 	case *PageInfo:
 		v.decodeCBOR(d)
 	case *Pagination:
@@ -31602,6 +31943,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *StepResultData:
 		v.decodeCBOR(d)
 	case *StepStartedData:
+		v.decodeCBOR(d)
+	case *StepTelemetry:
 		v.decodeCBOR(d)
 	case *StepsGetInput:
 		v.decodeCBOR(d)
@@ -33928,6 +34271,18 @@ func (v *NewEvent) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Optimizations) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Optimizations) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v PageInfo) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -35724,6 +36079,18 @@ func (v StepStartedData) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *StepStartedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepTelemetry) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepTelemetry) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

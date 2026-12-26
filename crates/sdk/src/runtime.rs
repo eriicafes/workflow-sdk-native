@@ -344,6 +344,7 @@ impl Runtime {
             store: self.world.store().map(|store| store.store_config()),
             registry: registry.protocol(),
             limits: crate::limits::with_env(&registry.limits),
+            optimizations: crate::limits::optimizations(),
         };
         let (machine, first) = Machine::start(start);
         let delivery = Arc::new(Mutex::new(machine));

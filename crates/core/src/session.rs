@@ -662,6 +662,7 @@ mod tests {
             store: None,
             registry: Default::default(),
             limits: Default::default(),
+            optimizations: Default::default(),
         }
     }
 

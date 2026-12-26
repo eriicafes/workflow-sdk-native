@@ -57,6 +57,38 @@ export function limits(env = process.env) {
   return out;
 }
 
+/**
+ * Reads the runtime optimizations a host passes the core in
+ * `DeliveryStart.optimizations` from the environment, as the Workflow SDK
+ * reads them in `runtime/constants.ts`:
+ *
+ * - `WORKFLOW_TURBO`: turbo mode, on unless `0` or `false`.
+ * - `WORKFLOW_OPTIMISTIC_INLINE_START`: `0` or `false` turns off the
+ *   optimistic start of inline steps, and of a background step's first
+ *   delivery.
+ * - `WORKFLOW_OPTIMISTIC_BACKGROUND_START`: `1` or `true` turns on the
+ *   optimistic start of a background step's first delivery.
+ *
+ * Letter case is ignored. A setting that leaves the SDK's default is left out.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function optimizations(env = process.env) {
+  const out = {};
+  if (flag(env.WORKFLOW_TURBO) === false) out.turbo = false;
+  if (flag(env.WORKFLOW_OPTIMISTIC_INLINE_START) === false) out.optimisticInlineStart = false;
+  if (flag(env.WORKFLOW_OPTIMISTIC_BACKGROUND_START) === true) out.optimisticBackgroundStart = true;
+  return out;
+}
+
+// Reads `0` or `false` as false and `1` or `true` as true, in any case.
+function flag(raw) {
+  const value = raw?.toLowerCase();
+  if (value === "0" || value === "false") return false;
+  if (value === "1" || value === "true") return true;
+  return undefined;
+}
+
 // Reads a nonnegative number of milliseconds; anything else is ignored.
 function envMillis(env, name) {
   const raw = env[name];

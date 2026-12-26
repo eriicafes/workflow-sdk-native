@@ -51,7 +51,7 @@ use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
     ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, Command, CommandReply, DeliveryOutcome,
-    DeliveryStart, InlinePolicy, ReplayResult, RunInfo, StepOutcome,
+    DeliveryStart, InlinePolicy, ReplayResult, RunInfo, StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
@@ -251,6 +251,18 @@ pub(crate) struct OrchestratorDelivery {
     replay_retained: bool,
     /// What the first inline step of the pass's batch measures.
     batch_tracking: Option<latency::Tracking>,
+    /// The delivery takes the SDK's turbo path: it started the run without
+    /// reading it, as the first delivery of the run's first message.
+    turbo: bool,
+    /// Turbo still starts new inline steps' bodies while their creation is
+    /// written; it stops for the rest of the delivery once the workflow
+    /// holds anything but steps and attribute writes.
+    turbo_optimistic: bool,
+    /// The inline steps whose bodies run while the batch holding their
+    /// start is unanswered, until it commits them.
+    unconfirmed: HashSet<String>,
+    /// What the host logs: the attempts whose outcome was dropped.
+    errors: Vec<String>,
     state: State,
 }
 
@@ -539,6 +551,10 @@ impl OrchestratorDelivery {
             replay_began: start.now,
             replay_retained: false,
             batch_tracking: None,
+            turbo: false,
+            turbo_optimistic: false,
+            unconfirmed: HashSet::new(),
+            errors: Vec::new(),
             state: State::ReadRun,
             start,
             message,
@@ -552,6 +568,11 @@ impl OrchestratorDelivery {
             None => machine.read_run(),
         };
         Ok((machine, action))
+    }
+
+    /// Takes what the host logs.
+    pub(crate) fn take_errors(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.errors)
     }
 
     /// Returns the run, once the delivery has read or been told it.
@@ -792,6 +813,7 @@ impl OrchestratorDelivery {
                 if let Err(action) = self.written_batch(now, results.next(), false) {
                     return action;
                 }
+                self.confirm_starts();
                 if rest.is_empty() {
                     return self.queue_steps(now);
                 }
@@ -1138,6 +1160,12 @@ impl OrchestratorDelivery {
     /// at a time, then its steps and waits.
     fn declare(&mut self, now: Timestamp, pass: Pass) -> Action {
         self.batch_tracking = self.latency_tracking(now, &pass);
+        // As the SDK's turbo does, bodies stop starting ahead of their start
+        // for the rest of the delivery once the workflow holds a hook, a
+        // wait or a call another writer may answer.
+        if self.turbo_optimistic && self.holds_more_than_steps(&pass) {
+            self.turbo_optimistic = false;
+        }
         if Self::has_hook_writes(&pass) {
             return self.begin_hook_writes(now, pass, None);
         }
@@ -1162,6 +1190,22 @@ impl OrchestratorDelivery {
             .partition(|step| step.input_error.is_some());
         let policies: Vec<InlinePolicy> = steps.iter().map(|step| step.inline).collect();
         let inline = self.plan_inline(now, &policies);
+        // Turbo's optimistic creation, and its fan-out: with no wait and no
+        // step whose arguments failed to serialize, the new inline steps
+        // start while the batch creating them is written, when each allows
+        // retries. A World that runs ahead takes the SDK's speculative
+        // creation instead, which preclaims the starts.
+        let optimistic = self.turbo_optimistic
+            && failed.is_empty()
+            && pass.waits.is_empty()
+            && self.ahead.is_empty()
+            && !(self.start.capabilities().batch_outcome_barrier || self.start.store.is_some())
+            && inline.iter().any(|inline| *inline)
+            && steps
+                .iter()
+                .zip(&inline)
+                .filter(|(_, inline)| **inline)
+                .all(|(step, _)| self.max_retries(&step.name) > 0);
         let first_inline = self.inline_queue.len();
         let mut events = Vec::new();
         self.wrote_attributes = !pass.attributes.is_empty() || !failed.is_empty();
@@ -1184,6 +1228,7 @@ impl OrchestratorDelivery {
                     input: step.input.clone(),
                     step_state: None,
                     preclaimed: true,
+                    optimistic: false,
                     start_sent: Some(now),
                     code_started: None,
                     tracking: None,
@@ -1253,7 +1298,62 @@ impl OrchestratorDelivery {
         let chunk = chunks.remove(0);
         let call = self.create_batch(chunk);
         self.state = State::Declare { rest: chunks };
-        Action::Effects(vec![call])
+        let start = if optimistic {
+            self.start_optimistically(now, first_inline)
+        } else {
+            Vec::new()
+        };
+        if start.is_empty() {
+            return Action::Effects(vec![call]);
+        }
+        Action::EffectsAndSteps {
+            calls: vec![call],
+            start,
+        }
+    }
+
+    /// Has the host start the new inline steps the pass queued from
+    /// `first_inline` while the batch creating them is written, as the
+    /// SDK's turbo starts a body whose creation-bearing start is in flight.
+    /// Their outcomes are written once the batch commits them, and dropped
+    /// when it does not. A step whose input the state context cannot read
+    /// waits for the batch, as without turbo.
+    fn start_optimistically(&mut self, now: Timestamp, first_inline: usize) -> Vec<StepInvocation> {
+        let queued: Vec<InlineRun> = self.inline_queue.drain(first_inline..).collect();
+        let mut start = Vec::new();
+        for mut run in queued {
+            let readable = !run.preclaimed
+                || run
+                    .input
+                    .devalue()
+                    .is_none_or(|text| !self.state().borrow_mut().needs_recovery(text));
+            if !run.preclaimed || !readable || self.read_inline_input(&mut run).is_err() {
+                self.inline_queue.push_back(run);
+                continue;
+            }
+            run.preclaimed = false;
+            run.optimistic = true;
+            run.code_started = Some(now);
+            let mut invocation = self.invocation(&run);
+            invocation.started_at = now;
+            start.push(invocation);
+            self.unconfirmed.insert(run.id.0.clone());
+            self.running.push(run);
+        }
+        start
+    }
+
+    /// Reports whether the workflow holds anything but steps and attribute
+    /// writes: a hook, a wait, or a rate limit or lock call, as the items of
+    /// the SDK's suspension that end turbo's optimistic starts.
+    fn holds_more_than_steps(&self, pass: &Pass) -> bool {
+        let (waits, hooks) = self.holds_waits_and_hooks(pass);
+        waits
+            || hooks
+            || !pass.hooks.is_empty()
+            || !pass.rates.is_empty()
+            || !pass.locks.is_empty()
+            || !pass.releases.is_empty()
     }
 
     /// Decides what the first step the pass's batch runs inline measures,
@@ -1264,15 +1364,18 @@ impl OrchestratorDelivery {
         latency::tracking(latency::Scheduling {
             events: &self.log.events,
             started_clean: self.started_clean == Some(true),
-            run_created_at: Some(
-                crate::seed::run_created_at(&run.run_id.0)
-                    .map_or(run.created_at, |time| Timestamp(time as i64)),
-            ),
+            // On the turbo path only the time in the run's ID is trusted,
+            // as the SDK's turbo run is made up locally.
+            run_created_at: crate::seed::run_created_at(&run.run_id.0)
+                .map(|time| Timestamp(time as i64))
+                .ok()
+                .or((!self.turbo).then_some(run.created_at)),
             run_started_at: self.run_started_at,
             replay_ms: now.0 - self.replay_began.0,
             has_waits,
             has_hooks,
             retained: self.replay_retained,
+            turbo: self.turbo,
         })
     }
 

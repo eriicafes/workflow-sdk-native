@@ -10,11 +10,19 @@
 //! reports any event another writer appended after `run_created`, so the
 //! delivery then holds the run and its whole log, and replays without a
 //! read. Any other answer has it read the run and its log as any delivery
-//! does.
+//! does, and a start hook the World refuses acknowledges the message.
+//!
+//! This is the SDK's turbo path, which `WORKFLOW_TURBO`
+//! ([`Optimizations::turbo`](crate::protocol::worker::Optimizations::turbo))
+//! turns off. On it, the delivery's new inline steps run while the batch
+//! creating them is written (see `declare_steps`), and their latency
+//! telemetry reports `turbo`. A start hook candidate's first delivery starts
+//! the run the same way, as the SDK's start hook first delivery does, but
+//! takes no other turbo shortcut.
 
 use super::{
     IN_BAND_COUNT_AT_RUN_CREATION, IN_BAND_SUPERSEDED, Log, OrchestratorDelivery,
-    RUN_ALREADY_STARTED, SINGLE_ORCHESTRATOR_SPEC, State, run_ended,
+    RUN_ALREADY_STARTED, RUN_EXPIRED, SINGLE_ORCHESTRATOR_SPEC, State, run_ended,
 };
 use crate::delivery::{Action, Appended, call_failed, retry};
 use crate::protocol::entities::Run;
@@ -23,25 +31,38 @@ use crate::protocol::ids::EventId;
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::DeliveryOutcome;
 use crate::protocol::world::{
-    EventResult, RunsGetEncryptionKeyInput, WorldCall, WorldError, WorldResult,
+    EventResult, RunsGetEncryptionKeyInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use crate::seed::run_created_at;
 
 /// The slot of a run's `run_created`.
 const FIRST_EVENT_SLOT: u64 = 1;
 
+/// The oldest the first message of a run may be for its first delivery to
+/// start the run without reading it, as the Workflow SDK's
+/// `TURBO_FIRST_DELIVERY_MAX_AGE_MS`: an older one may be a platform's
+/// replay of a first delivery that already ran.
+const TURBO_FIRST_DELIVERY_MAX_AGE_MS: i64 = 15_000;
+
 impl OrchestratorDelivery {
-    /// Starts the run without reading it, when the delivery is the first of
-    /// the run's first message: its first attempt and delivery, without a
-    /// hook payload, a start hook the World may refuse, or a deployment the
-    /// run is not pinned to.
+    /// Starts the run without reading it, when turbo is on and the delivery
+    /// is the first of the run's first message: its first attempt and
+    /// delivery, queued at most [`TURBO_FIRST_DELIVERY_MAX_AGE_MS`] before,
+    /// without a hook payload or a deployment the run is not pinned to. The
+    /// delivery then takes the SDK's turbo path, unless the run's creation
+    /// carries a start hook, which the World may refuse with its start.
     pub(super) fn start_first(&mut self, now: Timestamp) -> Option<Action> {
         let input = self.message.run_input.as_ref()?;
         let start = &self.start;
-        let first = start.meta.attempt == 1
+        let young = start
+            .meta
+            .created_at
+            .is_none_or(|created| now.0 - created.0 <= TURBO_FIRST_DELIVERY_MAX_AGE_MS);
+        let first = start.optimizations.turbo()
+            && young
+            && start.meta.attempt == 1
             && start.meta.delivery_count == 1
             && start.capabilities().in_band_fence
-            && input.start_hook.is_none()
             && self.message.hook_input.is_none()
             && (input.spec_version == 0 || input.spec_version >= SINGLE_ORCHESTRATOR_SPEC)
             && (!start.capabilities().deployment_affinity
@@ -49,6 +70,9 @@ impl OrchestratorDelivery {
         if !first {
             return None;
         }
+        self.turbo = input.start_hook.is_none();
+        self.turbo_optimistic =
+            self.turbo && !self.start.optimizations.optimistic_inline_start_disabled();
         let key = WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
             run_id: self.message.run_id.clone(),
             deployment_id: input.deployment_id.clone(),
@@ -81,12 +105,22 @@ impl OrchestratorDelivery {
         }
         let result = match started {
             Some(Ok(WorldResult::Event(result))) => *result,
-            // The run started before, or another orchestrator wrote: read
-            // it as any delivery does.
+            // A refused start hook candidate never becomes a run.
+            Some(Err(error)) if self.start_hook_refused(&error) => {
+                return Action::Done(DeliveryOutcome::Ack);
+            }
+            // The run started before, or another orchestrator wrote: as the
+            // SDK restarts in place after any conflict of a start that
+            // assumed the log, read it as any delivery does, off the turbo
+            // path.
             Some(Err(error))
-                if error.sentinel == RUN_ALREADY_STARTED
-                    || error.sentinel == IN_BAND_SUPERSEDED =>
+                if error.sentinel != RUN_EXPIRED
+                    && (error.code == WorldErrorCode::Conflict
+                        || error.sentinel == RUN_ALREADY_STARTED
+                        || error.sentinel == IN_BAND_SUPERSEDED) =>
             {
+                self.turbo = false;
+                self.turbo_optimistic = false;
                 return self.read_run();
             }
             Some(Err(error)) if run_ended(&error) => return Action::Done(DeliveryOutcome::Ack),

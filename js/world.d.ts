@@ -14,14 +14,30 @@ export declare function describeWorld(world: object): {
 };
 
 /**
- * Reads the execution limits the Workflow SDK reads from the environment in
- * `wait-continuation.ts`, `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` and
- * `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS`, as `DeliveryStart.limits`
+ * Reads the execution limits the Workflow SDK reads from the environment,
+ * `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS`,
+ * `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS`,
+ * `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` and
+ * `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS`, as `DeliveryStart.limits`
  * fields, leaving out those unset or invalid.
  */
 export declare function limits(env?: Record<string, string | undefined>): {
   waitContinuationMaxDelay?: number;
   nearElapsedWaitThreshold?: number;
+  orchestratorPollInterval?: number;
+  orchestratorFeedPollInterval?: number;
+};
+
+/**
+ * Reads the runtime optimizations the Workflow SDK reads from the
+ * environment, `WORKFLOW_TURBO`, `WORKFLOW_OPTIMISTIC_INLINE_START` and
+ * `WORKFLOW_OPTIMISTIC_BACKGROUND_START`, as `DeliveryStart.optimizations`
+ * fields, leaving out those that keep the SDK's default.
+ */
+export declare function optimizations(env?: Record<string, string | undefined>): {
+  turbo?: false;
+  optimisticInlineStart?: false;
+  optimisticBackgroundStart?: true;
 };
 
 /**

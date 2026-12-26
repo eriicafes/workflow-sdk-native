@@ -292,7 +292,14 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "ttfs": 10000,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart"
+              ]
+            }
           },
           {
             "type": "timer",
@@ -517,7 +524,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 1,
+              "eventCount": 4,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -743,7 +760,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 2,
+              "eventCount": 6,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -969,7 +996,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 3,
+              "eventCount": 8,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -1195,7 +1232,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 4,
+              "eventCount": 10,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -1421,7 +1468,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 5,
+              "eventCount": 12,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -1647,7 +1704,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 6,
+              "eventCount": 14,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -1873,7 +1940,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 7,
+              "eventCount": 16,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -2099,7 +2176,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 8,
+              "eventCount": 18,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -2325,7 +2412,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 9,
+              "eventCount": 20,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -2551,7 +2648,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 10,
+              "eventCount": 22,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -2777,7 +2884,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 11,
+              "eventCount": 24,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -3003,7 +3120,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 12,
+              "eventCount": 26,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -3229,7 +3356,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 13,
+              "eventCount": 28,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -3455,7 +3592,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 14,
+              "eventCount": 30,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -3681,7 +3828,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 15,
+              "eventCount": 32,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -3907,7 +4064,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 16,
+              "eventCount": 34,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -4133,7 +4300,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 17,
+              "eventCount": 36,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -4359,7 +4536,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 18,
+              "eventCount": 38,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -4585,7 +4772,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 19,
+              "eventCount": 40,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -4811,7 +5008,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 20,
+              "eventCount": 42,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -5037,7 +5244,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 21,
+              "eventCount": 44,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -5263,7 +5480,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 22,
+              "eventCount": 46,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -5489,7 +5716,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 23,
+              "eventCount": 48,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -5715,7 +5952,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 24,
+              "eventCount": 50,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -5941,7 +6188,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 25,
+              "eventCount": 52,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -6167,7 +6424,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 26,
+              "eventCount": 54,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -6393,7 +6660,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 27,
+              "eventCount": 56,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -6619,7 +6896,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 28,
+              "eventCount": 58,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -6845,7 +7132,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 29,
+              "eventCount": 60,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -7071,7 +7368,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 30,
+              "eventCount": 62,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -7297,7 +7604,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 31,
+              "eventCount": 64,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -7523,7 +7840,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 32,
+              "eventCount": 66,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -7749,7 +8076,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 33,
+              "eventCount": 68,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -7975,7 +8312,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 34,
+              "eventCount": 70,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -8201,7 +8548,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 35,
+              "eventCount": 72,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -8427,7 +8784,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 36,
+              "eventCount": 74,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -8653,7 +9020,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 37,
+              "eventCount": 76,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -8879,7 +9256,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 38,
+              "eventCount": 78,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -9105,7 +9492,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 39,
+              "eventCount": 80,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -9331,7 +9728,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 40,
+              "eventCount": 82,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -9557,7 +9964,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 41,
+              "eventCount": 84,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -9783,7 +10200,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 42,
+              "eventCount": 86,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -10009,7 +10436,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 43,
+              "eventCount": 88,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -10235,7 +10672,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 44,
+              "eventCount": 90,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -10461,7 +10908,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 45,
+              "eventCount": 92,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -10687,7 +11144,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 46,
+              "eventCount": 94,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -10913,7 +11380,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 47,
+              "eventCount": 96,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -11139,7 +11616,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 48,
+              "eventCount": 98,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -11365,7 +11852,17 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 49,
+              "eventCount": 100,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }

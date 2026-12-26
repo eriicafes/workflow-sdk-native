@@ -65,6 +65,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::entities::{AttributeChange, HookForceClaim};
+use crate::event::StepTelemetry;
 use crate::ids::{EventId, HookId, RunId, StepId, WaitId};
 use crate::payload::{EncodedValue, Payload};
 use crate::pure::Codec;
@@ -171,6 +172,11 @@ pub struct DeliveryStart {
     /// Execution limits; defaults apply to unset fields.
     #[serde(default)]
     pub limits: Limits,
+    /// The runtime optimizations the host's environment turns on or off, as
+    /// the Workflow SDK's environment variables do; unset fields take the
+    /// SDK's defaults.
+    #[serde(default, skip_serializing_if = "Optimizations::is_default")]
+    pub optimizations: Optimizations,
 }
 
 impl DeliveryStart {
@@ -210,6 +216,56 @@ pub struct RegisteredStep {
     /// call that scheduled it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_retries: Option<u32>,
+}
+
+/// The runtime optimizations a host's environment sets, as the Workflow
+/// SDK's environment variables set them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Optimizations {
+    /// Turbo mode, as `WORKFLOW_TURBO` sets it: on unless set to false. The
+    /// first delivery of a run's first message, queued at most 15 seconds
+    /// before (the SDK's `TURBO_FIRST_DELIVERY_MAX_AGE_MS`), then starts
+    /// the run without reading it, and starts its new inline steps' bodies
+    /// while their creation is written. Off, a start hook candidate's
+    /// first delivery also reads the run before starting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turbo: Option<bool>,
+    /// Optimistic inline start, as `WORKFLOW_OPTIMISTIC_INLINE_START` sets
+    /// it. Only `false` changes anything: turbo then writes each inline
+    /// step's start before its body runs, and a background step's first
+    /// delivery does too whatever `optimistic_background_start` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optimistic_inline_start: Option<bool>,
+    /// Optimistic background start, as `WORKFLOW_OPTIMISTIC_BACKGROUND_START`
+    /// sets it: off unless set to true. A step's first delivery that reads
+    /// no log then starts the body of a step that allows retries while its
+    /// `step_started` is written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optimistic_background_start: Option<bool>,
+}
+
+impl Optimizations {
+    /// Whether turbo mode is on.
+    pub fn turbo(&self) -> bool {
+        self.turbo != Some(false)
+    }
+
+    /// Whether optimistic inline start is turned off.
+    pub fn optimistic_inline_start_disabled(&self) -> bool {
+        self.optimistic_inline_start == Some(false)
+    }
+
+    /// Whether a background step's first delivery starts its body while its
+    /// start is written.
+    pub fn optimistic_background_start(&self) -> bool {
+        self.optimistic_background_start == Some(true) && !self.optimistic_inline_start_disabled()
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Execution limits.
@@ -1139,6 +1195,13 @@ pub struct StepInvocation {
     pub started_at: Timestamp,
     /// Reports that the orchestrator runs the attempt inline.
     pub inline: bool,
+    /// The step latency telemetry the attempt's outcome records, when the
+    /// attempt measures it. The host sets it on the attempt's span, as the
+    /// Workflow SDK sets `step.ttfs_ms`, `step.stso_ms`, `step.rsfs_ms`,
+    /// `step.final_scheduling_replay_ms` and `step.latency_optimizations`
+    /// before the step's code runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency: Option<Box<StepTelemetry>>,
 }
 
 /// A command step code sends while its step runs, naming the step.

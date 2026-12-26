@@ -346,11 +346,17 @@ writer.
    unknown, as the SDK's runtime skips it (`refuseCrossEnvironmentDelivery`).
 
    The first delivery of the run's first message (`runInput`, attempt and
-   delivery count 1) starts the run without reading it, as the SDK's turbo
-   delivery does, unless `runInput` carries a start hook, the message a
-   hook payload, its spec version is before 9, the World lacks
-   `inBandFence`, or the World has deployment affinity and `runInput`'s
-   deployment is not the host's. Such a delivery finds the run pending with
+   delivery count 1, queued at most 15 seconds before by the message's
+   `createdAt`) starts the run without reading it, as the SDK's turbo
+   delivery does, unless `DeliveryStart.optimizations.turbo` is false
+   (`WORKFLOW_TURBO=0`), the message carries a hook payload, its spec
+   version is before 9, the World lacks `inBandFence`, or the World has
+   deployment affinity and `runInput`'s deployment is not the host's. A
+   start hook candidate takes this path too, as the SDK's
+   `startHookFirstDelivery` does, but its delivery is not turbo: it records
+   no `turbo`, and starts no step ahead of its creation. A refusal of its
+   start hook ends with `Ack`, and any other conflict reads the run from
+   step 1. Such a delivery finds the run pending with
    only its `run_created`, so it writes the `run_started` of step 4 with
    `runInput`'s creation data first, fenced at the in-band count right
    after the run's creation (1) and `eventCount` 1, and reads the run's key
@@ -573,6 +579,36 @@ timers, and writes each outcome as it returns, without replaying, as the SDK's `
 body write its own: a World takes a running step's result on a run that
 has ended. A retry queues no message then, and a write the World refuses
 leaves the delivery's end as it was. Then it returns `Done`.
+
+#### Optimistic starts
+
+A turbo delivery (see step 1 of Orchestrator deliveries) starts its new
+inline steps' bodies while the batch that creates them is written, as the
+SDK's `optimisticCreation` and `optimisticFanOut` do: the core asks the
+host to start them in the turn that sends the batch
+(`turboOptimistic`). It does so for a pass whose new steps all allow
+retries, with no new wait, no failed declaration, nothing run ahead and
+any inline step, and stops for the rest of the delivery once a pass
+declares anything but steps (a hook, wait, rate limit or lock call).
+`DeliveryStart.optimizations.optimisticInlineStart` false
+(`WORKFLOW_OPTIMISTIC_INLINE_START=0`) turns it off, and so does a World
+that runs ahead (`batchOutcomeBarrier` or a Store), where the SDK creates
+the steps speculatively instead (`preclaimedStart`). The core holds an
+outcome that returns before the batch's answer until the answer; when the
+World refuses the step's `step_started`, it drops the outcome, logs the
+SDK's `START_REFUSED_WARNING` in `errors`, and handles the refusal as for
+any batch, so the attempt is not in the log.
+
+A step delivery's first attempt that reads no log starts the body while its
+`step_started` is written, as the SDK's background start does with
+`WORKFLOW_OPTIMISTIC_BACKGROUND_START=1`
+(`DeliveryStart.optimizations.optimisticBackgroundStart`), for a step that
+allows retries, unless optimistic inline starts are turned off. The core
+reads the run's key first, since the body's input needs it. It writes the
+outcome only once the start committed; when the World refuses the start,
+it waits for the body, drops its outcome and ends the delivery as for an
+awaited start's refusal (`throttled` and `too_early` ask for the message
+again, `run_expired` acknowledges it).
 
 #### Running ahead
 
@@ -1463,16 +1499,28 @@ at the first attribute write when there is one), `stso`, `stepCount` and
 that outcome is the last event of the log and the workflow holds no open
 wait or hook), `rsfs` (from the answer to the `run_started` the delivery
 wrote to the write of the step's start), `finalSchedulingReplay` (the replay
-that scheduled the step) and `optimizations` (`preclaimedStart`, the start
-written with the step's creation, and `retained`, a workflow the SDK held
-rather than replayed). The core sees time only in the host's feeds, so each
-instant is the `now` of the feed the core acted on: a step starts when the
-core has the host start it, a write is sent in the turn that holds it, and
-a replay runs from the turn that activates the workflow to the feed that
-reports it yielded. The core starts no step before its start is written, so
-it reports neither `turbo` nor `optimisticStart`; step deliveries, as the
-SDK's, record none. The SDK also sets these values as attributes of the
-step's span (`step.ttfs_ms` and others); the host's spans don't carry them.
+that scheduled the step) and `optimizations`, in the SDK's order: `turbo`
+(a turbo delivery), `optimisticStart` (the body started while its start was
+written; see Optimistic starts), `preclaimedStart` (the start written with
+the step's creation before the body) and `retained` (a workflow the SDK
+held rather than replayed). Under turbo the run's creation is the time its
+ID records, as the SDK reads it. The core sees time only in the host's
+feeds, so each instant is the `now` of the feed the core acted on: a step
+starts when the core has the host start it, a write is sent in the turn
+that holds it, and a replay runs from the turn that activates the workflow
+to the feed that reports it yielded. Whether a hook keeps `stso` from being
+measured is read from the hooks the workflow holds open when it suspends,
+as the SDK's suspension counts them: a hook created and disposed in the
+same delivery, or disposed by an earlier one, does not. Step deliveries, as
+the SDK's, record none.
+
+The core hands the same values to the host with the attempt
+(`StepInvocation.latency`), for each attempt that measures them, and the
+host sets them on the attempt's `step.execute` span as the SDK does before
+the step's code runs: `step.ttfs_ms`, `step.stso_ms`, `step.rsfs_ms`,
+`step.final_scheduling_replay_ms` and `step.latency_optimizations`. An
+attempt whose outcome isn't written, such as an optimistic start the World
+refused, still carries them on its span.
 
 ## Open questions
 

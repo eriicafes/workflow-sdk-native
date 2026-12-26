@@ -83,6 +83,10 @@ pub(crate) struct StepDelivery {
     /// The context the step's input was read with, and what its output is
     /// written with.
     step_state: Option<(StateContext, StepState)>,
+    /// The attempt's `step_started`, when its body starts while it is
+    /// written, as with the Workflow SDK's
+    /// `WORKFLOW_OPTIMISTIC_BACKGROUND_START`.
+    optimistic_start: Option<WorldCall>,
 }
 
 enum State {
@@ -117,6 +121,12 @@ enum State {
     },
     /// Waiting for the SDK to run the step.
     Running { attempt: u32 },
+    /// Waiting for the `step_started` of an attempt whose body runs while it
+    /// is written; then go on with `then`.
+    OptimisticStart { attempt: u32, then: AfterStart },
+    /// Waiting for a body whose start the World refused; its outcome is
+    /// dropped and the delivery ends with `then`.
+    Discard { then: DeliveryOutcome },
     /// Waiting for the outcome's event; then wake the orchestrator and end with
     /// `then`.
     Outcome { then: DeliveryOutcome },
@@ -150,6 +160,16 @@ enum AfterKey {
     },
     /// Fail the attempt of a step this deployment does not register.
     Unregistered { attempt: u32 },
+}
+
+/// What a delivery does once an attempt's optimistic start is written.
+enum AfterStart {
+    /// Wait for the body, which runs.
+    Body,
+    /// Fail the attempt, whose input the run's state cannot read.
+    Unreadable(StepOutcome),
+    /// Fail the attempt, whose arguments failed to serialize.
+    Unserializable,
 }
 
 /// What the log says a delivery may do.
@@ -219,6 +239,7 @@ impl StepDelivery {
             events: Vec::new(),
             state: State::ReadRun,
             step_state: None,
+            optimistic_start: None,
             start,
             message,
         };
@@ -329,13 +350,7 @@ impl StepDelivery {
                     }
                     self.read_key(then)
                 }
-                Some(Err(error)) => match error.sentinel.as_str() {
-                    "throttled" | "too_early" => {
-                        redeliver_after(error.retry_after.map_or(1000, |after| after.0 as i64))
-                    }
-                    "run_expired" => Action::Done(DeliveryOutcome::Ack),
-                    _ => retry(call_failed("events.create", &error)),
-                },
+                Some(Err(error)) => start_refused(&error),
                 _ => retry("events.create returned no event"),
             },
             State::Key { then } => self.after_key(then),
@@ -415,7 +430,53 @@ impl StepDelivery {
                 }
                 self.run_attempt(attempt, started_at, input, run, *context)
             }
-            State::Running { .. } => unreachable!("a running step waits for the SDK"),
+            State::Running { .. } | State::Discard { .. } => {
+                unreachable!("a running step waits for the SDK")
+            }
+            State::OptimisticStart { attempt, then } => match results.next() {
+                Some(Ok(WorldResult::Event(_))) => match then {
+                    AfterStart::Body => {
+                        self.state = State::Running { attempt };
+                        Action::AwaitSteps {
+                            start: Vec::new(),
+                            until: None,
+                        }
+                    }
+                    AfterStart::Unreadable(outcome) => {
+                        self.state = State::Running { attempt };
+                        let completion = StepCompletion {
+                            step_id: self.step_id.clone(),
+                            outcome,
+                        };
+                        self.on_steps(now, vec![completion])
+                    }
+                    AfterStart::Unserializable => {
+                        let error = self.wrap(unserializable_arguments().to_devalue().as_bytes());
+                        self.write_failure(attempt, error, false)
+                    }
+                },
+                result => {
+                    let refused = match result {
+                        Some(Err(error)) => start_refused(&error),
+                        _ => retry("events.create returned no event"),
+                    };
+                    let Action::Done(outcome) = refused else {
+                        unreachable!("a refused start ends the delivery");
+                    };
+                    match then {
+                        // The body ran without its start: its outcome is
+                        // dropped once it returns, as the SDK discards it.
+                        AfterStart::Body => {
+                            self.state = State::Discard { then: outcome };
+                            Action::AwaitSteps {
+                                start: Vec::new(),
+                                until: None,
+                            }
+                        }
+                        _ => Action::Done(outcome),
+                    }
+                }
+            },
             State::Outcome { then } => match results.next() {
                 Some(Ok(_)) => self.wake(then),
                 Some(Err(error)) if error.sentinel == "run_expired" => {
@@ -455,6 +516,9 @@ impl StepDelivery {
 
     /// Takes the outcome of the attempt the SDK ran.
     pub(crate) fn on_steps(&mut self, now: Timestamp, completed: Vec<StepCompletion>) -> Action {
+        if let State::Discard { then } = &self.state {
+            return Action::Done(then.clone());
+        }
         let State::Running { attempt } = self.state else {
             unreachable!("only a running step completes");
         };
@@ -730,19 +794,39 @@ impl StepDelivery {
             attempt,
             ..Default::default()
         }));
+        let call = self.create_event(
+            event,
+            EventsCreateOptions {
+                step_created_at,
+                ..Default::default()
+            },
+        );
+        // As the SDK's opt-in optimistic background start, a first delivery
+        // that read no log starts the body of a step that allows retries
+        // while its start is written; the outcome waits for the start.
+        if self.start.optimizations.optimistic_background_start()
+            && !self.log_read
+            && self.max_retries > 0
+        {
+            self.optimistic_start = Some(call);
+            let then = AfterKey::Run {
+                attempt,
+                started_at: first_started_at.unwrap_or(now),
+                input,
+                run: self.run_info(now),
+            };
+            if self.key_requested {
+                return self.after_key(then);
+            }
+            return self.read_key(then);
+        }
         self.state = State::Start {
             attempt,
             first_started_at,
             input,
             run: self.run_info(now),
         };
-        Action::Effects(vec![self.create_event(
-            event,
-            EventsCreateOptions {
-                step_created_at,
-                ..Default::default()
-            },
-        )])
+        Action::Effects(vec![call])
     }
 
     /// Reads the run's key alone, then goes on with `then`.
@@ -768,6 +852,13 @@ impl StepDelivery {
                     }
                 };
                 if is_unserializable_step_input(&input) {
+                    if let Some(call) = self.optimistic_start.take() {
+                        self.state = State::OptimisticStart {
+                            attempt,
+                            then: AfterStart::Unserializable,
+                        };
+                        return Action::Effects(vec![call]);
+                    }
                     let error = self.wrap(unserializable_arguments().to_devalue().as_bytes());
                     return self.write_failure(attempt, error, false);
                 }
@@ -822,6 +913,13 @@ impl StepDelivery {
                     self.step_state = Some((context, step_state));
                 }
                 Err(error) => {
+                    if let Some(call) = self.optimistic_start.take() {
+                        self.state = State::OptimisticStart {
+                            attempt,
+                            then: AfterStart::Unreadable(unreadable_state(&error)),
+                        };
+                        return Action::Effects(vec![call]);
+                    }
                     self.state = State::Running { attempt };
                     let completion = StepCompletion {
                         step_id: self.step_id.clone(),
@@ -831,18 +929,30 @@ impl StepDelivery {
                 }
             }
         }
+        let invocation = StepInvocation {
+            run,
+            step_id: self.step_id.clone(),
+            step_name: self.step_name.clone(),
+            input,
+            attempt,
+            max_attempts: self.max_retries + 1,
+            started_at,
+            inline: false,
+            latency: None,
+        };
+        if let Some(call) = self.optimistic_start.take() {
+            self.state = State::OptimisticStart {
+                attempt,
+                then: AfterStart::Body,
+            };
+            return Action::EffectsAndSteps {
+                calls: vec![call],
+                start: vec![invocation],
+            };
+        }
         self.state = State::Running { attempt };
         Action::AwaitSteps {
-            start: vec![StepInvocation {
-                run,
-                step_id: self.step_id.clone(),
-                step_name: self.step_name.clone(),
-                input,
-                attempt,
-                max_attempts: self.max_retries + 1,
-                started_at,
-                inline: false,
-            }],
+            start: vec![invocation],
             until: None,
         }
     }
@@ -1144,6 +1254,20 @@ pub(crate) enum AttemptResult {
 /// executor does: a failure retries while the step has retries left and its
 /// retry is due before the message carrying it, sent at
 /// `message_created_at`, expires.
+/// Ends a delivery whose attempt's `step_started` the World refused, as the
+/// Workflow SDK's step executor maps the refusal: a throttled or too early
+/// start is delivered again, a run that ended is acknowledged, and anything
+/// else is retried.
+fn start_refused(error: &WorldError) -> Action {
+    match error.sentinel.as_str() {
+        "throttled" | "too_early" => {
+            redeliver_after(error.retry_after.map_or(1000, |after| after.0 as i64))
+        }
+        "run_expired" => Action::Done(DeliveryOutcome::Ack),
+        _ => retry(call_failed("events.create", error)),
+    }
+}
+
 pub(crate) fn attempt_result(
     step_name: &str,
     attempt: u32,

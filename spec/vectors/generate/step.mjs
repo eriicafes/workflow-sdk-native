@@ -587,3 +587,54 @@ console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).len
   wake(v);
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-executor.js > isUnserializableStepInputPlaceholder`);
 }
+
+// With `WORKFLOW_OPTIMISTIC_BACKGROUND_START=1`, a plain first delivery
+// (no log read) starts the body of a step that allows retries while its
+// `step_started` is written; the outcome waits for the start. The core
+// reads the run's key first, since the body's input needs it.
+{
+  const creation = created();
+  const v = new Vector('step-optimistic-start', "a first delivery with optimistic background start runs the body while its start is written, and writes the outcome once the start committed", deliveryStart({ message: stepMessage(creation), optimizations: { optimisticBackgroundStart: true } }));
+  const [k] = v.calls(call.key());
+  v.answer(k, ok({ encryptionKey: null }));
+  v.startStep({
+    run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: RUN_STARTED, rootRunId: RUN_ID, url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user` },
+    stepId: STEP_ID, stepName: STEP, input: val(INPUT), attempt: 1, maxAttempts: 3, startedAt: NOW, inline: false,
+  });
+  const [start] = v.calls(call.create('step_started', { stepName: STEP, attempt: 1 }, { stepCreatedAt: CREATED }));
+  // The body returns before its start's answer: the outcome waits for it.
+  v.stepDone({ type: 'completed', output: val('[42]') });
+  v.answer(start, eventResult(started(1, NOW + 5)));
+  const [w] = v.calls(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
+  v.answer(w, eventResult(event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, NOW + 6)));
+  wake(v);
+  v.done({ type: 'ack' }).write(`${SDK_SOURCE} (forceOptimisticStart: isOptimisticBackgroundStartEnabled); runtime/spec9/step-executor.js > executeStep (reconcileOptimisticStart)`);
+}
+// A start the World refuses discards the body's outcome, and the refusal
+// ends the delivery as an awaited start's does.
+{
+  const creation = created();
+  const v = new Vector('step-optimistic-start-refused', "a first delivery with optimistic background start whose start the World throttles drops the body's outcome and asks for the message again", deliveryStart({ message: stepMessage(creation), optimizations: { optimisticBackgroundStart: true } }));
+  const [k] = v.calls(call.key());
+  v.answer(k, ok({ encryptionKey: null }));
+  v.startStep({
+    run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: RUN_STARTED, rootRunId: RUN_ID, url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user` },
+    stepId: STEP_ID, stepName: STEP, input: val(INPUT), attempt: 1, maxAttempts: 3, startedAt: NOW, inline: false,
+  });
+  const [start] = v.calls(call.create('step_started', { stepName: STEP, attempt: 1 }, { stepCreatedAt: CREATED }));
+  v.answer(start, { err: { code: 'resource_exhausted', message: 'slow down', sentinel: 'throttled', retryAfter: 2500 } });
+  v.stepDone({ type: 'completed', output: val('[42]') });
+  v.done({ type: 'redeliver', after: 3000 }).write(`${SDK_SOURCE}; runtime/spec9/step-executor.js > executeStep (reconcileOptimisticStart, startErrorToResult)`);
+}
+// `WORKFLOW_OPTIMISTIC_INLINE_START=0` wins over the background opt-in: the
+// start is written before the body runs.
+{
+  const creation = created();
+  const v = new Vector('step-optimistic-start-off', "a first delivery whose optimistic inline start is turned off writes its start before the body, whatever optimistic background start says", deliveryStart({ message: stepMessage(creation), optimizations: { optimisticBackgroundStart: true, optimisticInlineStart: false } }));
+  startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5, NOW + 5, { key: true, runStartedAt: RUN_STARTED });
+  v.stepDone({ type: 'completed', output: val('[42]') });
+  const [w] = v.calls(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
+  v.answer(w, eventResult(event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, NOW + 6)));
+  wake(v);
+  v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/constants.js > isOptimisticInlineStartExplicitlyDisabled`);
+}

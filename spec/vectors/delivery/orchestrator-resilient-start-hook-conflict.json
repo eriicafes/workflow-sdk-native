@@ -39,6 +39,9 @@
     "limits": {
       "maxInlineSteps": 0
     },
+    "optimizations": {
+      "turbo": false
+    },
     "capabilities": {
       "inBandFence": true
     },

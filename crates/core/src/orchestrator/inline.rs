@@ -33,6 +33,10 @@ use crate::step::{
     unserializable_arguments,
 };
 
+/// Logged when the World refused the start of a body that ran ahead of it,
+/// as the Workflow SDK's `START_REFUSED_WARNING`.
+const START_REFUSED_WARNING: &str = "Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log";
+
 /// How many new steps an orchestrator runs inline at once when the host sets no
 /// limit, and the most it may set.
 pub const DEFAULT_MAX_INLINE_STEPS: u32 = 3;
@@ -60,6 +64,9 @@ pub(super) struct InlineRun {
     pub(super) step_state: Option<StepState>,
     /// The attempt's start was written with the step's creation.
     pub(super) preclaimed: bool,
+    /// The attempt's code started while the batch writing its start was
+    /// unanswered, as on the SDK's turbo path.
+    pub(super) optimistic: bool,
     /// When the delivery sent the write of the attempt's start.
     pub(super) start_sent: Option<Timestamp>,
     /// When the delivery had the host start the attempt.
@@ -147,6 +154,7 @@ impl OrchestratorDelivery {
                 input,
                 step_state: None,
                 preclaimed: false,
+                optimistic: false,
                 start_sent: None,
                 code_started: None,
                 tracking: None,
@@ -279,10 +287,10 @@ impl OrchestratorDelivery {
     pub(super) fn wait_inline(&mut self, now: Timestamp) -> Action {
         self.pause_budget(now);
         let mut starting = std::mem::take(&mut self.starting);
-        let start = starting.iter().map(|run| self.invocation(run)).collect();
         for run in &mut starting {
             run.code_started = Some(now);
         }
+        let start = starting.iter().map(|run| self.invocation(run)).collect();
         self.running.extend(starting);
         let until = if self.unseen_events || self.reload_log {
             Some(now)
@@ -351,9 +359,40 @@ impl OrchestratorDelivery {
                 .position(|run| run.id == completion.step_id)
                 .expect("the delivery takes completions of running steps only");
             let run = self.running.remove(index);
+            // A body whose start the World did not commit ran outside the
+            // log: its outcome is dropped, as the SDK discards the outcome of
+            // a body whose optimistic start did not commit, and the next
+            // delivery decides from the log.
+            if self.unconfirmed.contains(&run.id.0) {
+                self.errors.push(format!(
+                    "{START_REFUSED_WARNING}: step {} ({}) of run {}",
+                    run.id.0, run.name, self.message.run_id.0
+                ));
+                continue;
+            }
             self.outcomes.push_back((run, completion.outcome));
         }
         self.write_next_outcome(now)
+    }
+
+    /// Takes the starts of the attempts running ahead of them that the
+    /// batch just written committed.
+    pub(super) fn confirm_starts(&mut self) {
+        if self.unconfirmed.is_empty() {
+            return;
+        }
+        let started: Vec<String> = self
+            .unconfirmed
+            .iter()
+            .filter(|id| {
+                self.step_events(id)
+                    .any(|event| matches!(event.kind, EventKind::StepStarted(_)))
+            })
+            .cloned()
+            .collect();
+        for id in started {
+            self.unconfirmed.remove(&id);
+        }
     }
 
     /// Writes the next outcome of an attempt that returned, or replays once
@@ -515,7 +554,7 @@ impl OrchestratorDelivery {
     }
 
     /// Returns the invocation of an inline attempt for the SDK.
-    fn invocation(&self, run: &InlineRun) -> StepInvocation {
+    pub(super) fn invocation(&self, run: &InlineRun) -> StepInvocation {
         let started_at = self
             .step_events(&run.id.0)
             .find(|event| matches!(event.kind, EventKind::StepStarted(_)))
@@ -529,6 +568,8 @@ impl OrchestratorDelivery {
             max_attempts: self.max_retries(&run.name) + 1,
             started_at,
             inline: true,
+            latency: Some(Box::new(step_telemetry(run)))
+                .filter(|telemetry| **telemetry != StepTelemetry::default()),
         }
     }
 
@@ -619,6 +660,7 @@ pub(super) fn step_telemetry(run: &InlineRun) -> StepTelemetry {
         code_started,
         start_sent: run.start_sent,
         preclaimed: run.preclaimed,
+        optimistic: run.optimistic,
     };
     latency::telemetry(tracking, &attempt).unwrap_or_default()
 }

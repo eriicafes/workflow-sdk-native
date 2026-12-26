@@ -46,6 +46,8 @@ pub(super) struct Tracking {
     /// The workflow the SDK held was resumed rather than replayed from its
     /// start.
     retained: bool,
+    /// The delivery took the SDK's turbo path.
+    turbo: bool,
 }
 
 /// The delivery's view of the pass whose batch runs steps inline.
@@ -67,6 +69,8 @@ pub(super) struct Scheduling<'a> {
     pub(super) has_hooks: bool,
     /// The workflow the SDK held was resumed rather than replayed.
     pub(super) retained: bool,
+    /// The delivery took the SDK's turbo path.
+    pub(super) turbo: bool,
 }
 
 /// How a step's attempt ran, for its outcome's telemetry.
@@ -79,6 +83,8 @@ pub(super) struct Attempt {
     pub(super) start_sent: Option<Timestamp>,
     /// The step's start was written with its creation.
     pub(super) preclaimed: bool,
+    /// The step's code started before its start was written.
+    pub(super) optimistic: bool,
 }
 
 /// Decides what the first inline step of a batch measures, or `None` when it
@@ -139,6 +145,7 @@ pub(super) fn tracking(scheduling: Scheduling<'_>) -> Option<Tracking> {
             .flatten(),
         replay_ms: scheduling.replay_ms,
         retained: scheduling.retained,
+        turbo: scheduling.turbo,
     })
 }
 
@@ -166,6 +173,12 @@ pub(super) fn telemetry(tracking: &Tracking, attempt: &Attempt) -> Option<StepTe
         .zip(attempt.start_sent)
         .map(|(anchor, sent)| (sent.0 - anchor).max(0) as u64);
     let mut optimizations = Vec::new();
+    if tracking.turbo {
+        optimizations.push("turbo".to_owned());
+    }
+    if attempt.optimistic {
+        optimizations.push("optimisticStart".to_owned());
+    }
     if attempt.preclaimed {
         optimizations.push("preclaimedStart".to_owned());
     }

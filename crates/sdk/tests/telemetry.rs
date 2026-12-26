@@ -211,6 +211,16 @@ async fn a_step_run_records_its_spans_and_the_step_duration() {
     assert!(has(step, "step.attempt", 1i64));
     assert!(has(step, "step.max_retries", 3i64));
     assert!(attribute(step, "step.id").is_some());
+    // The run's first step carries the latency the core measured. Its
+    // optimizations depend on whether the run's first delivery took the
+    // turbo path: the queue may deliver the message before this World
+    // records the run's creation, and the retried delivery isn't turbo.
+    assert!(matches!(attribute(step, "step.ttfs_ms"), Some(Value::I64(n)) if *n >= 0));
+    assert!(matches!(attribute(step, "step.rsfs_ms"), Some(Value::I64(n)) if *n >= 0));
+    assert!(matches!(
+        attribute(step, "step.latency_optimizations"),
+        Some(Value::Array(opentelemetry::Array::String(names))) if !names.is_empty()
+    ));
     assert_eq!(step.parent_span_id, execute.span_context.span_id());
     // The step's own code runs in a child span.
     let all = telemetry.spans.get_finished_spans().unwrap();
