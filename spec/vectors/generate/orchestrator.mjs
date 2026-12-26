@@ -1990,6 +1990,21 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
     executionContext: { workflowCoreVersion: '5.13.0', nodeVersion: '24.0.0', traceCarrier: { traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' } },
   };
   const bareWake = await sdkWake('completed', bareHook, parentRun);
+  // What the SDK's resumeHook does when the World refuses its hook_received
+  // because the hook is gone: it fails with HookNotFoundError, which ends
+  // the notice, and queues nothing.
+  const goneOnWrite = async () => {
+    let queued = false;
+    const world = {
+      hooks: { getByToken: async () => hook },
+      getEncryptionKeyForRun: async () => undefined,
+      events: { create: async () => { throw new errs.HookNotFoundError(TOKEN); } },
+      queue: async () => { queued = true; return { messageId: 'msg_1' }; },
+    };
+    const error = await resumeHookOnWorld(world, TOKEN, { runId: RUN_ID, status: 'completed' }).then(() => undefined, (e) => e);
+    if (!errs.HookNotFoundError.is(error) || queued) throw new Error('the SDK resumed a hook gone on its write');
+  };
+  await goneOnWrite();
   const notify = (v, status) => {
     const [g] = v.calls(getHook);
     v.answer(g, ok({ hook }));
@@ -2072,6 +2087,21 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
     v.feed({ type: 'fired', id: retry.id });
     const [again] = v.calls(getHook);
     v.answer(again, { err: { code: 'not_found', sentinel: 'hook_not_found', message: 'Hook not found' } });
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const v = new Vector('orchestrator-child-run-notice-hook-gone', "a parent's hook gone when its hook_received is written ends the notice without a wake", deliveryStart());
+    ending(v);
+    v.replayed({ type: 'completed', output: val('[1]') });
+    const end = newEvent('run_completed', { output: b64('devl[1]') });
+    const [c] = v.calls(call.create(end, 2, 2));
+    v.answer(c, eventResult(event('run_completed', end.data, NOW)));
+    const [g] = v.calls(getHook);
+    v.answer(g, ok({ hook }));
+    const [k] = v.calls(getKey);
+    v.answer(k, ok({ encryptionKey: null }));
+    const [h] = v.calls(received('completed'));
+    v.answer(h, { err: { code: 'not_found', sentinel: 'hook_not_found', message: 'Hook not found' } });
     v.done({ type: 'ack' }).write(SOURCE);
   }
   {

@@ -1104,8 +1104,10 @@ name (on a World that deduplicates resumes, or attests it on the hook as
 `resumeCapabilities`, with a resume ID and the payload's SHA-256, so a
 retry records it once; on a Store, decided as a client's write); and
 queues the parent's orchestrator at its spec version, addressed from the
-hook's resume context, also when the World answers that the hook is gone,
-since an earlier attempt may have recorded the payload. The wake carries,
+hook's resume context, once the `hook_received` is recorded: a write the
+World refuses because the hook is gone or its run ended (`hook_not_found`,
+`hook_not_active` or `run_expired`) ends the notice without a wake, as the
+SDK's `resumeHook` fails with `HookNotFoundError` there. The wake carries,
 as the SDK's `resumeHook` sends it, the `traceCarrier` of the resume
 context, the `wakeEventId` of the `hook_received` the attempt committed
 (absent when it committed none) and `hookResumeTiming`

@@ -383,10 +383,11 @@ enum NotifyStep {
 /// when that run ended; it seals the payload to the run's public key, or
 /// encrypts it with the run's key for a run that published none, and
 /// compresses it with the host's codec in a format the run reads; on a
-/// World that deduplicates resumes it names the
-/// resume, so its retries record the payload once; and it queues the
-/// run's wake, also when the World answers that the hook is gone, since
-/// an earlier attempt may have recorded the payload without queueing it.
+/// World that deduplicates resumes it names the resume, so its retries
+/// record the payload once; and it queues the run's wake once the payload
+/// is recorded. A write the World refuses because the hook is gone or its
+/// run ended ends the notice without the wake, as the SDK's resume fails
+/// with `HookNotFoundError` there.
 pub(crate) struct Notify {
     context: Context,
     notice: ParentNotice,
@@ -496,14 +497,12 @@ impl Notify {
                     }
                     self.wake(now)
                 }
-                // An earlier attempt may have recorded the payload without
-                // queueing the wake, so a hook gone queues it all the same.
-                Err(error) if error.sentinel == "hook_not_found" => self.wake(now),
+                // A hook gone, or its run ended, ends the notice without
+                // the wake.
                 Err(error) => return self.failed(now, "events.create", error, new_id),
             },
             (NotifyStep::Wake, Some(result)) => match result {
                 Ok(_) => {
-                    // A hook the World answered gone ends the notice too.
                     self.step = NotifyStep::Done;
                     return Vec::new();
                 }
@@ -685,7 +684,10 @@ impl Notify {
         error: WorldError,
         new_id: &mut dyn FnMut() -> ActionId,
     ) -> Vec<Asked> {
-        if error.sentinel == "hook_not_found" || error.sentinel == "run_expired" {
+        if matches!(
+            error.sentinel.as_str(),
+            "hook_not_found" | "hook_not_active" | "run_expired"
+        ) {
             self.step = NotifyStep::Done;
             return Vec::new();
         }
