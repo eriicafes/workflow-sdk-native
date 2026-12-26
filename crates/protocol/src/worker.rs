@@ -201,6 +201,71 @@ pub struct DeliveryStart {
     /// SDK's defaults.
     #[serde(default, skip_serializing_if = "Optimizations::is_default")]
     pub optimizations: Optimizations,
+    /// What the host's process remembers of the delivered run from its
+    /// earlier deliveries, as the host kept it from their
+    /// [`Action::Done`]'s `memory`; empty when it remembers nothing.
+    #[serde(default, skip_serializing_if = "RunMemory::is_empty")]
+    pub memory: RunMemory,
+}
+
+/// What a process remembers of a run between its deliveries, as the
+/// Workflow SDK keeps it in module state. The host keeps it by run, for
+/// each World, for at most 1,000 runs (the SDK's `MAX_TRACKED_RUNS`),
+/// forgetting the least recently used.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunMemory {
+    /// The run's step counts for the repeated-step warning, as the SDK's
+    /// `RunTracker`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeated_steps: Option<RepeatedSteps>,
+}
+
+impl RunMemory {
+    /// Whether it remembers nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == RunMemory::default()
+    }
+}
+
+/// What a process knows about the steps in one run's log, so its next
+/// delivery only counts the events added since, as the Workflow SDK's
+/// `RunTracker`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RepeatedSteps {
+    /// The length of the log counted so far.
+    pub processed: u64,
+    /// The last event counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_event_id: Option<EventId>,
+    /// Each step name's count, in the order the names were first created.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by_name: Vec<StepNameCount>,
+    /// The step name of each open step, by its correlation ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub open_names: BTreeMap<String, String>,
+    /// The steps closed last, oldest first, so a slice that overlaps the
+    /// events counted doesn't count a step twice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recently_closed: Vec<String>,
+}
+
+/// How many times one step name was created in a run, and which of its
+/// steps are open, as the Workflow SDK's `StepNameState`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StepNameCount {
+    /// The step name.
+    pub step_name: String,
+    /// The times it was created while no other step of the name was open.
+    pub count: u32,
+    /// Its open steps' correlation IDs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<String>,
 }
 
 fn node_only() -> Vec<WorkflowVm> {
@@ -644,6 +709,12 @@ pub enum Action {
         /// what the process remembers of its snapshot threshold.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         checkpoint: Option<crate::sandbox::CheckpointDone>,
+        /// What the process remembers of the delivered run from now on,
+        /// which the host keeps in place of what it remembered and hands
+        /// the run's next delivery as [`DeliveryStart::memory`]. Unset
+        /// leaves what it remembers; empty forgets it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memory: Option<RunMemory>,
     },
 }
 

@@ -7,7 +7,7 @@
 //! logs it once per process by; and the info records of how the delivery
 //! went.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value as Json, json};
 
@@ -15,7 +15,7 @@ use super::OrchestratorDelivery;
 use crate::protocol::event::JsonValue;
 use crate::protocol::event::{Event, EventKind, EventType};
 use crate::protocol::sandbox::WorkflowVm;
-use crate::protocol::worker::{LogLevel, LogRecord};
+use crate::protocol::worker::{LogLevel, LogRecord, RepeatedSteps, RunMemory, StepNameCount};
 
 /// The step count at which the repeated-step warning is first logged, as
 /// the SDK's `DEFAULT_REPEATED_STEP_WARNING_THRESHOLD`.
@@ -120,7 +120,12 @@ impl OrchestratorDelivery {
         }
     }
 
-    fn repeated_step_warnings(&self) -> Vec<LogRecord> {
+    /// Counts the steps of the log the delivery hasn't counted, into what
+    /// the process remembers of the run, and warns about each step name
+    /// created among them that reached a milestone, as the SDK's
+    /// `maybeWarnRepeatedSteps`. A log after a restored checkpoint is a
+    /// partial slice of the run's.
+    fn repeated_step_warnings(&mut self) -> Vec<LogRecord> {
         let threshold = self
             .start
             .limits
@@ -129,13 +134,35 @@ impl OrchestratorDelivery {
         if threshold == 0 {
             return Vec::new();
         }
+        let partial = self.log.hydrated > 0;
+        let events = &self.log.events[self.log.hydrated..];
+        let kept = self.repeated.take();
+        let (mut tracker, from) = match kept {
+            Some(kept) => match resume_index(&kept, events, partial) {
+                Some(from) => (kept, from),
+                None if partial => (kept, 0),
+                None => (RepeatedSteps::default(), 0),
+            },
+            None => (RepeatedSteps::default(), 0),
+        };
+        let created = if from < events.len() {
+            count_slice(&mut tracker, events, from, partial)
+        } else {
+            Vec::new()
+        };
+        self.repeated = Some(tracker);
+        self.remembered = true;
+        let tracker = self.repeated.as_ref().expect("the tracker was kept");
         let run_id = &self.message.run_id.0;
         let event_count = self.workflow_events();
-        let mut counts: Vec<(&str, u32)> = self.repeated_steps().into_iter().collect();
-        counts.sort();
-        counts
+        created
             .into_iter()
-            .filter_map(|(step_name, count)| {
+            .filter_map(|step_name| {
+                let count = tracker
+                    .by_name
+                    .iter()
+                    .find(|entry| entry.step_name == step_name)
+                    .map_or(0, |entry| entry.count);
                 let milestone = REPEATED_STEP_MULTIPLIERS
                     .iter()
                     .map(|multiplier| threshold.saturating_mul(*multiplier))
@@ -151,7 +178,7 @@ impl OrchestratorDelivery {
                          this warning is logged, or to 0 to turn it off."
                     ),
                     vec![
-                        ("stepName", step_name.to_owned().into()),
+                        ("stepName", step_name.clone().into()),
                         ("stepCount", count.into()),
                         ("eventCount", event_count.into()),
                         ("milestone", milestone.into()),
@@ -162,48 +189,24 @@ impl OrchestratorDelivery {
             .collect()
     }
 
-    /// Counts the times each step was run one after another, as the SDK's
-    /// `maybeWarnRepeatedSteps` does: steps of one name that run
-    /// concurrently count once.
-    fn repeated_steps(&self) -> HashMap<&str, u32> {
-        let mut counts: HashMap<&str, u32> = HashMap::new();
-        let mut open_by_name: HashMap<&str, HashSet<&str>> = HashMap::new();
-        let mut open: HashMap<&str, &str> = HashMap::new();
-        let mut closed: HashSet<&str> = HashSet::new();
-        // Events read before a restored checkpoint were counted when the
-        // log first held them.
-        for event in &self.log.events[self.log.hydrated..] {
-            let id = event.correlation_id.as_str();
-            if id.is_empty() {
-                continue;
-            }
-            let step_name = match &event.kind {
-                EventKind::StepCompleted(_) | EventKind::StepFailed(_) => {
-                    if let Some(name) = open.remove(id) {
-                        if let Some(set) = open_by_name.get_mut(name) {
-                            set.remove(id);
-                        }
-                        closed.insert(id);
-                    }
-                    continue;
-                }
-                // What creates a step: its step_created, or an inline
-                // step's first step_started.
-                EventKind::StepCreated(data) => data.step_name.as_str(),
-                EventKind::StepStarted(data) if data.inline => data.step_name.as_str(),
-                _ => continue,
-            };
-            if open.contains_key(id) || closed.contains(id) {
-                continue;
-            }
-            let set = open_by_name.entry(step_name).or_default();
-            if set.is_empty() {
-                *counts.entry(step_name).or_default() += 1;
-            }
-            set.insert(id);
-            open.insert(id, step_name);
+    /// Takes what the process remembers of the run from now on, when the
+    /// delivery changed it. Only the counts of a run on the SDK's QuickJS
+    /// VM are kept: a run on any other engine replays its whole log, whose
+    /// counts come out the same afresh, so what it would keep changes no
+    /// warning.
+    pub(crate) fn take_memory(&mut self) -> Option<RunMemory> {
+        if !std::mem::take(&mut self.remembered)
+            || self.start.quickjs.is_none()
+            || self.engine() != Ok(WorkflowVm::Quickjs)
+        {
+            return None;
         }
-        counts
+        let repeated_steps = self
+            .repeated
+            .clone()
+            .filter(|tracker| !tracker.by_name.is_empty());
+        repeated_steps.as_ref()?;
+        Some(RunMemory { repeated_steps })
     }
 
     /// The exhaustions of one step at which the run warns; 0 turns the
@@ -548,5 +551,228 @@ impl RetryScan {
         if max_retries(&name).is_none_or(|retries| attempt > retries) {
             *self.counts.entry(name).or_default() += 1;
         }
+    }
+}
+
+/// The recently closed steps a run remembers, as the SDK's
+/// `MAX_RECENTLY_CLOSED`.
+const MAX_RECENTLY_CLOSED: usize = 256;
+
+/// Where `events` continues `tracker`, as the SDK's `resumeIndex`: after
+/// the last event it counted, when a full log holds it at the same index
+/// (a pure append), or wherever a partial slice holds it.
+fn resume_index(tracker: &RepeatedSteps, events: &[Event], partial: bool) -> Option<usize> {
+    let Some(last) = &tracker.last_event_id else {
+        return Some(0);
+    };
+    let processed = tracker.processed as usize;
+    if let Some(i) = processed.checked_sub(1)
+        && events.get(i).is_some_and(|event| event.event_id == *last)
+    {
+        return Some(processed);
+    }
+    if !partial {
+        return None;
+    }
+    events
+        .iter()
+        .rposition(|event| event.event_id == *last)
+        .map(|j| j + 1)
+}
+
+/// Counts one event, as the SDK's `observe`: a step's creation counts only
+/// when no other step of its name is open.
+fn observe(tracker: &mut RepeatedSteps, event: &Event) {
+    let id = event.correlation_id.as_str();
+    if id.is_empty() {
+        return;
+    }
+    if matches!(
+        event.kind,
+        EventKind::StepCompleted(_) | EventKind::StepFailed(_)
+    ) {
+        let Some(name) = tracker.open_names.remove(id) else {
+            return;
+        };
+        if let Some(entry) = tracker.by_name.iter_mut().find(|e| e.step_name == name) {
+            entry.open.retain(|open| open != id);
+        }
+        tracker.recently_closed.retain(|closed| closed != id);
+        tracker.recently_closed.push(id.to_owned());
+        if tracker.recently_closed.len() > MAX_RECENTLY_CLOSED {
+            tracker.recently_closed.remove(0);
+        }
+        return;
+    }
+    if tracker.open_names.contains_key(id) || tracker.recently_closed.iter().any(|c| c == id) {
+        return;
+    }
+    // What creates a step: its step_created, or an inline step's first
+    // step_started.
+    let step_name = match &event.kind {
+        EventKind::StepCreated(data) => data.step_name.as_str(),
+        EventKind::StepStarted(data) if data.inline && !data.step_name.is_empty() => {
+            data.step_name.as_str()
+        }
+        _ => return,
+    };
+    let index = match tracker
+        .by_name
+        .iter()
+        .position(|e| e.step_name == step_name)
+    {
+        Some(index) => index,
+        None => {
+            tracker.by_name.push(StepNameCount {
+                step_name: step_name.to_owned(),
+                ..StepNameCount::default()
+            });
+            tracker.by_name.len() - 1
+        }
+    };
+    let entry = &mut tracker.by_name[index];
+    if entry.open.is_empty() {
+        entry.count += 1;
+    }
+    entry.open.push(id.to_owned());
+    tracker
+        .open_names
+        .insert(id.to_owned(), step_name.to_owned());
+}
+
+/// Counts `events[from..]`, as the SDK's `countSlice`, returning the step
+/// names created among them in the order first seen.
+fn count_slice(
+    tracker: &mut RepeatedSteps,
+    events: &[Event],
+    from: usize,
+    partial: bool,
+) -> Vec<String> {
+    let mut created: Vec<String> = Vec::new();
+    for event in &events[from..] {
+        observe(tracker, event);
+        if let Some(name) = tracker.open_names.get(event.correlation_id.as_str())
+            && !created.contains(name)
+        {
+            created.push(name.clone());
+        }
+    }
+    tracker.processed = if partial {
+        tracker.processed + (events.len() - from) as u64
+    } else {
+        events.len() as u64
+    };
+    tracker.last_event_id = events.last().map(|event| event.event_id.clone());
+    created
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A trackable event of the run: a step's creation or end.
+    fn event(seq: usize, event_type: &str, correlation_id: &str, step_name: &str) -> Event {
+        let data = if event_type == "step_created" {
+            json!({ "stepName": step_name, "input": "" })
+        } else {
+            json!({})
+        };
+        serde_json::from_value(json!({
+            "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+            "eventId": format!("evnt_01JQ8Z5K3M{seq:016}"),
+            "eventType": event_type,
+            "eventData": data,
+            "correlationId": correlation_id,
+            "createdAt": 0,
+            "specVersion": 9,
+        }))
+        .expect("an event")
+    }
+
+    /// `n` steps of `name`, each created and completed before the next.
+    fn sequential(seq: &mut usize, name: &str, n: usize, prefix: &str) -> Vec<Event> {
+        let mut events = Vec::new();
+        for i in 0..n {
+            let id = format!("{prefix}_{i}");
+            for kind in ["step_created", "step_completed"] {
+                *seq += 1;
+                events.push(event(*seq, kind, &id, name));
+            }
+        }
+        events
+    }
+
+    /// Counts `events` into `tracker` as a delivery does, returning the
+    /// count of `name`.
+    fn count(
+        tracker: &mut Option<RepeatedSteps>,
+        events: &[Event],
+        partial: bool,
+        name: &str,
+    ) -> u32 {
+        let kept = tracker.take();
+        let (mut kept, from) = match kept {
+            Some(kept) => match resume_index(&kept, events, partial) {
+                Some(from) => (kept, from),
+                None if partial => (kept, 0),
+                None => (RepeatedSteps::default(), 0),
+            },
+            None => (RepeatedSteps::default(), 0),
+        };
+        if from < events.len() {
+            count_slice(&mut kept, events, from, partial);
+        }
+        let count = kept
+            .by_name
+            .iter()
+            .find(|entry| entry.step_name == name)
+            .map_or(0, |entry| entry.count);
+        *tracker = Some(kept);
+        count
+    }
+
+    #[test]
+    fn continues_a_log_that_grew_and_recounts_one_that_did_not() {
+        let mut seq = 0;
+        let all = sequential(&mut seq, "poll", 75, "s");
+        let mut tracker = None;
+        assert_eq!(count(&mut tracker, &all[..100], false, "poll"), 50);
+        assert_eq!(count(&mut tracker, &all, false, "poll"), 75);
+        // Run-ahead repair dropped counted events: the log is counted again.
+        assert_eq!(count(&mut tracker, &all[..60], false, "poll"), 30);
+    }
+
+    #[test]
+    fn adds_partial_slices_without_counting_a_step_twice() {
+        let mut seq = 0;
+        let all = sequential(&mut seq, "poll", 99, "s");
+        let mut tracker = None;
+        assert_eq!(count(&mut tracker, &all, false, "poll"), 99);
+        // A snapshot delta that overlaps the events counted.
+        assert_eq!(
+            count(&mut tracker, &all[all.len() - 30..], true, "poll"),
+            99
+        );
+        let more = sequential(&mut seq, "poll", 1, "t");
+        assert_eq!(count(&mut tracker, &more, true, "poll"), 100);
+        // A slice that doesn't continue the counts adds to them.
+        let other = sequential(&mut seq, "poll", 5, "u");
+        assert_eq!(count(&mut tracker, &other, true, "poll"), 105);
+    }
+
+    #[test]
+    fn counts_a_fan_out_once() {
+        let mut events = Vec::new();
+        for (seq, kind) in (1..).zip([
+            "step_created",
+            "step_created",
+            "step_completed",
+            "step_completed",
+        ]) {
+            let id = if seq % 2 == 1 { "a" } else { "b" };
+            events.push(event(seq, kind, id, "item"));
+        }
+        let mut tracker = None;
+        assert_eq!(count(&mut tracker, &events, false, "item"), 1);
     }
 }

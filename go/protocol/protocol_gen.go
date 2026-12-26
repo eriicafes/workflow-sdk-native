@@ -181,6 +181,11 @@ type ActionDone struct {
 	// What the host logs, in order, as the Workflow SDK's runtime and
 	// step loggers log it during a delivery.
 	Logs []LogRecord `cbor:"logs,omitempty"`
+	// What the process remembers of the delivered run from now on,
+	// which the host keeps in place of what it remembered and hands
+	// the run's next delivery as DeliveryStart::memory. Unset
+	// leaves what it remembers; empty forgets it.
+	Memory *RunMemory `cbor:"memory,omitempty"`
 	// The runs whose end the delivery wrote, for the host's lifecycle
 	// hooks.
 	RunEnded []RunEnded `cbor:"runEnded,omitempty"`
@@ -1626,6 +1631,10 @@ type DeliveryStart struct {
 	// limit, which caps the hops a wait's timer takes. Unset, the World's
 	// queue takes a message due any time ahead.
 	MaxQueueDelayMs *Millis `cbor:"maxQueueDelayMs,omitempty"`
+	// What the host's process remembers of the delivered run from its
+	// earlier deliveries, as the host kept it from their
+	// Action::Done's `memory`; empty when it remembers nothing.
+	Memory *RunMemory `cbor:"memory,omitempty"`
 	// The World's methods, by their dotted names in the Workflow SDK's
 	// World (`events.createBatch`, `runs.getMany`), from which the core
 	// takes the optional members it uses (Features::from_methods).
@@ -3485,6 +3494,23 @@ type Registry struct {
 	Steps []RegisteredStep `cbor:"steps"`
 }
 
+// RepeatedSteps is what a process knows about the steps in one run's log, so its next
+// delivery only counts the events added since, as the Workflow SDK's
+// `RunTracker`.
+type RepeatedSteps struct {
+	// The length of the log counted so far.
+	Processed uint64 `cbor:"processed"`
+	// Each step name's count, in the order the names were first created.
+	ByName []StepNameCount `cbor:"byName,omitempty"`
+	// The last event counted.
+	LastEventID *EventID `cbor:"lastEventId,omitempty"`
+	// The step name of each open step, by its correlation ID.
+	OpenNames map[string]string `cbor:"openNames,omitempty"`
+	// The steps closed last, oldest first, so a slice that overlaps the
+	// events counted doesn't count a step twice.
+	RecentlyClosed []string `cbor:"recentlyClosed,omitempty"`
+}
+
 // ReplayDivergence is the recovery deliveries queued after a message's replay diverged.
 type ReplayDivergence struct {
 	// How many recovery deliveries were queued.
@@ -4360,6 +4386,16 @@ type RunList struct {
 	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
 }
 
+// RunMemory is what a process remembers of a run between its deliveries, as the
+// Workflow SDK keeps it in module state. The host keeps it by run, for
+// each World, for at most 1,000 runs (the SDK's `MAX_TRACKED_RUNS`),
+// forgetting the least recently used.
+type RunMemory struct {
+	// The run's step counts for the repeated-step warning, as the SDK's
+	// `RunTracker`.
+	RepeatedSteps *RepeatedSteps `cbor:"repeatedSteps,omitempty"`
+}
+
 // RunRecord is a run with its log counts.
 type RunRecord struct {
 	// The run.
@@ -4821,6 +4857,17 @@ type StepList struct {
 	Cursor *string `cbor:"cursor,omitempty"`
 	// The time window a World that limits how far back it reads searched.
 	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
+}
+
+// StepNameCount is how many times one step name was created in a run, and which of its
+// steps are open, as the Workflow SDK's `StepNameState`.
+type StepNameCount struct {
+	// The step name.
+	StepName string `cbor:"stepName"`
+	// The times it was created while no other step of the name was open.
+	Count uint32 `cbor:"count"`
+	// Its open steps' correlation IDs.
+	Open []string `cbor:"open,omitempty"`
 }
 
 // StepOutcome is how a step attempt ended.
@@ -5450,7 +5497,7 @@ type WorldResult struct {
 // objects: "bytes", "time", "object:Type", or "array:" or "map:" and a kind.
 var FieldKinds = map[string]map[string]string{
 	"ActionCommit":                                 {"commit": "object:StoreCommit"},
-	"ActionDone":                                   {"checkpoint": "object:CheckpointDone", "lingered": "object:LingerTimes", "logs": "array:object:LogRecord", "runEnded": "array:object:RunEnded"},
+	"ActionDone":                                   {"checkpoint": "object:CheckpointDone", "lingered": "object:LingerTimes", "logs": "array:object:LogRecord", "memory": "object:RunMemory", "runEnded": "array:object:RunEnded"},
 	"ActionLoadCheckpoint":                         {"run": "object:Run"},
 	"ActionSandboxReplay":                          {"events": "array:object:Event", "run": "object:Run"},
 	"ActionTimer":                                  {"at": "time"},
@@ -5514,7 +5561,7 @@ var FieldKinds = map[string]map[string]string{
 	"CommandStep":                                  {"input": "bytes", "inputError": "bytes"},
 	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
 	"DeliveryOutcomeRetry":                         {"error": "object:WorldError"},
-	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "quickjs": "object:QuickJsSettings", "registry": "object:Registry", "store": "object:StoreConfig"},
+	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "memory": "object:RunMemory", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "quickjs": "object:QuickJsSettings", "registry": "object:Registry", "store": "object:StoreConfig"},
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                             {"events": "array:object:Event"},
 	"EventList":                                    {"data": "array:object:Event", "pageInfo": "object:PageInfo"},
@@ -5583,6 +5630,7 @@ var FieldKinds = map[string]map[string]string{
 	"RateCreatedData":                              {"acquireAt": "time", "expiresAt": "time"},
 	"RateFailedData":                               {"acquireAt": "time", "expiresAt": "time"},
 	"Registry":                                     {"steps": "array:object:RegisteredStep"},
+	"RepeatedSteps":                                {"byName": "array:object:StepNameCount"},
 	"ReplayResultCompleted":                        {"output": "bytes"},
 	"ReplayResultFailed":                           {"error": "bytes", "report": "object:ThrownError"},
 	"RulesCallEventsCreate":                        {"input": "object:EventsCreateInput"},
@@ -5628,6 +5676,7 @@ var FieldKinds = map[string]map[string]string{
 	"RunInfo":                                      {"startedAt": "time"},
 	"RunInput":                                     {"input": "bytes", "startHook": "object:StartHook"},
 	"RunList":                                      {"data": "array:object:Run", "pageInfo": "object:PageInfo"},
+	"RunMemory":                                    {"repeatedSteps": "object:RepeatedSteps"},
 	"RunRecord":                                    {"run": "object:Run"},
 	"RunsListInput":                                {"pagination": "object:Pagination"},
 	"RunsSetAttributesInput":                       {"changes": "array:object:AttributeChange"},
@@ -6321,6 +6370,9 @@ func (v *ActionDone) fieldCount() int {
 	if v.Checkpoint != nil {
 		n++
 	}
+	if v.Memory != nil {
+		n++
+	}
 	return n
 }
 
@@ -6379,6 +6431,14 @@ func (v *ActionDone) encodeFields(e *encoder) {
 			e.null()
 		} else {
 			v.Checkpoint.encodeCBOR(e)
+		}
+	}
+	if v.Memory != nil {
+		e.text("memory")
+		if v.Memory == nil {
+			e.null()
+		} else {
+			v.Memory.encodeCBOR(e)
 		}
 	}
 }
@@ -6455,6 +6515,14 @@ func (v *ActionDone) decodeCBOR(d *decoder) {
 				p0 := new(CheckpointDone)
 				p0.decodeCBOR(d)
 				v.Checkpoint = p0
+			}
+		case "memory":
+			if d.null() {
+				v.Memory = nil
+			} else {
+				p0 := new(RunMemory)
+				p0.decodeCBOR(d)
+				v.Memory = p0
 			}
 		default:
 			d.skip()
@@ -13860,6 +13928,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.Optimizations != nil {
 		n++
 	}
+	if v.Memory != nil {
+		n++
+	}
 	return n
 }
 
@@ -13964,6 +14035,14 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 			(&Optimizations{}).encodeCBOR(e)
 		} else {
 			v.Optimizations.encodeCBOR(e)
+		}
+	}
+	if v.Memory != nil {
+		e.text("memory")
+		if v.Memory == nil {
+			(&RunMemory{}).encodeCBOR(e)
+		} else {
+			v.Memory.encodeCBOR(e)
 		}
 	}
 }
@@ -14090,6 +14169,14 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 				p0 := new(Optimizations)
 				p0.decodeCBOR(d)
 				v.Optimizations = p0
+			}
+		case "memory":
+			if d.null() {
+				v.Memory = nil
+			} else {
+				p0 := new(RunMemory)
+				p0.decodeCBOR(d)
+				v.Memory = p0
 			}
 		default:
 			d.skip()
@@ -22379,6 +22466,109 @@ func (v *Registry) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *RepeatedSteps) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RepeatedSteps) fieldCount() int {
+	n := 1
+	if v.LastEventID != nil {
+		n++
+	}
+	if len(v.ByName) != 0 {
+		n++
+	}
+	if len(v.OpenNames) != 0 {
+		n++
+	}
+	if len(v.RecentlyClosed) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *RepeatedSteps) encodeFields(e *encoder) {
+	e.text("processed")
+	e.uint(uint64(v.Processed))
+	if v.LastEventID != nil {
+		e.text("lastEventId")
+		e.text(string((*v.LastEventID)))
+	}
+	if len(v.ByName) != 0 {
+		e.text("byName")
+		e.arrayHeader(len(v.ByName))
+		for i0 := range v.ByName {
+			v.ByName[i0].encodeCBOR(e)
+		}
+	}
+	if len(v.OpenNames) != 0 {
+		e.text("openNames")
+		e.stringMap(v.OpenNames)
+	}
+	if len(v.RecentlyClosed) != 0 {
+		e.text("recentlyClosed")
+		e.arrayHeader(len(v.RecentlyClosed))
+		for _, item := range v.RecentlyClosed {
+			e.text(item)
+		}
+	}
+}
+
+func (v *RepeatedSteps) decodeCBOR(d *decoder) {
+	*v = RepeatedSteps{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "processed":
+			v.Processed = uint64(d.uint64())
+		case "lastEventId":
+			if d.null() {
+				v.LastEventID = nil
+			} else {
+				p0 := new(EventID)
+				(*p0) = EventID(d.text())
+				v.LastEventID = p0
+			}
+		case "byName":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]StepNameCount, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, StepNameCount{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.ByName = list0
+			} else {
+				v.ByName = nil
+			}
+		case "openNames":
+			v.OpenNames = d.stringMap()
+		case "recentlyClosed":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]string, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 string
+					value0 = d.text()
+					list0 = append(list0, value0)
+				}
+				v.RecentlyClosed = list0
+			} else {
+				v.RecentlyClosed = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RepeatedSteps", key)
+			return
+		}
+	}
+}
+
 func (v *ReplayDivergence) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -27032,6 +27222,57 @@ func (v *RunList) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *RunMemory) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunMemory) fieldCount() int {
+	n := 0
+	if v.RepeatedSteps != nil {
+		n++
+	}
+	return n
+}
+
+func (v *RunMemory) encodeFields(e *encoder) {
+	if v.RepeatedSteps != nil {
+		e.text("repeatedSteps")
+		if v.RepeatedSteps == nil {
+			e.null()
+		} else {
+			v.RepeatedSteps.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *RunMemory) decodeCBOR(d *decoder) {
+	*v = RunMemory{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "repeatedSteps":
+			if d.null() {
+				v.RepeatedSteps = nil
+			} else {
+				p0 := new(RepeatedSteps)
+				p0.decodeCBOR(d)
+				v.RepeatedSteps = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunMemory", key)
+			return
+		}
+	}
+}
+
 func (v *RunRecord) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -29191,6 +29432,68 @@ func (v *StepList) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("StepList", key)
+			return
+		}
+	}
+}
+
+func (v *StepNameCount) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepNameCount) fieldCount() int {
+	n := 2
+	if len(v.Open) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *StepNameCount) encodeFields(e *encoder) {
+	e.text("stepName")
+	e.text(v.StepName)
+	e.text("count")
+	e.uint(uint64(v.Count))
+	if len(v.Open) != 0 {
+		e.text("open")
+		e.arrayHeader(len(v.Open))
+		for _, item := range v.Open {
+			e.text(item)
+		}
+	}
+}
+
+func (v *StepNameCount) decodeCBOR(d *decoder) {
+	*v = StepNameCount{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "stepName":
+			v.StepName = d.text()
+		case "count":
+			v.Count = uint32(d.uint32())
+		case "open":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]string, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 string
+					value0 = d.text()
+					list0 = append(list0, value0)
+				}
+				v.Open = list0
+			} else {
+				v.Open = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepNameCount", key)
 			return
 		}
 	}
@@ -34454,6 +34757,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case RepeatedSteps:
+		v.encodeCBOR(e)
+	case *RepeatedSteps:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case ReplayDivergence:
 		v.encodeCBOR(e)
 	case *ReplayDivergence:
@@ -35194,6 +35505,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case RunMemory:
+		v.encodeCBOR(e)
+	case *RunMemory:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case RunRecord:
 		v.encodeCBOR(e)
 	case *RunRecord:
@@ -35467,6 +35786,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case StepList:
 		v.encodeCBOR(e)
 	case *StepList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepNameCount:
+		v.encodeCBOR(e)
+	case *StepNameCount:
 		if v == nil {
 			e.null()
 		} else {
@@ -36398,6 +36725,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *Registry:
 		v.decodeCBOR(d)
+	case *RepeatedSteps:
+		v.decodeCBOR(d)
 	case *ReplayDivergence:
 		v.decodeCBOR(d)
 	case *ReplayResult:
@@ -36586,6 +36915,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *RunList:
 		v.decodeCBOR(d)
+	case *RunMemory:
+		v.decodeCBOR(d)
 	case *RunRecord:
 		v.decodeCBOR(d)
 	case *RunRef:
@@ -36659,6 +36990,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *StepInvocation:
 		v.decodeCBOR(d)
 	case *StepList:
+		v.decodeCBOR(d)
+	case *StepNameCount:
 		v.decodeCBOR(d)
 	case *StepOutcome:
 		v.decodeCBOR(d)
@@ -39711,6 +40044,18 @@ func (v *Registry) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RepeatedSteps) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RepeatedSteps) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v ReplayDivergence) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -40815,6 +41160,18 @@ func (v *RunList) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunMemory) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunMemory) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v RunRecord) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -41219,6 +41576,18 @@ func (v StepList) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *StepList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepNameCount) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepNameCount) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

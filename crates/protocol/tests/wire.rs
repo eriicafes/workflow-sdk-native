@@ -411,6 +411,19 @@ fn worker_messages_round_trip() {
             optimistic_background_start: Some(true),
             retained_workflow: Some(false),
         },
+        memory: workflow_sdk_rs_protocol::worker::RunMemory {
+            repeated_steps: Some(workflow_sdk_rs_protocol::worker::RepeatedSteps {
+                processed: 4,
+                last_event_id: Some(EventId::from("evnt_01J4")),
+                by_name: vec![workflow_sdk_rs_protocol::worker::StepNameCount {
+                    step_name: "poll".into(),
+                    count: 2,
+                    open: vec!["step_01J2".into()],
+                }],
+                open_names: [("step_01J2".to_owned(), "poll".to_owned())].into(),
+                recently_closed: vec!["step_01J1".into()],
+            }),
+        },
     });
     round_trip(&Action::Replay {
         jobs: vec![
@@ -625,6 +638,7 @@ fn worker_messages_round_trip() {
         disable_run_ahead_live_order: false,
         disable_run_ahead: true,
         checkpoint: None,
+        memory: None,
     });
     round_trip(&Action::Done {
         outcome: DeliveryOutcome::Ack,
@@ -666,6 +680,7 @@ fn worker_messages_round_trip() {
                 fallback_reason: None,
             }),
         }),
+        memory: Some(Default::default()),
     });
     round_trip(&Action::WorldCall {
         id: ActionId(5),

@@ -30,7 +30,8 @@ use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
     ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, LingerTimes, LogLevel,
-    LogRecord, ReplayResult, RunEnded, RunInfo, StepCommand, StepInvocation, StepOutcome,
+    LogRecord, ReplayResult, RunEnded, RunInfo, RunMemory, StepCommand, StepInvocation,
+    StepOutcome,
 };
 use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
@@ -64,6 +65,8 @@ pub(crate) struct Delivery {
     disable_run_ahead: bool,
     /// What the host does with the run's checkpoints as the delivery ends.
     checkpoint: Option<CheckpointDone>,
+    /// What the process remembers of the orchestrator's run from now on.
+    memory: Option<RunMemory>,
     /// The ID the next World call or timer of the delivery takes.
     next_id: u32,
     /// The timer of the deadline of the orchestrator's read in flight.
@@ -211,6 +214,7 @@ impl Delivery {
             disable_live_order: false,
             disable_run_ahead: false,
             checkpoint: None,
+            memory: None,
             next_id: 1,
             deadline: None,
             abandoned: HashSet::new(),
@@ -258,6 +262,7 @@ impl Delivery {
             disable_run_ahead_live_order: self.disable_live_order,
             disable_run_ahead: self.disable_run_ahead,
             checkpoint: self.checkpoint.take(),
+            memory: self.memory.take(),
         }
     }
 
@@ -619,6 +624,7 @@ impl Delivery {
                     self.disable_live_order = orchestrator.live_order_disabled();
                     self.disable_run_ahead = orchestrator.run_ahead_disabled();
                     self.checkpoint = orchestrator.take_checkpoint();
+                    self.memory = orchestrator.take_memory();
                 }
                 self.machine = Machine::Done;
             }
@@ -1040,6 +1046,8 @@ pub(crate) struct Report {
     pub(crate) turbo_skipped_message_age_ms: Option<u64>,
     /// What the host does with the run's checkpoints.
     pub(crate) checkpoint: Option<CheckpointDone>,
+    /// What the process remembers of the run from now on.
+    pub(crate) memory: Option<RunMemory>,
 }
 
 #[cfg(test)]

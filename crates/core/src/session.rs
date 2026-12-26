@@ -406,6 +406,7 @@ impl Session {
             disable_run_ahead_live_order: report.disable_run_ahead_live_order,
             disable_run_ahead: report.disable_run_ahead,
             checkpoint: report.checkpoint,
+            memory: report.memory,
         });
     }
 
@@ -744,6 +745,7 @@ mod tests {
             registry: Default::default(),
             limits: Default::default(),
             optimizations: Default::default(),
+            memory: Default::default(),
         }
     }
 

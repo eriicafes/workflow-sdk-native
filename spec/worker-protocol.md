@@ -143,7 +143,8 @@ loop:
   nearing its event limit (at half, 80% and 95% of it), a step the run
   keeps repeating (`Limits.repeatedStepWarningThreshold`, 100 by default,
   again at 5 and 10 times that; steps of one name that run concurrently
-  count once), and a step that keeps running out of retries
+  count once; only step names created in the events not counted before
+  are checked), and a step that keeps running out of retries
   (`retryExhaustionWarningThreshold`, 10 by default: a `step_failed` after
   a retry and a new start, with its attempt past the step's `maxRetries`,
   or any such failure of a step the registry doesn't list). `0` turns a
@@ -151,6 +152,20 @@ loop:
   `QUICKJS_SNAPSHOT_REMEDIATION`, which suggests the SDK's snapshotting
   QuickJS VM, only for a run on `node` when `DeliveryStart.workflowVms`
   reports a host that runs it.
+- `Done.memory` is what the process remembers of an orchestrator
+  delivery's run from now on, as the SDK keeps it in module state: the
+  host keeps it by run, for each World, for at most 1,000 runs (the SDK's
+  `MAX_TRACKED_RUNS`, least recently used forgotten), in place of what it
+  kept, and hands it to the run's next orchestrator delivery as
+  `DeliveryStart.memory`. Unset leaves what the host keeps; empty forgets
+  it. It holds the run's step counts for the repeated-step warning (the
+  SDK's `RunTracker`): a log that continues the counts as a pure append is
+  counted from where they stopped, another full log afresh, and the log
+  after a restored checkpoint is a partial slice, added to the counts
+  after the last event they hold, or whole when they hold none of it. The
+  core hands counts back only for a run on QuickJS that created a step: a
+  run on `node` replays its whole log, whose counts come out the same
+  afresh.
 - The push's `Events` carry only the events' IDs, which hold their slots:
   the core reads the events it does not know from the log.
 - `DeliveryStart.registry` lists the workflows and steps the SDK registered,

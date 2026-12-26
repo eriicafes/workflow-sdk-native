@@ -56,8 +56,8 @@ use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
     ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, Command, CommandReply, DeliveryOutcome,
-    DeliveryStart, InlinePolicy, LogLevel, LogRecord, ReplayResult, RunInfo, StepInvocation,
-    StepOutcome,
+    DeliveryStart, InlinePolicy, LogLevel, LogRecord, RepeatedSteps, ReplayResult, RunInfo,
+    StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
@@ -195,6 +195,11 @@ pub(crate) struct OrchestratorDelivery {
     /// The run's input as `runs.get` returned it with all its data, for a
     /// log that holds no creation.
     run_input: Option<Payload>,
+    /// What the process remembers of the run's steps for the repeated-step
+    /// warning, from its earlier deliveries and this one's counts.
+    repeated: Option<RepeatedSteps>,
+    /// Whether this delivery changed what the process remembers of the run.
+    remembered: bool,
     log: Log,
     /// The run's in-band count as of the last read or write, which fences
     /// the orchestrator's writes.
@@ -690,6 +695,8 @@ impl OrchestratorDelivery {
             keys_read: false,
             unopened: std::cell::Cell::new(None),
             run_input: None,
+            repeated: start.memory.repeated_steps.clone(),
+            remembered: false,
             log: Log::default(),
             in_band: 0,
             pass: None,

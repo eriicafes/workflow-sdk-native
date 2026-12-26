@@ -21,7 +21,7 @@ use workflow_sdk_rs_core::protocol::store::{StoreAnswer, StoreCommit, StoreReque
 use workflow_sdk_rs_core::protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_core::protocol::worker::{
     Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Job, LogLevel, LogRecord, ReplayResult,
-    RunEnded, StepInvocation, StepOutcome,
+    RunEnded, RunMemory, StepInvocation, StepOutcome,
 };
 use workflow_sdk_rs_core::protocol::world::{
     EventBatchResult, EventResult, WorldCall, WorldError, WorldResult,
@@ -96,6 +96,9 @@ pub struct Runtime {
     /// the `occurredAt` it was sent, as the SDK's `disableRunAheadFor`
     /// records: the deliveries this process starts after run no run-ahead.
     run_ahead_disabled: AtomicBool,
+    /// What the process remembers of the World's runs between their
+    /// deliveries.
+    memories: Mutex<Memories>,
 }
 
 impl Runtime {
@@ -110,6 +113,7 @@ impl Runtime {
             sent_once: Mutex::default(),
             live_order_disabled: AtomicBool::new(false),
             run_ahead_disabled: AtomicBool::new(false),
+            memories: Mutex::default(),
         }
     }
 
@@ -381,6 +385,11 @@ impl Runtime {
             registry: registry.protocol(),
             limits: self.limits(registry),
             optimizations: crate::limits::optimizations(),
+            memory: if orchestrator {
+                lock(&self.memories).get(&run_id)
+            } else {
+                RunMemory::default()
+            },
         };
         let (machine, first) = Machine::start(start);
         let delivery = Arc::new(Mutex::new(machine));
@@ -513,7 +522,11 @@ impl Runtime {
                         // Only a host that runs a sandboxed engine holds
                         // checkpoints.
                         checkpoint: _,
+                        memory,
                     } => {
+                        if let Some(memory) = memory.filter(|_| orchestrator) {
+                            lock(&self.memories).set(&run_id, memory);
+                        }
                         for (_, (span, outcome)) in lock(&open_steps).drain() {
                             span.end(&outcome);
                         }
@@ -709,6 +722,49 @@ async fn push(
         None => tracing::debug!(run_id = %run_id, "live event feed stopped, polling only"),
     }
     let _ = answers.send(Answer::Watched { live: false });
+}
+
+/// What the process remembers of a World's runs between their deliveries,
+/// as the core hands it back, forgetting the least recently used run past
+/// [`Memories::LIMIT`].
+#[derive(Default)]
+struct Memories {
+    runs: HashMap<RunId, RunMemory>,
+    order: VecDeque<RunId>,
+}
+
+impl Memories {
+    /// The most runs remembered, the Workflow SDK's `MAX_TRACKED_RUNS`.
+    const LIMIT: usize = 1_000;
+
+    /// What the process remembers of `run_id`, marking it the most
+    /// recently used.
+    fn get(&mut self, run_id: &RunId) -> RunMemory {
+        let Some(memory) = self.runs.get(run_id) else {
+            return RunMemory::default();
+        };
+        let memory = memory.clone();
+        self.order.retain(|run| run != run_id);
+        self.order.push_back(run_id.clone());
+        memory
+    }
+
+    /// Keeps `memory` as what the process remembers of `run_id`; an empty
+    /// one forgets the run.
+    fn set(&mut self, run_id: &RunId, memory: RunMemory) {
+        self.order.retain(|run| run != run_id);
+        self.runs.remove(run_id);
+        if memory.is_empty() {
+            return;
+        }
+        self.runs.insert(run_id.clone(), memory);
+        self.order.push_back(run_id.clone());
+        while self.runs.len() > Self::LIMIT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.runs.remove(&oldest);
+            }
+        }
+    }
 }
 
 /// A set of the newest keys, bounded as the core asks for its keyed calls.

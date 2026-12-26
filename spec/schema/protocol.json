@@ -398,6 +398,17 @@
                 }
               ],
               "description": "What the host does with the checkpoints of a run on a sandboxed\nengine as the delivery ends: capture the suspended workflow it\nholds, drop its parked heap, delete its stored snapshot, and\nwhat the process remembers of its snapshot threshold."
+            },
+            "memory": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunMemory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the process remembers of the delivered run from now on,\nwhich the host keeps in place of what it remembered and hands\nthe run's next delivery as [`DeliveryStart::memory`]. Unset\nleaves what it remembers; empty forgets it."
             }
           },
           "required": [
@@ -4139,6 +4150,10 @@
         "optimizations": {
           "$ref": "#/$defs/Optimizations",
           "description": "The runtime optimizations the host's environment turns on or off, as\nthe Workflow SDK's environment variables do; unset fields take the\nSDK's defaults."
+        },
+        "memory": {
+          "$ref": "#/$defs/RunMemory",
+          "description": "What the host's process remembers of the delivered run from its\nearlier deliveries, as the host kept it from their\n[`Action::Done`]'s `memory`; empty when it remembers nothing."
         }
       },
       "required": [
@@ -9381,6 +9396,53 @@
       ],
       "description": "The workflows and steps an SDK has registered."
     },
+    "RepeatedSteps": {
+      "type": "object",
+      "properties": {
+        "processed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The length of the log counted so far."
+        },
+        "lastEventId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last event counted."
+        },
+        "byName": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StepNameCount"
+          },
+          "description": "Each step name's count, in the order the names were first created."
+        },
+        "openNames": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The step name of each open step, by its correlation ID."
+        },
+        "recentlyClosed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The steps closed last, oldest first, so a slice that overlaps the\nevents counted doesn't count a step twice."
+        }
+      },
+      "required": [
+        "processed"
+      ],
+      "description": "What a process knows about the steps in one run's log, so its next\ndelivery only counts the events added since, as the Workflow SDK's\n`RunTracker`."
+    },
     "ReplayDivergence": {
       "type": "object",
       "properties": {
@@ -11533,6 +11595,23 @@
       ],
       "description": "A page of a list of items."
     },
+    "RunMemory": {
+      "type": "object",
+      "properties": {
+        "repeatedSteps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepeatedSteps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's step counts for the repeated-step warning, as the SDK's\n`RunTracker`."
+        }
+      },
+      "description": "What a process remembers of a run between its deliveries, as the\nWorkflow SDK keeps it in module state. The host keeps it by run, for\neach World, for at most 1,000 runs (the SDK's `MAX_TRACKED_RUNS`),\nforgetting the least recently used."
+    },
     "RunRecord": {
       "type": "object",
       "properties": {
@@ -12731,6 +12810,33 @@
         "hasMore"
       ],
       "description": "A page of a list of items."
+    },
+    "StepNameCount": {
+      "type": "object",
+      "properties": {
+        "stepName": {
+          "type": "string",
+          "description": "The step name."
+        },
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The times it was created while no other step of the name was open."
+        },
+        "open": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its open steps' correlation IDs."
+        }
+      },
+      "required": [
+        "stepName",
+        "count"
+      ],
+      "description": "How many times one step name was created in a run, and which of its\nsteps are open, as the Workflow SDK's `StepNameState`."
     },
     "StepOutcome": {
       "oneOf": [
