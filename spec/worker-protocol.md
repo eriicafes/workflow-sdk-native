@@ -115,7 +115,8 @@ loop:
   the end of the inline window), `quickjs-continue` (the same, or a spent
   replay budget, for a run on QuickJS), `superseded` (a write the fence refused),
   `start-conflict-restart` (a `run_started` that conflicted with an earlier
-  start), `run-ahead-restart:<reason>` (a World that answered a marked write
+  start; once per delivery, as the SDK: a second conflict ends the delivery
+  with `Retry`), `run-ahead-restart:<reason>` (a World that answered a marked write
   without its mark, or on a sandboxed engine another writer's event that
   displaced an outcome written ahead). `Done.handoff` reports a delivery that handed its run to the next
   delivery of its message (`Redeliver{after: 0}`). Whenever either is set,

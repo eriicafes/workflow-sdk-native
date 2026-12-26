@@ -1948,6 +1948,7 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   v.done({ type: 'ack' }).write(`${ATTR_SOURCE} (allowReservedAttributes)`);
 }
 
+
 console.log('step ids', ids.slice(0, 2), 'key', stepDispatchIdempotencyKey(ids[0], STEP));
 
 // Fails the run with `error`, as the SDK's failRun writes it.
@@ -4381,4 +4382,22 @@ const setupFailed = (message) => `Fatal runtime error during workflow setup: ${m
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: { eventType: 'run_failed', data, specVersion: 8 } } });
   v.answer(c, eventResult({ ...event('run_failed', data, NOW), specVersion: 8 }));
   v.done({ type: 'ack' }, { errors: [setupFailed(message)] }).write(`${VM_SOURCE} (turbo: no run read, so the write's spec version is specVersionForRunWrite(undefined), uncompressed)`);
+}
+
+// A delivery restarts in place after a start conflict once: a second
+// conflict is thrown, as restartAfterStartConflict refuses once
+// startConflictRestarted is set, and the delivery is delivered again.
+{
+  const v = new Vector('orchestrator-start-conflict-twice', 'a run_started refused again after the delivery restarted for an earlier start fails the delivery, to be delivered again', deliveryStart());
+  read(v, { status: 'pending' }, [runCreated()], 1);
+  const [s] = v.calls(call.create(newEvent('run_started'), 1, 1));
+  v.answer(s, err('run_already_started', 'run already started'));
+  v.info(START_CONFLICT_RESTART, { workflowRunId: RUN_ID, turbo: false, code: 'RUN_ALREADY_STARTED', deliveryCount: 1 });
+  const [get] = v.calls(call.runsGet());
+  v.answer(get, ok({ run: run({ status: 'pending' }) }));
+  const [list] = v.calls(call.list());
+  v.answer(list, ok({ events: eventsPage({ data: [runCreated()], seqInBand: 1 }) }));
+  const [again] = v.calls(call.create(newEvent('run_started'), 1, 1));
+  v.answer(again, err('run_already_started', 'run already started'));
+  v.done({ type: 'retry', message: 'events.create failed (run_already_started): run already started' }, { exitReason: 'start-conflict-restart' }).write(`${SPEC9} > restartAfterStartConflict (startConflictRestarted)`);
 }

@@ -243,6 +243,9 @@ pub(crate) struct OrchestratorDelivery {
     /// The World answered a marked write without its mark, as the SDK's
     /// `disableRunAheadLiveOrderFor` records: no write carries one after.
     live_order_disabled: bool,
+    /// The delivery restarted in place after its `run_started` conflicted
+    /// with an earlier start, as the SDK's `startConflictRestarted`.
+    start_conflict_restarted: bool,
     /// The times the delivery restarted in place after its run-ahead
     /// stopped, as the SDK's `runAheadRestarts`: it runs ahead no more
     /// after one.
@@ -673,6 +676,7 @@ impl OrchestratorDelivery {
             checkpoint: checkpoint::Checkpoints::default(),
             mark_sent: None,
             live_order_disabled: false,
+            start_conflict_restarted: false,
             run_ahead_restarts: 0,
             resume: crate::resume::Tracking::from_message(
                 message.hook_resume_timing.as_ref(),
@@ -791,8 +795,14 @@ impl OrchestratorDelivery {
 
     /// Continues in place from a fresh read after the run's `run_started`
     /// conflicted with an earlier start, as the SDK's exit
-    /// `start-conflict-restart`.
+    /// `start-conflict-restart`. As the SDK's `restartAfterStartConflict`,
+    /// a delivery restarts so once: a later conflict fails the delivery, to
+    /// be delivered again, as the SDK throws the conflict.
     pub(super) fn restart_after_start_conflict(&mut self, error: &WorldError) -> Action {
+        if self.start_conflict_restarted {
+            return retry(call_failed("events.create", error));
+        }
+        self.start_conflict_restarted = true;
         let mut attributes = vec![
             ("workflowRunId", self.message.run_id.0.clone().into()),
             ("turbo", self.turbo.into()),
