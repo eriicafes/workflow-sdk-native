@@ -87,10 +87,15 @@ async fn wakes_child() -> Result<(usize, u32), workflow::Error> {
 /// Tries to resume a hook in workflow code.
 #[workflow]
 async fn resumes_in_workflow() -> Result<String, workflow::Error> {
-    match workflow::resume_hook("anything", &true).await {
+    match resume_anything().await {
         Ok(()) => Ok("resumed".to_owned()),
         Err(error) => Ok(error.message().to_owned()),
     }
+}
+
+/// Resumes a hook, out of `#[workflow]`'s sight, which refuses the call.
+async fn resume_anything() -> Result<(), workflow::Error> {
+    workflow::resume_hook("anything", &true).await
 }
 
 /// Awaits a run handle it was given in a step.

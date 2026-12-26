@@ -266,7 +266,13 @@ fn workflow_function(
     quote! {
         #[allow(non_snake_case)]
         #[doc(hidden)]
-        async fn #body_ident(#(#arg_names: #arg_types),*) -> #output #block
+        async fn #body_ident(#(#arg_names: #arg_types),*) -> #output {
+            // A bare `select!` in the body is the SDK's, whatever the
+            // module imports.
+            #[allow(unused_imports)]
+            use ::workflow::select;
+            #block
+        }
 
         #[allow(non_snake_case)]
         #[doc(hidden)]
@@ -703,57 +709,351 @@ fn entry_ident(name: &Ident) -> Ident {
     format_ident!("__workflow_step_{}", name)
 }
 
-/// Rejects what makes workflow code nondeterministic: `tokio::spawn`, which
-/// runs code outside the replay, and Tokio's and futures' `select!`, which
-/// pick at random. `workflow::select!`, and a `select!` imported from it,
-/// pass.
+/// Rejects what workflow code may not do, as far as the body shows it:
+/// spawning tasks or threads, reading the system clock or randomness,
+/// Tokio's timers, blocking sleeps, file, network and process I/O, HTTP
+/// clients, resuming hooks, and Tokio's and futures' `select!`, which pick
+/// at random. Each error names what to use instead. The check reads paths
+/// as written, so it also catches a refused path the body imports under
+/// another name; a name imported outside the body, or a call in a helper,
+/// is for clippy's `disallowed-methods`, which `#[workflow]` denies on the
+/// body.
 fn reject_nondeterminism(item: &ItemFn) -> syn::Result<()> {
-    struct Finder(Option<Error>);
-
-    impl<'ast> Visit<'ast> for Finder {
-        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-            if let Expr::Path(path) = call.func.as_ref() {
-                let segments: Vec<String> = path
-                    .path
-                    .segments
-                    .iter()
-                    .map(|segment| segment.ident.to_string())
-                    .collect();
-                if segments.len() >= 2 && segments.ends_with(&["spawn".into()]) {
-                    let module = &segments[segments.len() - 2];
-                    if module == "tokio" || module == "task" {
-                        self.0.get_or_insert(Error::new(
-                            path.span(),
-                            "workflow code cannot spawn tasks: they run outside the replay; use workflow::future::join or select",
-                        ));
-                    }
-                }
-            }
-            syn::visit::visit_expr_call(self, call);
-        }
-
-        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-            let segments = &mac.path.segments;
-            let random = segments
-                .last()
-                .is_some_and(|segment| segment.ident == "select")
-                && segments.first().is_some_and(|segment| {
-                    matches!(
-                        segment.ident.to_string().as_str(),
-                        "tokio" | "futures" | "futures_util" | "futures_lite"
-                    )
-                });
-            if random {
-                self.0.get_or_insert(Error::new(
-                    mac.path.span(),
-                    "this select! picks a ready future at random, which a replay cannot repeat; use workflow::select!, which picks the first in order",
-                ));
-            }
-            syn::visit::visit_macro(self, mac);
-        }
-    }
-
     let mut finder = Finder(None);
     finder.visit_block(&item.block);
     finder.0.map_or(Ok(()), Err)
+}
+
+/// Collects the refused uses of a workflow body.
+struct Finder(Option<Error>);
+
+impl Finder {
+    fn refuse(&mut self, span: Span, message: String) {
+        let error = Error::new(span, message);
+        match &mut self.0 {
+            Some(errors) => errors.combine(error),
+            None => self.0 = Some(error),
+        }
+    }
+
+    /// Refuses `segments`, a path as written, when workflow code may not
+    /// use it.
+    fn check_path(&mut self, segments: &[String], span: Span) {
+        if let Some(message) = refused_path(segments) {
+            self.refuse(span, message);
+        }
+    }
+
+    /// Visits the expressions of a macro's arguments where they parse as
+    /// expressions, as those of `format!`, `vec!` and `join!` do.
+    fn visit_macro_tokens(&mut self, mac: &syn::Macro) {
+        let is_select = mac
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "select");
+        if is_select && let Ok(branches) = mac.parse_body::<Branches>() {
+            for branch in &branches.0 {
+                self.visit_pat(&branch.pattern);
+                self.visit_expr(&branch.future);
+                self.visit_expr(&branch.handler);
+            }
+            return;
+        }
+        let parser = Punctuated::<Expr, Token![,]>::parse_terminated;
+        if let Ok(exprs) = mac.parse_body_with(parser) {
+            for expr in &exprs {
+                self.visit_expr(expr);
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Finder {
+    fn visit_path(&mut self, path: &'ast Path) {
+        self.check_path(&path_segments(path), path.span());
+        syn::visit::visit_path(self, path);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        let method = call.method.to_string();
+        let args = call.args.len();
+        let message = match method.as_str() {
+            "spawn" | "spawn_blocking" | "spawn_local" => Some(SPAWN.to_owned()),
+            "resume_hook" | "resume_webhook" => Some(RESUME.to_owned()),
+            // TypedHook::resume(token, payload) and
+            // TypedHook::resume_on(client, token, payload).
+            "resume" if args == 2 => Some(RESUME.to_owned()),
+            "resume_on" if args == 3 => Some(RESUME.to_owned()),
+            _ => None,
+        };
+        if let Some(message) = message {
+            self.refuse(call.method.span(), message);
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        let mut prefix = Vec::new();
+        self.visit_use_tree_paths(&item.tree, &mut prefix);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        let segments = path_segments(&mac.path);
+        let random_select = segments.last().is_some_and(|last| last == "select")
+            && segments
+                .first()
+                .is_some_and(|first| RANDOM_SELECT_CRATES.contains(&first.as_str()));
+        if random_select {
+            self.refuse(mac.path.span(), RANDOM_SELECT.to_owned());
+        }
+        self.visit_macro_tokens(mac);
+        syn::visit::visit_macro(self, mac);
+    }
+}
+
+impl Finder {
+    /// Checks each path a `use` in the body imports.
+    fn visit_use_tree_paths(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.visit_use_tree_paths(&path.tree, prefix);
+                prefix.pop();
+            }
+            syn::UseTree::Name(name) => self.check_use(prefix, &name.ident),
+            syn::UseTree::Rename(rename) => self.check_use(prefix, &rename.ident),
+            syn::UseTree::Glob(glob) => {
+                if let Some(message) = refused_module(prefix) {
+                    self.refuse(glob.star_token.span(), message);
+                }
+            }
+            syn::UseTree::Group(group) => {
+                for tree in &group.items {
+                    self.visit_use_tree_paths(tree, prefix);
+                }
+            }
+        }
+    }
+
+    fn check_use(&mut self, prefix: &[String], ident: &Ident) {
+        let mut segments = prefix.to_vec();
+        segments.push(ident.to_string());
+        let selects = segments.last().is_some_and(|last| last == "select")
+            && segments
+                .first()
+                .is_some_and(|first| RANDOM_SELECT_CRATES.contains(&first.as_str()));
+        if selects {
+            self.refuse(ident.span(), RANDOM_SELECT.to_owned());
+            return;
+        }
+        // A bare name is checked where it is used; an imported one is
+        // checked by the path it imports.
+        if segments.len() > 1 {
+            self.check_path(&segments, ident.span());
+        }
+    }
+}
+
+const SPAWN: &str = "workflow code cannot spawn tasks, threads or processes: they run outside the replay; run futures together with workflow::join!, workflow::select! or workflow::future's combinators, and do other work in a step";
+const RESUME: &str = "workflow code cannot resume hooks: resume them from a step or outside the run; a workflow receives its own hook's payloads by awaiting the hook";
+const RANDOM_SELECT: &str = "this select! picks a ready future at random, which a replay cannot repeat; use workflow::select!, which picks the first in order";
+const CLOCK: &str = "workflow code cannot read the system clock, which differs on every replay; use workflow::now(), the run's replayed time";
+const RANDOM: &str = "workflow code cannot draw its own randomness, which differs on every replay; use workflow::random(), workflow::random_bytes() or workflow::uuid(), which replay the same values";
+const TIMER: &str = "workflow code cannot use Tokio's timers or block its thread to wait; use workflow::sleep or workflow::sleep_until, which the run records, or AbortSignal::timeout";
+const IO: &str = "workflow code cannot do file, network or process I/O, which a replay would repeat; do it in a step";
+const HTTP: &str =
+    "workflow code cannot make HTTP requests, which a replay would repeat; make them in a step";
+
+/// The crates whose `select!` picks a ready future at random.
+const RANDOM_SELECT_CRATES: &[&str] = &["tokio", "futures", "futures_util", "futures_lite"];
+
+/// The error of a path workflow code may not use, as written: a full
+/// path, a path through an imported module, or a bare name.
+fn refused_path(segments: &[String]) -> Option<String> {
+    let names: Vec<&str> = segments.iter().map(String::as_str).collect();
+    let last = *names.last()?;
+    if names.first() == Some(&"workflow") {
+        return matches!(last, "resume_hook" | "resume_webhook").then(|| RESUME.to_owned());
+    }
+    let parent = names.len().checked_sub(2).map(|index| names[index]);
+    let message = match (parent, last) {
+        (_, "spawn_blocking" | "spawn_local") => SPAWN,
+        (None | Some("tokio" | "task" | "thread" | "runtime" | "rt"), "spawn") => SPAWN,
+        (Some("thread"), "scope") => SPAWN,
+        (Some("SystemTime" | "Instant" | "Utc" | "Local"), "now") => CLOCK,
+        (Some("OffsetDateTime"), "now_utc" | "now_local") => CLOCK,
+        (None, "thread_rng") => RANDOM,
+        (Some("Uuid"), "new_v4" | "now_v7" | "new_v7" | "now_v1" | "now_v6") => RANDOM,
+        (
+            Some("time"),
+            "sleep" | "sleep_until" | "interval" | "interval_at" | "timeout" | "timeout_at",
+        ) => TIMER,
+        (Some("thread"), "sleep" | "park" | "park_timeout") => TIMER,
+        (Some("File"), "open" | "create" | "create_new" | "options") => IO,
+        (Some("TcpStream" | "TcpListener" | "UdpSocket" | "UnixStream" | "UnixListener"), _) => IO,
+        (_, "resume_hook" | "resume_webhook") => RESUME,
+        _ => return refused_module(&segments[..segments.len() - 1]),
+    };
+    Some(message.to_owned())
+}
+
+/// The error of a module workflow code may not use anything of.
+fn refused_module(segments: &[String]) -> Option<String> {
+    let names: Vec<&str> = segments.iter().map(String::as_str).collect();
+    let first = *names.first()?;
+    let message = match first {
+        "rand" | "fastrand" | "getrandom" | "oorandom" => RANDOM,
+        "reqwest" | "ureq" | "hyper" | "surf" | "isahc" => HTTP,
+        "fs" | "process" => IO,
+        "std" | "tokio" | "async_std" | "smol" => match names.get(1) {
+            Some(&("fs" | "process")) => IO,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(message.to_owned())
+}
+
+fn path_segments(path: &Path) -> Vec<String> {
+    path.segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(body: TokenStream2) -> Result<(), String> {
+        let item: ItemFn = syn::parse2(quote!(async fn run() { #body })).unwrap();
+        reject_nondeterminism(&item).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn refuses_what_workflow_code_may_not_use() {
+        let refused = [
+            (quote!(tokio::spawn(async {});), "spawn"),
+            (quote!(std::thread::spawn(|| ());), "spawn"),
+            (quote!(spawn(async {});), "spawn"),
+            (quote!(tokio::task::spawn_blocking(|| ());), "spawn"),
+            (quote!(spawn_local(async {});), "spawn"),
+            (quote!(handle.spawn(async {});), "spawn"),
+            (
+                quote!(let now = std::time::SystemTime::now();),
+                "workflow::now",
+            ),
+            (quote!(let now = Instant::now();), "workflow::now"),
+            (quote!(let value: u32 = rand::random();), "workflow::random"),
+            (quote!(let rng = thread_rng();), "workflow::random"),
+            (quote!(let id = uuid::Uuid::new_v4();), "workflow::uuid"),
+            (
+                quote!(tokio::time::sleep(duration).await;),
+                "workflow::sleep",
+            ),
+            (
+                quote!(time::timeout(duration, step()).await;),
+                "workflow::sleep",
+            ),
+            (quote!(std::thread::sleep(duration);), "workflow::sleep"),
+            (
+                quote!(let text = std::fs::read_to_string(path);),
+                "in a step",
+            ),
+            (quote!(let file = File::open(path);), "in a step"),
+            (quote!(let body = reqwest::get(url).await;), "HTTP"),
+            (
+                quote!(client.resume_hook(&token, &payload).await;),
+                "resume hooks",
+            ),
+            (
+                quote!(APPROVAL.resume(&token, &payload).await;),
+                "resume hooks",
+            ),
+            (
+                quote!(APPROVAL.resume_on(&client, &token, &payload).await;),
+                "resume hooks",
+            ),
+            (
+                quote!(workflow::resume_hook(&token, &payload).await;),
+                "resume hooks",
+            ),
+            (
+                quote!(tokio::select! { a = one => a, b = two => b };),
+                "at random",
+            ),
+            (quote!(futures::select! { a = one => a };), "at random"),
+            (
+                quote!(
+                    use tokio::spawn as go;
+                ),
+                "spawn",
+            ),
+            (
+                quote!(
+                    use tokio::select;
+                ),
+                "at random",
+            ),
+            (
+                quote!(
+                    use tokio::time::{self, sleep};
+                ),
+                "workflow::sleep",
+            ),
+            (
+                quote!(
+                    use rand::*;
+                ),
+                "workflow::random",
+            ),
+            (quote!(println!("{:?}", tokio::spawn(async {}));), "spawn"),
+            (
+                quote!(workflow::join!(step(), tokio::time::sleep(duration));),
+                "workflow::sleep",
+            ),
+            (
+                quote!(workflow::select! { () = tokio::time::sleep(duration) => () };),
+                "workflow::sleep",
+            ),
+        ];
+        for (body, expected) in refused {
+            let error = check(body.clone()).expect_err(&body.to_string());
+            assert!(error.contains(expected), "{body}: {error}");
+        }
+    }
+
+    #[test]
+    fn accepts_workflow_operations() {
+        let accepted = [
+            quote!(workflow::sleep(Duration::from_secs(1)).await;),
+            quote!(let now = workflow::now();),
+            quote!(workflow::select! { a = one => a, b = two => b };),
+            quote!(select! { a = one => a };),
+            quote!(futures::select_biased! { a = one => a };),
+            quote!(let address = std::net::Ipv4Addr::new(127, 0, 0, 1);),
+            quote!(generator.resume(value);),
+            quote!(let signal = workflow::AbortSignal::timeout(duration);),
+            quote!(
+                use std::collections::HashMap;
+            ),
+        ];
+        for body in accepted {
+            check(body.clone()).unwrap_or_else(|error| panic!("{body}: {error}"));
+        }
+    }
+
+    #[test]
+    fn reports_every_refused_use() {
+        let item: ItemFn = syn::parse2(quote! {
+            async fn run() {
+                tokio::spawn(async {});
+                let now = std::time::SystemTime::now();
+            }
+        })
+        .unwrap();
+        let errors = reject_nondeterminism(&item).unwrap_err();
+        assert_eq!(errors.into_iter().count(), 2);
+    }
 }

@@ -47,9 +47,15 @@ async fn takes_an_order() -> Result<Order, workflow::Error> {
     let hook = ORDERS.create_with(options);
     let order = hook.await?;
     // Workflow code cannot resume hooks.
-    let refused = ORDERS.resume("orders:1", &order).await.unwrap_err();
+    let refused = resume_order(&order).await.unwrap_err();
     assert_eq!(refused.name(), "UnavailableInWorkflowContextError");
     Ok(order)
+}
+
+/// Resumes the order hook, out of `#[workflow]`'s sight, which refuses the
+/// call.
+async fn resume_order(order: &Order) -> Result<(), workflow::Error> {
+    ORDERS.resume("orders:1", order).await
 }
 
 #[workflow]
