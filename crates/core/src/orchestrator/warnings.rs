@@ -45,6 +45,14 @@ const QUICKJS_SNAPSHOT_REMEDIATION: &str = "Run long-running workflows on the Qu
      QuickJS runs resume without replaying the full event log and are exempt from the default \
      per-run event limit. Runs keep the VM they started with.";
 
+/// The hint the SDK's event-limit warning gives a run on QuickJS, which
+/// still has a ceiling.
+const QUICKJS_CEILING_HINT: &str = "This QuickJS run is still subject to the limit because it was \
+     not started with a positive snapshot threshold (WORKFLOW_SNAPSHOT_THRESHOLD=0, or \
+     WORKFLOW_VM=quickjs was not set where the run was started). If you are intending to use the \
+     QuickJS runtime, ensure WORKFLOW_VM is set consistently and `WORKFLOW_SNAPSHOT_THRESHOLD` is \
+     set to a positive value.";
+
 impl OrchestratorDelivery {
     /// Adds the warnings the run's log calls for to the delivery's, as the
     /// SDK checks the log before each replay.
@@ -346,8 +354,11 @@ impl OrchestratorDelivery {
             .copied()
             .rfind(|fraction| count as f64 >= (f64::from(limit) * fraction).ceil())?;
         let run_id = &self.message.run_id.0;
-        // Only a host that runs the SDK's QuickJS VM suggests it.
-        let hint = if self.start.workflow_vms.contains(&WorkflowVm::Quickjs) {
+        // Only a host that runs the SDK's QuickJS VM suggests it; a run on
+        // it is told why it still has a ceiling.
+        let hint = if self.engine() == Ok(WorkflowVm::Quickjs) {
+            format!(" {QUICKJS_CEILING_HINT}")
+        } else if self.start.workflow_vms.contains(&WorkflowVm::Quickjs) {
             format!(" {QUICKJS_SNAPSHOT_REMEDIATION}")
         } else {
             String::new()
