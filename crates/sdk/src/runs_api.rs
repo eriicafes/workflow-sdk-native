@@ -177,7 +177,7 @@ impl<T> Run<T> {
     async fn found_info(&self) -> Result<RunInfo, Error> {
         self.info()
             .await?
-            .ok_or_else(|| crate::client::run_not_found(&self.id.0))
+            .ok_or_else(|| Error::run_not_found(&self.id.0))
     }
 
     fn client(&self) -> Client {
@@ -503,13 +503,9 @@ async fn get_hook_by_token_body(client: Client, token: String) -> Result<Hook, E
     };
     match client.world.hooks().get_by_token(input).await {
         Ok(hook) => Ok(hook),
-        Err(error) if error.code == WorldErrorCode::NotFound => Err(Error::of_kind(
-            crate::ErrorKind::HookNotFound(crate::HookNotFoundError {
-                token: token.clone(),
-            }),
-            format!("Hook not found for token \"{token}\""),
-        )
-        .into_fatal()),
+        Err(error) if error.code == WorldErrorCode::NotFound => {
+            Err(Error::hook_not_found(&token).into_fatal())
+        }
         Err(error) => Err(world_failure(error)),
     }
 }

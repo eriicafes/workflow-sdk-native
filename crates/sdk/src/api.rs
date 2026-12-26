@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use workflow_sdk_rs_core::protocol::entities::AttributeChange;
-use workflow_sdk_rs_core::protocol::ids::{HookId, RunId, WaitId};
+use workflow_sdk_rs_core::protocol::ids::{HookId, WaitId};
 use workflow_sdk_rs_core::protocol::worker::{Command, CommandReply};
 
 use crate::Error;
@@ -433,13 +433,14 @@ impl<T: DeserializeOwned> Hook<T> {
                         Some(message) if self.force => {
                             Error::named("FatalError", message.clone()).into_fatal()
                         }
-                        _ => conflict_error(&self.token, run),
+                        _ => Error::hook_conflict(&self.token, Some(&run.0), false),
                     }))
-                } else if hook.claimed {
-                    Some(Err(Error::new(format!(
-                        "hook {} lost its token to another hook",
-                        id.0
-                    ))))
+                } else if let Some(claim) = &hook.claimed {
+                    Some(Err(Error::hook_force_claimed(
+                        &self.token,
+                        &claim.run_id.0,
+                        Some(&claim.hook_id.0),
+                    )))
                 } else {
                     None
                 }
@@ -475,7 +476,7 @@ impl<T: DeserializeOwned> Hook<T> {
                         Some(Err(Error::named("FatalError", message).into_fatal()))
                     }
                     Some(run) => Some(Ok(Some(run.0.clone()))),
-                    None if hook.created || hook.claimed => Some(Ok(None)),
+                    None if hook.created || hook.claimed.is_some() => Some(Ok(None)),
                     None => None,
                 })
             });
@@ -522,16 +523,6 @@ pub(crate) fn encode_payload<T: Serialize + ?Sized>(payload: &T) -> Result<Strin
 /// Waits forever: workflow code stops where the replay stopped or failed.
 pub(crate) async fn halt() {
     let _ = executor::Halted.await;
-}
-
-fn conflict_error(token: &str, run: &RunId) -> Error {
-    Error::of_kind(
-        crate::ErrorKind::HookConflict(crate::HookConflictError {
-            token: token.to_owned(),
-            conflicting_run_id: Some(run.0.clone()),
-        }),
-        format!("Hook token \"{token}\" is already in use by run {run}"),
-    )
 }
 
 fn random_values(count: usize) -> Vec<f64> {

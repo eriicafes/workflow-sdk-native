@@ -195,6 +195,9 @@ sdk_errors! {
         token: String = "token",
         /// The run that holds the token, when it is known.
         conflicting_run_id: Option<String> = "conflictingRunId",
+        /// `start` when a start that claims a hook was refused, and no run
+        /// was created.
+        kind: Option<String> = "kind",
     }
     /// A hook token another hook took over with a forced claim: resuming
     /// the old hook fails with it.
@@ -254,6 +257,8 @@ sdk_errors! {
     WorkflowRunFailed(WorkflowRunFailedError) {
         /// The run.
         run_id: String = "runId",
+        /// The run's error code, such as `USER_ERROR`, when it has one.
+        error_code: Option<String> = "errorCode",
     }
     /// A run that was cancelled, as waiting for its result reports it.
     WorkflowRunCancelled(WorkflowRunCancelledError) {
@@ -265,6 +270,35 @@ sdk_errors! {
         /// The run.
         run_id: String = "runId",
     }
+    /// A run whose data is gone, deleted or past its retention.
+    RunExpired(RunExpiredError) {
+        /// The run, when it is known.
+        run_id: Option<String> = "runId",
+        /// The run's status, when it is known.
+        run_status: Option<String> = "runStatus",
+        /// When the run's data expired, when it is known.
+        expired_at: Option<SystemTime> = "expiredAt",
+    }
+    /// A run of a workflow the deployment does not have.
+    WorkflowNotRegistered(WorkflowNotRegisteredError) {
+        /// The workflow.
+        workflow_name: String = "workflowName",
+    }
+    /// A step the deployment does not have.
+    StepNotRegistered(StepNotRegisteredError) {
+        /// The step.
+        step_name: String = "stepName",
+    }
+    /// Run attributes the World refused.
+    AttributeValidation(AttributeValidationError) {}
+    /// A call workflow code can't make, such as resuming a hook.
+    UnavailableInWorkflowContext(UnavailableInWorkflowContextError) {}
+    /// A call only workflow code can make, such as creating a hook.
+    NotInWorkflowContext(NotInWorkflowContextError) {}
+    /// A call only step code can make, such as writing a stream.
+    NotInStepContext(NotInStepContextError) {}
+    /// A call only workflow or step code can make.
+    NotInWorkflowOrStepContext(NotInWorkflowOrStepContextError) {}
     /// An operation that timed out, such as a
     /// [`future::timeout`](crate::future::timeout) or what an
     /// [`AbortSignal::timeout`](crate::AbortSignal::timeout) stopped, as

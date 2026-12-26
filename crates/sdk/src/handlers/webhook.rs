@@ -53,11 +53,8 @@ impl Refusal {
 
     /// No active webhook holds the token, as the Workflow SDK's
     /// `HookNotFoundError`, whose message names no token.
-    fn not_found() -> Self {
-        Refusal::new(
-            StatusCode::NOT_FOUND,
-            Error::named("HookNotFoundError", "Hook not found"),
-        )
+    fn not_found(token: &str) -> Self {
+        Refusal::new(StatusCode::NOT_FOUND, Error::hook_not_found(token))
     }
 
     fn internal(message: impl Into<String>) -> Self {
@@ -97,12 +94,12 @@ pub(crate) async fn resume(
     request: http::Request<Bytes>,
 ) -> Result<Response, Refusal> {
     if token.is_empty() || token == "." || token == ".." || token.contains('/') {
-        return Err(Refusal::not_found());
+        return Err(Refusal::not_found(token));
     }
     let hook = match lookup(client, token).await {
         Ok(hook) if hook.is_webhook => hook,
-        Ok(_) => return Err(Refusal::not_found()),
-        Err(error) if gone(&error) => return Err(Refusal::not_found()),
+        Ok(_) => return Err(Refusal::not_found(token)),
+        Err(error) if gone(&error) => return Err(Refusal::not_found(token)),
         Err(error) => {
             return Err(Refusal::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -127,7 +124,7 @@ pub(crate) async fn resume(
     if too_large || body.len() > MAX_BODY {
         return Err(Refusal::new(
             StatusCode::PAYLOAD_TOO_LARGE,
-            Error::new("workflow: webhook request body is too large"),
+            Error::new("webhook request body is too large"),
         ));
     }
     let world = &client.world;
@@ -210,37 +207,34 @@ fn gone(error: &WorldError) -> bool {
 async fn refused(client: &Client, hook: &Hook, token: &str, error: WorldError) -> Refusal {
     match error.sentinel.as_str() {
         "hook_force_claimed" => {
-            Refusal::new(StatusCode::SERVICE_UNAVAILABLE, claimed(error.message))
+            let run = error
+                .conflicting_run_id
+                .map(|run| run.0)
+                .unwrap_or_default();
+            Refusal::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                Error::hook_force_claimed(token, &run, None),
+            )
         }
         "run_expired" | "hook_not_found" | "hook_not_active" => match lookup(client, token).await {
             Ok(owner) if owner.hook_id != hook.hook_id => Refusal::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                claimed(format!(
-                    "Hook token \"{token}\" was claimed by run {}",
-                    owner.run_id
-                )),
+                Error::hook_force_claimed(token, &owner.run_id.0, Some(&owner.hook_id.0)),
             ),
-            Ok(_) => Refusal::not_found(),
-            Err(error) if gone(&error) => Refusal::not_found(),
+            Ok(_) => Refusal::not_found(token),
+            Err(error) if gone(&error) => Refusal::not_found(token),
             Err(error) => Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, world_failure(error)),
         },
-        _ if error.code == WorldErrorCode::NotFound => Refusal::not_found(),
+        _ if error.code == WorldErrorCode::NotFound => Refusal::not_found(token),
         _ => Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, world_failure(error)),
     }
-}
-
-/// The error of a resume whose token another run took over, as the
-/// Workflow SDK's `HookForceClaimedError`.
-fn claimed(message: String) -> Error {
-    Error::named("HookForceClaimedError", message)
 }
 
 /// Reads a webhook's metadata: `{respondWith}`, `"manual"` or a
 /// `Response`. Any other `respondWith` is refused as the Workflow SDK's
 /// `webhook-invalid-respond-with-value`.
 fn metadata_of(metadata: &Payload, keys: Option<&RunKeys>) -> Result<Respond, Refusal> {
-    let decode =
-        |error: String| Refusal::internal(format!("workflow: decode webhook metadata: {error}"));
+    let decode = |error: String| Refusal::internal(format!("decode webhook metadata: {error}"));
     let text = envelope::open(&metadata.0, keys).map_err(|error| decode(error.to_string()))?;
     let node =
         node::parse(&String::from_utf8_lossy(&text)).map_err(|error| decode(error.to_string()))?;
@@ -324,8 +318,7 @@ async fn read_response(
     name: &str,
     keys: Option<&RunKeys>,
 ) -> Result<Node, Refusal> {
-    let decode =
-        |error: String| Refusal::internal(format!("workflow: decode webhook response: {error}"));
+    let decode = |error: String| Refusal::internal(format!("decode webhook response: {error}"));
     let Some(payload) = read_first_frame(world.clone(), run_id.clone(), name.to_owned())
         .await
         .map_err(|error| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error))?

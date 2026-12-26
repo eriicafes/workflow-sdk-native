@@ -3,14 +3,17 @@
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
-use workflow_sdk_rs_core::error::{Cause, ErrorRecord, FieldValue};
+use workflow_sdk_rs_core::error::{Cause, ERROR_DOCS, ErrorRecord, FieldValue};
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 
 pub use kinds::{
-    AbortError, ErrorKind, HookConflictError, HookForceClaimedError, HookNotFoundError,
-    LockConcurrencyTooHighError, LockFailedError, LockLostError, LockWaitlistFullError,
-    RateLimitMaxWaitError, SdkError, TimeoutError, WorkflowRunCancelledError,
-    WorkflowRunFailedError, WorkflowRunNotFoundError,
+    AbortError, AttributeValidationError, ErrorKind, HookConflictError, HookForceClaimedError,
+    HookNotFoundError, LockConcurrencyTooHighError, LockFailedError, LockLostError,
+    LockWaitlistFullError, NotInStepContextError, NotInWorkflowContextError,
+    NotInWorkflowOrStepContextError, RateLimitMaxWaitError, RunExpiredError, SdkError,
+    StepNotRegisteredError, TimeoutError, UnavailableInWorkflowContextError,
+    WorkflowNotRegisteredError, WorkflowRunCancelledError, WorkflowRunFailedError,
+    WorkflowRunNotFoundError,
 };
 
 mod kinds;
@@ -296,6 +299,14 @@ impl Error {
                 .with_field("retryAfter", FieldValue::Date(timestamp(due)))
         } else if is_sdk_type(&self.name) {
             ErrorRecord::typed(&self.name, &self.message)
+        } else if is_runtime_type(&self.name) {
+            // The Workflow SDK's `WorkflowRuntimeError`s record an
+            // undefined cause, as the core's do.
+            ErrorRecord {
+                cause: Some(Box::new(Cause::Undefined)),
+                workflow_error: true,
+                ..ErrorRecord::named(&self.name, &self.message)
+            }
         } else {
             ErrorRecord::named(&self.name, &self.message)
         };
@@ -315,12 +326,153 @@ impl Error {
 }
 
 impl fmt::Display for Error {
+    /// Writes the error's message without the docs line the Workflow SDK
+    /// records after it, or its name when it has no message.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.message.is_empty() {
+        let message = self
+            .message
+            .split_once(DOCS_LINE)
+            .map_or(self.message.as_str(), |(message, _)| message);
+        if message.is_empty() {
             f.write_str(&self.name)
         } else {
-            f.write_str(&self.message)
+            f.write_str(message)
         }
+    }
+}
+
+/// The start of the docs line the Workflow SDK's errors end with.
+const DOCS_LINE: &str = "\n╰▶ docs: ";
+
+/// Returns `message` with the docs line of the Workflow SDK's error `slug`.
+fn with_docs(message: impl fmt::Display, slug: &str) -> String {
+    format!("{message}{DOCS_LINE}{ERROR_DOCS}/{slug}")
+}
+
+impl Error {
+    /// The Workflow SDK's `WorkflowRunFailedError` of the run `run_id`,
+    /// whose error is `cause`: fatal, as a failed run stays failed.
+    pub(crate) fn run_failed(run_id: &str, cause: Error, error_code: Option<String>) -> Error {
+        let message = format!("Workflow run \"{run_id}\" failed: {}", cause.message());
+        Error::of_kind(
+            ErrorKind::WorkflowRunFailed(WorkflowRunFailedError {
+                run_id: run_id.to_owned(),
+                error_code,
+            }),
+            message,
+        )
+        .with_cause(cause)
+        .into_fatal()
+    }
+
+    /// The Workflow SDK's `WorkflowRunCancelledError` of the run `run_id`.
+    pub(crate) fn run_cancelled(run_id: &str) -> Error {
+        Error::of_kind(
+            ErrorKind::WorkflowRunCancelled(WorkflowRunCancelledError {
+                run_id: run_id.to_owned(),
+            }),
+            format!("Workflow run \"{run_id}\" cancelled"),
+        )
+    }
+
+    /// The Workflow SDK's `WorkflowRunNotFoundError` of the run `run_id`.
+    pub(crate) fn run_not_found(run_id: &str) -> Error {
+        Error::of_kind(
+            ErrorKind::WorkflowRunNotFound(WorkflowRunNotFoundError {
+                run_id: run_id.to_owned(),
+            }),
+            format!("Workflow run \"{run_id}\" not found"),
+        )
+    }
+
+    /// The Workflow SDK's `HookConflictError` of `token`, which the run
+    /// `run_id` holds; `start` for a start that claims a hook, which
+    /// created no run.
+    pub(crate) fn hook_conflict(token: &str, run_id: Option<&str>, start: bool) -> Error {
+        let message = match (start, run_id) {
+            (true, _) => format!(
+                "No run was created: workflow run \"{}\" already owns this hook token",
+                run_id.unwrap_or("undefined")
+            ),
+            (false, Some(run)) => format!(
+                "Hook token \"{token}\" is already in use by another workflow (run \"{run}\")"
+            ),
+            (false, None) => {
+                format!("Hook token \"{token}\" is already in use by another workflow")
+            }
+        };
+        Error::of_kind(
+            ErrorKind::HookConflict(HookConflictError {
+                token: token.to_owned(),
+                conflicting_run_id: run_id.map(str::to_owned),
+                kind: start.then(|| "start".to_owned()),
+            }),
+            with_docs(message, "hook-conflict"),
+        )
+    }
+
+    /// The Workflow SDK's `HookForceClaimedError` of `token`, which the
+    /// hook `hook_id` of the run `run_id` took.
+    pub(crate) fn hook_force_claimed(token: &str, run_id: &str, hook_id: Option<&str>) -> Error {
+        Error::of_kind(
+            ErrorKind::HookForceClaimed(HookForceClaimedError {
+                token: token.to_owned(),
+                claimed_by_run_id: run_id.to_owned(),
+                claimed_by_hook_id: hook_id.map(str::to_owned),
+            }),
+            with_docs(
+                format!(
+                    "Hook token \"{token}\" was force-claimed by another workflow (run \"{run_id}\")"
+                ),
+                "hook-force-claimed",
+            ),
+        )
+    }
+
+    /// The Workflow SDK's `HookNotFoundError` of `token`.
+    pub(crate) fn hook_not_found(token: &str) -> Error {
+        Error::of_kind(
+            ErrorKind::HookNotFound(HookNotFoundError {
+                token: token.to_owned(),
+            }),
+            "Hook not found",
+        )
+    }
+
+    /// The Workflow SDK's `WorkflowNotRegisteredError` of `workflow_name`.
+    pub(crate) fn workflow_not_registered(workflow_name: &str) -> Error {
+        Error::of_kind(
+            ErrorKind::WorkflowNotRegistered(WorkflowNotRegisteredError {
+                workflow_name: workflow_name.to_owned(),
+            }),
+            with_docs(
+                format!(
+                    "Workflow \"{workflow_name}\" is not registered in the current deployment. This usually means a run was started against a deployment that does not have this workflow, or there was a build/bundling issue."
+                ),
+                "workflow-not-registered",
+            ),
+        )
+    }
+
+    /// The Workflow SDK's `RunExpiredError` of a run whose data is gone.
+    pub(crate) fn run_expired(error: RunExpiredError, message: impl Into<String>) -> Error {
+        Error::of_kind(ErrorKind::RunExpired(error), message)
+    }
+
+    /// Fills in the hook token of a hook error a World reported without
+    /// it.
+    pub(crate) fn with_token(mut self, token: &str) -> Error {
+        let field = match self.kind.as_deref_mut() {
+            Some(ErrorKind::HookConflict(error)) => &mut error.token,
+            Some(ErrorKind::HookForceClaimed(error)) => &mut error.token,
+            Some(ErrorKind::HookNotFound(error)) => &mut error.token,
+            _ => return self,
+        };
+        if field.is_empty() {
+            token.clone_into(field);
+            self.recorded = None;
+        }
+        self
     }
 }
 
@@ -398,6 +550,15 @@ impl From<Error> for std::io::Error {
     fn from(error: Error) -> Self {
         std::io::Error::other(error)
     }
+}
+
+/// Reports whether a name is one of the Workflow SDK's runtime errors,
+/// which it records as an `Error` with their name and an undefined cause.
+fn is_runtime_type(name: &str) -> bool {
+    matches!(
+        name,
+        "WorkflowNotRegisteredError" | "StepNotRegisteredError"
+    )
 }
 
 /// Reports whether a name is one of the error types the Workflow SDK
@@ -505,6 +666,7 @@ mod tests {
             ErrorKind::HookConflict(HookConflictError {
                 token: "orders:1".into(),
                 conflicting_run_id: Some("wrun_1".into()),
+                kind: None,
             }),
             "taken",
         );
@@ -515,6 +677,35 @@ mod tests {
         // A name alone makes an error of the type, with empty fields.
         let named = Error::named("TimeoutError", "late");
         assert!(TimeoutError::is(&named));
+    }
+
+    #[test]
+    fn sdk_errors_record_the_sdks_text_and_display_without_its_docs_line() {
+        let conflict = Error::hook_conflict("orders:1", Some("wrun_1"), false);
+        assert_eq!(
+            conflict.message(),
+            "Hook token \"orders:1\" is already in use by another workflow (run \"wrun_1\")\n╰▶ docs: https://workflow-sdk.dev/err/hook-conflict"
+        );
+        assert_eq!(
+            conflict.to_string(),
+            "Hook token \"orders:1\" is already in use by another workflow (run \"wrun_1\")"
+        );
+        let failed = Error::run_failed("wrun_1", Error::new("boom"), Some("USER_ERROR".into()));
+        assert_eq!(failed.message(), "Workflow run \"wrun_1\" failed: boom");
+        assert!(failed.is_fatal());
+        let read = Error::from_devalue(&failed.to_devalue());
+        let read = read.downcast_ref::<WorkflowRunFailedError>().unwrap();
+        assert_eq!(read.error_code.as_deref(), Some("USER_ERROR"));
+        let missing = Error::workflow_not_registered("workflow//a//b");
+        assert_eq!(
+            missing.to_devalue(),
+            ErrorRecord::runtime(
+                "WorkflowNotRegisteredError",
+                "Workflow \"workflow//a//b\" is not registered in the current deployment. This usually means a run was started against a deployment that does not have this workflow, or there was a build/bundling issue.",
+                "workflow-not-registered",
+            )
+            .to_devalue()
+        );
     }
 
     #[test]

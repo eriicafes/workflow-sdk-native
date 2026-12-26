@@ -186,9 +186,9 @@ async fn report(world: &Arc<dyn World>, hooks: &[WorkflowLifecycleHooks], end: R
         return;
     }
     let error = match run.outcome().await {
-        Ok(RunOutcome::Failed(error)) => error,
-        Ok(RunOutcome::Completed(_)) => Error::new("the run's error could not be read"),
-        Err(error) => Error::new(format!("the run's error could not be read: {error}")),
+        Ok(RunOutcome::Failed { error, .. } | RunOutcome::Ended(error)) => error,
+        Ok(RunOutcome::Completed(_)) => Error::new("internal error: a failed run completed"),
+        Err(error) => error,
     };
     let params = RunFailedHookParams {
         workflow_name,

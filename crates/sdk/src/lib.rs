@@ -332,10 +332,13 @@ pub use client::{Client, Run, WorkflowRunStatus, get_run, resume_hook, set_world
 pub use define_hook::{TypedHook, define_hook};
 pub use devalue::Frozen;
 pub use error::{
-    AbortError, Error, ErrorKind, FatalError, HookConflictError, HookForceClaimedError,
-    HookNotFoundError, LockConcurrencyTooHighError, LockFailedError, LockLostError,
-    LockWaitlistFullError, RateLimitMaxWaitError, RetryableError, SdkError, TimeoutError,
-    WorkflowRunCancelledError, WorkflowRunFailedError, WorkflowRunNotFoundError,
+    AbortError, AttributeValidationError, Error, ErrorKind, FatalError, HookConflictError,
+    HookForceClaimedError, HookNotFoundError, LockConcurrencyTooHighError, LockFailedError,
+    LockLostError, LockWaitlistFullError, NotInStepContextError, NotInWorkflowContextError,
+    NotInWorkflowOrStepContextError, RateLimitMaxWaitError, RetryableError, RunExpiredError,
+    SdkError, StepNotRegisteredError, TimeoutError, UnavailableInWorkflowContextError,
+    WorkflowNotRegisteredError, WorkflowRunCancelledError, WorkflowRunFailedError,
+    WorkflowRunNotFoundError,
 };
 pub use health::{HealthCheckFormat, HealthCheckOptions, HealthCheckResult, health_check};
 pub use lifecycle::{

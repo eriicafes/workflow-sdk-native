@@ -695,12 +695,13 @@ impl Client {
                     error.sentinel.as_str(),
                     "hook_conflict" | "start_hook_rejected"
                 );
-                let mut error = world_failure(error);
-                if let (Some(crate::ErrorKind::HookConflict(conflict)), Some(token)) =
-                    (error.kind_mut(), &hook_token)
-                {
-                    conflict.token.clone_from(token);
-                }
+                let error = match (error.sentinel.as_str(), &hook_token) {
+                    ("hook_conflict", Some(token)) => {
+                        let run = error.conflicting_run_id.as_ref().map(|run| run.0.as_str());
+                        Error::hook_conflict(token, run, true)
+                    }
+                    _ => world_failure(error),
+                };
                 if decided { error.into_fatal() } else { error }
             })?;
         // Stream frames written from outside the run are sealed to its

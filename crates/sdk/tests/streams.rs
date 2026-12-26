@@ -494,7 +494,7 @@ async fn a_refused_hooked_start_leaves_its_source_unread() {
         .await
         .err()
         .expect("the token is held");
-    assert!(error.to_string().contains("already in use"), "{error}");
+    assert!(workflow::HookConflictError::is(&error), "{error}");
     let not_piped = bounded(refused.piped()).await.unwrap_err();
     assert!(not_piped.message().contains("not piped"), "{not_piped}");
     assert!(!read.load(std::sync::atomic::Ordering::SeqCst));
@@ -752,7 +752,7 @@ async fn a_refused_hooked_start_copies_nothing() {
         .await
         .err()
         .expect("the token is held");
-    assert!(error.to_string().contains("already in use"), "{error}");
+    assert!(workflow::HookConflictError::is(&error), "{error}");
     let not_piped = bounded(refused.piped()).await.unwrap_err();
     assert!(not_piped.message().contains("not piped"), "{not_piped}");
 

@@ -123,7 +123,7 @@ impl Client {
         // their names.
         let hook = crate::resume::target(self, token)
             .await
-            .map_err(world_failure)?;
+            .map_err(|error| world_failure(error).with_token(token))?;
         let (text, streams) = crate::argument_streams::collect(
             crate::argument_streams::Target::Run(Some(hook.run_id.clone())),
             || crate::api::encode_payload(payload),
@@ -141,7 +141,7 @@ impl Client {
         }
         self.resume_hook_text(token, text)
             .await
-            .map_err(world_failure)
+            .map_err(|error| world_failure(error).with_token(token))
     }
 
     /// Resumes the webhook that holds `token` with an HTTP request, as the
@@ -244,11 +244,31 @@ impl<T> Clone for Run<T> {
     }
 }
 
-/// How a finished run ended: its output as devalue text, or the error it
-/// failed or was cancelled with.
+/// How a finished run ended: its output as devalue text, the error it
+/// failed with, or the error waiting for it ends with otherwise, such as
+/// its cancellation.
 pub(crate) enum RunOutcome {
     Completed(String),
-    Failed(Error),
+    Failed {
+        error: Error,
+        error_code: Option<String>,
+    },
+    Ended(Error),
+}
+
+impl RunOutcome {
+    /// The error waiting for the run `run_id` returns, as the Workflow
+    /// SDK's `returnValue` throws it: a failure as a
+    /// `WorkflowRunFailedError` whose cause is the run's error.
+    pub(crate) fn into_error(self, run_id: &str) -> Option<Error> {
+        match self {
+            RunOutcome::Completed(_) => None,
+            RunOutcome::Failed { error, error_code } => {
+                Some(Error::run_failed(run_id, error, error_code))
+            }
+            RunOutcome::Ended(error) => Some(error),
+        }
+    }
 }
 
 /// Where a run is.
@@ -306,7 +326,9 @@ impl<T: DeserializeOwned> Run<T> {
                     crate::devalue::from_str(&text)
                 })?)
             }
-            RunOutcome::Failed(error) => Err(error),
+            ended => Err(ended
+                .into_error(&self.id.0)
+                .unwrap_or_else(|| Error::new("internal error: a run both completed and failed"))),
         }
     }
 
@@ -381,7 +403,7 @@ impl<T> Run<T> {
     /// How a run that has ended ended.
     async fn ended(&self, run: &entities::Run) -> Result<RunOutcome, Error> {
         if run.expired_at.is_some_and(|at| at <= crate::runtime::now()) {
-            return Ok(RunOutcome::Failed(expired(run)));
+            return Ok(RunOutcome::Ended(expired(run)));
         }
         match status(run) {
             WorkflowRunStatus::Completed => {
@@ -391,22 +413,23 @@ impl<T> Run<T> {
                 ))
             }
             WorkflowRunStatus::Failed => {
-                let text = self.open(run.error.as_ref(), run).await?;
-                Ok(RunOutcome::Failed(match text {
-                    Some(text) => Error::from_devalue(&text),
-                    None => Error::new(format!("run {} failed", self.id)),
-                }))
+                // An error that can't be read is reported as the Workflow
+                // SDK reports it, keeping the run's error code.
+                let cause = match self.open(run.error.as_ref(), run).await {
+                    Ok(Some(text)) => Error::from_devalue(&text),
+                    Ok(None) => Error::new("Unknown error"),
+                    Err(_) => Error::new("Failed to hydrate workflow run error"),
+                };
+                Ok(RunOutcome::Failed {
+                    error: cause,
+                    error_code: Some(run.error_code.clone()).filter(|code| !code.is_empty()),
+                })
             }
-            WorkflowRunStatus::Cancelled => Ok(RunOutcome::Failed(Error::of_kind(
-                crate::ErrorKind::WorkflowRunCancelled(crate::WorkflowRunCancelledError {
-                    run_id: self.id.0.clone(),
-                }),
-                format!("run {} was cancelled", self.id),
-            ))),
-            WorkflowRunStatus::Pending | WorkflowRunStatus::Running => Err(Error::new(format!(
-                "run {} was read as ended, then as {:?}",
-                self.id, run.status
-            ))),
+            WorkflowRunStatus::Cancelled => Ok(RunOutcome::Ended(Error::run_cancelled(&self.id.0))),
+            WorkflowRunStatus::Pending | WorkflowRunStatus::Running => Err(Error::named(
+                "WorkflowRunNotCompletedError",
+                format!("Workflow run \"{}\" has not completed", self.id),
+            )),
         }
     }
 
@@ -417,7 +440,9 @@ impl<T> Run<T> {
         };
         match self.world.runs().get(input).await {
             Ok(run) => Ok(run),
-            Err(error) if error.code == WorldErrorCode::NotFound => Err(run_not_found(&self.id.0)),
+            Err(error) if error.code == WorldErrorCode::NotFound => {
+                Err(Error::run_not_found(&self.id.0))
+            }
             Err(error) => Err(world_failure(error)),
         }
     }
@@ -531,19 +556,28 @@ pub(crate) fn default_client() -> Result<Client, Error> {
 fn expired(run: &entities::Run) -> Error {
     let status = match run.status {
         Status::Completed => "completed",
-        Status::Pending => "is pending",
-        Status::Running => "is running",
-        Status::Failed => "is failed",
-        Status::Cancelled => "is cancelled",
+        Status::Pending => "pending",
+        Status::Running => "running",
+        Status::Failed => "failed",
+        Status::Cancelled => "cancelled",
+    };
+    let described = if run.status == Status::Completed {
+        "completed".to_owned()
+    } else {
+        format!("is {status}")
     };
     let expired_at = run
         .expired_at
         .and_then(|at| crate::devalue::Date::from_millis(at.0).to_iso_string())
         .unwrap_or_default();
-    Error::named(
-        "RunExpiredError",
+    Error::run_expired(
+        crate::RunExpiredError {
+            run_id: Some(run.run_id.0.clone()),
+            run_status: Some(status.to_owned()),
+            expired_at: run.expired_at.map(|at| crate::api::system_time(at.0)),
+        },
         format!(
-            "Run \"{}\" {status}, but its data expired at {expired_at} and is no longer readable.",
+            "Run \"{}\" {described}, but its data expired at {expired_at} and is no longer readable.",
             run.run_id
         ),
     )
@@ -581,28 +615,47 @@ pub(crate) fn wrap_compressed(
     ))
 }
 
+/// The error of a failed World call, as the Workflow SDK's client reports
+/// it: the error the World named, or the one its sentinel names, with the
+/// fields the World gave, and otherwise a plain error of its message.
 pub(crate) fn world_failure(error: WorldError) -> Error {
-    match (&error.name, error.sentinel.as_str()) {
-        (Some(name), _) => Error::named(name.clone(), error.message),
-        (None, "hook_conflict") => Error::of_kind(
-            crate::ErrorKind::HookConflict(crate::HookConflictError {
-                token: String::new(),
-                conflicting_run_id: error.conflicting_run_id.map(|run| run.0),
-            }),
-            error.message,
-        ),
-        _ => Error::new(format!("{:?}: {}", error.code, error.message)),
+    let name = error
+        .name
+        .clone()
+        .or_else(|| sentinel_name(&error.sentinel).map(str::to_owned));
+    let mut failure = match name {
+        Some(name) => Error::named(name, error.message),
+        None => Error::new(error.message),
+    };
+    let run = error.conflicting_run_id.map(|run| run.0);
+    match failure.kind_mut() {
+        Some(crate::ErrorKind::HookConflict(conflict)) => conflict.conflicting_run_id = run,
+        Some(crate::ErrorKind::HookForceClaimed(claimed)) => {
+            claimed.claimed_by_run_id = run.unwrap_or_default();
+        }
+        _ => {}
     }
+    failure
 }
 
-/// The SDK's `WorkflowRunNotFoundError` for the run `run_id`.
-pub(crate) fn run_not_found(run_id: &str) -> Error {
-    Error::of_kind(
-        crate::ErrorKind::WorkflowRunNotFound(crate::WorkflowRunNotFoundError {
-            run_id: run_id.to_owned(),
-        }),
-        format!("run {run_id} not found"),
-    )
+/// The Workflow SDK's error a World's sentinel names, for a World that
+/// names none itself.
+fn sentinel_name(sentinel: &str) -> Option<&'static str> {
+    Some(match sentinel {
+        "run_not_found" => "WorkflowRunNotFoundError",
+        "hook_not_found" => "HookNotFoundError",
+        "hook_conflict" => "HookConflictError",
+        "hook_force_claimed" => "HookForceClaimedError",
+        "run_expired" => "RunExpiredError",
+        "attribute_invalid" => "AttributeValidationError",
+        "entity_conflict" | "run_already_exists" => "EntityConflictError",
+        "run_not_supported" => "RunNotSupportedError",
+        "too_early" => "TooEarlyError",
+        "stream-expired" | "stream_expired" => "StreamExpiredError",
+        "in_band_superseded" => "InBandSupersededError",
+        "throttled" => "ThrottleError",
+        _ => return None,
+    })
 }
 
 /// Returns a new ULID: 48 bits of the time in milliseconds and 80 random

@@ -311,7 +311,8 @@ async fn a_failed_run_records_its_errors() {
     let client = Client::new(world.clone());
     let run = client.start(refuses, "no".to_owned()).await.unwrap();
     let error = run.return_value().await.unwrap_err();
-    assert_eq!(error.name(), "RefusedError");
+    assert_eq!(error.name(), "WorkflowRunFailedError");
+    assert_eq!(error.cause().unwrap().name(), "RefusedError");
     let spans = spans_of(run.run_id(), "workflow.execute").await;
 
     let step = one(&spans, "step.execute refuse");

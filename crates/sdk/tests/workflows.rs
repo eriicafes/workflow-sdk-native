@@ -218,7 +218,11 @@ async fn failing_parent() -> Result<(), workflow::Error> {
     let run = workflow::start(fails, ()).await?;
     match run.return_value().await {
         Ok(()) => Err(workflow::Error::new("the child did not fail")),
-        Err(error) => Err(workflow::Error::new(format!("child: {}", error.message()))),
+        Err(error) if workflow::WorkflowRunFailedError::is(&error) => {
+            let cause = error.cause().map_or("", |cause| cause.message());
+            Err(workflow::Error::new(format!("child: {cause}")))
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -569,7 +573,11 @@ async fn a_failed_child_fails_its_wait() {
         .return_value()
         .await
         .unwrap_err();
-    assert_eq!(error.message(), "child: the workflow failed");
+    assert!(workflow::WorkflowRunFailedError::is(&error), "{error:?}");
+    assert_eq!(
+        error.cause().unwrap().message(),
+        "child: the workflow failed"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -726,14 +734,15 @@ async fn failures_fail_the_run() {
         .await
         .unwrap_err();
     assert!(error.message().contains("the step panicked"), "{error:?}");
-    let error = client
-        .start(fails, ())
-        .await
-        .unwrap()
-        .return_value()
-        .await
-        .unwrap_err();
-    assert_eq!(error.message(), "the workflow failed");
+    let run = client.start(fails, ()).await.unwrap();
+    let error = run.return_value().await.unwrap_err();
+    let failed = error
+        .downcast_ref::<workflow::WorkflowRunFailedError>()
+        .unwrap();
+    assert_eq!(failed.run_id, run.run_id());
+    assert_eq!(failed.error_code.as_deref(), Some("USER_ERROR"));
+    assert_eq!(error.cause().unwrap().message(), "the workflow failed");
+    assert!(error.is_fatal());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -61,7 +61,7 @@ where
     let returned = async {
         let input: I = crate::devalue::from_str(&input)?;
         let world = crate::step::world()
-            .ok_or_else(|| Error::new("a built-in step runs outside a step"))?;
+            .ok_or_else(|| Error::new("internal error: a built-in step ran outside a step"))?;
         body(Client::from_arc(world), input).await
     }
     .await;

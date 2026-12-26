@@ -597,9 +597,14 @@ impl Runtime {
         let step_id = invocation.step_id.clone();
         let Some(entry) = registry.step_entry(&invocation.step_name) else {
             // The core checks the registry first, so this only happens when
-            // it changed under the delivery.
-            let error =
-                crate::Error::new(format!("step {:?} is not registered", invocation.step_name));
+            // it changed under the delivery. The step fails as the Workflow
+            // SDK fails it: with a `FatalError` of its
+            // `StepNotRegisteredError`'s text.
+            let error = crate::FatalError::msg(format!(
+                "Step \"{}\" is not registered in the current deployment. This usually indicates a build or bundling issue that caused the step to not be included in the deployment.",
+                invocation.step_name
+            ));
+            let error = crate::Error::from(error);
             let _ = answers.send(Answer::StepDone {
                 step_id,
                 outcome: StepOutcome::Failed {

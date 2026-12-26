@@ -211,9 +211,9 @@ async fn start_child_step(input: String) -> StepReturn {
     let returned = async {
         let start: ChildStart = crate::devalue::from_str(&input)?;
         let step = crate::step::get_step_metadata()
-            .ok_or_else(|| Error::new("the start step runs outside a step"))?;
-        let scope =
-            crate::step::scope().ok_or_else(|| Error::new("the start step runs outside a step"))?;
+            .ok_or_else(|| Error::new("internal error: a built-in step ran outside a step"))?;
+        let scope = crate::step::scope()
+            .ok_or_else(|| Error::new("internal error: a built-in step ran outside a step"))?;
         let world = scope.world.clone();
         let streams = ArgumentStreams::of_children(&Binding::of_step(&scope), start.streams);
         let mut options = StartOptions {
@@ -278,9 +278,9 @@ async fn read_finished_runs_step(input: String) -> StepReturn {
     let returned = async {
         let run_ids: Vec<String> =
             workflow_sdk_rs_core::devalue::read_finished_runs_ids(input.as_bytes())
-                .ok_or_else(|| Error::new("the read step's input names no runs"))?;
-        let world =
-            crate::step::world().ok_or_else(|| Error::new("the read step runs outside a step"))?;
+                .ok_or_else(|| Error::new("internal error: the step's input names no runs"))?;
+        let world = crate::step::world()
+            .ok_or_else(|| Error::new("internal error: a built-in step ran outside a step"))?;
         let client = Client::from_arc(world);
         let reads = run_ids.iter().map(|id| client.run_finished(id));
         let finished = crate::future::join_all(reads).await;
@@ -299,18 +299,28 @@ async fn read_finished_runs_step(input: String) -> StepReturn {
     }
 }
 
-/// Waits for a run to finish and returns its output. Its failure and its
-/// cancellation fail the step without a retry.
+/// Waits for a run to finish and returns its output. Its failure, as a
+/// `WorkflowRunFailedError`, and its cancellation fail the step without a
+/// retry.
 async fn read_return_value_step(input: String) -> StepReturn {
     let returned = async {
         let run_id = workflow_sdk_rs_core::devalue::read_return_value_run_id(input.as_bytes())
-            .ok_or_else(|| Error::new("the read step's input names no run"))?;
-        let world =
-            crate::step::world().ok_or_else(|| Error::new("the wait step runs outside a step"))?;
+            .ok_or_else(|| Error::new("internal error: the step's input names no run"))?;
+        let world = crate::step::world()
+            .ok_or_else(|| Error::new("internal error: a built-in step ran outside a step"))?;
         let outcome = Client::from_arc(world.clone())
             .get_run::<()>(run_id.clone())
             .outcome()
             .await?;
+        let text = match outcome {
+            RunOutcome::Completed(text) => text,
+            ended => {
+                let error = ended.into_error(&run_id).unwrap_or_else(|| {
+                    Error::new("internal error: a run both completed and failed")
+                });
+                return Ok(Err(error.into_fatal()));
+            }
+        };
         // The handles of the run's streams its output holds are copied into
         // the waiting run, as a step's return value copies them.
         let source = Binding {
@@ -318,17 +328,11 @@ async fn read_return_value_step(input: String) -> StepReturn {
             run_id: RunId(run_id),
             deployment_id: None,
         };
-        Ok::<_, Error>(match outcome {
-            RunOutcome::Completed(text) => {
-                RunOutcome::Completed(crate::__private::step_returned_text(&text, &source)?)
-            }
-            failed => failed,
-        })
+        Ok::<_, Error>(Ok(crate::__private::step_returned_text(&text, &source)?))
     }
     .await;
     match returned {
-        Ok(RunOutcome::Completed(text)) => StepReturn::Ok(text),
-        Ok(RunOutcome::Failed(error)) => StepReturn::Err(error.into_fatal()),
-        Err(error) => StepReturn::Err(error),
+        Ok(Ok(text)) => StepReturn::Ok(text),
+        Ok(Err(error)) | Err(error) => StepReturn::Err(error),
     }
 }

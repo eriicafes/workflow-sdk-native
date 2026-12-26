@@ -30,6 +30,7 @@ use std::task::{Context, Poll, Wake, Waker};
 
 use tokio::sync::oneshot;
 use workflow_sdk_rs_core::error::ErrorRecord;
+use workflow_sdk_rs_core::protocol::entities::HookForceClaim;
 use workflow_sdk_rs_core::protocol::ids::{HookId, RunId, StepId, WaitId};
 use workflow_sdk_rs_core::protocol::payload::EncodedValue;
 use workflow_sdk_rs_core::protocol::time::Timestamp;
@@ -138,10 +139,7 @@ fn replay(
         };
         *live = None;
         let Some(entry) = entry else {
-            let error = Error::new(format!(
-                "workflow {:?} is not registered",
-                run.workflow_name
-            ));
+            let error = Error::workflow_not_registered(&run.workflow_name);
             return Some((
                 reply,
                 ReplayResult::Failed {
@@ -365,7 +363,8 @@ pub(crate) struct HookState {
     /// The message a forced hook's conflict fails with when the World
     /// does not support forcing.
     pub(crate) force_unsupported: Option<String>,
-    pub(crate) claimed: bool,
+    /// The hook that took the token with a forced claim.
+    pub(crate) claimed: Option<HookForceClaim>,
     pub(crate) payloads: VecDeque<EncodedValue>,
 }
 
@@ -669,9 +668,13 @@ impl Replay {
                 });
                 Key::Hook(hook_id)
             }
-            Job::HookClaimed { at, hook_id, .. } => {
+            Job::HookClaimed {
+                at,
+                hook_id,
+                claimed_by,
+            } => {
                 self.now.set(at);
-                self.hook(&hook_id, |hook| hook.claimed = true);
+                self.hook(&hook_id, |hook| hook.claimed = Some(claimed_by));
                 Key::Hook(hook_id)
             }
             Job::AttributesSet { attributes_id } => {
