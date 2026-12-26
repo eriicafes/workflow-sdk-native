@@ -32,7 +32,7 @@ use crate::delivery::{
     Action, Appended, call_failed, delivery_prefix, delivery_workflow, devalue_text, iso_8601,
     retry, run_context, run_info, run_queue_input, wrap_payload,
 };
-use crate::envelope::{Entropy, RunKeys};
+use crate::envelope::{self, Encryption, Entropy, RunKeys};
 use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
 use crate::protocol::client::{Pagination, ResolveData};
 use crate::protocol::entities::Run;
@@ -132,6 +132,10 @@ const START_HOOK_ADMISSION_REJECTED: &str = "START_HOOK_ADMISSION_REJECTED";
 /// The error code of a run whose orchestrator message passed the most
 /// deliveries.
 const MAX_DELIVERIES_EXCEEDED: &str = "MAX_DELIVERIES_EXCEEDED";
+
+/// The spec version of the events the SDK's spec 8 orchestrator writes, as
+/// its `SPEC8_EVENT_SPEC_VERSION`.
+const SPEC8_EVENT_SPEC_VERSION: u32 = 8;
 
 /// The in-band count right after a run's creation.
 const IN_BAND_COUNT_AT_RUN_CREATION: u64 = 1;
@@ -416,6 +420,13 @@ enum State {
     Mismatch,
     /// Waiting for the run's `MAX_DELIVERIES_EXCEEDED` failure.
     MaxDeliveries,
+    /// Waiting for the key of a run of an earlier spec version whose
+    /// message is past the most deliveries, then fail it with
+    /// `spec_version`'s payloads.
+    EarlierSpecKey { spec_version: u32 },
+    /// Waiting for the out-of-band `MAX_DELIVERIES_EXCEEDED` failure of a
+    /// run of an earlier spec version.
+    EarlierSpecMaxDeliveries,
     /// Waiting for the run, read again after the World refused a write
     /// because the run may have ended under the delivery; `error` is the
     /// refusal.
@@ -636,7 +647,26 @@ impl OrchestratorDelivery {
                 machine.start.meta.attempt
             ));
             machine.past_max_deliveries = Some(max);
-            let action = machine.read_run();
+            // The spec the message is stamped with, as the SDK's
+            // `resolveRunSpec` takes it; unstamped, the run's.
+            let message = &machine.message;
+            let stamped = [
+                message.run_input.as_ref().map(|input| input.spec_version),
+                message
+                    .run_context
+                    .as_ref()
+                    .map(|context| context.spec_version),
+                Some(message.run_spec_version),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|spec| *spec != 0);
+            let action = match stamped {
+                Some(spec) if spec < SINGLE_ORCHESTRATOR_SPEC => {
+                    machine.read_earlier_spec_key(spec)
+                }
+                _ => machine.read_run(),
+            };
             return Ok((machine, action));
         }
         if let Some(action) = timers::continue_hop(&mut machine) {
@@ -1009,6 +1039,19 @@ impl OrchestratorDelivery {
                 // refusal fails it.
                 Some(_) => self.fail_world(now, &error),
                 None => retry("runs.get returned nothing"),
+            },
+            State::EarlierSpecKey { spec_version } => {
+                self.fail_earlier_spec(spec_version, results.next())
+            }
+            State::EarlierSpecMaxDeliveries => match results.next() {
+                Some(Ok(WorldResult::Event(result))) => {
+                    let run = result.run.as_ref().or(self.run.as_ref());
+                    self.parent_notice =
+                        run.and_then(|run| parent_notice(run, &result.appended().kind));
+                    Action::Done(DeliveryOutcome::Ack)
+                }
+                Some(Err(error)) => self.max_deliveries_unwritten("events.create", &error),
+                _ => retry("events.create returned no event"),
             },
             State::MaxDeliveries => match results.next() {
                 Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => {
@@ -1927,6 +1970,73 @@ impl OrchestratorDelivery {
         Action::Effects(vec![self.create_event(event)])
     }
 
+    /// Reads the key of a run of an earlier spec version past the most
+    /// deliveries, as the SDK reads it by the run's ID alone before it
+    /// fails the run.
+    fn read_earlier_spec_key(&mut self, spec_version: u32) -> Action {
+        self.state = State::EarlierSpecKey { spec_version };
+        Action::Effects(vec![WorldCall::RunsGetEncryptionKey(
+            RunsGetEncryptionKeyInput {
+                run_id: self.message.run_id.clone(),
+                deployment_id: String::new(),
+            },
+        )])
+    }
+
+    /// Fails a run of an earlier spec version whose message was delivered
+    /// more than the most times, as the SDK's spec 8 orchestrator does
+    /// (`writeMaxDeliveriesFailure`): out of band, without reading the log,
+    /// as a spec 8 event, with payloads of the run's spec version.
+    fn fail_earlier_spec(
+        &mut self,
+        spec_version: u32,
+        key: Option<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        match key {
+            Some(Ok(WorldResult::EncryptionKey(key))) => {
+                if let Err(message) = self.take_key(key) {
+                    return retry(message);
+                }
+            }
+            Some(Err(error)) => {
+                return self.max_deliveries_unwritten("runs.getEncryptionKey", &error);
+            }
+            _ => return retry("runs.getEncryptionKey returned no key"),
+        }
+        let max = self.past_max_deliveries.unwrap_or_default();
+        let error = ErrorRecord::typed(
+            "FatalError",
+            format!(
+                "Workflow exceeded maximum queue deliveries ({}/{max})",
+                self.start.meta.attempt
+            ),
+        );
+        let compression = crate::pure::compression(spec_version, self.codec);
+        let encryption = self.keys.as_ref().map_or(Encryption::None, Encryption::Run);
+        let error = Payload::from(envelope::wrap(
+            error.to_devalue().as_bytes(),
+            compression,
+            encryption,
+            &mut self.entropy,
+        ));
+        let event = NewEvent {
+            kind: EventKind::RunFailed(RunFailedData {
+                error: Some(error),
+                error_code: MAX_DELIVERIES_EXCEEDED.into(),
+            }),
+            correlation_id: String::new(),
+            occurred_at: None,
+            consumed_through: None,
+            spec_version: SPEC8_EVENT_SPEC_VERSION,
+        };
+        self.state = State::EarlierSpecMaxDeliveries;
+        Action::Effects(vec![WorldCall::EventsCreate(Box::new(EventsCreateInput {
+            run_id: self.message.run_id.clone(),
+            event,
+            options: EventsCreateOptions::default(),
+        }))])
+    }
+
     /// Ends a delivery past the most deliveries whose failure of the run
     /// the World refused at `call`: a retryable refusal is delivered again, and
     /// another leaves the run as it is, as the SDK does.
@@ -2056,6 +2166,16 @@ impl OrchestratorDelivery {
     fn run_found(&mut self, run: Run) -> Action {
         if run.status.is_terminal() {
             return Action::Done(DeliveryOutcome::Ack);
+        }
+        // Past the most deliveries, a run of an earlier spec fails as its
+        // own orchestrator fails it.
+        if self.past_max_deliveries.is_some()
+            && run.spec_version != 0
+            && run.spec_version < SINGLE_ORCHESTRATOR_SPEC
+        {
+            let spec_version = run.spec_version;
+            self.run = Some(run);
+            return self.read_earlier_spec_key(spec_version);
         }
         // A run of an earlier spec reached this orchestrator on a
         // wrong routing hint: hand its message to the run's own.

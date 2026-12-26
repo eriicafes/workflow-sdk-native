@@ -1,0 +1,77 @@
+{
+  "name": "a lock tick delivered more times than the limit still runs",
+  "source": "@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js > handleLockTick; runtime.js (lock ticks are handled before the max delivery check)",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "__lockTick": true,
+      "id": "q:db",
+      "deploymentId": "dpl_a"
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_$lock-ticks",
+      "messageId": "msg_tick",
+      "attempt": 49,
+      "deliveryCount": 49
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "deploymentId": "dpl_a",
+    "capabilities": {
+      "lockTicks": true
+    },
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": []
+    }
+  },
+  "script": [
+    {
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 1,
+            "call": {
+              "method": "locks.tick",
+              "input": {
+                "id": "q:db",
+                "deploymentId": "dpl_a"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "err": {
+                "code": "invalid_argument",
+                "message": "unknown tick"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "ack"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

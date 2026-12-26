@@ -584,6 +584,19 @@ ends it with `Retry`, so its redelivery, still past the limit, tries the
 failure again from a fresh read; so does a retryable World error. Any other
 failure is logged in `errors` and ends with `Ack`, leaving the run as it is.
 
+A run of an earlier spec version (below 9) fails as the SDK's spec 8
+orchestrator fails it. Its spec is the one the message is stamped with, as
+the SDK's `resolveRunSpec` takes it (`runInput.specVersion`, else
+`runContext.specVersion`, else `runSpecVersion`), and otherwise the run's,
+read as step 1 does; past the limit such a run is failed instead of handed
+on. The delivery reads the run's key by its ID alone (`runs.getEncryptionKey`
+with no deployment) and writes the same `run_failed` out of band, as a spec
+8 event with no `occurredAt`, without reading the log. Its answers end the
+delivery as above.
+
+Lock ticks have no delivery limit: the SDK runs a tick before it checks
+the limit.
+
 ### Lingering
 
 A pass that ends with nothing left to run, and no rate limit slot to wait

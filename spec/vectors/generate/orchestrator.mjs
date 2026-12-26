@@ -591,6 +591,31 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   v.done({ type: 'retry', message: `Max-deliveries failure of run "${RUN_ID}" was refused by the in-band fence; redelivering to retry it` }, { errors: ['Workflow handler exceeded max deliveries (3/2)', 'Max-deliveries failure refused by the in-band fence; retrying via queue redelivery'] }).write('@workflow/core 5.13.0 runtime.js > max delivery check (superseded)');
 }
 
+// A run of an earlier spec version past the most deliveries fails as the
+// SDK's spec 8 orchestrator fails it: out of band, as a spec 8 event, with
+// its key read by the run's ID alone, and without reading the log. The
+// spec comes from the message's stamp, else from the run.
+const earlierSpecFailure = async (v, attempt, max) => {
+  const [k] = v.calls(call.key());
+  v.answer(k, ok({ encryptionKey: null }));
+  const data = { error: await runError(new errs.FatalError(`Workflow exceeded maximum queue deliveries (${attempt}/${max})`)), errorCode: 'MAX_DELIVERIES_EXCEEDED' };
+  const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: { eventType: 'run_failed', data, specVersion: 8 } } });
+  v.answer(c, eventResult({ ...event('run_failed', data, NOW), specVersion: 8 }));
+  v.done({ type: 'ack' }, { errors: [`Workflow handler exceeded max deliveries (${attempt}/${max})`] });
+};
+{
+  const v = new Vector('orchestrator-max-deliveries-earlier-spec', "a message stamped with an earlier spec version past the most deliveries fails its run as the spec 8 orchestrator does", deliveryStart({ meta: { attempt: 49, deliveryCount: 49 }, message: { runSpecVersion: 8 } }));
+  await earlierSpecFailure(v, 49, 48);
+  v.write('@workflow/core 5.13.0 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec; runtime/spec8/delivery.js > writeMaxDeliveriesFailure');
+}
+{
+  const v = new Vector('orchestrator-max-deliveries-earlier-spec-run', "an unstamped message past the most deliveries whose run is of an earlier spec version fails it as the spec 8 orchestrator does, without handing it on", deliveryStart({ meta: { attempt: 49, deliveryCount: 49 } }));
+  const [get] = v.calls(call.runsGet());
+  v.answer(get, ok({ run: run({ specVersion: 8, deploymentId: 'dpl_a' }) }));
+  await earlierSpecFailure(v, 49, 48);
+  v.write('@workflow/core 5.13.0 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec (runs.get); runtime/spec8/delivery.js > writeMaxDeliveriesFailure');
+}
+
 // 11. A declaration the replay never reaches is a divergence.
 {
   const v = new Vector('orchestrator-unconsumed-event', 'a declaration the replay never reaches diverges', deliveryStart());
@@ -2686,6 +2711,14 @@ const tickDelivery = (fields = {}) => ({
   const [t] = v.calls({ method: 'locks.tick', input: { id: 'q:db', deploymentId: 'dpl_a' } });
   v.answer(t, { err: { code: 'invalid_argument', message: 'unknown tick' } });
   v.done({ type: 'ack' }).write(`${TICK_SOURCE} > handleLockTick`);
+}
+{
+  // The SDK runs a lock tick before its delivery cap, so a tick past it
+  // runs as any other.
+  const v = new Vector('lock-tick-past-max-deliveries', 'a lock tick delivered more times than the limit still runs', tickDelivery({ meta: { queueName: LOCK_TICK_QUEUE, messageId: 'msg_tick', attempt: 49, deliveryCount: 49 } }));
+  const [t] = v.calls({ method: 'locks.tick', input: { id: 'q:db', deploymentId: 'dpl_a' } });
+  v.answer(t, { err: { code: 'invalid_argument', message: 'unknown tick' } });
+  v.done({ type: 'ack' }).write(`${TICK_SOURCE} > handleLockTick; runtime.js (lock ticks are handled before the max delivery check)`);
 }
 {
   const v = new Vector('lock-tick-unsupported', 'a lock tick on a World that runs none is dropped', tickDelivery({ capabilities: {} }));
