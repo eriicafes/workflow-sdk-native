@@ -144,6 +144,7 @@
                       "specVersion": 9
                     }
                   ],
+                  "cursor": "c1",
                   "hasMore": false,
                   "snapshot": {
                     "seq": 3,
@@ -359,10 +360,12 @@
             "type": "worldCall",
             "id": 6,
             "call": {
-              "method": "runs.get",
+              "method": "events.list",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "resolveData": "none"
+                "pagination": {
+                  "cursor": "c1"
+                }
               }
             }
           },
@@ -383,75 +386,8 @@
             "id": 6,
             "result": {
               "ok": {
-                "run": {
-                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "workflowName": "order",
-                  "status": "running",
-                  "specVersion": 9,
-                  "createdAt": 1742984105076,
-                  "updatedAt": 1742984105076
-                }
-              }
-            }
-          }
-        ]
-      },
-      "turn": {
-        "actions": [
-          {
-            "type": "worldCall",
-            "id": 8,
-            "call": {
-              "method": "events.list",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "feed": {
-        "now": 1742984115086,
-        "answers": [
-          {
-            "type": "worldResult",
-            "id": 8,
-            "result": {
-              "ok": {
                 "events": {
                   "data": [
-                    {
-                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M0000000000000090",
-                      "eventType": "run_created",
-                      "data": {
-                        "workflowName": "order",
-                        "input": "ZGV2bFtbMV0sMTAwXQ=="
-                      },
-                      "createdAt": 1742984105076,
-                      "specVersion": 9
-                    },
-                    {
-                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M0000000000000091",
-                      "eventType": "run_started",
-                      "createdAt": 1742984105126,
-                      "specVersion": 9
-                    },
-                    {
-                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M0000000000000092",
-                      "eventType": "hook_created",
-                      "data": {
-                        "isWebhook": false,
-                        "token": "tZFlNPIzXC_cbWxOGKCYQ"
-                      },
-                      "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                      "createdAt": 1742984105136,
-                      "specVersion": 9
-                    },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                       "eventId": "evnt_01JQ8Z5K3M0000000000000093",
@@ -480,11 +416,8 @@
                       "specVersion": 9
                     }
                   ],
-                  "hasMore": false,
-                  "snapshot": {
-                    "seq": 5,
-                    "seqInBand": 5
-                  }
+                  "cursor": "c1+",
+                  "hasMore": false
                 }
               }
             }
@@ -524,7 +457,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 9,
+            "id": 8,
             "call": {
               "method": "events.create",
               "input": {
@@ -540,7 +473,7 @@
                 "options": {
                   "eventCount": 5,
                   "inBand": true,
-                  "expectedSeqInBand": 5
+                  "expectedSeqInBand": 4
                 }
               }
             }
@@ -554,7 +487,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 9,
+            "id": 8,
             "result": {
               "ok": {
                 "event": {
@@ -597,7 +530,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 10,
+            "id": 9,
             "call": {
               "method": "events.create",
               "input": {
@@ -616,7 +549,7 @@
                 "options": {
                   "eventCount": 6,
                   "inBand": true,
-                  "expectedSeqInBand": 6
+                  "expectedSeqInBand": 5
                 }
               }
             }
@@ -630,7 +563,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 10,
+            "id": 9,
             "result": {
               "ok": {
                 "event": {

@@ -550,6 +550,11 @@ impl OrchestratorDelivery {
             _ => {}
         }
         self.mark_sent = Self::mark_of(&call);
+        // A read of the log's tail that waited for the outcomes gets its
+        // deadline as it is sent.
+        if matches!(call, WorldCall::EventsList(_)) {
+            self.arm_read_deadline();
+        }
         call
     }
 

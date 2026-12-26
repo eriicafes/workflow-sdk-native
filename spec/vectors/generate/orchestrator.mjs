@@ -336,10 +336,10 @@ const err = (sentinel, message) => ({ err: { code: 'conflict', sentinel, message
 
 // An `events.list` page: more follows while it has a cursor, and its
 // snapshot holds as many slots as in-band ones.
-const eventsPage = ({ data, cursor, seqInBand, maxEvents }) => ({
+const eventsPage = ({ data, cursor, seqInBand, maxEvents, hasMore = Boolean(cursor) }) => ({
   data,
   ...(cursor ? { cursor } : {}),
-  hasMore: Boolean(cursor),
+  hasMore,
   ...(seqInBand !== undefined ? { snapshot: { seq: seqInBand, seqInBand } } : {}),
   ...(maxEvents !== undefined ? { maxEvents } : {}),
 });
@@ -349,6 +349,8 @@ const call = {
   // it (`runs.get(runId, { resolveData: 'none' })`).
   runsGet: () => ({ method: 'runs.get', input: { runId: RUN_ID, resolveData: 'none' } }),
   list: () => ({ method: 'events.list', input: { runId: RUN_ID } }),
+  // The log's events after `cursor`.
+  listAfter: (cursor) => ({ method: 'events.list', input: { runId: RUN_ID, pagination: { cursor } } }),
   key: (deploymentId = '') => ({ method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId } }),
   create: (newEvent, eventCount, seqInBand) => ({ method: 'events.create', input: { runId: RUN_ID, event: newEvent, options: { eventCount, inBand: true, expectedSeqInBand: seqInBand } } }),
   batch: (events, eventCount, seqInBand) => ({ method: 'events.createBatch', input: { runId: RUN_ID, inBand: true, expectedSeqInBand: seqInBand, eventCount, events } }),
@@ -419,13 +421,29 @@ const read = (v, runFields, events, seqInBand = 2, key = true) => {
     v.answer(list, ok({ events: eventsPage({ data: events, seqInBand }) }));
   }
 };
-// Reads the run and its log again after other writers' events, as the SDK's
-// loadAfter reads the log's tail, under the read deadline of its
-// readWithDeadline: a timer the read never meets.
-const readAfter = (v, runFields, events, seqInBand) => {
+// Reads the run and its log in one page whose cursor, `c1`, a read of the
+// log's tail starts after.
+const readHeld = (v, runFields, events, seqInBand = 2) => {
   const [get] = v.calls(call.runsGet());
+  v.answer(get, ok({ run: run(runFields) }));
+  const [list, k] = v.calls(call.list(), call.key(runFields.deploymentId));
+  v.answer(list, ok({ events: eventsPage({ data: events, seqInBand, cursor: 'c1', hasMore: false }) })).answer(k, ok({ encryptionKey: null }));
+};
+// Reads the log again after other writers' events, as the SDK's loadAfter
+// reads only its tail, after the cursor of the log in hand, under the read
+// deadline of its readWithDeadline: a timer the read never meets. `events`
+// are those after the cursor.
+const readAfter = (v, events, cursor = 'c1') => {
+  const [list] = v.calls(call.listAfter(cursor));
   const timeout = v.start.limits?.orchestratorReadTimeout ?? READ_TIMEOUT;
   if (timeout > 0) v.turn.actions.push({ type: 'timer', id: ++v.id, at: v.now + timeout });
+  v.answer(list, ok({ events: eventsPage({ data: events, cursor: `${cursor}+`, hasMore: false }) }));
+};
+// Reads the run and its whole log again after other writers' events when
+// the log in hand has no cursor, as the SDK's loadAfter falls back to a full
+// load, which has no read deadline.
+const readAgain = (v, runFields, events, seqInBand) => {
+  const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run(runFields) }));
   const [list] = v.calls(call.list());
   v.answer(list, ok({ events: eventsPage({ data: events, seqInBand }) }));
@@ -1518,26 +1536,26 @@ const suspensionHooks = (items) => new WorkflowSuspension(new Map(items.map((ite
   const [[h, t], s] = drawsOf('hook', 'step');
   const v = new Vector('orchestrator-inline-hook', "a hook payload recorded while an inline step runs is read and replayed without waiting for the step, which the workflow then abandons", inlineStart({ methods: PUSHED }));
   const before = [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })];
-  read(v, {}, before, 3);
+  readHeld(v, {}, before, 3);
   v.replay(activation(createdJob(h)));
   v.command(createHook(), hookCreated(h, t));
   v.command(schedule(), scheduled(s));
   v.replayed({ type: 'suspended' });
   declareInline(v, [[s, true]], 3, 3);
   v.steps(runStep(s, 1, NOW));
-  // The World pushes the log with the payload, and the log read again holds
-  // what the workflow took, then the payload.
+  // The World pushes the log with the payload, and the log's tail read
+  // again holds what the workflow took, then the payload.
   const grown = [...before, createdEvents[s], hookReceived(h, t, '[5]', NOW + 5)];
   v.pushed(NOW + 10, grown);
-  readAfter(v, {}, grown, 5);
+  readAfter(v, grown.slice(before.length));
   v.replay(resumed({ type: 'hookReceived', at: NOW + 5, hookId: h, payload: val('[5]') }));
   v.replayed({ type: 'completed', output: val('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, NOW + 10);
-  const [e] = v.calls(call.create(end, 5, 5));
+  const [e] = v.calls(call.create(end, 5, 4));
   v.answer(e, eventResult(event('run_completed', end.data, NOW + 10)));
   v.steps();
   stepOutcome(v, { type: 'completed', output: val('[2]') });
-  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s, NOW + 10), 6, 6);
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s, NOW + 10), 6, 5);
   v.done({ type: 'ack' });
   v.write(`${INLINE_SOURCE} (awaitInlineProgress); inline-step-abort.runtime.test.ts (a hook wins a race against a running inline step)`);
 }
@@ -2875,7 +2893,7 @@ const claimed = (v, r, at, eventCount, held = true) => {
   const log = slotted([runCreated(), runStarted(), created]);
   const v = new Vector('orchestrator-rate-wait-woken', 'a rate limit wait woken early waits on, and reads the log again when the host saw it grow',
     deliveryStart({ meta: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: r, attempt: 0 } }, methods: PUSHED }));
-  read(v, R11, log, 3);
+  readHeld(v, R11, log, 3);
   v.replay(activation());
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.replayed({ type: 'suspended' });
@@ -2883,10 +2901,10 @@ const claimed = (v, r, at, eventCount, held = true) => {
   v.wait(acquireAt + 15);
   v.woke(NOW + 1_000);
   v.wait(acquireAt + 15);
-  // The World pushes an event the delivery does not know, but the log read
-  // again holds nothing new: the workflow stays blocked.
+  // The World pushes an event the delivery does not know, but the log's
+  // tail read again holds nothing new: the workflow stays blocked.
   v.pushed(NOW + 2_000, [{ ...created, eventId: slotOf(log.length + 1) }]);
-  readAfter(v, R11, log, 3);
+  readAfter(v, []);
   v.wait(acquireAt + 15);
   v.woke(acquireAt + 15);
   claimed(v, r, acquireAt + 15, 3);
@@ -3222,11 +3240,11 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
   declareInline(v, [[s, true]], 3, 3);
   v.steps(runStep(s, 1, NOW));
   // The World pushes the log, which holds the step's start under another
-  // writer's event, and the log read again holds the same.
+  // writer's event, and the whole log read again holds the same.
   const theirs = { ...createdEvents[s], eventId: 'evnt_01JQ8Z5K3M00000000000000ZZ' };
   const grown = [...before, theirs, hookReceived(h, t, '[5]', NOW + 5)];
   v.pushed(NOW + 10, grown);
-  readAfter(v, {}, grown, 5);
+  readAgain(v, {}, grown, 5);
   v.replay(activation(createdJob(h), { type: 'hookReceived', at: NOW + 5, hookId: h, payload: val('[5]') }));
   v.command(createHook(), hookCreated(h, t));
   v.command(schedule(), scheduled(s));
@@ -4120,7 +4138,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     const v = new Vector('orchestrator-linger-step', "a delivery whose run waits on a background step lingers, and replays the step's outcome another writer records", pushedStart());
     eventSeq = 90;
     const log = [runCreated(), runStarted(), stepCreated(s, T0 + 60, STEP, false)];
-    read(v, {}, log, 3);
+    readHeld(v, {}, log, 3);
     v.replay(activation());
     v.command(schedule(), scheduled(s));
     v.replayed({ type: 'suspended' });
@@ -4128,12 +4146,12 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     v.wait(untilMs);
     const completed = stepCompleted(s, '[9]', NOW + 300);
     v.pushed(NOW + 300, [completed]);
-    readAfter(v, {}, [...log, completed], 4);
+    readAfter(v, [completed]);
     // The workflow the SDK holds takes the outcome.
     v.replay(resumed({ type: 'stepCompleted', at: NOW + 300, correlationId: s, output: val('[9]') }));
     v.replayed({ type: 'completed', output: val('[1]') });
     const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, NOW + 300);
-    const [c] = v.calls(call.create(end, 4, 4));
+    const [c] = v.calls(call.create(end, 4, 3));
     v.answer(c, eventResult(event('run_completed', end.data, NOW + 300)));
     v.done({ type: 'ack' }, { lingered: { wait: 0, step: 300, hook: 0 } }).write(LINGER_SOURCE);
   }
@@ -4153,7 +4171,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     const v = new Vector(file, title, pushedStart());
     eventSeq = 90;
     const log = [runCreated(), runStarted(), stepCreated(s, T0 + 60, STEP, false)];
-    read(v, {}, log, 3);
+    readHeld(v, {}, log, 3);
     v.replay(activation());
     v.command(schedule(), scheduled(s));
     v.replayed({ type: 'suspended' });
@@ -4164,7 +4182,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     const late = [];
     for (let attempt = 1; attempt <= attempts; attempt++) {
       const timeout = READ_TIMEOUT * 2 ** (attempt - 1);
-      const [get] = v.calls(call.runsGet());
+      const [get] = v.calls(call.listAfter('c1'));
       const deadline = { type: 'timer', id: ++v.id, at: v.now + timeout };
       v.turn.actions.push(deadline);
       late.push(get);
@@ -4176,17 +4194,15 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
       v.done({ type: 'retry', message: `Incremental event log read did not answer within ${READ_TIMEOUT * 4}ms (attempt 3 of 3)` }, { lingered: { wait: 0, step: 300, hook: 0 } }).write(LOAD_AFTER);
       continue;
     }
-    const [get] = v.calls(call.runsGet());
+    const [list] = v.calls(call.listAfter('c1'));
     v.turn.actions.push({ type: 'timer', id: ++v.id, at: v.now + READ_TIMEOUT * 2 });
     // The abandoned attempt's answer comes late, and is dropped.
-    v.answer(late[0], ok({ run: run({}) }));
-    v.answer(get, ok({ run: run({}) }));
-    const [list] = v.calls(call.list());
-    v.answer(list, ok({ events: eventsPage({ data: [...log, completed], seqInBand: 4 }) }));
+    v.answer(late[0], ok({ events: eventsPage({ data: [completed], cursor: 'c1+', hasMore: false }) }));
+    v.answer(list, ok({ events: eventsPage({ data: [completed], cursor: 'c1+', hasMore: false }) }));
     v.replay(resumed({ type: 'stepCompleted', at: NOW + 300, correlationId: s, output: val('[9]') }));
     v.replayed({ type: 'completed', output: val('[1]') });
     const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, v.now);
-    const [c] = v.calls(call.create(end, 4, 4));
+    const [c] = v.calls(call.create(end, 4, 3));
     v.answer(c, eventResult(event('run_completed', end.data, v.now)));
     v.done({ type: 'ack' }, { lingered: { wait: 0, step: 300, hook: 0 } }).write(LOAD_AFTER);
   }

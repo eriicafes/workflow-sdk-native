@@ -154,6 +154,7 @@
                       "specVersion": 9
                     }
                   ],
+                  "cursor": "c1",
                   "hasMore": false,
                   "snapshot": {
                     "seq": 3,
@@ -306,10 +307,12 @@
             "type": "worldCall",
             "id": 7,
             "call": {
-              "method": "runs.get",
+              "method": "events.list",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "resolveData": "none"
+                "pagination": {
+                  "cursor": "c1"
+                }
               }
             }
           },
@@ -330,85 +333,10 @@
             "id": 7,
             "result": {
               "ok": {
-                "run": {
-                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "workflowName": "order",
-                  "status": "running",
-                  "specVersion": 11,
-                  "createdAt": 1742984105076,
-                  "updatedAt": 1742984105076
-                }
-              }
-            }
-          }
-        ]
-      },
-      "turn": {
-        "actions": [
-          {
-            "type": "worldCall",
-            "id": 9,
-            "call": {
-              "method": "events.list",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "feed": {
-        "now": 1742984117076,
-        "answers": [
-          {
-            "type": "worldResult",
-            "id": 9,
-            "result": {
-              "ok": {
                 "events": {
-                  "data": [
-                    {
-                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_00000000000000000000000001",
-                      "eventType": "run_created",
-                      "data": {
-                        "workflowName": "order",
-                        "input": "ZGV2bFtbMV0sMTAwXQ=="
-                      },
-                      "createdAt": 1742984105076,
-                      "specVersion": 9
-                    },
-                    {
-                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_00000000000000000000000002",
-                      "eventType": "run_started",
-                      "createdAt": 1742984105126,
-                      "specVersion": 9
-                    },
-                    {
-                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_00000000000000000000000003",
-                      "eventType": "rate_created",
-                      "data": {
-                        "key": "api",
-                        "limit": 5,
-                        "periodMs": 60000,
-                        "expiresAt": 1742987715076,
-                        "creatorMessageId": "msg_1",
-                        "acquireAt": 1742984118076
-                      },
-                      "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                      "createdAt": 1742984105136,
-                      "specVersion": 9
-                    }
-                  ],
-                  "hasMore": false,
-                  "snapshot": {
-                    "seq": 3,
-                    "seqInBand": 3
-                  }
+                  "data": [],
+                  "cursor": "c1+",
+                  "hasMore": false
                 }
               }
             }
@@ -433,7 +361,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 10,
+            "id": 9,
             "call": {
               "method": "events.create",
               "input": {
@@ -464,7 +392,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 10,
+            "id": 9,
             "result": {
               "ok": {
                 "event": {
@@ -518,7 +446,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 11,
+            "id": 10,
             "call": {
               "method": "events.create",
               "input": {
@@ -548,7 +476,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 11,
+            "id": 10,
             "result": {
               "ok": {
                 "event": {

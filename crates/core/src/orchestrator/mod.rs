@@ -367,6 +367,10 @@ enum State {
     /// Waiting for a page of the log, and on the first page of the
     /// delivery for the run's key.
     ReadLog { first: bool, key: bool },
+    /// Waiting for a page of the log after the cursor of the log in hand,
+    /// with the events of the pages before it, as the SDK's `loadAfter`
+    /// reads the log's tail.
+    ReadAfter { events: Vec<Event> },
     /// Waiting for `run_started`.
     StartRun,
     /// Waiting for the `run_started` that creates a run whose `run_created`
@@ -961,6 +965,7 @@ impl OrchestratorDelivery {
                 }
                 self.resume_hook(now)
             }
+            State::ReadAfter { events } => self.read_after_page(now, events, results.next()),
             State::StartRun => match results.next() {
                 // Another delivery started the run: continue from a fresh
                 // read.
@@ -2531,16 +2536,72 @@ impl OrchestratorDelivery {
         run_queue_input(delivery_prefix(&self.start), workflow_name, message, opts)
     }
 
-    /// Reads the run and its log again after other writers' events, as the
-    /// SDK's `loadAfter` reads the log's tail: under the read deadline of
-    /// its `readWithDeadline`, doubling with each of its 3 attempts.
+    /// Reads the log again after other writers' events, as the SDK's
+    /// `loadAfter` does: only the events after the cursor of the log in
+    /// hand, or, with no cursor, the run and its whole log. The read of the
+    /// tail runs under the deadline of the SDK's `readWithDeadline`,
+    /// doubling with each of its 3 attempts; one that waits for the
+    /// outcomes written ahead to land gets its deadline once it is sent.
     pub(super) fn read_after(&mut self) -> Action {
-        let timeout = self.read_timeout();
-        if timeout > 0 && self.ahead.is_empty() {
+        let Some(cursor) = self.log.cursor.clone() else {
+            return self.read_run();
+        };
+        if self.read_timeout() > 0 {
             self.read_attempt = Some(1);
-            self.read_deadline = Some(Millis(timeout as u64));
         }
-        self.read_run()
+        self.state = State::ReadAfter { events: Vec::new() };
+        let call = self.list_events(Some(cursor));
+        if self.ahead.is_empty() {
+            self.arm_read_deadline();
+            return Action::Effects(vec![call]);
+        }
+        Action::Effects(vec![self.after_ahead(call)])
+    }
+
+    /// Arms the deadline of the attempt of the read in flight.
+    pub(super) fn arm_read_deadline(&mut self) {
+        if let Some(attempt) = self.read_attempt {
+            self.read_deadline = Some(Millis((self.read_timeout() << (attempt - 1)) as u64));
+        }
+    }
+
+    /// Takes a page of the log's tail: reads the next one while more
+    /// follows, and then adds the events the log doesn't hold and goes on
+    /// with the next pass.
+    fn read_after_page(
+        &mut self,
+        now: Timestamp,
+        mut events: Vec<Event>,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        let page = match result {
+            Some(Ok(WorldResult::Events(page))) => page,
+            Some(Err(error)) => return retry(call_failed("events.list", &error)),
+            _ => return retry("events.list returned no events"),
+        };
+        if page.max_events.is_some() {
+            self.world_max_events = page.max_events;
+        }
+        events.extend(page.data);
+        if let Some(cursor) = page.cursor.clone().filter(|_| page.has_more) {
+            self.state = State::ReadAfter { events };
+            return Action::Effects(vec![self.list_events(Some(cursor))]);
+        }
+        self.read_attempt = None;
+        for event in events {
+            if self.log.holds(&event) {
+                continue;
+            }
+            if !matches!(event.kind, EventKind::Noop) {
+                self.unseen_events = true;
+            }
+            self.log.push(event);
+        }
+        if page.cursor.is_some() {
+            self.log.cursor = page.cursor;
+            self.log.through = self.log.positions();
+        }
+        self.begin_pass(now)
     }
 
     /// Takes the deadline of the read the delivery just asked for.
@@ -2572,7 +2633,11 @@ impl OrchestratorDelivery {
             )));
         }
         self.read_attempt = Some(attempt + 1);
-        self.read_deadline = Some(Millis((timeout * 2) as u64));
+        self.arm_read_deadline();
+        if let Some(cursor) = self.log.cursor.clone() {
+            self.state = State::ReadAfter { events: Vec::new() };
+            return Some(Action::Effects(vec![self.list_events(Some(cursor))]));
+        }
         Some(self.read_run())
     }
 

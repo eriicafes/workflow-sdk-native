@@ -714,14 +714,21 @@ a push that fails or leaves a gap put it back at the poll interval. The feed pas
 next slot, so a late, repeated or out-of-order push is dropped and the poll
 fills in; an event whose ID names no slot is passed on when the delivery
 does not know it. When the feed brings an event the delivery does not know,
-the core reads the log again and replays with the steps still running;
-it reads the run and its log under the deadline of the SDK's `loadAfter`
-(`readWithDeadline` with 3 attempts), a `Timer` of
-`orchestratorReadTimeout` that doubles with each attempt: an attempt that
-runs out is abandoned with the same warning, its answers dropped, and the
-read is sent again; past the third the delivery ends with `Retry` and the
-SDK's `TIMEOUT` message ("Incremental event log read did not answer within
-...ms (attempt 3 of 3)"). The same read after a wait or a linger has it too;
+the core reads the log again and replays with the steps still running.
+As the SDK's `loadAfter` does, it reads only the log's tail, the events
+after the cursor of the last page it read (`events.list` with that
+cursor), adds those it doesn't hold, and hands the workflow it holds only
+their jobs; the in-band count it writes with stays as its writes left it.
+The read of the tail runs under the deadline of the SDK's
+`readWithDeadline` (3 attempts), a `Timer` of `orchestratorReadTimeout`
+that doubles with each attempt: an attempt that runs out is abandoned with
+the same warning, its pages dropped, and the read is sent again from the
+same cursor; past the third the delivery ends with `Retry` and the SDK's
+`TIMEOUT` message ("Incremental event log read did not answer within ...ms
+(attempt 3 of 3)"). A read that waits for outcomes written ahead (see
+Running ahead) gets its deadline once it is sent. With no cursor in hand
+the core reads the run and its whole log again, which has no deadline, as
+the SDK's full load. The same read after a wait or a linger has it too;
 that pass may complete the run or start more steps. When a write before the
 wait reported another writer's event, such as one in a slot a step's
 `step_started` skipped, the core replays with the steps running at once.
