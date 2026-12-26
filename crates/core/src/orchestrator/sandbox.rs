@@ -117,6 +117,7 @@ impl OrchestratorDelivery {
         };
         self.note_result(&result);
         let operations = match &result {
+            SandboxResult::Unrestored { .. } => return Ok(self.unrestored()),
             SandboxResult::Diverged { message, event_id } => {
                 // The workflow the engine holds is discarded with it.
                 self.sandbox_fed = None;
@@ -173,7 +174,9 @@ impl OrchestratorDelivery {
                 });
                 self.end_run(now, pass, end)
             }
-            SandboxResult::Diverged { .. } => unreachable!("a divergence recovers above"),
+            SandboxResult::Diverged { .. } | SandboxResult::Unrestored { .. } => {
+                unreachable!("a divergence recovers above")
+            }
         })
     }
 

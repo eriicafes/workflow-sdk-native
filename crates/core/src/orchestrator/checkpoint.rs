@@ -60,6 +60,8 @@ pub(super) struct Checkpoints {
     found_ended: bool,
     /// Drop the parked heap as the delivery ends.
     evict: bool,
+    /// Why the delivery couldn't restore from the parked heap.
+    parked_miss: Option<String>,
 }
 
 impl Checkpoints {
@@ -356,21 +358,26 @@ impl OrchestratorDelivery {
             return None;
         }
         self.checkpoint.setup_done = true;
-        let settings = self.quickjs()?.clone();
-        let running = self.run().status == Status::Running;
+        let settings = self.start.quickjs.clone()?;
+        let quickjs = self.engine() == Ok(WorkflowVm::Quickjs);
+        let running = quickjs && self.run().status == Status::Running;
         let message = &self.message;
         let parked_allowed = self.divergences.is_empty()
             && message.run_input.is_none()
             && message.hook_input.is_none()
             && !message.recovery;
         if let Some(parked) = settings.parked.as_ref().filter(|_| parked_allowed) {
-            let miss = match &parked.unusable {
-                Some(reason) => Some(reason.clone()),
-                None if parked.events_cursor.is_empty() || parked.event_count < 2 => {
-                    Some("invalid_metadata".to_owned())
-                }
-                None if !running => Some("not_applicable".to_owned()),
-                None => None,
+            // In the SDK's order: metadata, then the run, then the engine
+            // that captured the heap.
+            let invalid = parked.unusable.as_deref() == Some("invalid_metadata")
+                || parked.events_cursor.is_empty()
+                || parked.event_count < 2;
+            let miss = if invalid {
+                Some("invalid_metadata".to_owned())
+            } else if !running {
+                Some("not_applicable".to_owned())
+            } else {
+                parked.unusable.clone()
             };
             if let Some(reason) = miss {
                 self.parked_miss(&reason);
@@ -590,8 +597,9 @@ impl OrchestratorDelivery {
 
     /// A parked heap the delivery can't restore from: dropped, as the
     /// SDK's delivery drops it.
-    fn parked_miss(&mut self, _reason: &str) {
+    fn parked_miss(&mut self, reason: &str) {
         self.checkpoint.evict = true;
+        self.checkpoint.parked_miss = Some(reason.to_owned());
     }
 
     /// The SDK's info log of a snapshot whose tail holds an event consumed
@@ -697,7 +705,9 @@ impl OrchestratorDelivery {
             SandboxResult::Suspended { operations }
             | SandboxResult::Completed { operations, .. }
             | SandboxResult::Failed { operations, .. } => operations,
-            SandboxResult::Diverged { .. } => return Err(result),
+            SandboxResult::Diverged { .. } | SandboxResult::Unrestored { .. } => {
+                return Err(result);
+            }
         };
         let lists = self
             .start
@@ -821,6 +831,20 @@ impl OrchestratorDelivery {
         })
     }
 
+    /// Takes an engine that couldn't restore the workflow from the
+    /// checkpoint the replay named: reads the whole log and boots from the
+    /// run's start, as the SDK's QuickJS orchestrator falls back. A snapshot
+    /// stays stored, for the run's end to delete.
+    pub(super) fn unrestored(&mut self) -> Action {
+        self.sandbox_fed = None;
+        if self.checkpoint.restored == Some(CheckpointSource::Parked) {
+            self.checkpoint.evict = true;
+        }
+        self.checkpoint.restored = None;
+        self.full_loads();
+        self.read_run()
+    }
+
     /// Takes where the workflow stopped, for the checkpoint the delivery
     /// may capture as it ends.
     pub(super) fn note_result(&mut self, result: &SandboxResult) {
@@ -858,6 +882,7 @@ impl OrchestratorDelivery {
         }
         let mut done = CheckpointDone {
             evict: self.checkpoint.evict,
+            parked_miss: self.checkpoint.parked_miss.take(),
             ..Default::default()
         };
         let ended = self.log.events.iter().any(|event| {
@@ -876,7 +901,7 @@ impl OrchestratorDelivery {
             return Some(done);
         }
         if !self.checkpoint.suspended || self.checkpoint.off {
-            return Some(done).filter(|done| done.evict);
+            return Some(done).filter(|done| done.evict || done.parked_miss.is_some());
         }
         let configured = self.configured_threshold();
         let threshold = if !settings.run_keys && !settings.unencrypted_snapshots {

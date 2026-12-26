@@ -93,6 +93,15 @@ pub enum SandboxResult {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         event_id: Option<String>,
     },
+    /// The engine could not restore the workflow from the checkpoint the
+    /// replay named, and holds no workflow: the core reads the whole log
+    /// and replays it from the run's start, as the SDK's QuickJS
+    /// orchestrator falls back.
+    Unrestored {
+        /// Why, as the SDK names it: `restore_failed`, or
+        /// `live_checkout_miss` for a parked live VM another delivery took.
+        reason: String,
+    },
 }
 
 /// One operation a sandboxed engine's workflow holds open, as the Workflow
@@ -456,6 +465,11 @@ pub struct CheckpointDone {
     /// `true` below it, `false` at or past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub below_threshold: Option<bool>,
+    /// Why the delivery couldn't restore from the heap the host holds
+    /// parked, as the SDK names a parked miss (`cursor_rejected`, `gap`,
+    /// ...), which the host reports as the SDK does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked_miss: Option<String>,
 }
 
 /// A capture of a suspended workflow's heap, to store, to park, or both.

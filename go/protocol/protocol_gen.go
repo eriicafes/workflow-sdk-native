@@ -800,6 +800,10 @@ type CheckpointDone struct {
 	// The run ended or was found ended: the process forgets what it saw
 	// of its snapshot threshold.
 	Forget bool `cbor:"forget,omitempty"`
+	// Why the delivery couldn't restore from the heap the host holds
+	// parked, as the SDK names a parked miss (`cursor_rejected`, `gap`,
+	// ...), which the host reports as the SDK does.
+	ParkedMiss *string `cbor:"parkedMiss,omitempty"`
 }
 
 // CheckpointLoad is what the host found of the run's stored snapshot after an
@@ -4508,6 +4512,11 @@ type SandboxResult struct {
 	// The engine found that the workflow does not follow its log, as the
 	// Workflow SDK's `ReplayDivergenceError`.
 	Diverged *SandboxResultDiverged `cbor:"-"`
+	// The engine could not restore the workflow from the checkpoint the
+	// replay named, and holds no workflow: the core reads the whole log
+	// and replays it from the run's start, as the SDK's QuickJS
+	// orchestrator falls back.
+	Unrestored *SandboxResultUnrestored `cbor:"-"`
 }
 
 type SandboxResultSuspended struct {
@@ -4539,6 +4548,12 @@ type SandboxResultDiverged struct {
 	Message string `cbor:"message"`
 	// The event it diverged at, when it names one.
 	EventID *string `cbor:"eventId,omitempty"`
+}
+
+type SandboxResultUnrestored struct {
+	// Why, as the SDK names it: `restore_failed`, or
+	// `live_checkout_miss` for a parked live VM another delivery took.
+	Reason string `cbor:"reason"`
 }
 
 // SortOrder is an order by creation time.
@@ -9661,6 +9676,9 @@ func (v *CheckpointDone) fieldCount() int {
 	if v.BelowThreshold != nil {
 		n++
 	}
+	if v.ParkedMiss != nil {
+		n++
+	}
 	return n
 }
 
@@ -9688,6 +9706,10 @@ func (v *CheckpointDone) encodeFields(e *encoder) {
 	if v.BelowThreshold != nil {
 		e.text("belowThreshold")
 		e.bool(bool((*v.BelowThreshold)))
+	}
+	if v.ParkedMiss != nil {
+		e.text("parkedMiss")
+		e.text((*v.ParkedMiss))
 	}
 }
 
@@ -9721,6 +9743,14 @@ func (v *CheckpointDone) decodeCBOR(d *decoder) {
 				p0 := new(bool)
 				(*p0) = d.boolean()
 				v.BelowThreshold = p0
+			}
+		case "parkedMiss":
+			if d.null() {
+				v.ParkedMiss = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ParkedMiss = p0
 			}
 		default:
 			d.skip()
@@ -27819,6 +27849,11 @@ func (u *SandboxResult) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("diverged")
 		u.Diverged.encodeFields(e)
+	case u.Unrestored != nil:
+		e.mapHeader(1 + u.Unrestored.fieldCount())
+		e.text("type")
+		e.text("unrestored")
+		u.Unrestored.encodeFields(e)
 	default:
 		e.fail(errNoVariant("SandboxResult"))
 	}
@@ -27839,6 +27874,9 @@ func (u *SandboxResult) decodeCBOR(d *decoder) {
 	case "diverged":
 		u.Diverged = new(SandboxResultDiverged)
 		u.Diverged.decodeCBOR(d)
+	case "unrestored":
+		u.Unrestored = new(SandboxResultUnrestored)
+		u.Unrestored.decodeCBOR(d)
 	default:
 		if d.err == nil {
 			d.fail(errUnknownVariant("SandboxResult", tag))
@@ -28058,6 +28096,42 @@ func (v *SandboxResultDiverged) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("SandboxResultDiverged", key)
+			return
+		}
+	}
+}
+
+func (v *SandboxResultUnrestored) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxResultUnrestored) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *SandboxResultUnrestored) encodeFields(e *encoder) {
+	e.text("reason")
+	e.text(v.Reason)
+}
+
+func (v *SandboxResultUnrestored) decodeCBOR(d *decoder) {
+	*v = SandboxResultUnrestored{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "reason":
+			v.Reason = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxResultUnrestored", key)
 			return
 		}
 	}
@@ -34833,6 +34907,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case SandboxResultUnrestored:
+		v.encodeCBOR(e)
+	case *SandboxResultUnrestored:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case SortOrder:
 		e.text(string(v))
 	case Spec:
@@ -36056,6 +36138,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *SandboxResultFailed:
 		v.decodeCBOR(d)
 	case *SandboxResultSuspended:
+		v.decodeCBOR(d)
+	case *SandboxResultUnrestored:
 		v.decodeCBOR(d)
 	case *SortOrder:
 		*v = SortOrder(d.text())
@@ -40494,6 +40578,18 @@ func (v SandboxResultDiverged) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *SandboxResultDiverged) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxResultUnrestored) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxResultUnrestored) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

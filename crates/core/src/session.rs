@@ -256,7 +256,9 @@ impl Session {
                 match &result {
                     SandboxResult::Completed { output, .. } => check_value(output)?,
                     SandboxResult::Failed { error, .. } => check_value(error)?,
-                    SandboxResult::Suspended { .. } | SandboxResult::Diverged { .. } => {}
+                    SandboxResult::Suspended { .. }
+                    | SandboxResult::Diverged { .. }
+                    | SandboxResult::Unrestored { .. } => {}
                 }
                 self.delivery.sandbox_replayed(now, result)
             }

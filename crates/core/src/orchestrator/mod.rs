@@ -2570,7 +2570,7 @@ impl OrchestratorDelivery {
             .map_or(READ_TIMEOUT, |timeout| timeout.0 as i64)
     }
 
-    fn read_run(&mut self) -> Action {
+    pub(super) fn read_run(&mut self) -> Action {
         self.state = State::ReadRun;
         let mut call = WorldCall::RunsGet(RunsGetInput {
             run_id: self.message.run_id.clone(),

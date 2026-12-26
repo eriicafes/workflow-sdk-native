@@ -634,6 +634,7 @@ fn worker_messages_round_trip() {
             delete: false,
             forget: false,
             below_threshold: Some(false),
+            parked_miss: Some("gap".into()),
         }),
     });
     round_trip(&Action::WorldCall {

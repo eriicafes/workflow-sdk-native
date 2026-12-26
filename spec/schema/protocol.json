@@ -2050,6 +2050,13 @@
             "null"
           ],
           "description": "The run suspended below its snapshot threshold, with no snapshot\nstored that the delivery knows of (`noteSnapshotThresholdProgress`):\n`true` below it, `false` at or past it."
+        },
+        "parkedMiss": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the delivery couldn't restore from the heap the host holds\nparked, as the SDK names a parked miss (`cursor_rejected`, `gap`,\n...), which the host reports as the SDK does."
         }
       },
       "description": "What the host does with the run's checkpoints as a delivery ends, as\n[`Action::Done`](crate::worker::Action::Done) carries it."
@@ -12080,6 +12087,24 @@
             "message"
           ],
           "description": "The engine found that the workflow does not follow its log, as the\nWorkflow SDK's `ReplayDivergenceError`."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "unrestored"
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why, as the SDK names it: `restore_failed`, or\n`live_checkout_miss` for a parked live VM another delivery took."
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ],
+          "description": "The engine could not restore the workflow from the checkpoint the\nreplay named, and holds no workflow: the core reads the whole log\nand replays it from the run's start, as the SDK's QuickJS\norchestrator falls back."
         }
       ],
       "description": "Where a sandboxed engine's workflow stopped after an\n[`Action::SandboxReplay`](crate::worker::Action::SandboxReplay)."

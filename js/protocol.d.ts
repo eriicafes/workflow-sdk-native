@@ -1188,6 +1188,12 @@ export type CheckpointDone = {
    * `true` below it, `false` at or past it.
    */
   belowThreshold?: boolean | null;
+  /**
+   * Why the delivery couldn't restore from the heap the host holds
+   * parked, as the SDK names a parked miss (`cursor_rejected`, `gap`,
+   * ...), which the host reports as the SDK does.
+   */
+  parkedMiss?: string | null;
 };
 
 /**
@@ -6042,6 +6048,13 @@ export type SandboxResult = {
    * The event it diverged at, when it names one.
    */
   eventId?: string | null;
+} | {
+  type: "unrestored";
+  /**
+   * Why, as the SDK names it: `restore_failed`, or
+   * `live_checkout_miss` for a parked live VM another delivery took.
+   */
+  reason: string;
 };
 
 /**

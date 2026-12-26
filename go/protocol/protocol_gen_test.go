@@ -363,6 +363,7 @@ var protocolTypes = map[string]func() any{
 	"SandboxResultDiverged":                        func() any { return new(SandboxResultDiverged) },
 	"SandboxResultFailed":                          func() any { return new(SandboxResultFailed) },
 	"SandboxResultSuspended":                       func() any { return new(SandboxResultSuspended) },
+	"SandboxResultUnrestored":                      func() any { return new(SandboxResultUnrestored) },
 	"Spec":                                         func() any { return new(Spec) },
 	"StartHook":                                    func() any { return new(StartHook) },
 	"StartHookRejection":                           func() any { return new(StartHookRejection) },
