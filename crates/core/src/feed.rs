@@ -19,6 +19,10 @@
 //! [`FEED_POLL_BACKOFF`] times that. A failed poll, a poll that finds an
 //! event, a write of the delivery without a push, a push that fails or a
 //! push that leaves a gap puts it back at the poll interval.
+//!
+//! Each page of a poll has the read deadline of the SDK's `readWithDeadline`
+//! with one attempt: a page that hasn't answered by then is abandoned, its
+//! answer dropped whenever it comes, and the poll counts as failed.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -37,6 +41,9 @@ const POLL_INTERVAL: i64 = 2_000;
 /// The poll interval with a push when the limits leave it unset, as the
 /// SDK's `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` defaults.
 const FEED_POLL_INTERVAL: i64 = 10_000;
+/// How long a page of the poll may take when the limits leave it unset, as
+/// the SDK's `DEFAULT_ORCHESTRATOR_READ_TIMEOUT_MS`.
+const READ_TIMEOUT: i64 = 5_000;
 /// The cap of the poll's backoff without a push.
 const MAX_POLL_INTERVAL: i64 = 10_000;
 /// The cap of the poll's backoff with a push, as a multiple of the feed
@@ -53,6 +60,8 @@ pub(crate) struct LogWatch {
     unseen: Vec<EventId>,
     poll_interval: i64,
     feed_poll_interval: i64,
+    /// How long a page of the poll may take; 0 for no deadline.
+    read_timeout: i64,
     feed: Option<LiveFeed>,
 }
 
@@ -68,11 +77,16 @@ struct LiveFeed {
     timer: Option<(ActionId, Timestamp)>,
     /// The poll's `events.list`, while one is in flight.
     poll: Option<Poll>,
+    /// The `events.list` calls of polls that ran out of time, whose
+    /// answers are dropped.
+    abandoned: HashSet<ActionId>,
 }
 
 /// A poll in flight, which may read several pages.
 struct Poll {
     call: ActionId,
+    /// The timer of the page's read deadline.
+    deadline: Option<ActionId>,
     clean: bool,
     delivered: usize,
 }
@@ -87,6 +101,9 @@ impl LogWatch {
             .orchestrator_feed_poll_interval
             .map_or(FEED_POLL_INTERVAL, |interval| interval.0 as i64)
             .max(poll_interval);
+        let read_timeout = limits
+            .orchestrator_read_timeout
+            .map_or(READ_TIMEOUT, |timeout| timeout.0 as i64);
         LogWatch {
             run_id,
             known: HashSet::new(),
@@ -94,6 +111,7 @@ impl LogWatch {
             unseen: Vec::new(),
             poll_interval,
             feed_poll_interval,
+            read_timeout,
             feed: None,
         }
     }
@@ -183,6 +201,7 @@ impl LogWatch {
             },
             timer: None,
             poll: None,
+            abandoned: HashSet::new(),
         });
         let mut actions = Vec::new();
         if push {
@@ -204,39 +223,57 @@ impl LogWatch {
     pub(crate) fn owns(&self, id: ActionId) -> bool {
         self.feed.as_ref().is_some_and(|feed| {
             feed.timer.is_some_and(|(timer, _)| timer == id)
-                || feed.poll.as_ref().is_some_and(|poll| poll.call == id)
+                || feed
+                    .poll
+                    .as_ref()
+                    .is_some_and(|poll| poll.call == id || poll.deadline == Some(id))
+                || feed.abandoned.contains(&id)
         })
     }
 
-    /// Polls once the poll's timer fires.
+    /// Polls once the poll's timer fires, and abandons a page of the poll
+    /// once its read deadline passes.
     pub(crate) fn fired(
         &mut self,
+        now: Timestamp,
         id: ActionId,
         new_id: &mut dyn FnMut() -> ActionId,
     ) -> Vec<Action> {
         let Some(feed) = &mut self.feed else {
             return Vec::new();
         };
+        if let Some(poll) = feed.poll.take_if(|poll| poll.deadline == Some(id)) {
+            // As a failed poll: the next starts at the poll interval.
+            feed.abandoned.insert(poll.call);
+            feed.current = self.poll_interval;
+            return self.arm(now, new_id);
+        }
         if feed.timer.is_none_or(|(timer, _)| timer != id) {
             return Vec::new();
         }
         feed.timer = None;
-        let call = new_id();
         feed.poll = Some(Poll {
-            call,
+            call: ActionId(0),
+            deadline: None,
             clean: feed.live,
             delivered: 0,
         });
-        vec![list(call, &self.run_id, feed.cursor.clone())]
+        self.list_page(now, new_id)
     }
 
     /// Takes a page of the poll, and polls the next or arms the next poll.
     pub(crate) fn polled(
         &mut self,
         now: Timestamp,
+        id: ActionId,
         result: Result<WorldResult, WorldError>,
         new_id: &mut dyn FnMut() -> ActionId,
     ) -> Vec<Action> {
+        if let Some(feed) = &mut self.feed
+            && feed.abandoned.remove(&id)
+        {
+            return Vec::new();
+        }
         let page = match result {
             Ok(WorldResult::Events(page)) => Some(page),
             _ => None,
@@ -266,9 +303,7 @@ impl LogWatch {
             feed.cursor = Some(cursor);
         }
         if page.has_more {
-            let call = new_id();
-            poll.call = call;
-            return vec![list(call, &self.run_id, feed.cursor.clone())];
+            return self.list_page(now, new_id);
         }
         let poll = feed.poll.take().expect("a poll in flight");
         feed.current = if poll.clean && feed.live && feed.pending.is_empty() {
@@ -390,6 +425,24 @@ impl LogWatch {
     }
 
     /// Arms the poll's timer, unless the poll is off or in flight.
+    /// Reads the poll's next page, under the read deadline.
+    fn list_page(&mut self, now: Timestamp, new_id: &mut dyn FnMut() -> ActionId) -> Vec<Action> {
+        let feed = self.feed.as_mut().expect("a started feed");
+        let poll = feed.poll.as_mut().expect("a poll in flight");
+        poll.call = new_id();
+        let mut actions = vec![list(poll.call, &self.run_id, feed.cursor.clone())];
+        poll.deadline = None;
+        if self.read_timeout > 0 {
+            let id = new_id();
+            poll.deadline = Some(id);
+            actions.push(Action::Timer {
+                id,
+                at: Timestamp(now.0 + self.read_timeout),
+            });
+        }
+        actions
+    }
+
     fn arm(&mut self, now: Timestamp, new_id: &mut dyn FnMut() -> ActionId) -> Vec<Action> {
         let feed = self.feed.as_mut().expect("a started feed");
         if self.poll_interval == 0 || feed.poll.is_some() || feed.timer.is_some() {

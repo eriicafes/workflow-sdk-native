@@ -100,6 +100,9 @@ fn codec_from(var: impl Fn(&str) -> Option<String>) -> Codec {
 /// - `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`: how far ahead a rate limit slot
 ///   may be for an orchestrator to wait for it, a nonnegative number of
 ///   milliseconds; 0 turns the wait off.
+/// - `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS`: how long an orchestrator's poll
+///   of its run's log may take before it is abandoned, a nonnegative number
+///   of milliseconds; 0 reads without a deadline.
 /// - `WORKFLOW_ORCHESTRATOR_LINGER_MS`, `WORKFLOW_ORCHESTRATOR_HOOK_LINGER_MS`
 ///   and `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`: how long an orchestrator
 ///   with nothing left to run stays while its run waits on a background
@@ -191,6 +194,9 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
     limits.rate_wait = limits
         .rate_wait
         .or_else(|| var("WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS").and_then(|raw| millis(&raw)));
+    limits.orchestrator_read_timeout = limits
+        .orchestrator_read_timeout
+        .or_else(|| var("WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS").and_then(|raw| millis(&raw)));
     limits.orchestrator_linger = limits
         .orchestrator_linger
         .or_else(|| var("WORKFLOW_ORCHESTRATOR_LINGER_MS").and_then(|raw| millis(&raw)));

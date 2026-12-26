@@ -628,9 +628,12 @@ itself (`events.list`). Without a push it reads every
 `Limits.orchestratorPollInterval` (2 seconds by default, 0 for never),
 doubling the interval up to 10 seconds while it finds nothing; with one,
 every `orchestratorFeedPollInterval` (10 seconds by default), backing off
-up to twice that. A failed read, one that finds an event, a write of the
-delivery without a push, and a push that fails or leaves a gap put it back
-at the poll interval. The feed passes an event on only when it takes the
+up to twice that. Each page of a read has the SDK's read deadline with one
+attempt, `Limits.orchestratorReadTimeout` (5 seconds by default, 0 for
+none), on a `Timer`: a page that hasn't answered by then is abandoned, its
+answer dropped whenever it comes, and the read counts as failed. A failed
+read, one that finds an event, a write of the delivery without a push, and
+a push that fails or leaves a gap put it back at the poll interval. The feed passes an event on only when it takes the
 next slot, so a late, repeated or out-of-order push is dropped and the poll
 fills in; an event whose ID names no slot is passed on when the delivery
 does not know it. When the feed brings an event the delivery does not know,

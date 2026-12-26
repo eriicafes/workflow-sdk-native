@@ -2289,6 +2289,11 @@ type Limits struct {
 	// the Workflow SDK's `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` sets it:
 	// 2 seconds when unset. `0` turns the poll off.
 	OrchestratorPollInterval *Millis `cbor:"orchestratorPollInterval,omitempty"`
+	// How long an orchestrator's poll of its run's log may take before it
+	// is abandoned and the next poll is armed, as the Workflow SDK's
+	// `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS` sets it: 5 seconds when
+	// unset, and `0` reads without a deadline.
+	OrchestratorReadTimeout *Millis `cbor:"orchestratorReadTimeout,omitempty"`
 	// How far ahead its run's next wait may be due for it to linger until
 	// the wait is, as `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`:
 	// `orchestrator_linger` by default, and never more than it. `0` turns
@@ -16298,6 +16303,9 @@ func (v *Limits) fieldCount() int {
 	if v.OrchestratorFeedPollInterval != nil {
 		n++
 	}
+	if v.OrchestratorReadTimeout != nil {
+		n++
+	}
 	if v.ReplayDivergenceMaxRetries != nil {
 		n++
 	}
@@ -16367,6 +16375,10 @@ func (v *Limits) encodeFields(e *encoder) {
 	if v.OrchestratorFeedPollInterval != nil {
 		e.text("orchestratorFeedPollInterval")
 		e.int(int64((*v.OrchestratorFeedPollInterval)))
+	}
+	if v.OrchestratorReadTimeout != nil {
+		e.text("orchestratorReadTimeout")
+		e.int(int64((*v.OrchestratorReadTimeout)))
 	}
 	if v.ReplayDivergenceMaxRetries != nil {
 		e.text("replayDivergenceMaxRetries")
@@ -16506,6 +16518,14 @@ func (v *Limits) decodeCBOR(d *decoder) {
 				p0 := new(Millis)
 				(*p0) = Millis(d.millis())
 				v.OrchestratorFeedPollInterval = p0
+			}
+		case "orchestratorReadTimeout":
+			if d.null() {
+				v.OrchestratorReadTimeout = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.OrchestratorReadTimeout = p0
 			}
 		case "replayDivergenceMaxRetries":
 			if d.null() {

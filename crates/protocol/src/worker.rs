@@ -364,6 +364,12 @@ pub struct Limits {
     /// when unset, and never less than `orchestrator_poll_interval`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrator_feed_poll_interval: Option<Millis>,
+    /// How long an orchestrator's poll of its run's log may take before it
+    /// is abandoned and the next poll is armed, as the Workflow SDK's
+    /// `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS` sets it: 5 seconds when
+    /// unset, and `0` reads without a deadline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orchestrator_read_timeout: Option<Millis>,
     /// How many replays an orchestrator delivery makes after its replay
     /// diverged before it fails the run with a corrupted event log, as the
     /// Workflow SDK's `WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES` sets it: 3

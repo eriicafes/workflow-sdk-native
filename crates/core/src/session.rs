@@ -191,7 +191,7 @@ impl Session {
                     return Ok(());
                 }
                 if let Some(watch) = self.watch.as_mut().filter(|watch| watch.owns(id)) {
-                    actions.extend(watch.polled(now, result, &mut new_id));
+                    actions.extend(watch.polled(now, id, result, &mut new_id));
                     return Ok(());
                 }
                 if !self.delivery.awaits_call(id)
@@ -263,7 +263,7 @@ impl Session {
                         self.now = self.now.max(*at);
                         self.wake = None;
                     }
-                    (_, Some(watch)) => actions.extend(watch.fired(id, &mut new_id)),
+                    (_, Some(watch)) => actions.extend(watch.fired(now, id, &mut new_id)),
                     _ => {}
                 }
                 Ok(())

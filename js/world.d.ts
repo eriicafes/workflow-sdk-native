@@ -36,6 +36,7 @@ export declare function limits(env?: Record<string, string | undefined>): {
   orchestratorLinger?: number;
   orchestratorHookLinger?: number;
   orchestratorWaitLinger?: number;
+  orchestratorReadTimeout?: number;
 };
 
 /**

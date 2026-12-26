@@ -94,6 +94,9 @@ const delayUntil = (at, now = NOW) => (at > now ? { delaySeconds: (at - now) / 1
 // ORCHESTRATOR_FEED_POLL_INTERVAL_MS.
 const POLL_INTERVAL = 2_000;
 const FEED_POLL_INTERVAL = 10_000;
+// How long a page of the poll may take when the limits leave it unset, as
+// the SDK's DEFAULT_ORCHESTRATOR_READ_TIMEOUT_MS.
+const { DEFAULT_ORCHESTRATOR_READ_TIMEOUT_MS: READ_TIMEOUT } = await import(`${SDK}/@workflow/core/dist/runtime/spec9/read-deadline.js`);
 
 // A delivery's script: the turn the session starts with, then each feed and
 // the turn it returns, with the commands workflow code sends between them.
@@ -198,10 +201,34 @@ class Vector {
     const poll = limits.orchestratorPollInterval ?? POLL_INTERVAL;
     if (this.push) this.turn.actions.push({ type: 'watch', runId: RUN_ID, afterSlot: this.knownSlot });
     const interval = this.push ? Math.max(limits.orchestratorFeedPollInterval ?? FEED_POLL_INTERVAL, poll) : poll;
-    if (poll > 0) {
-      this.pollAt = this.now + interval;
-      this.turn.actions.push({ type: 'timer', id: ++this.id, at: this.pollAt });
+    if (poll > 0) this.armPoll(this.now + interval);
+  }
+  // The poll's timer fires at its time: the feed reads the log's tail, with
+  // the read deadline's timer unless the limits turn it off.
+  poll() {
+    this.now = this.pollAt;
+    this.feed({ type: 'fired', id: this.pollTimer });
+    const [list] = this.calls(call.list());
+    const timeout = this.start.limits?.orchestratorReadTimeout ?? READ_TIMEOUT;
+    if (timeout > 0) {
+      this.deadline = { id: ++this.id, at: this.now + timeout };
+      this.turn.actions.push({ type: 'timer', ...this.deadline });
     }
+    return list;
+  }
+  // The poll's read deadline passes: the poll is abandoned, and the next
+  // is armed at the poll interval.
+  pollTimedOut() {
+    this.now = this.deadline.at;
+    this.feed({ type: 'fired', id: this.deadline.id });
+    this.deadline = undefined;
+    this.armPoll(this.now + (this.start.limits?.orchestratorPollInterval ?? POLL_INTERVAL));
+    return this;
+  }
+  armPoll(at) {
+    this.pollAt = at;
+    this.pollTimer = ++this.id;
+    this.turn.actions.push({ type: 'timer', id: this.pollTimer, at });
   }
   // The World's push goes up or down at `now`. Down, the feed polls at the
   // interval without a push, sooner than its next poll.
@@ -209,10 +236,7 @@ class Vector {
     this.now = now;
     this.feed({ type: 'watched', live });
     const poll = this.start.limits?.orchestratorPollInterval ?? POLL_INTERVAL;
-    if (!live && poll > 0 && this.pollAt > now + poll) {
-      this.pollAt = now + poll;
-      this.turn.actions.push({ type: 'timer', id: ++this.id, at: this.pollAt });
-    }
+    if (!live && poll > 0 && this.pollAt > now + poll) this.armPoll(now + poll);
     return this;
   }
   waitUntil(until) {
@@ -3763,5 +3787,44 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     v.command(schedule(), scheduled(s));
     v.replayed({ type: 'suspended' });
     v.done({ type: 'ack' }).write(`${LINGER_SOURCE} (no events.subscribe)`);
+  }
+}
+
+// The read deadline of the feed's poll, as the SDK's LiveLogFeed polls with
+// readWithDeadline and one attempt.
+{
+  const READ_SOURCE = '@workflow/core 5.13.0 runtime/spec9/live-feed.js > LiveLogFeed.pollNow; runtime/spec9/read-deadline.js > readWithDeadline';
+  const limits = { maxInlineSteps: 0, orchestratorPollInterval: 1_000, orchestratorFeedPollInterval: 1_000, orchestratorReadTimeout: 2_000 };
+  const lingering = (name, title, extra = {}) => {
+    const [s] = idsOf('step');
+    const v = new Vector(name, title, deliveryStart({ methods: PUSHED, limits: { ...limits, ...extra } }));
+    eventSeq = 100;
+    read(v, {}, [runCreated(), runStarted(), stepCreated(s, T0 + 60, STEP, false)], 3);
+    v.replay(activation());
+    v.command(schedule(), scheduled(s));
+    v.replayed({ type: 'suspended' });
+    return v;
+  };
+  {
+    const v = lingering('orchestrator-feed-poll-timeout', "a poll of the run's log that doesn't answer within the read deadline is abandoned, its late answer dropped, and the next poll armed at the poll interval");
+    // The delivery lingers on the background step for the SDK's default.
+    const until = NOW + 5_000;
+    v.wait(until);
+    const list = v.poll();
+    v.pollTimedOut();
+    v.answer(list, ok({ events: eventsPage({ data: [] }) }));
+    v.woke(until);
+    v.done({ type: 'ack' }, { lingered: { wait: 0, step: 5_000, hook: 0 } }).write(READ_SOURCE);
+  }
+  {
+    const v = lingering('orchestrator-feed-poll-no-deadline', "a poll of the run's log reads without a deadline when the limits turn it off", { orchestratorReadTimeout: 0 });
+    const until = NOW + 5_000;
+    v.wait(until);
+    const list = v.poll();
+    v.answer(list, ok({ events: eventsPage({ data: [] }) }));
+    // Nothing new with the push up: the next poll backs off.
+    v.armPoll(v.now + 2_000);
+    v.woke(until);
+    v.done({ type: 'ack' }, { lingered: { wait: 0, step: 5_000, hook: 0 } }).write(READ_SOURCE);
   }
 }

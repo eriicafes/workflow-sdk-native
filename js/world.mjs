@@ -66,6 +66,9 @@ export function describeWorld(world) {
  *   open hooks alone, a nonnegative number of milliseconds.
  * - `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`: how far ahead its run's next wait may be
  *   due for it to stay until it is, a nonnegative number of milliseconds.
+ * - `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS`: how long an orchestrator's poll of its run's log
+ *   may take before it is abandoned, a nonnegative number of milliseconds; 0 reads
+ *   without a deadline.
  *
  * As the SDK's `envNumber`, a value that isn't a finite number, or an integer
  * where one is wanted, is ignored, and one below the minimum is clamped to
@@ -109,6 +112,8 @@ export function limits(env = process.env) {
   if (hookLinger !== undefined) out.orchestratorHookLinger = hookLinger;
   const waitLinger = envMillis(env, "WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS");
   if (waitLinger !== undefined) out.orchestratorWaitLinger = waitLinger;
+  const readTimeout = envMillis(env, "WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS");
+  if (readTimeout !== undefined) out.orchestratorReadTimeout = readTimeout;
   return out;
 }
 
