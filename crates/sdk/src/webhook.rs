@@ -148,7 +148,9 @@ impl Webhook {
         &self.url
     }
 
-    /// Waits for the webhook's next request.
+    /// Waits for the webhook's next request. A webhook is also a
+    /// [`Stream`](futures_util::Stream) of its requests, which never ends
+    /// on its own; this method shadows `StreamExt::next`.
     pub async fn next(&mut self) -> Result<WebhookRequest, Error> {
         self.hook.next().await
     }
@@ -163,6 +165,19 @@ impl Webhook {
     /// Releases the webhook's token: its URL answers 404 from then on.
     pub fn dispose(self) {
         self.hook.dispose();
+    }
+}
+
+impl futures_util::Stream for Webhook {
+    type Item = Result<WebhookRequest, Error>;
+
+    /// Polls for the webhook's next request; the stream never ends on its
+    /// own.
+    fn poll_next(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        futures_util::Stream::poll_next(Pin::new(&mut self.hook), cx)
     }
 }
 

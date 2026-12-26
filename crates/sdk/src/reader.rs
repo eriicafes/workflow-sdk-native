@@ -20,9 +20,9 @@ use workflow_sdk_rs_core::protocol::world::{RunsGetInput, WorldError};
 use crate::argument_streams::Pipe;
 use crate::client::{Client, Run, world_failure};
 use crate::devalue::{Uint8Array, Value};
-use crate::stream::{Marker, StreamWriter, open_writer, reduced, step_scope, user_stream_name};
 use crate::telemetry::{SpanValue, stream_span};
 use crate::worlds::World;
+use crate::writer::{Marker, StreamWriter, open_writer, reduced, step_scope, user_stream_name};
 use crate::{Error, executor};
 
 /// The longest one read of a stream's chunks is held while there is none.
@@ -122,29 +122,33 @@ impl Pager {
     }
 }
 
-/// The options of a stream reader, as the Workflow SDK's
-/// `WorkflowReadableStreamOptions` holds them.
+/// The options of a stream read, as the Workflow SDK's
+/// `ReadOptions` holds them: [`ReadOptions::new`] reads
+/// the run's default stream from its start, and each method sets one
+/// option.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct WorkflowReadableStreamOptions {
-    /// The stream: the run's default stream when empty, and otherwise the
-    /// stream of this name, as a writer of the same name writes it.
-    pub namespace: String,
-    /// The index of the chunk to start at, each write being one chunk. A
-    /// negative index counts back from the stream's end, so `-3` reads the
-    /// last three chunks.
-    pub start_index: i64,
+pub struct ReadOptions {
+    namespace: String,
+    start_index: i64,
 }
 
-impl WorkflowReadableStreamOptions {
-    /// Reads the stream `namespace` from its start.
-    pub fn namespace(namespace: impl Into<String>) -> Self {
-        WorkflowReadableStreamOptions {
-            namespace: namespace.into(),
-            start_index: 0,
-        }
+impl ReadOptions {
+    /// Returns the options of a read of the run's default stream from its
+    /// start.
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Starts at the chunk `start_index`.
+    /// Reads the stream `namespace`, as a writer of the same name writes
+    /// it, instead of the run's default stream.
+    pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
+        self.namespace = namespace.into();
+        self
+    }
+
+    /// Starts at the chunk `start_index`, each write being one chunk. A
+    /// negative index counts back from the stream's end, so `-3` reads the
+    /// last three chunks.
     pub fn start_index(mut self, start_index: i64) -> Self {
         self.start_index = start_index;
         self
@@ -163,18 +167,16 @@ pub struct ReadChunk<T> {
 
 /// Returns a reader of a stream of the running step's run, as go-workflow's
 /// `Reader` does: its default stream, or the stream
-/// [`options.namespace`](WorkflowReadableStreamOptions::namespace), from
-/// [`options.start_index`](WorkflowReadableStreamOptions::start_index).
+/// [`options.namespace`](ReadOptions::namespace), from
+/// [`options.start_index`](ReadOptions::start_index).
 ///
 /// It must be called in step code; it fails in workflow code and outside a
 /// run.
-pub fn reader<T>(
-    options: WorkflowReadableStreamOptions,
-) -> Result<WorkflowReadableStream<T>, Error> {
-    let step = step_scope("workflow::step::reader", "read streams")?;
+pub fn reader<T>(options: ReadOptions) -> Result<StreamReader<T>, Error> {
+    let step = step_scope("workflow::stream::reader", "read streams")?;
     let run = &step.invocation.run;
     let name = user_stream_name(&run.run_id, &options.namespace);
-    Ok(WorkflowReadableStream::of_stream(
+    Ok(StreamReader::of_stream(
         step.world.clone(),
         run.run_id.clone(),
         Some(run.deployment_id.clone()),
@@ -194,7 +196,7 @@ pub fn reader<T>(
 /// [`ReadableStream::get_reader`] in a step of the run or
 /// [`Run::reader_of`] from outside. It must be called in step code.
 pub async fn readable_stream<T>() -> Result<(StreamWriter, ReadableStream<T>), Error> {
-    let step = step_scope("workflow::step::readable_stream", "create streams")?;
+    let step = step_scope("workflow::stream::readable_stream", "create streams")?;
     let run = &step.invocation.run;
     let keys = Client::from_arc(step.world.clone())
         .run_keys(&run.run_id, &run.deployment_id)
@@ -203,7 +205,7 @@ pub async fn readable_stream<T>() -> Result<(StreamWriter, ReadableStream<T>), E
     let name = format!("strm_{}", crate::client::ulid());
     let writer = open_writer(step.world.clone(), run.run_id.clone(), name.clone(), key).await?;
     writer.end_stream_on_return();
-    crate::stream::register(&step, &writer);
+    crate::writer::register(&step, &writer);
     let binding = Binding::of_step(&step);
     Ok((writer, ReadableStream::named(name).bound_to(binding)))
 }
@@ -212,20 +214,17 @@ impl<T> Run<T> {
     /// Returns a stream of the run to read, as the Workflow SDK's
     /// `run.getReadable({ namespace, startIndex })` and go-workflow's
     /// `Run.Reader` do: the run's default stream, or the stream
-    /// [`options.namespace`](WorkflowReadableStreamOptions::namespace), from
-    /// [`options.start_index`](WorkflowReadableStreamOptions::start_index).
+    /// [`options.namespace`](ReadOptions::namespace), from
+    /// [`options.start_index`](ReadOptions::start_index).
     ///
     /// Each value read is one write's, decoded into `V`, which may be
     /// [`Value`] for any; the run's key is read when a frame is encrypted.
     /// A read waits until a chunk is written and ends once the stream is
     /// closed and read. It fails in workflow code.
-    pub fn get_readable<V>(
-        &self,
-        options: WorkflowReadableStreamOptions,
-    ) -> Result<WorkflowReadableStream<V>, Error> {
+    pub fn get_readable<V>(&self, options: ReadOptions) -> Result<StreamReader<V>, Error> {
         refuse_in_workflow("Run::get_readable")?;
         let name = user_stream_name(&self.id, &options.namespace);
-        Ok(WorkflowReadableStream::of_stream(
+        Ok(StreamReader::of_stream(
             self.world.clone(),
             self.id.clone(),
             None,
@@ -237,10 +236,7 @@ impl<T> Run<T> {
 
     /// Returns a reader of a [`ReadableStream`] the run holds, such as one
     /// its steps created and the run returned. It fails in workflow code.
-    pub fn reader_of<V>(
-        &self,
-        stream: &ReadableStream<V>,
-    ) -> Result<WorkflowReadableStream<V>, Error> {
+    pub fn reader_of<V>(&self, stream: &ReadableStream<V>) -> Result<StreamReader<V>, Error> {
         refuse_in_workflow("Run::reader_of")?;
         Ok(stream.reader_in(self.world.clone(), self.id.clone(), None))
     }
@@ -248,17 +244,14 @@ impl<T> Run<T> {
     /// Returns a [`ReadableStream`] handle of a stream of the run, to pass
     /// to other runs, as the Workflow SDK's `run.readable` is passed: the
     /// run's default stream, or the stream
-    /// [`options.namespace`](WorkflowReadableStreamOptions::namespace), from
-    /// [`options.start_index`](WorkflowReadableStreamOptions::start_index).
+    /// [`options.namespace`](ReadOptions::namespace), from
+    /// [`options.start_index`](ReadOptions::start_index).
     ///
     /// The handle is bound to the run: [`ReadableStream::get_reader`] reads it,
     /// and passed to a [`start`](crate::start()) it is copied into the run
     /// the start creates, from its start index, until the stream is closed.
     /// It fails in workflow code.
-    pub fn readable<V>(
-        &self,
-        options: WorkflowReadableStreamOptions,
-    ) -> Result<ReadableStream<V>, Error> {
+    pub fn readable<V>(&self, options: ReadOptions) -> Result<ReadableStream<V>, Error> {
         refuse_in_workflow("Run::readable")?;
         let mut stream = ReadableStream::named(user_stream_name(&self.id, &options.namespace));
         stream.start_index = (options.start_index != 0).then_some(options.start_index);
@@ -370,16 +363,168 @@ struct RunStream {
 }
 
 /// Reads a run's stream, one written value at a time, as the Workflow
-/// SDK's `WorkflowReadableStream` and go-workflow's `StreamReader` do.
+/// SDK's `StreamReader` and go-workflow's `StreamReader` do; it
+/// pairs with [`StreamWriter`].
 ///
 /// [`next`](Self::next) waits until a chunk is written and returns `None`
 /// once the stream is closed and read. Each value is decoded into `T`:
 /// the value a writer wrote with
-/// [`write_value`](crate::step::StreamWriter::write_value), or the bytes it
-/// wrote with [`write`](crate::step::StreamWriter::write) as a
-/// [`Uint8Array`], which `T = Uint8Array` reads. Use [`Value`] for any
-/// value.
-pub struct WorkflowReadableStream<T> {
+/// [`write_value`](StreamWriter::write_value), or the bytes it wrote with
+/// [`write`](StreamWriter::write) as a [`Uint8Array`], which
+/// `T = Uint8Array` reads. Use [`Value`] for any value.
+///
+/// A reader is also a [`Stream`](futures_util::Stream) of its values, which
+/// ends once the stream is closed and read, or after an error, for the
+/// stream combinators; its own [`next`](Self::next) shadows
+/// `StreamExt::next`.
+pub struct StreamReader<T> {
+    /// The state, while no read is in flight.
+    state: Option<Box<ReaderState<T>>>,
+    /// The read in flight, which returns the state with its chunk.
+    reading: Option<Reading<T>>,
+    /// The stream's run and stored name, for [`get_tail_index`](Self::get_tail_index).
+    stream: Option<(Arc<dyn World>, RunId, String)>,
+    /// Whether the reader's [`Stream`](futures_util::Stream) ended after an
+    /// error.
+    failed: bool,
+}
+
+/// A read in flight of a [`StreamReader`].
+type Reading<T> =
+    crate::worlds::BoxFuture<'static, (Box<ReaderState<T>>, Result<Option<ReadChunk<T>>, Error>)>;
+
+impl<T> StreamReader<T> {
+    fn of_stream(
+        world: Arc<dyn World>,
+        run_id: RunId,
+        deployment_id: Option<String>,
+        name: String,
+        framing: Framing,
+        start_index: i64,
+    ) -> Self {
+        Self::from_state(ReaderState::of_stream(
+            world,
+            run_id,
+            deployment_id,
+            name,
+            framing,
+            start_index,
+        ))
+    }
+
+    fn from_state(state: ReaderState<T>) -> Self {
+        let stream = match &state.source {
+            Source::Stream(stream) => Some((
+                stream.pager.world.clone(),
+                stream.pager.run_id.clone(),
+                stream.pager.name.clone(),
+            )),
+            Source::Body(_) => None,
+        };
+        StreamReader {
+            state: Some(Box::new(state)),
+            reading: None,
+            stream,
+            failed: false,
+        }
+    }
+
+    /// The stored name of the stream, or an empty string for a body held
+    /// in its handle.
+    pub fn name(&self) -> &str {
+        self.stream
+            .as_ref()
+            .map_or("", |(_, _, name)| name.as_str())
+    }
+
+    /// Returns the index of the stream's last chunk, or -1 when it has
+    /// none, as the Workflow SDK's `getTailIndex()` does. A client that
+    /// reconnects resumes from the index after the last chunk it received.
+    pub async fn get_tail_index(&self) -> Result<i64, Error> {
+        let Some((world, run_id, name)) = &self.stream else {
+            return Ok(0);
+        };
+        let input = StreamRef {
+            run_id: run_id.clone(),
+            name: name.clone(),
+        };
+        let info = world
+            .streams()
+            .get_info(input)
+            .await
+            .map_err(world_failure)?;
+        Ok(info.tail_index)
+    }
+}
+
+impl<T: DeserializeOwned + Send + 'static> StreamReader<T> {
+    /// Returns the next value, waiting until one is written, or `None` once
+    /// the stream is closed and read.
+    pub async fn next(&mut self) -> Result<Option<T>, Error> {
+        Ok(self.next_chunk().await?.map(|chunk| chunk.value))
+    }
+
+    /// Returns the next value with its chunk's index, waiting until one is
+    /// written, or `None` once the stream is closed and read.
+    pub async fn next_chunk(&mut self) -> Result<Option<ReadChunk<T>>, Error> {
+        std::future::poll_fn(|cx| self.poll_chunk(cx)).await
+    }
+
+    /// Reads every value until the stream is closed.
+    pub async fn read_all(mut self) -> Result<Vec<T>, Error> {
+        let mut values = Vec::new();
+        while let Some(value) = self.next().await? {
+            values.push(value);
+        }
+        Ok(values)
+    }
+
+    /// Polls the read in flight, starting one when none is.
+    fn poll_chunk(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<Option<ReadChunk<T>>, Error>> {
+        let reading = match &mut self.reading {
+            Some(reading) => reading,
+            None => {
+                let Some(mut state) = self.state.take() else {
+                    return std::task::Poll::Ready(Ok(None));
+                };
+                self.reading.insert(Box::pin(async move {
+                    let read = state.next_chunk().await;
+                    (state, read)
+                }))
+            }
+        };
+        let (state, read) = std::task::ready!(reading.as_mut().poll(cx));
+        self.reading = None;
+        self.state = Some(state);
+        std::task::Poll::Ready(read)
+    }
+}
+
+impl<T: DeserializeOwned + Send + 'static> futures_util::Stream for StreamReader<T> {
+    type Item = Result<T, Error>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        if self.failed {
+            return std::task::Poll::Ready(None);
+        }
+        match std::task::ready!(self.poll_chunk(cx)) {
+            Ok(chunk) => std::task::Poll::Ready(chunk.map(|chunk| Ok(chunk.value))),
+            Err(error) => {
+                self.failed = true;
+                std::task::Poll::Ready(Some(Err(error)))
+            }
+        }
+    }
+}
+
+/// What a [`StreamReader`] reads from and has read.
+struct ReaderState<T> {
     source: Source,
     framing: Framing,
     start_index: i64,
@@ -398,7 +543,7 @@ struct ReadTrace {
     bytes: i64,
 }
 
-impl<T> WorkflowReadableStream<T> {
+impl<T> ReaderState<T> {
     fn of_stream(
         world: Arc<dyn World>,
         run_id: RunId,
@@ -407,7 +552,7 @@ impl<T> WorkflowReadableStream<T> {
         framing: Framing,
         start_index: i64,
     ) -> Self {
-        WorkflowReadableStream {
+        ReaderState {
             source: Source::Stream(Box::new(RunStream {
                 pager: Pager::new(world, run_id, name, start_index),
                 deployment_id: deployment_id.filter(|id| !id.is_empty()),
@@ -419,50 +564,12 @@ impl<T> WorkflowReadableStream<T> {
             trace: ReadTrace::default(),
         }
     }
-
-    /// The stored name of the stream, or an empty string for a body held
-    /// in its handle.
-    pub fn name(&self) -> &str {
-        match &self.source {
-            Source::Stream(stream) => &stream.pager.name,
-            Source::Body(_) => "",
-        }
-    }
-
-    /// Returns the index of the stream's last chunk, or -1 when it has
-    /// none, as the Workflow SDK's `getTailIndex()` does. A client that
-    /// reconnects resumes from the index after the last chunk it received.
-    pub async fn get_tail_index(&self) -> Result<i64, Error> {
-        match &self.source {
-            Source::Stream(stream) => {
-                let pager = &stream.pager;
-                let input = StreamRef {
-                    run_id: pager.run_id.clone(),
-                    name: pager.name.clone(),
-                };
-                let info = pager
-                    .world
-                    .streams()
-                    .get_info(input)
-                    .await
-                    .map_err(world_failure)?;
-                Ok(info.tail_index)
-            }
-            Source::Body(_) => Ok(0),
-        }
-    }
 }
 
-impl<T: DeserializeOwned> WorkflowReadableStream<T> {
-    /// Returns the next value, waiting until one is written, or `None` once
-    /// the stream is closed and read.
-    pub async fn next(&mut self) -> Result<Option<T>, Error> {
-        Ok(self.next_chunk().await?.map(|chunk| chunk.value))
-    }
-
+impl<T: DeserializeOwned> ReaderState<T> {
     /// Returns the next value with its chunk's index, waiting until one is
     /// written, or `None` once the stream is closed and read.
-    pub async fn next_chunk(&mut self) -> Result<Option<ReadChunk<T>>, Error> {
+    async fn next_chunk(&mut self) -> Result<Option<ReadChunk<T>>, Error> {
         loop {
             if let Some(chunk) = self.buffered.pop_front() {
                 return Ok(Some(chunk));
@@ -472,28 +579,6 @@ impl<T: DeserializeOwned> WorkflowReadableStream<T> {
                 return Ok(None);
             }
         }
-    }
-
-    /// Reads every value until the stream is closed.
-    pub async fn read_all(mut self) -> Result<Vec<T>, Error> {
-        let mut values = Vec::new();
-        while let Some(value) = self.next().await? {
-            values.push(value);
-        }
-        Ok(values)
-    }
-
-    /// The reader as a [`Stream`](futures_util::Stream) of its values,
-    /// which ends once the stream is closed and read, or after an error.
-    pub fn into_stream(self) -> impl futures_util::Stream<Item = Result<T, Error>> {
-        futures_util::stream::unfold(Some(self), |reader| async move {
-            let mut reader = reader?;
-            match reader.next().await {
-                Ok(Some(value)) => Some((Ok(value), Some(reader))),
-                Ok(None) => None,
-                Err(error) => Some((Err(error), None)),
-            }
-        })
     }
 
     /// Reads the next page into the buffer, and reports whether the stream
@@ -787,7 +872,7 @@ fn bytes_value<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
 /// stream's name, and serializes as the SDK's `ReadableStream` value, so
 /// JavaScript steps and clients read it too.
 ///
-/// A step makes one with [`readable_stream`](crate::step::readable_stream) and
+/// A step makes one with [`readable_stream`](crate::stream::readable_stream) and
 /// returns it, and workflow code passes it on to other steps, which read it
 /// with [`get_reader`](Self::get_reader), or returns it, for a client to read
 /// with [`get_reader`](Self::get_reader) or [`Run::reader_of`]. A client gets
@@ -917,7 +1002,7 @@ impl<T> ReadableStream<T> {
     /// Returns a reader of the stream: of the run the handle is bound to,
     /// or, for one that is not bound, of the running step's run. It fails
     /// in workflow code.
-    pub fn get_reader(&self) -> Result<WorkflowReadableStream<T>, Error> {
+    pub fn get_reader(&self) -> Result<StreamReader<T>, Error> {
         if let Some(bound) = &self.bound {
             refuse_in_workflow("ReadableStream::get_reader")?;
             let run = &bound.run;
@@ -958,14 +1043,14 @@ impl<T> ReadableStream<T> {
         world: Arc<dyn World>,
         run_id: RunId,
         deployment_id: Option<String>,
-    ) -> WorkflowReadableStream<T> {
+    ) -> StreamReader<T> {
         let framing = match (self.is_bytes(), self.framing.as_deref()) {
             (false, _) => Framing::Values,
             (true, Some(FRAMED_V1)) => Framing::FramedBytes,
             (true, _) => Framing::Bytes,
         };
         match &self.name {
-            Some(name) => WorkflowReadableStream::of_stream(
+            Some(name) => StreamReader::of_stream(
                 world,
                 run_id,
                 deployment_id,
@@ -973,13 +1058,13 @@ impl<T> ReadableStream<T> {
                 framing,
                 self.start_index.unwrap_or(0),
             ),
-            None => WorkflowReadableStream {
+            None => StreamReader::from_state(ReaderState {
                 source: Source::Body(Some(body_bytes(self.body_init.as_ref()))),
                 framing,
                 start_index: 0,
                 buffered: VecDeque::new(),
                 trace: ReadTrace::default(),
-            },
+            }),
         }
     }
 }

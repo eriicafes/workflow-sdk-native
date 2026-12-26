@@ -106,7 +106,7 @@ step. `.namespace("eve")` starts a run on the queues of another
 deployment's namespace, `__eve_wkf_workflow_*`, which the run records for
 its later messages.
 
-Steps write a run's streams with `workflow::step::writer(name)`, the
+Steps write a run's streams with `workflow::stream::writer(name)`, the
 SDK's `getWritable().getWriter()`: the run's default stream for an empty
 name, and `getWritable({ namespace })` for any other, so a Workflow SDK
 reader reads them. `write` buffers bytes as one `Uint8Array` chunk and
@@ -119,7 +119,7 @@ writers, and `close` closes the stream for every writer, as the SDK's
 ```rust
 #[step]
 async fn report(total: u32) -> Result<(), workflow::Error> {
-    let progress = workflow::step::writer("progress").await?;
+    let progress = workflow::stream::writer("progress").await?;
     for done in 1..=total {
         progress.write_value(&done).await?;
     }
@@ -129,19 +129,20 @@ async fn report(total: u32) -> Result<(), workflow::Error> {
 
 `run.get_readable::<T>(options)` reads a run's stream, as the SDK's
 `run.getReadable({ namespace, startIndex })` does: a
-`WorkflowReadableStream` of each value written, decoded into `T`
+`StreamReader`, which pairs with `StreamWriter`, of each value written, decoded into `T`
 (`workflow::devalue::Value` for any, `Uint8Array` for bytes).
-`WorkflowReadableStreamOptions::start_index` starts at a chunk, negative to
+`ReadOptions::start_index` starts at a chunk, negative to
 count back from the end, and `get_tail_index()` is the SDK's
 `getTailIndex()`, the index of the last chunk, so a client that reconnects
 resumes after the last one it got. `next` waits until a value is written
-and returns `None` once the stream is closed; `into_stream()` is a
-`futures::Stream` of the values. Steps read their own run's streams with
-`workflow::step::reader(options)`. Readers and writers refuse workflow
+and returns `None` once the stream is closed, and the reader is a
+`futures::Stream` of the values too. Steps read their own run's streams with
+`workflow::stream::reader(options)`. The stream functions live in
+`workflow::stream`, and the crate root re-exports its types. Readers and writers refuse workflow
 code, which replays.
 
 ```rust
-let options = WorkflowReadableStreamOptions::namespace("progress");
+let options = ReadOptions::new().namespace("progress");
 let mut progress = run.get_readable::<u32>(options)?;
 while let Some(done) = progress.next().await? {
     println!("{done} done");
@@ -160,7 +161,7 @@ Streams pass between workflow code and steps as values, as the SDK's
 `workflow::get_writable(namespace)` is `getWritable()` in workflow code: a
 `WritableStream` handle of the run's stream that a step writes with
 `handle.get_writer()`; `run.get_writable(namespace)` is one of another
-run's stream, sealed to it. `workflow::step::readable_stream()` returns a writer
+run's stream, sealed to it. `workflow::stream::readable_stream()` returns a writer
 of a new stream of the step's run and its `ReadableStream` handle, closed
 when the step returns, which the step returns for workflow code to pass to
 other steps, which read it with `handle.get_reader()`, or to return to a
@@ -174,7 +175,7 @@ of bytes (`type: 'bytes'`, raw or `framed-v1`) or of a body held in memory
 ```rust
 #[step]
 async fn numbers(count: u32) -> Result<ReadableStream<u32>, workflow::Error> {
-    let (writer, numbers) = workflow::step::readable_stream::<u32>().await?;
+    let (writer, numbers) = workflow::stream::readable_stream::<u32>().await?;
     for n in 1..=count {
         writer.write_value(&n).await?;
     }
@@ -249,7 +250,7 @@ the stream it names.
 ```rust
 let source = workflow::get_run::<()>(run_id)?;
 // Copied into the new run while the source run writes it.
-let progress = source.readable::<u32>(WorkflowReadableStreamOptions::namespace("progress"))?;
+let progress = source.readable::<u32>(ReadOptions::new().namespace("progress"))?;
 let run = workflow::start(watch_progress, progress.clone()).await?;
 progress.piped().await?; // the source closed its stream
 ```
@@ -365,8 +366,23 @@ async fn review(id: String) -> Result<Approval, workflow::Error> {
         .await
 }
 
-// In a request handler:
+// In a request handler, on the World set with `set_world`, or with
+// `APPROVAL.resume_on(&client, ..)` on a client's:
 APPROVAL.resume("approval:42", &approval).await?;
+```
+
+Awaiting a hook waits for its first payload, and `hook.next()` for each
+next one. A hook, a webhook and a `StreamReader` are also `futures::Stream`s,
+for the stream combinators; a hook's and a webhook's never end on their
+own. Their own `next` shadows `StreamExt::next`.
+
+```rust
+#[workflow]
+async fn collect(order: String) -> Result<Vec<u32>, workflow::Error> {
+    use futures::{StreamExt, TryStreamExt};
+    let scans = workflow::create_hook_with::<u32>(workflow::HookOptions::new().token(format!("scans:{order}")));
+    scans.take(3).try_collect().await
+}
 ```
 
 `workflow::set_attributes_with` sets attributes with the reserved `$`

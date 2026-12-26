@@ -460,8 +460,7 @@ async fn lends_notes(
 /// Returns a handle of the stream `notes` of the run `run_id`.
 #[step]
 async fn notes_of(run_id: String) -> Result<workflow::ReadableStream<String>, workflow::Error> {
-    workflow::get_run::<()>(run_id)?
-        .readable(workflow::WorkflowReadableStreamOptions::namespace("notes"))
+    workflow::get_run::<()>(run_id)?.readable(workflow::ReadOptions::new().namespace("notes"))
 }
 
 /// Reads another run's notes through a handle a step returned.
@@ -491,7 +490,7 @@ async fn copied_streams_are_sealed_to_the_run_they_are_copied_into() {
     }
     notes.close().await.unwrap();
     let handle = source
-        .readable::<String>(workflow::WorkflowReadableStreamOptions::namespace("notes"))
+        .readable::<String>(workflow::ReadOptions::new().namespace("notes"))
         .unwrap();
     let run = fake
         .client

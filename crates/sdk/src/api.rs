@@ -402,46 +402,55 @@ impl<T: DeserializeOwned> Hook<T> {
     /// Waits for the hook's next payload. A payload that does not decode
     /// as `T`, a token another run holds, and a token another hook took
     /// return an error.
+    ///
+    /// A hook is also a [`Stream`](futures_util::Stream) of its payloads,
+    /// which never ends on its own, for the stream combinators, such as
+    /// `hook.take(3).try_collect::<Vec<_>>()`. This method shadows
+    /// `StreamExt::next`.
     pub async fn next(&mut self) -> Result<T, Error> {
+        std::future::poll_fn(|cx| self.poll_payload(cx)).await
+    }
+
+    /// Polls for the hook's next payload.
+    fn poll_payload(&mut self, cx: &mut Context<'_>) -> Poll<Result<T, Error>> {
         if let Some(failure) = self.failure.clone() {
-            return Err(failure);
+            return Poll::Ready(Err(failure));
         }
         if let Some(lost) = with_replay(Replay::lease_lost).flatten() {
-            return Err(lost);
+            return Poll::Ready(Err(lost));
         }
         let Some(id) = self.id.clone() else {
-            halt().await;
-            unreachable!("a halted replay never resumes");
+            // The replay stopped as the hook was created, and never resumes.
+            let _ = Pin::new(&mut executor::Halted).poll(cx);
+            return Poll::Pending;
         };
-        let received = std::future::poll_fn(|cx| {
-            let polled = with_replay(|replay| {
-                replay.poll_hook(&id, cx, |hook| {
-                    if let Some(payload) = hook.payloads.pop_front() {
-                        Some(Ok(executor::text(&payload)))
-                    } else if let Some(run) = &hook.conflict {
-                        Some(Err(match &hook.force_unsupported {
-                            Some(message) if self.force => {
-                                Error::named("FatalError", message.clone()).into_fatal()
-                            }
-                            _ => conflict_error(&self.token, run),
-                        }))
-                    } else if hook.claimed {
-                        Some(Err(Error::new(format!(
-                            "hook {} lost its token to another hook",
-                            id.0
-                        ))))
-                    } else {
-                        None
-                    }
-                })
-            });
-            match polled.flatten() {
-                Some(received) => Poll::Ready(received),
-                None => Poll::Pending,
+        let polled = with_replay(|replay| {
+            replay.poll_hook(&id, cx, |hook| {
+                if let Some(payload) = hook.payloads.pop_front() {
+                    Some(Ok(executor::text(&payload)))
+                } else if let Some(run) = &hook.conflict {
+                    Some(Err(match &hook.force_unsupported {
+                        Some(message) if self.force => {
+                            Error::named("FatalError", message.clone()).into_fatal()
+                        }
+                        _ => conflict_error(&self.token, run),
+                    }))
+                } else if hook.claimed {
+                    Some(Err(Error::new(format!(
+                        "hook {} lost its token to another hook",
+                        id.0
+                    ))))
+                } else {
+                    None
+                }
+            })
+        });
+        match polled.flatten() {
+            Some(received) => {
+                Poll::Ready(received.and_then(|received| Ok(crate::devalue::from_str(&received)?)))
             }
-        })
-        .await?;
-        Ok(crate::devalue::from_str(&received)?)
+            None => Poll::Pending,
+        }
     }
 
     /// Waits for the hook's creation and reports the run that holds its
@@ -483,6 +492,15 @@ impl<T: DeserializeOwned> Hook<T> {
         if let Some(id) = self.id {
             with_replay(|replay| replay.command(Command::DisposeHook { hook_id: id }));
         }
+    }
+}
+
+impl<T: DeserializeOwned> futures_util::Stream for Hook<T> {
+    type Item = Result<T, Error>;
+
+    /// Polls for the hook's next payload; the stream never ends on its own.
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.poll_payload(cx).map(Some)
     }
 }
 

@@ -114,13 +114,15 @@
 //!
 //! # Streams
 //!
-//! Steps write their run's streams with [`step::writer`] and read them with
-//! [`step::reader`]; code outside the run reads them with
+//! The [`stream`] module holds the streams' functions and types. Steps
+//! write their run's streams with [`stream::writer`] and read them with
+//! [`stream::reader`], each a [`StreamWriter`] and [`StreamReader`]; code
+//! outside the run reads them with
 //! [`Run::get_readable`] and writes them, sealed to the run, with
 //! [`Run::writer`]. Streams pass between workflow code and steps as
 //! [`ReadableStream`] and [`WritableStream`] values: [`get_writable`] in
 //! workflow code names the run's stream for a step to write, and
-//! [`step::readable_stream`] makes a new stream a step returns for others
+//! [`stream::readable_stream`] makes a new stream a step returns for others
 //! to read. A client passes a stream in a run's arguments with
 //! [`ReadableStream::from_stream`] or [`ReadableStream::from_byte_stream`],
 //! which the start pipes into the run. A [`ReadableStream`] is bound to the
@@ -166,6 +168,7 @@
 pub mod devalue;
 pub mod future;
 pub mod step;
+pub mod stream;
 pub mod worlds;
 
 mod api;
@@ -192,13 +195,13 @@ mod runs;
 mod runs_api;
 mod runtime;
 mod start;
-mod stream;
 #[cfg(any(feature = "vercel", feature = "remote"))]
 mod stream_socket;
 mod telemetry;
 pub mod webhook;
 #[cfg(feature = "handlers")]
 mod wire;
+mod writer;
 
 #[cfg(feature = "handlers")]
 pub mod handlers;
@@ -229,9 +232,6 @@ pub use lifecycle::{
 pub use locks::{
     LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit, with_lock,
 };
-pub use reader::{
-    ReadChunk, ReadableStream, WorkflowReadableStream, WorkflowReadableStreamOptions,
-};
 pub use registry::{Registry, StepEntry, Workflow};
 pub use runs_api::{
     CancelRunOptions, StopSleepOptions, StopSleepResult, cancel_runs, delete_runs,
@@ -242,7 +242,10 @@ pub use start::{
     DeploymentId, RunRetention, Start, StartHookOptions, StartOptions, start, start_with,
 };
 pub use step::{StepMetadata, get_step_metadata};
-pub use stream::{StreamWriter, WritableStream, get_writable};
+pub use stream::{
+    ReadChunk, ReadOptions, ReadableStream, StreamReader, StreamWriter, WritableStream,
+    get_writable,
+};
 pub use webhook::{
     RespondWith, Webhook, WebhookOptions, WebhookRequest, create_webhook, create_webhook_with,
 };

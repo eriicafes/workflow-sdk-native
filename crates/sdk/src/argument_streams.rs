@@ -40,8 +40,8 @@ use crate::reader::{
     open_payload, split_frames,
 };
 use crate::resume::WriteKey;
-use crate::stream::{frame, open_writer};
 use crate::worlds::{BoxFuture, World};
+use crate::writer::{frame, open_writer};
 use crate::{Error, devalue, executor};
 
 /// A value of a source's, encoded when the pipe writes it, so a stream in
@@ -423,7 +423,7 @@ pub(crate) fn spawn_returned(step: Arc<crate::step::StepScope>, streams: Argumen
     }
     tokio::spawn(async move {
         let run_id = step.invocation.run.run_id.clone();
-        match crate::stream::own_key(&step).await {
+        match crate::writer::own_key(&step).await {
             Ok(key) => {
                 let key = match key {
                     WriteKey::Run(keys) => WriteKey::Sealed(keys.public_key()),
@@ -646,7 +646,7 @@ fn pipe_into(
 async fn copy_stream(
     world: &Arc<dyn World>,
     run_id: &RunId,
-    writer: &crate::stream::StreamWriter,
+    writer: &crate::writer::StreamWriter,
     stream: RunStream,
     skip: u64,
     key: &WriteKey,

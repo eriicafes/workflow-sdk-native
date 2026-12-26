@@ -238,11 +238,11 @@ struct Progress {
 
 #[step]
 async fn report(total: u32) -> Result<(), workflow::Error> {
-    let progress = workflow::step::writer("progress").await?;
+    let progress = workflow::stream::writer("progress").await?;
     for done in 1..=total {
         progress.write_value(&Progress { done }).await?;
     }
-    let log = workflow::step::writer("").await?;
+    let log = workflow::stream::writer("").await?;
     log.write(b"started".to_vec()).await?;
     log.flush().await?;
     // The step's return closes `progress` and stores its chunks.
@@ -256,7 +256,7 @@ async fn reports(total: u32) -> Result<(), workflow::Error> {
 
 #[workflow]
 async fn writes_in_workflow() -> Result<(), workflow::Error> {
-    workflow::step::writer("").await.map(|_| ())
+    workflow::stream::writer("").await.map(|_| ())
 }
 
 /// Starts a child that never ends by itself and reports how its wait
@@ -678,7 +678,6 @@ async fn replays_read_the_same_time_and_randomness() {
 async fn steps_run_their_body_outside_workflows() {
     assert_eq!(add(1, 2).await, 3);
     assert!(workflow::get_step_metadata().is_none());
-    assert_eq!(workflow::step::id(), "");
     assert_eq!(charge(5).await.unwrap(), 5);
 }
 

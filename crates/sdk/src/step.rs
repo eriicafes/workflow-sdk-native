@@ -45,16 +45,6 @@ pub struct StepMetadata {
     pub root_run_id: String,
 }
 
-pub use crate::reader::{readable_stream, reader};
-pub use crate::stream::{StreamWriter, writer};
-
-/// Returns the running step's ID, or an empty string outside a step.
-pub fn id() -> String {
-    get_step_metadata()
-        .map(|metadata| metadata.step_id)
-        .unwrap_or_default()
-}
-
 /// Returns the running step's metadata, as the Workflow SDK's
 /// `getStepMetadata()` does, or `None` outside a step.
 pub fn get_step_metadata() -> Option<StepMetadata> {
@@ -80,7 +70,7 @@ pub(crate) struct StepScope {
     pub(crate) world: Arc<dyn World>,
     pub(crate) delivery: Arc<Mutex<Delivery>>,
     /// The stream writers the attempt opened, closed when it returns.
-    pub(crate) writers: Mutex<Vec<crate::stream::StreamWriter>>,
+    pub(crate) writers: Mutex<Vec<crate::writer::StreamWriter>>,
     /// The writes the attempt's aborts make, finished before its outcome.
     pub(crate) pending: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// The readers of the streams its abort signals follow, stopped when it
@@ -146,7 +136,7 @@ pub(crate) async fn run(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
     );
-    if let Err(error) = crate::stream::drain(writers).await
+    if let Err(error) = crate::writer::drain(writers).await
         && matches!(returned, StepReturn::Ok(_))
     {
         returned = StepReturn::Err(error);

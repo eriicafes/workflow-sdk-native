@@ -50,7 +50,7 @@ async fn waits(token: String) -> Result<bool, workflow::Error> {
 
 #[step]
 async fn log_lines(count: u32) -> Result<(), workflow::Error> {
-    let log = workflow::step::writer("log").await?;
+    let log = workflow::stream::writer("log").await?;
     for line in 0..count {
         log.write_value(&line).await?;
     }
@@ -262,9 +262,7 @@ async fn stream_writes_and_reads_record_client_spans() {
     let run = client.start(logs, 3).await.unwrap();
     run.return_value().await.unwrap();
     let lines = run
-        .get_readable::<u32>(
-            workflow::WorkflowReadableStreamOptions::namespace("log").start_index(1),
-        )
+        .get_readable::<u32>(workflow::ReadOptions::new().namespace("log").start_index(1))
         .unwrap()
         .read_all()
         .await

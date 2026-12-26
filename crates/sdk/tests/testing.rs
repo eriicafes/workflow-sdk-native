@@ -167,6 +167,32 @@ async fn a_pending_hook_is_found_and_resumed() {
     assert!(run.return_value().await.unwrap());
 }
 
+/// Sums the first three payloads sent to its hook, read as a stream.
+#[workflow]
+async fn scans(order: String) -> Result<u32, workflow::Error> {
+    use futures_util::{StreamExt, TryStreamExt};
+    let hook = workflow::create_hook_with::<u32>(
+        workflow::HookOptions::new().token(format!("scans:{order}")),
+    );
+    let received: Vec<u32> = hook.take(3).try_collect().await?;
+    Ok(received.into_iter().sum())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hook_is_a_stream_of_its_payloads() {
+    let world = TestWorld::new();
+    let run = world.client().start(scans, "9".to_owned()).await.unwrap();
+    let hook = wait_for_hook(&run).await.unwrap();
+    for scan in [1_u32, 2, 4] {
+        world
+            .client()
+            .resume_hook(&hook.token, &scan)
+            .await
+            .unwrap();
+    }
+    assert_eq!(run.return_value().await.unwrap(), 7);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_wait_helpers_time_out() {
     let world = TestWorld::new();

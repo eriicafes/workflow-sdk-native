@@ -15,8 +15,7 @@ mod support;
 use support::AppendOnlyWorld;
 use workflow::worlds::{StreamRef, Streamer, StreamsWriteMultiInput};
 use workflow::{
-    Client, ReadableStream, Registry, StartOptions, WorkflowReadableStreamOptions, WritableStream,
-    step, workflow,
+    Client, ReadOptions, ReadableStream, Registry, StartOptions, WritableStream, step, workflow,
 };
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
@@ -30,7 +29,7 @@ struct Tick {
 /// closes it.
 #[step]
 async fn tick(count: u32, delay_ms: u64) -> Result<(), workflow::Error> {
-    let ticks = workflow::step::writer("ticks").await?;
+    let ticks = workflow::stream::writer("ticks").await?;
     for n in 0..count {
         ticks.write_value(&Tick { n }).await?;
         ticks.flush().await?;
@@ -47,8 +46,7 @@ async fn ticking(count: u32, delay_ms: u64) -> Result<(), workflow::Error> {
 /// Sums the numbers written to the run's stream `input` until it closes.
 #[step]
 async fn sum_input() -> Result<u32, workflow::Error> {
-    let mut input =
-        workflow::step::reader::<u32>(WorkflowReadableStreamOptions::namespace("input"))?;
+    let mut input = workflow::stream::reader::<u32>(ReadOptions::new().namespace("input"))?;
     let mut total = 0;
     while let Some(value) = input.next().await? {
         total += value;
@@ -64,7 +62,7 @@ async fn sums_input() -> Result<u32, workflow::Error> {
 /// Writes 1 to `count` to a new stream and returns its handle.
 #[step]
 async fn produce(count: u32) -> Result<ReadableStream<u32>, workflow::Error> {
-    let (writer, readable) = workflow::step::readable_stream::<u32>().await?;
+    let (writer, readable) = workflow::stream::readable_stream::<u32>().await?;
     for value in 1..=count {
         writer.write_value(&value).await?;
     }
@@ -99,13 +97,13 @@ async fn pipes(count: u32) -> Result<(u32, ReadableStream<u32>), workflow::Error
 
 #[workflow]
 async fn reads_in_workflow() -> Result<(), workflow::Error> {
-    workflow::step::reader::<u32>(WorkflowReadableStreamOptions::default()).map(|_| ())
+    workflow::stream::reader::<u32>(ReadOptions::new()).map(|_| ())
 }
 
 #[workflow]
 async fn reads_run_in_workflow(run_id: String) -> Result<(), workflow::Error> {
     workflow::get_run::<()>(run_id)?
-        .get_readable::<u32>(WorkflowReadableStreamOptions::default())
+        .get_readable::<u32>(ReadOptions::new())
         .map(|_| ())
 }
 
@@ -128,25 +126,23 @@ async fn run_readers_wait_for_chunks_and_end_with_the_stream() {
     let run = client.start(ticking, (4, 40)).await.unwrap();
     // The reader starts before the step writes, and waits for each tick.
     let reader = run
-        .get_readable::<Tick>(WorkflowReadableStreamOptions::namespace("ticks"))
+        .get_readable::<Tick>(ReadOptions::new().namespace("ticks"))
         .unwrap();
     let ticks = bounded(reader.read_all()).await.unwrap();
     assert_eq!(ticks, (0..4).map(|n| Tick { n }).collect::<Vec<_>>());
     bounded(run.return_value()).await.unwrap();
 
     let reader = run
-        .get_readable::<Tick>(WorkflowReadableStreamOptions::namespace("ticks"))
+        .get_readable::<Tick>(ReadOptions::new().namespace("ticks"))
         .unwrap();
     assert_eq!(reader.get_tail_index().await.unwrap(), 3);
     // An empty stream's tail index is -1.
-    let empty = run
-        .get_readable::<Tick>(WorkflowReadableStreamOptions::default())
-        .unwrap();
+    let empty = run.get_readable::<Tick>(ReadOptions::new()).unwrap();
     assert_eq!(empty.get_tail_index().await.unwrap(), -1);
 
     // A negative start index counts back from the end.
     let mut last = run
-        .get_readable::<Tick>(WorkflowReadableStreamOptions::namespace("ticks").start_index(-2))
+        .get_readable::<Tick>(ReadOptions::new().namespace("ticks").start_index(-2))
         .unwrap();
     let first = last.next_chunk().await.unwrap().unwrap();
     assert_eq!((first.index, first.value), (2, Tick { n: 2 }));
@@ -156,7 +152,7 @@ async fn run_readers_wait_for_chunks_and_end_with_the_stream() {
 
     let from = run
         .get_readable::<workflow::devalue::Value>(
-            WorkflowReadableStreamOptions::namespace("ticks").start_index(3),
+            ReadOptions::new().namespace("ticks").start_index(3),
         )
         .unwrap();
     let values = from.read_all().await.unwrap();
@@ -171,9 +167,8 @@ async fn readers_are_streams_of_values() {
     let run = client.start(ticking, (3, 0)).await.unwrap();
     bounded(run.return_value()).await.unwrap();
     let values: Vec<Tick> = run
-        .get_readable::<Tick>(WorkflowReadableStreamOptions::namespace("ticks"))
+        .get_readable::<Tick>(ReadOptions::new().namespace("ticks"))
         .unwrap()
-        .into_stream()
         .map(Result::unwrap)
         .collect()
         .await;
@@ -220,7 +215,7 @@ async fn streams_pass_between_workflow_code_and_steps() {
     assert_eq!(read, [1, 2, 3]);
     // The workflow's writable named the run's stream `totals`.
     let totals = run
-        .get_readable::<u32>(WorkflowReadableStreamOptions::namespace("totals"))
+        .get_readable::<u32>(ReadOptions::new().namespace("totals"))
         .unwrap()
         .read_all()
         .await
@@ -255,7 +250,7 @@ async fn readers_refuse_workflow_code() {
         "{error:?}"
     );
     assert!(
-        workflow::step::reader::<u32>(WorkflowReadableStreamOptions::default())
+        workflow::stream::reader::<u32>(ReadOptions::new())
             .err()
             .unwrap()
             .message()
@@ -627,10 +622,10 @@ async fn a_runs_stream_is_copied_into_the_run_a_client_starts() {
     let (world, client) = worker();
     let ticking_run = client.start(ticking, (5, 100)).await.unwrap();
     let ticks = ticking_run
-        .readable::<Tick>(WorkflowReadableStreamOptions::namespace("ticks"))
+        .readable::<Tick>(ReadOptions::new().namespace("ticks"))
         .unwrap();
     let late = ticking_run
-        .readable::<Tick>(WorkflowReadableStreamOptions::namespace("ticks").start_index(2))
+        .readable::<Tick>(ReadOptions::new().namespace("ticks").start_index(2))
         .unwrap();
     // Both start while the stream is written; their copies wait for its
     // chunks and close once it closes.
@@ -674,9 +669,9 @@ async fn a_runs_stream_is_copied_into_the_run_a_client_starts() {
 async fn produce_groups(
     groups: Vec<Vec<u32>>,
 ) -> Result<ReadableStream<ReadableStream<u32>>, workflow::Error> {
-    let (writer, handle) = workflow::step::readable_stream::<ReadableStream<u32>>().await?;
+    let (writer, handle) = workflow::stream::readable_stream::<ReadableStream<u32>>().await?;
     for values in groups {
-        let (group, readable) = workflow::step::readable_stream::<u32>().await?;
+        let (group, readable) = workflow::stream::readable_stream::<u32>().await?;
         for value in values {
             group.write_value(&value).await?;
         }
@@ -734,7 +729,7 @@ async fn a_refused_hooked_start_copies_nothing() {
     let ticking_run = client.start(ticking, (2, 0)).await.unwrap();
     bounded(ticking_run.return_value()).await.unwrap();
     let ticks = ticking_run
-        .readable::<Tick>(WorkflowReadableStreamOptions::namespace("ticks"))
+        .readable::<Tick>(ReadOptions::new().namespace("ticks"))
         .unwrap();
     let held = ticks.clone().cast::<u32>();
     let holder = client
@@ -796,7 +791,7 @@ async fn a_handle_bound_to_no_run_is_refused() {
 /// Returns a handle of the stream `ticks` of the run `run_id`.
 #[step]
 async fn ticks_of(run_id: String) -> Result<ReadableStream<Tick>, workflow::Error> {
-    workflow::get_run::<()>(run_id)?.readable(WorkflowReadableStreamOptions::namespace("ticks"))
+    workflow::get_run::<()>(run_id)?.readable(ReadOptions::new().namespace("ticks"))
 }
 
 /// Returns a handle a step returned of another run's stream.
@@ -878,7 +873,7 @@ async fn a_writer_passed_to_a_child_writes_the_parents_stream() {
     let run = client.start(lends_a_writer, 7).await.unwrap();
     bounded(run.return_value()).await.unwrap();
     let lent = run
-        .get_readable::<u32>(WorkflowReadableStreamOptions::namespace("lent"))
+        .get_readable::<u32>(ReadOptions::new().namespace("lent"))
         .unwrap()
         .read_all()
         .await
@@ -930,7 +925,7 @@ async fn a_hooks_payload_holds_a_copy_of_another_runs_stream() {
     let (_world, client) = worker();
     let ticking_run = client.start(ticking, (3, 20)).await.unwrap();
     let ticks = ticking_run
-        .readable::<Tick>(WorkflowReadableStreamOptions::namespace("ticks"))
+        .readable::<Tick>(ReadOptions::new().namespace("ticks"))
         .unwrap();
     let run = client
         .start(awaits_ticks, "ticks:one".to_owned())
@@ -953,7 +948,7 @@ async fn ticks_of_retried(run_id: String) -> Result<ReadableStream<Tick>, workfl
     if workflow::get_step_metadata().expect("in a step").attempt == 1 {
         return Err(workflow::Error::new("the first attempt fails"));
     }
-    workflow::get_run::<()>(run_id)?.readable(WorkflowReadableStreamOptions::namespace("ticks"))
+    workflow::get_run::<()>(run_id)?.readable(ReadOptions::new().namespace("ticks"))
 }
 
 /// Reads the ticks of a handle a retried step returned.
@@ -1002,7 +997,7 @@ async fn inline_queued_and_retried_steps_return_copies() {
         }
         // The source run's stream is unchanged.
         let source = ticking_run
-            .get_readable::<Tick>(WorkflowReadableStreamOptions::namespace("ticks"))
+            .get_readable::<Tick>(ReadOptions::new().namespace("ticks"))
             .unwrap()
             .read_all()
             .await
@@ -1034,7 +1029,7 @@ async fn a_hooks_payload_keeps_the_name_of_its_runs_stream() {
     }
     writer.close().await.unwrap();
     let own = run
-        .readable::<u32>(WorkflowReadableStreamOptions::namespace("own"))
+        .readable::<u32>(ReadOptions::new().namespace("own"))
         .unwrap();
     bounded(async {
         while client.resume_hook("numbers:own", &own).await.is_err() {
