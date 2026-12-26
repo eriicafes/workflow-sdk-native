@@ -24,7 +24,7 @@ use super::{
     IN_BAND_COUNT_AT_RUN_CREATION, IN_BAND_SUPERSEDED, Log, OrchestratorDelivery,
     RUN_ALREADY_STARTED, RUN_EXPIRED, SINGLE_ORCHESTRATOR_SPEC, State, run_ended,
 };
-use crate::delivery::{Action, Appended, call_failed, retry};
+use crate::delivery::{Action, Appended, retry, retry_call};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{Event, EventKind};
 use crate::protocol::ids::EventId;
@@ -129,7 +129,7 @@ impl OrchestratorDelivery {
                     return retry(message);
                 }
             }
-            Some(Err(error)) => return retry(call_failed("runs.getEncryptionKey", &error)),
+            Some(Err(error)) => return retry_call("runs.getEncryptionKey", &error),
             _ => return retry("runs.getEncryptionKey returned no key"),
         }
         let result = match started {
@@ -154,7 +154,7 @@ impl OrchestratorDelivery {
                 return action;
             }
             Some(Err(error)) if run_ended(&error) => return Action::Done(DeliveryOutcome::Ack),
-            Some(Err(error)) => return retry(call_failed("events.create", &error)),
+            Some(Err(error)) => return retry_call("events.create", &error),
             _ => return retry("events.create returned no event"),
         };
         self.run_started_at = Some(now);

@@ -3976,6 +3976,17 @@
             "message": {
               "type": "string",
               "description": "Why."
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorldError"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The World's error the delivery failed on, when a World call\nfailed: a host rethrows the error its World threw, as the SDK\ndoes."
             }
           },
           "required": [

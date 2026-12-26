@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use crate::affinity::{self, Guard};
 use crate::delivery::StepCompletion;
 use crate::delivery::{
-    Action, Appended, ROOT_RUN_ID_ATTRIBUTE, call_failed, delivery_prefix, delivery_workflow,
-    devalue_text, iso_8601, redeliver_after, retry, run_info, run_queue_input, wake_message,
+    Action, Appended, ROOT_RUN_ID_ATTRIBUTE, delivery_prefix, delivery_workflow, devalue_text,
+    iso_8601, redeliver_after, retry, retry_call, run_info, run_queue_input, wake_message,
     wrap_payload,
 };
 use crate::devalue::Spliceable;
@@ -301,13 +301,13 @@ impl StepDelivery {
                     self.run = Some(*run);
                     self.run_known(now)
                 }
-                Some(Err(error)) => retry(call_failed("runs.get", &error)),
+                Some(Err(error)) => retry_call("runs.get", &error),
                 _ => retry("runs.get returned no run"),
             },
             State::ReadLog { then } => {
                 let page = match results.next() {
                     Some(Ok(WorldResult::Events(page))) => page,
-                    Some(Err(error)) => return retry(call_failed("events.list", &error)),
+                    Some(Err(error)) => return retry_call("events.list", &error),
                     _ => return retry("events.list returned no events"),
                 };
                 self.events.extend(page.data);
@@ -349,7 +349,7 @@ impl StepDelivery {
                     };
                     self.start_attempt(now, attempt, first_started_at, input)
                 }
-                Some(Err(error)) => retry(call_failed("events.get", &error)),
+                Some(Err(error)) => retry_call("events.get", &error),
                 _ => retry("events.get returned no event"),
             },
             State::Start {
@@ -394,7 +394,7 @@ impl StepDelivery {
                                 return retry(message);
                             }
                         }
-                        Some(Err(error)) => return retry(call_failed("runs.get", &error)),
+                        Some(Err(error)) => return retry_call("runs.get", &error),
                         _ => return retry("runs.get returned no run"),
                     }
                     self.state = State::Recover {
@@ -409,7 +409,7 @@ impl StepDelivery {
                 }
                 let page = match results.next() {
                     Some(Ok(WorldResult::Events(page))) => page,
-                    Some(Err(error)) => return retry(call_failed("events.list", &error)),
+                    Some(Err(error)) => return retry_call("events.list", &error),
                     _ => return retry("events.list returned no events"),
                 };
                 // Versions build on earlier ones, so the log is read in order.
@@ -504,7 +504,7 @@ impl StepDelivery {
                 Some(Err(error)) if error.sentinel == "run_expired" => {
                     Action::Done(DeliveryOutcome::Ack)
                 }
-                Some(Err(error)) => retry(call_failed("events.create", &error)),
+                Some(Err(error)) => retry_call("events.create", &error),
                 None => retry("events.create returned nothing"),
             },
             State::Reroute => match results.next() {
@@ -513,7 +513,7 @@ impl StepDelivery {
                     let run = self.run.as_ref().expect("the run was read");
                     match affinity::reroute_failed(&self.start, run, &error) {
                         Some(failure) => self.fail_mismatch(failure),
-                        None => retry(call_failed("queue.queue", &error)),
+                        None => retry_call("queue.queue", &error),
                     }
                 }
                 None => retry("queue.queue returned nothing"),
@@ -525,12 +525,12 @@ impl StepDelivery {
                 {
                     Action::Done(DeliveryOutcome::Ack)
                 }
-                Some(Err(error)) => retry(call_failed("events.create", &error)),
+                Some(Err(error)) => retry_call("events.create", &error),
                 None => retry("events.create returned nothing"),
             },
             State::Wake { then } => match results.next() {
                 Some(Ok(_)) => Action::Done(then),
-                Some(Err(error)) => retry(call_failed("queue.queue", &error)),
+                Some(Err(error)) => retry_call("queue.queue", &error),
                 None => retry("queue.queue returned nothing"),
             },
         }
@@ -1087,7 +1087,7 @@ impl StepDelivery {
                     ))),
                 }
             }
-            Some(Err(error)) => Err(retry(call_failed("runs.getEncryptionKey", &error))),
+            Some(Err(error)) => Err(retry_call("runs.getEncryptionKey", &error)),
             _ => Err(retry("runs.getEncryptionKey returned no key")),
         }
     }
@@ -1307,7 +1307,7 @@ fn start_refused(error: &WorldError) -> Action {
             redeliver_after(error.retry_after.map_or(1000, |after| after.0 as i64))
         }
         "run_expired" => Action::Done(DeliveryOutcome::Ack),
-        _ => retry(call_failed("events.create", error)),
+        _ => retry_call("events.create", error),
     }
 }
 

@@ -282,12 +282,17 @@ export function methods(world) {
  *
  * @param {object} world The World: an object with the SDK's `runs`, `events` and `queue`.
  * @param {{method: string, input: any}} call The World call.
+ * @param {(thrown: unknown, err: object) => void} [onError] Called with the
+ *   error the World threw and the `WorldError` the core gets, so a host can
+ *   rethrow the World's own error when the delivery fails on it.
  */
-export async function callWorld(world, call) {
+export async function callWorld(world, call, onError) {
   try {
     return { ok: await answer(world, call) };
   } catch (error) {
-    return { err: worldError(error) };
+    const err = worldError(error);
+    onError?.(error, err);
+    return { err };
   }
 }
 

@@ -256,7 +256,11 @@
             "type": "done",
             "outcome": {
               "type": "retry",
-              "message": "events.createBatch failed: server down"
+              "message": "events.createBatch failed: server down",
+              "error": {
+                "code": "internal",
+                "message": "server down"
+              }
             }
           }
         ]

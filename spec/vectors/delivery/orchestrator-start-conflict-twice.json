@@ -324,7 +324,12 @@
             "type": "done",
             "outcome": {
               "type": "retry",
-              "message": "events.create failed (run_already_started): run already started"
+              "message": "events.create failed (run_already_started): run already started",
+              "error": {
+                "code": "conflict",
+                "sentinel": "run_already_started",
+                "message": "run already started"
+              }
             },
             "exitReason": "start-conflict-restart",
             "logs": [

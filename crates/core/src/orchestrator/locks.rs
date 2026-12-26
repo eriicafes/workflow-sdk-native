@@ -582,7 +582,7 @@ impl OrchestratorDelivery {
             return Action::Done(outcome);
         }
         match results.into_iter().skip(wakes).find_map(Result::err) {
-            Some(error) => retry(crate::delivery::call_failed("queue.queue", &error)),
+            Some(error) => crate::delivery::retry_call("queue.queue", &error),
             None => Action::Done(outcome),
         }
     }

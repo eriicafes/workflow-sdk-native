@@ -1563,6 +1563,10 @@ type DeliveryOutcomeRedeliver struct {
 type DeliveryOutcomeRetry struct {
 	// Why.
 	Message string `cbor:"message"`
+	// The World's error the delivery failed on, when a World call
+	// failed: a host rethrows the error its World threw, as the SDK
+	// does.
+	Error *WorldError `cbor:"error,omitempty"`
 }
 
 // DeliveryStart is the start of one delivery's session.
@@ -5504,6 +5508,7 @@ var FieldKinds = map[string]map[string]string{
 	"CommandSleep":                                 {"until": "time"},
 	"CommandStep":                                  {"input": "bytes", "inputError": "bytes"},
 	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
+	"DeliveryOutcomeRetry":                         {"error": "object:WorldError"},
 	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "quickjs": "object:QuickJsSettings", "registry": "object:Registry", "store": "object:StoreConfig"},
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                             {"events": "array:object:Event"},
@@ -13750,12 +13755,23 @@ func (v *DeliveryOutcomeRetry) encodeCBOR(e *encoder) {
 
 func (v *DeliveryOutcomeRetry) fieldCount() int {
 	n := 1
+	if v.Error != nil {
+		n++
+	}
 	return n
 }
 
 func (v *DeliveryOutcomeRetry) encodeFields(e *encoder) {
 	e.text("message")
 	e.text(v.Message)
+	if v.Error != nil {
+		e.text("error")
+		if v.Error == nil {
+			e.null()
+		} else {
+			v.Error.encodeCBOR(e)
+		}
+	}
 }
 
 func (v *DeliveryOutcomeRetry) decodeCBOR(d *decoder) {
@@ -13769,6 +13785,14 @@ func (v *DeliveryOutcomeRetry) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "message":
 			v.Message = d.text()
+		case "error":
+			if d.null() {
+				v.Error = nil
+			} else {
+				p0 := new(WorldError)
+				p0.decodeCBOR(d)
+				v.Error = p0
+			}
 		default:
 			d.skip()
 		}

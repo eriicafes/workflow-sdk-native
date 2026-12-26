@@ -540,7 +540,7 @@ mod imp {
                         after.0 as i64,
                     ));
                 }
-                DeliveryOutcome::Retry { message } => fail(&self.cx, message),
+                DeliveryOutcome::Retry { message, .. } => fail(&self.cx, message),
             }
             span.end();
         }

@@ -68,9 +68,15 @@ export declare function methods(world: object): string[];
  * core reads. Calls the World has no method for answer `unimplemented`,
  * except `queue.queueBatch`, which queues one message at a time without
  * `queueBatch`, and `runs.getEncryptionKey`, which answers no key without
- * `getEncryptionKeyForRun`.
+ * `getEncryptionKeyForRun`. `onError` gets the error the World threw and
+ * the `WorldError` the core gets, so a host can rethrow the World's own
+ * error when the delivery fails on it.
  */
-export declare function callWorld(world: object, call: WorldCall): Promise<{ ok: WorldResult } | { err: WorldError }>;
+export declare function callWorld(
+  world: object,
+  call: WorldCall,
+  onError?: (thrown: unknown, err: WorldError) => void,
+): Promise<{ ok: WorldResult } | { err: WorldError }>;
 
 /** Converts an error a World threw to the protocol's `WorldError`. */
 export declare function worldError(error: unknown): WorldError;

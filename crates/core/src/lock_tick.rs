@@ -9,9 +9,7 @@
 //! own delivery runs `locks.tick`, wakes the runs the World handed slots to,
 //! and arms the next tick while the World names one.
 
-use crate::delivery::{
-    Action, call_failed, delay_seconds, delivery_prefix, retry, run_queue_input,
-};
+use crate::delivery::{Action, delay_seconds, delivery_prefix, retry, retry_call, run_queue_input};
 use crate::protocol::SPEC_VERSION_LOCKS;
 use crate::protocol::ids::RunId;
 use crate::protocol::queue::{
@@ -95,7 +93,7 @@ impl LockTickDelivery {
                 Some(Err(error)) if error.code == WorldErrorCode::InvalidArgument => {
                     Action::Done(DeliveryOutcome::Ack)
                 }
-                Some(Err(error)) => retry(call_failed("locks.tick", &error)),
+                Some(Err(error)) => retry_call("locks.tick", &error),
                 _ => retry("locks.tick returned no result"),
             },
             // A wake that fails is let go: the waiter's backstop finds its
@@ -103,7 +101,7 @@ impl LockTickDelivery {
             State::Wakes { rearm } => self.rearm(now, rearm),
             State::Rearm => match results.next() {
                 Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
-                Some(Err(error)) => retry(call_failed("queue.queue", &error)),
+                Some(Err(error)) => retry_call("queue.queue", &error),
                 None => retry("queue.queue returned nothing"),
             },
         }

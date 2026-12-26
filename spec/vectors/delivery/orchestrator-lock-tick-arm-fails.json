@@ -321,7 +321,11 @@
             "type": "done",
             "outcome": {
               "type": "retry",
-              "message": "queue.queue failed: queue down"
+              "message": "queue.queue failed: queue down",
+              "error": {
+                "code": "internal",
+                "message": "queue down"
+              }
             }
           }
         ]

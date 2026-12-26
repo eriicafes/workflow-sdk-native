@@ -841,7 +841,7 @@ const earlierSpecFailure = async (v, attempt, max) => {
   const [a, b] = v.calls(call.queueBatch(messages.slice(0, 16)), call.queueBatch(messages.slice(16)));
   v.answer(a, ok({ queuedBatch: messages.slice(0, 16).map((_, i) => (i === 3 ? { err: { code: 'internal', message: 'queue is down' } } : { ok: {} })) }));
   v.answer(b, ok({ queuedBatch: [{ ok: {} }] }));
-  v.done({ type: 'retry', message: 'queue.queueBatch failed: queue is down' }).write(`${SPEC9} > sendOwedMessages; ${GW} messages_test.go TestQueueStepsSendsBatchesAndEndsTheDeliveryWhenAMessageIsRefused`);
+  v.done({ type: 'retry', message: 'queue.queueBatch failed: queue is down', error: { code: 'internal', message: 'queue is down' } }).write(`${SPEC9} > sendOwedMessages; ${GW} messages_test.go TestQueueStepsSendsBatchesAndEndsTheDeliveryWhenAMessageIsRefused`);
 }
 
 
@@ -2146,7 +2146,7 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.replayed({ type: 'suspended' });
   const [b] = v.calls(call.batch([newEvent('step_created', stepCreatedData(STEP, true), ids[0])], 2, 2));
   v.answer(b, worldErr('internal', 'server down'));
-  v.done({ type: 'retry', message: 'events.createBatch failed: server down' }).write(`${SPEC9} > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError`);
+  v.done({ type: 'retry', message: 'events.createBatch failed: server down', error: worldErr('internal', 'server down').err }).write(`${SPEC9} > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError`);
 }
 {
   const v = new Vector('orchestrator-world-refused', 'a World refusal during the replay that no retry fixes fails the run with it', deliveryStart());
@@ -2857,7 +2857,7 @@ const tickArm = (id, at, deploymentId = 'dpl_a', now = NOW) => queueCall({ __loc
 // delivery arms the tick before it ends.
 for (const [file, name, armResult, outcome] of [
   ['orchestrator-lock-tick-armed', 'a lock call the World answers with a tick, and no retry time, arms the tick instead of a timer', ok({ queued: {} }), { type: 'ack' }],
-  ['orchestrator-lock-tick-arm-fails', 'a delivery whose tick fails to arm is retried, since the waiting call has no timer of its own', { err: { code: 'internal', message: 'queue down' } }, { type: 'retry', message: 'queue.queue failed: queue down' }],
+  ['orchestrator-lock-tick-arm-fails', 'a delivery whose tick fails to arm is retried, since the waiting call has no timer of its own', { err: { code: 'internal', message: 'queue down' } }, { type: 'retry', message: 'queue.queue failed: queue down', error: { code: 'internal', message: 'queue down' } }],
 ]) {
   const [l] = idsOf('lock');
   const tick = { id: 'q:db', at: NOW + 12_000 };
@@ -4223,7 +4223,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     const v = new Vector('health-check-write-fails', 'a health check whose answer cannot be written is retried', check(false));
     const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf())] } });
     v.answer(w, { err: { code: 'internal', message: 'down' } });
-    v.done({ type: 'retry', message: 'streams.writeMulti failed: down' }).write(SOURCE);
+    v.done({ type: 'retry', message: 'streams.writeMulti failed: down', error: { code: 'internal', message: 'down' } }).write(SOURCE);
   }
 }
 
@@ -4506,7 +4506,7 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
   v.answer(list, ok({ events: eventsPage({ data: [runCreated()], seqInBand: 1 }) }));
   const [again] = v.calls(call.create(newEvent('run_started'), 1, 1));
   v.answer(again, err('run_already_started', 'run already started'));
-  v.done({ type: 'retry', message: 'events.create failed (run_already_started): run already started' }, { exitReason: 'start-conflict-restart' }).write(`${SPEC9} > restartAfterStartConflict (startConflictRestarted)`);
+  v.done({ type: 'retry', message: 'events.create failed (run_already_started): run already started', error: err('run_already_started', 'run already started').err }, { exitReason: 'start-conflict-restart' }).write(`${SPEC9} > restartAfterStartConflict (startConflictRestarted)`);
 }
 
 // A World that records an outcome written ahead at a time other than the

@@ -1449,7 +1449,11 @@
             "type": "done",
             "outcome": {
               "type": "retry",
-              "message": "queue.queueBatch failed: queue is down"
+              "message": "queue.queueBatch failed: queue is down",
+              "error": {
+                "code": "internal",
+                "message": "queue is down"
+              }
             }
           }
         ]

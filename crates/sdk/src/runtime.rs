@@ -129,7 +129,7 @@ impl Runtime {
             DeliveryOutcome::Redeliver { after } => Ok(QueueHandlerResult {
                 timeout_seconds: Some(after.0 as f64 / 1000.0),
             }),
-            DeliveryOutcome::Retry { message } => Err(Error::new(message)),
+            DeliveryOutcome::Retry { message, .. } => Err(Error::new(message)),
         }
     }
 
@@ -422,6 +422,7 @@ impl Runtime {
                             return DeliveryOutcome::Retry {
                                 message: "the core asked a World without a Store to read"
                                     .to_owned(),
+                                error: None,
                             };
                         };
                         let mut tx = DeliveryWrite {
@@ -434,7 +435,10 @@ impl Runtime {
                         };
                         store.serve(&mut tx).await;
                         if let Some(error) = tx.failed {
-                            return DeliveryOutcome::Retry { message: error };
+                            return DeliveryOutcome::Retry {
+                                message: error,
+                                error: None,
+                            };
                         }
                         for result in &tx.observed {
                             watch.observe(result);
@@ -455,6 +459,7 @@ impl Runtime {
                         let Some(result) = workflow.replay(registry, jobs).await else {
                             return DeliveryOutcome::Retry {
                                 message: "the workflow's thread ended".to_owned(),
+                                error: None,
                             };
                         };
                         if !matches!(result, ReplayResult::Suspended) {
@@ -468,6 +473,7 @@ impl Runtime {
                     | Action::LoadCheckpoint { engine, .. } => {
                         return DeliveryOutcome::Retry {
                             message: format!("the SDK runs no {} engine", engine.name()),
+                            error: None,
                         };
                     }
                     Action::StartStep(invocation) => {
@@ -575,6 +581,7 @@ impl Runtime {
                 Err(error) => {
                     return DeliveryOutcome::Retry {
                         message: error.to_string(),
+                        error: None,
                     };
                 }
             }

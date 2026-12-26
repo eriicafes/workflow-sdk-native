@@ -81,7 +81,11 @@
             "type": "done",
             "outcome": {
               "type": "retry",
-              "message": "streams.writeMulti failed: down"
+              "message": "streams.writeMulti failed: down",
+              "error": {
+                "code": "internal",
+                "message": "down"
+              }
             }
           }
         ]

@@ -16,7 +16,7 @@ use super::{
     State, USER_ERROR, event_type_name, fatal_validation, run_ended, validation_failure,
 };
 use crate::delivery::{
-    Action, Appended, call_failed, delivery_prefix, devalue_text, retry, run_queue_input,
+    Action, Appended, delivery_prefix, devalue_text, retry, retry_call, run_queue_input,
 };
 use crate::protocol::entities::HookForceClaim;
 use crate::protocol::event::JsonValue;
@@ -478,7 +478,7 @@ impl OrchestratorDelivery {
                 Action::Done(DeliveryOutcome::Ack)
             }
             Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(),
-            Some(Err(error)) => retry(call_failed("events.create", &error)),
+            Some(Err(error)) => retry_call("events.create", &error),
             _ => retry("events.create returned no event"),
         }
     }

@@ -824,7 +824,7 @@ impl OrchestratorDelivery {
     /// be delivered again, as the SDK throws the conflict.
     pub(super) fn restart_after_start_conflict(&mut self, error: &WorldError) -> Action {
         if self.start_conflict_restarted {
-            return retry(call_failed("events.create", error));
+            return crate::delivery::retry_call("events.create", error);
         }
         self.start_conflict_restarted = true;
         let mut attributes = vec![
@@ -892,7 +892,7 @@ impl OrchestratorDelivery {
                 // Resilient start: the run's first message carries what the
                 // World needs to create the run from its run_started.
                 _ if self.message.run_input.is_some() => self.start_resilient(now),
-                Some(Err(error)) => retry(call_failed("runs.get", &error)),
+                Some(Err(error)) => crate::delivery::retry_call("runs.get", &error),
                 _ => retry("runs.get returned no run"),
             },
             State::ReadLog { first, key } => {
@@ -908,7 +908,7 @@ impl OrchestratorDelivery {
                     {
                         return self.tail_refused(&error);
                     }
-                    Some(Err(error)) => return retry(call_failed("events.list", &error)),
+                    Some(Err(error)) => return crate::delivery::retry_call("events.list", &error),
                     _ => return retry("events.list returned no events"),
                 };
                 if key {
@@ -919,7 +919,7 @@ impl OrchestratorDelivery {
                             }
                         }
                         Some(Err(error)) => {
-                            return retry(call_failed("runs.getEncryptionKey", &error));
+                            return crate::delivery::retry_call("runs.getEncryptionKey", &error);
                         }
                         _ => return retry("runs.getEncryptionKey returned no key"),
                     }
@@ -1018,7 +1018,7 @@ impl OrchestratorDelivery {
                 }
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(),
-                Some(Err(error)) => retry(call_failed("events.create", &error)),
+                Some(Err(error)) => crate::delivery::retry_call("events.create", &error),
                 Some(Ok(WorldResult::Event(mut result))) => {
                     // As the SDK does, the run the World answers with
                     // replaces the one read, so its start time is known.
@@ -1063,7 +1063,7 @@ impl OrchestratorDelivery {
                 }
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(),
-                Some(Err(error)) => retry(call_failed("events.create", &error)),
+                Some(Err(error)) => crate::delivery::retry_call("events.create", &error),
                 None => retry("events.create returned no event"),
             },
             State::ResumeHook => self.hook_resumed(now, results.next()),
@@ -1174,7 +1174,7 @@ impl OrchestratorDelivery {
             }
             State::HandOn => match results.next() {
                 Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
-                Some(Err(error)) => retry(call_failed("queue.queue", &error)),
+                Some(Err(error)) => crate::delivery::retry_call("queue.queue", &error),
                 None => retry("queue.queue returned nothing"),
             },
             State::Reroute => match results.next() {
@@ -1182,7 +1182,7 @@ impl OrchestratorDelivery {
                 Some(Err(error)) => match affinity::reroute_failed(&self.start, self.run(), &error)
                 {
                     Some(failure) => self.fail_mismatch(now, failure),
-                    None => retry(call_failed("queue.queue", &error)),
+                    None => crate::delivery::retry_call("queue.queue", &error),
                 },
                 None => retry("queue.queue returned nothing"),
             },
@@ -1193,7 +1193,9 @@ impl OrchestratorDelivery {
                 Some(Err(read)) if read.sentinel == RUN_EXPIRED => {
                     Action::Done(DeliveryOutcome::Ack)
                 }
-                Some(Err(read)) if retryable(&read) => retry(call_failed("runs.get", &read)),
+                Some(Err(read)) if retryable(&read) => {
+                    crate::delivery::retry_call("runs.get", &read)
+                }
                 // A run still going, or one the World cannot read: the
                 // refusal fails it.
                 Some(_) => self.fail_world(now, &error),
@@ -1238,7 +1240,7 @@ impl OrchestratorDelivery {
             // Another writer ended the run first.
             State::Mismatch | State::End => match results.next() {
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
-                Some(Err(error)) => retry(call_failed("events.create", &error)),
+                Some(Err(error)) => crate::delivery::retry_call("events.create", &error),
                 Some(Ok(WorldResult::Event(result))) => {
                     self.parent_notice = parent_notice(self.run(), &result.appended().kind);
                     // The run's end released its lock slots: the delivery
@@ -2358,7 +2360,7 @@ impl OrchestratorDelivery {
                 error_fields(),
             );
             self.log(record);
-            return retry(call_failed(call, error));
+            return crate::delivery::retry_call(call, error);
         }
         let record = self.run_log(
             LogLevel::Error,
@@ -2705,7 +2707,7 @@ impl OrchestratorDelivery {
     ) -> Action {
         let page = match result {
             Some(Ok(WorldResult::Events(page))) => page,
-            Some(Err(error)) => return retry(call_failed("events.list", &error)),
+            Some(Err(error)) => return crate::delivery::retry_call("events.list", &error),
             _ => return retry("events.list returned no events"),
         };
         if page.max_events.is_some() {
@@ -2934,7 +2936,7 @@ impl OrchestratorDelivery {
             return self.superseded();
         }
         if retryable(error) {
-            return retry(call_failed(call, error));
+            return crate::delivery::retry_call(call, error);
         }
         if run_ended(error) {
             self.state = State::RunEnded {
@@ -3281,7 +3283,7 @@ fn batch_chunks(events: Vec<NewEvent>, limit: usize) -> Vec<Vec<NewEvent>> {
 
 /// Retries the delivery after a failed queue call.
 fn retry_queue(call: &str, error: &WorldError) -> Action {
-    retry(call_failed(call, error))
+    crate::delivery::retry_call(call, error)
 }
 
 /// Whether a refused write may mean the run ended: a cancellation, or

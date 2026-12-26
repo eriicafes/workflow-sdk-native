@@ -1853,8 +1853,11 @@ prober that runs out of time reports `healthy: false` and the error
 - `Ack`: done.
 - `Redeliver{after}`: deliver the same message again. Zero is a handoff,
   which doesn't count as an attempt.
-- `Retry{message}`: the delivery failed. The World retries it as its queue
-  retries failures.
+- `Retry{message, error}`: the delivery failed. The World retries it as its
+  queue retries failures. When a World call failed, `error` is the World's
+  error, and a host fails the delivery with the error its World threw, as
+  the SDK does; `message` names the call (`events.create failed
+  (in_band_superseded): …`).
 
 ## World capabilities
 

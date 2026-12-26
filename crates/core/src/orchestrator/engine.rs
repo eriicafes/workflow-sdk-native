@@ -162,7 +162,7 @@ impl OrchestratorDelivery {
                 self.log(record);
                 Action::Done(DeliveryOutcome::Ack)
             }
-            Some(Err(error)) => retry(call_failed("events.create", &error)),
+            Some(Err(error)) => crate::delivery::retry_call("events.create", &error),
             _ => retry("events.create returned no event"),
         }
     }

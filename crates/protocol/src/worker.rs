@@ -1665,6 +1665,11 @@ pub enum DeliveryOutcome {
     Retry {
         /// Why.
         message: String,
+        /// The World's error the delivery failed on, when a World call
+        /// failed: a host rethrows the error its World threw, as the SDK
+        /// does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<Box<WorldError>>,
     },
 }
 

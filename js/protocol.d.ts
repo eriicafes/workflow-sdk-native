@@ -1848,6 +1848,12 @@ export type DeliveryOutcome = {
    * Why.
    */
   message: string;
+  /**
+   * The World's error the delivery failed on, when a World call
+   * failed: a host rethrows the error its World threw, as the SDK
+   * does.
+   */
+  error?: WorldError | null;
 };
 
 /**

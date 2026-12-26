@@ -708,6 +708,15 @@ pub(crate) fn once_key(call: &WorldCall) -> Option<String> {
 pub(crate) fn retry(message: impl Into<String>) -> Action {
     Action::Done(DeliveryOutcome::Retry {
         message: message.into(),
+        error: None,
+    })
+}
+
+/// Ends a delivery the World retries after its `call` failed with `error`.
+pub(crate) fn retry_call(call: &str, error: &WorldError) -> Action {
+    Action::Done(DeliveryOutcome::Retry {
+        message: call_failed(call, error),
+        error: Some(Box::new(error.clone())),
     })
 }
 

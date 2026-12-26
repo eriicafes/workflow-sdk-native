@@ -287,6 +287,7 @@ impl Health {
                 self.step = HealthStep::Done;
                 self.outcome = Some(DeliveryOutcome::Retry {
                     message: call_failed(call, &error),
+                    error: Some(Box::new(error)),
                 });
                 return Vec::new();
             }
