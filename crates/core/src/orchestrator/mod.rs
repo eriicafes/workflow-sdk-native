@@ -218,6 +218,9 @@ pub(crate) struct OrchestratorDelivery {
     /// The passes over the log the delivery began, as the SDK's
     /// `loopIteration`.
     passes: u32,
+    /// The inline attempts the delivery started, as the SDK's QuickJS
+    /// orchestrator counts `inlineStepsExecuted`.
+    inline_started: u32,
     /// The attempt of the read of the log the delivery makes after other
     /// writers' events, under a deadline, while it is in flight.
     read_attempt: Option<u32>,
@@ -632,6 +635,7 @@ impl OrchestratorDelivery {
             exit: None,
             handoff: false,
             passes: 0,
+            inline_started: 0,
             read_attempt: None,
             read_deadline: None,
             consumed_through: 0,
@@ -1986,6 +1990,12 @@ impl OrchestratorDelivery {
         let limit = self.replay_timeout();
         if spent < limit {
             return None;
+        }
+        // The SDK's QuickJS orchestrator stops its loop on the budget and
+        // continues the run in the next delivery (`continueInNextDelivery`).
+        if self.sandboxed() {
+            self.exit = Some("quickjs-continue".into());
+            return Some(self.hand_off(now));
         }
         let seconds = limit as f64 / 1000.0;
         let attempt = self.start.meta.attempt.max(1);

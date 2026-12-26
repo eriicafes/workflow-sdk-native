@@ -109,7 +109,8 @@ loop:
   (see Running ahead).
 - `Done.exitReason` is why an orchestrator delivery ended early or
   restarted in place, as the SDK's exit reasons: `deadline` (a handoff at
-  the end of the inline window), `superseded` (a write the fence refused),
+  the end of the inline window), `quickjs-continue` (the same, or a spent
+  replay budget, for a run on QuickJS), `superseded` (a write the fence refused),
   `start-conflict-restart` (a `run_started` that conflicted with an earlier
   start), `run-ahead-restart:<reason>` (a World that answered a marked write
   without its mark, or on a sandboxed engine another writer's event that
@@ -789,7 +790,9 @@ would save no write, and the core doesn't. It runs ahead only when every
 attempt that returned completed, the workflow the SDK holds is in step with
 the log (no write reported another
 writer's events since, none was reported incompletely), the replay budget
-and the event ceiling allow the pass, and the boundary is inert: every step
+and the event ceiling allow the pass, the inline window has not ended (past
+it the next pass hands off, so the outcomes are written first), and the
+boundary is inert: every step
 the log leaves open runs in this delivery, and the run has no open hook
 (its start hook included, until disposed), wait, rate limit call or lock
 call. No other writer can then commit an event that gives the workflow a
@@ -1445,6 +1448,12 @@ it for a run on QuickJS:
   place from a fresh load` and the exit `run-ahead-restart:<reason>`, the
   reason as the SDK words it (`the speculative step_completed placed at
   <slot ID> was displaced by a <event type>`).
+- Continuing in the next delivery: past the inline window, or once the
+  replay budget is spent (where a run on `node` retries or fails with
+  `REPLAY_TIMEOUT`), the delivery hands the run to the next delivery with
+  the exit `quickjs-continue`, as the SDK's `continueInNextDelivery`; the
+  deadline's info log carries `inlineStepsExecuted`, the inline attempts the
+  delivery started.
 
 ## Deployment affinity
 

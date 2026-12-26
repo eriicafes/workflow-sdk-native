@@ -89,7 +89,8 @@ impl OrchestratorDelivery {
     /// are within the run-ahead depth, the World, or the core on a Store
     /// World, stops a batch at a refused outcome, the delivery's replay
     /// never diverged, the workflow the SDK holds is in step with the log,
-    /// and the boundary is inert.
+    /// the inline window and the replay budget last, and the boundary is
+    /// inert.
     pub(super) fn runs_ahead(&self, now: Timestamp) -> bool {
         let start = &self.start;
         let barrier = start.capabilities().batch_outcome_barrier || start.store.is_some();
@@ -111,6 +112,9 @@ impl OrchestratorDelivery {
             || self.run_ahead_restarts > 0
             || self.unseen_events
             || self.budget_spent_by(now) >= self.replay_timeout()
+            // Past the inline window the next pass hands off, so the
+            // outcomes are written before it.
+            || now.0 >= self.inline_deadline()
         {
             return false;
         }

@@ -298,6 +298,7 @@ impl OrchestratorDelivery {
         let mut start: Vec<StepInvocation> =
             starting.iter().map(|run| self.invocation(run)).collect();
         self.report_resume(&starting, &mut start);
+        self.inline_started += starting.len() as u32;
         self.running.extend(starting);
         let until = if self.unseen_events || self.reload_log {
             Some(now)

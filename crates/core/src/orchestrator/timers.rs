@@ -97,15 +97,21 @@ impl OrchestratorDelivery {
         // the next delivery continues from the log, as the SDK hands off.
         if now.0 >= self.inline_deadline() && self.running.is_empty() {
             let elapsed = now.0.saturating_sub(self.start.now.0);
+            let run = ("workflowRunId", self.message.run_id.0.clone().into());
+            // The SDK's QuickJS orchestrator continues the run in the next
+            // delivery (`continueInNextDelivery`) and logs what it ran.
+            let (fields, exit) = if self.sandboxed() {
+                let started = ("inlineStepsExecuted", self.inline_started.into());
+                (vec![run, started], "quickjs-continue")
+            } else {
+                let passes = ("loopIteration", self.passes.into());
+                (vec![run, passes, ("elapsedMs", elapsed.into())], "deadline")
+            };
             self.info(
                 "Invocation deadline reached, handing the run to the next delivery",
-                vec![
-                    ("workflowRunId", self.message.run_id.0.clone().into()),
-                    ("loopIteration", self.passes.into()),
-                    ("elapsedMs", elapsed.into()),
-                ],
+                fields,
             );
-            self.exit = Some("deadline".into());
+            self.exit = Some(exit.into());
             return self.hand_off(now);
         }
         let due = self.due_waits(now);
@@ -286,7 +292,7 @@ impl OrchestratorDelivery {
     /// timers of the waits this delivery created that its chain needs, as
     /// the SDK's `armCreatedWaitTimers`, then ends with a handoff, which
     /// doesn't count as an attempt.
-    fn hand_off(&mut self, now: Timestamp) -> Action {
+    pub(super) fn hand_off(&mut self, now: Timestamp) -> Action {
         self.handoff = true;
         let created: HashSet<String> = self
             .log
