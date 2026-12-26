@@ -284,25 +284,29 @@ the system clock (`SystemTime::now`, `Instant::now`, `Utc::now`); randomness
 `std::thread::sleep`; file, process and socket I/O and the HTTP clients
 `reqwest`, `ureq` and `hyper`; resuming hooks (`resume_hook`,
 `TypedHook::resume`); and Tokio's and futures' `select!`, which pick at
-random, though a `tokio::select!` with `biased;` is accepted. A bare `select!` in a workflow body is `workflow::select!`, whatever
-the module imports.
+random, though a `tokio::select!` with `biased;` is accepted.
 
 The macro has no name resolution, so it misses a name imported or
 re-exported outside the body and calls in helpers. Clippy resolves names: the
 crate ships [`clippy/clippy.toml`](clippy/clippy.toml), whose
-`disallowed-methods` and `disallowed-types` list the same calls, and
-`#[workflow]` denies both lints on each workflow body. Copy the file into
-your crate or workspace, or point `CLIPPY_CONF_DIR` at a directory holding
-it, and allow the two lints everywhere else so steps may make those calls:
+`disallowed-methods`, `disallowed-types` and `disallowed-macros` list the
+same calls and the Tokio and futures macros that poll in a random or
+rotating order, and `#[workflow]` denies the three lints on each workflow
+body. Copy the file into your crate or workspace, or point
+`CLIPPY_CONF_DIR` at a directory holding it, and allow the lints everywhere
+else so steps may use them:
 
 ```toml
 [lints.clippy]
 disallowed_methods = "allow"
 disallowed_types = "allow"
+disallowed_macros = "allow"
 ```
 
 `cargo clippy` then refuses `go(..)` in a workflow body after
-`use tokio::spawn as go;`, and accepts it in a step.
+`use tokio::spawn as go;`, and accepts it in a step. It misses Tokio's
+macros in a workflow body: clippy checks a macro whose expansion holds
+attributes at the crate's lint level, where the lint is allowed.
 
 **At run time**, workflow code runs on a thread of its own outside Tokio's
 runtime, so a Tokio timer, socket or task it reaches, in a helper too,

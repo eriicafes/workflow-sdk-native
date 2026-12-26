@@ -83,9 +83,8 @@
 //!   and the HTTP clients `reqwest`, `ureq` and `hyper`;
 //! - resuming hooks: [`resume_hook`], [`Client::resume_hook`],
 //!   [`TypedHook::resume`] and `resume_on`, `resume_webhook`;
-//! - Tokio's and futures' `select!`, which pick a ready future at random.
-//!   A bare `select!` in a workflow body is [`select!`], whatever the module
-//!   imports.
+//! - Tokio's and futures' `select!`, which pick a ready future at random,
+//!   unless Tokio's starts with `biased;`.
 //!
 //! ```compile_fail
 //! #[workflow::workflow]
@@ -127,21 +126,26 @@
 //! catches a refused path the body imports under another name, but not a
 //! name imported or re-exported outside the body, or a call in a helper the
 //! body calls. Clippy resolves names: the crate ships `clippy/clippy.toml`,
-//! whose `disallowed-methods` and `disallowed-types` list the same calls,
-//! and `#[workflow]` denies both lints on each workflow body. Copy the file
-//! into the crate or workspace that defines the workflows, or point the
-//! `CLIPPY_CONF_DIR` environment variable at a directory that holds it,
-//! and allow the two lints everywhere else, so steps may make those calls:
+//! whose `disallowed-methods`, `disallowed-types` and `disallowed-macros`
+//! list the same calls and the Tokio and futures macros that poll in a
+//! random or rotating order, and `#[workflow]` denies the three lints on
+//! each workflow body. Copy the file into the crate or workspace that
+//! defines the workflows, or point the `CLIPPY_CONF_DIR` environment
+//! variable at a directory that holds it, and allow the lints everywhere
+//! else, so steps may use them:
 //!
 //! ```toml
 //! [lints.clippy]
 //! disallowed_methods = "allow"
 //! disallowed_types = "allow"
+//! disallowed_macros = "allow"
 //! ```
 //!
-//! `cargo clippy` then refuses `use tokio::spawn as go;` at the top of a
-//! module, and `go(..)` in a workflow body, but not in a step. It still
-//! doesn't follow calls into helpers.
+//! `cargo clippy` then refuses `go(..)` in a workflow body after
+//! `use tokio::spawn as go;` at the top of a module, but not in a step. It
+//! still doesn't follow calls into helpers, and it misses Tokio's macros in
+//! a workflow body: it checks a macro whose expansion holds attributes at
+//! the crate's lint level, where the lint is allowed.
 //!
 //! ## At run time
 //!

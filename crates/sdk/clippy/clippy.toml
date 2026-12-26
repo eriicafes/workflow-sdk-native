@@ -1,8 +1,8 @@
-# The calls workflow code may not make, for clippy's disallowed-methods and
-# disallowed-types lints. `#[workflow]` denies both lints on each workflow
-# body, so with these lints allowed crate-wide clippy reports a listed call
-# only inside workflow bodies, however it is imported, renamed or
-# re-exported. Copy this file into the crate or workspace that defines the
+# The calls and macros workflow code may not use, for clippy's
+# disallowed-methods, disallowed-types and disallowed-macros lints.
+# `#[workflow]` denies the three lints on each workflow body, so with these
+# lints allowed crate-wide clippy reports a listed call only inside workflow
+# bodies, however it is imported, renamed or re-exported. Copy this file into the crate or workspace that defines the
 # workflows, or point CLIPPY_CONF_DIR at this directory; see the crate docs,
 # "What workflow code may do". Paths of crates a build doesn't use are
 # skipped (`allow-invalid`).
@@ -81,4 +81,16 @@ disallowed-types = [
     { path = "rand::rngs::ThreadRng", reason = "use workflow::random(), workflow::random_bytes() or workflow::uuid(), which replay the same values", allow-invalid = true },
     { path = "rand::rngs::OsRng", reason = "use workflow::random(), workflow::random_bytes() or workflow::uuid(), which replay the same values", allow-invalid = true },
     { path = "tokio::task::JoinSet", reason = "spawned work runs outside the replay: use workflow::join!, select! or workflow::future, or a step", allow-invalid = true },
+]
+
+disallowed-macros = [
+    { path = "tokio::select", reason = "polls its branches in random order: use workflow::select!", allow-invalid = true },
+    { path = "futures::select", reason = "polls its branches in random order: use workflow::select!", allow-invalid = true },
+    { path = "futures::select_biased", reason = "use workflow::select!", allow-invalid = true },
+    { path = "futures_util::select", reason = "polls its branches in random order: use workflow::select!", allow-invalid = true },
+    { path = "futures_util::select_biased", reason = "use workflow::select!", allow-invalid = true },
+    { path = "futures::stream_select", reason = "polls its streams in random order: merge them in a fixed order", allow-invalid = true },
+    { path = "futures_util::stream_select", reason = "polls its streams in random order: merge them in a fixed order", allow-invalid = true },
+    { path = "tokio::join", reason = "polls its futures in rotating order: use workflow::join! or workflow::try_join!", allow-invalid = true },
+    { path = "tokio::try_join", reason = "polls its futures in rotating order: use workflow::join! or workflow::try_join!", allow-invalid = true },
 ]

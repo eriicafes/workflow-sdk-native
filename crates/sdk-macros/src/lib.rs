@@ -109,9 +109,9 @@ pub fn try_join(input: TokenStream) -> TokenStream {
 ///
 /// It polls the futures in argument order and picks the first that is
 /// ready, so every replay picks the same one, whereas Tokio's and futures'
-/// `select!` pick at random, which `#[workflow]` refuses unless Tokio's
-/// starts with `biased;`. A leading
-/// `biased;` is accepted and changes nothing. The losers are dropped
+/// `select!` pick at random. `#[workflow]` refuses them, and the SDK's
+/// `clippy.toml` refuses Tokio's with `biased;` too. A leading `biased;` is
+/// accepted and changes nothing. The losers are dropped
 /// before the handler runs: a step a loser awaits keeps running, and a
 /// losing sleep stays a recorded wait (see `workflow::future`). Pass a
 /// future by `&mut` to await it again after it loses.
@@ -274,16 +274,10 @@ fn workflow_function(
     quote! {
         #[allow(non_snake_case)]
         #[doc(hidden)]
-        // The calls a workflow crate's clippy.toml lists, as the SDK's
-        // `clippy/clippy.toml` does, are refused in the body only.
-        #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
-        async fn #body_ident(#(#arg_names: #arg_types),*) -> #output {
-            // A bare `select!` in the body is the SDK's, whatever the
-            // module imports.
-            #[allow(unused_imports)]
-            use ::workflow::select;
-            #block
-        }
+        // The calls and macros a workflow crate's clippy.toml lists, as the
+        // SDK's `clippy/clippy.toml` does, are refused in the body only.
+        #[deny(clippy::disallowed_methods, clippy::disallowed_types, clippy::disallowed_macros)]
+        async fn #body_ident(#(#arg_names: #arg_types),*) -> #output #block
 
         #[allow(non_snake_case)]
         #[doc(hidden)]
@@ -858,8 +852,8 @@ fn entry_ident(name: &Ident) -> Ident {
 /// names what workflow code cannot do. The check reads paths
 /// as written, so it also catches a refused path the body imports under
 /// another name; a name imported outside the body, or a call in a helper,
-/// is for clippy's `disallowed-methods`, which `#[workflow]` denies on the
-/// body.
+/// is for clippy's `disallowed-methods` and `disallowed-macros`, which
+/// `#[workflow]` denies on the body.
 fn reject_nondeterminism(item: &ItemFn) -> syn::Result<()> {
     let mut finder = Finder(None);
     finder.visit_block(&item.block);
