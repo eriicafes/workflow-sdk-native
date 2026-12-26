@@ -121,13 +121,7 @@ impl Runtime {
         message: QueuePayload,
         meta: QueueMeta,
     ) -> Result<QueueHandlerResult, Error> {
-        match self.deliver(registry, message, meta).await {
-            DeliveryOutcome::Ack => Ok(QueueHandlerResult::default()),
-            DeliveryOutcome::Redeliver { after } => Ok(QueueHandlerResult {
-                timeout_seconds: Some(after.0 as f64 / 1000.0),
-            }),
-            DeliveryOutcome::Retry { message, .. } => Err(Error::new(message)),
-        }
+        handler_result(self.deliver(registry, message, meta).await)
     }
 
     /// The limits a delivery runs under: no run-ahead once the World
@@ -820,5 +814,63 @@ impl EndedEarly {
             request_id = self.request_id.as_deref(),
             "Spec 9 delivery ended early"
         );
+    }
+}
+
+/// What a queue handler returns for a delivery's outcome. A delivery
+/// retried for a failed World call returns the World's error, as the SDK
+/// rethrows the error its World threw: a World's error is the protocol's,
+/// which the core hands back as the World returned it.
+fn handler_result(outcome: DeliveryOutcome) -> Result<QueueHandlerResult, Error> {
+    match outcome {
+        DeliveryOutcome::Ack => Ok(QueueHandlerResult::default()),
+        DeliveryOutcome::Redeliver { after } => Ok(QueueHandlerResult {
+            timeout_seconds: Some(after.0 as f64 / 1000.0),
+        }),
+        DeliveryOutcome::Retry {
+            error: Some(error), ..
+        } => Err(crate::client::world_failure(*error)),
+        DeliveryOutcome::Retry { message, .. } => Err(Error::new(message)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use workflow_sdk_rs_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::world::WorldErrorCode;
+
+    use super::*;
+
+    #[test]
+    fn a_delivery_retried_for_a_world_call_returns_the_worlds_error() {
+        let error = WorldError {
+            code: WorldErrorCode::Conflict,
+            message: "the token is taken".to_owned(),
+            sentinel: "hook_conflict".to_owned(),
+            conflicting_run_id: Some(RunId::from("wrun_other")),
+            retry_after: None,
+            step_id: None,
+            name: None,
+            retry_at: None,
+            lock_tick: None,
+            lock_handoffs: Vec::new(),
+            seq: None,
+            seq_in_band: None,
+        };
+        let failed = handler_result(DeliveryOutcome::Retry {
+            message: "hooks.create failed: the token is taken".to_owned(),
+            error: Some(Box::new(error)),
+        })
+        .unwrap_err();
+        assert_eq!(failed.message(), "the token is taken");
+        let conflict = failed.downcast_ref::<crate::HookConflictError>().unwrap();
+        assert_eq!(conflict.conflicting_run_id.as_deref(), Some("wrun_other"));
+
+        let failed = handler_result(DeliveryOutcome::Retry {
+            message: "the workflow's thread ended".to_owned(),
+            error: None,
+        })
+        .unwrap_err();
+        assert_eq!(failed.message(), "the workflow's thread ended");
     }
 }
