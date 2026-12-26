@@ -386,6 +386,9 @@ const call = {
   listAfter: (cursor) => ({ method: 'events.list', input: { runId: RUN_ID, pagination: { cursor } } }),
   key: (deploymentId = '') => ({ method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId } }),
   create: (newEvent, eventCount, seqInBand) => ({ method: 'events.create', input: { runId: RUN_ID, event: newEvent, options: { eventCount, inBand: true, expectedSeqInBand: seqInBand } } }),
+  // The run_started a run's first delivery writes without reading the log,
+  // which asks the World for no preload (`skipPreload`).
+  firstStart: (newEvent) => ({ method: 'events.create', input: { runId: RUN_ID, event: newEvent, options: { eventCount: 1, inBand: true, expectedSeqInBand: 1, skipPreload: true } } }),
   // The in-band write of `events`: an events.createBatch, or, for a lone
   // event, an events.create, as the SDK's in-band writer sends "a lone
   // write as itself, never as a batch of one".
@@ -3106,7 +3109,7 @@ const notFound = () => ({ err: { code: 'not_found', sentinel: 'run_not_found', m
 const slotId = (slot) => `evnt_${String(slot).padStart(26, '0')}`;
 const slotEvent = (slot, eventType, data, createdAt) => ({ runId: RUN_ID, eventId: slotId(slot), eventType, ...(data ? { data } : {}), createdAt, specVersion: 9 });
 const startFirst = (v, input, reported = []) => {
-  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
   const started = slotEvent(2 + reported.length, 'run_started', undefined, T0 + 50);
   v.answer(s, ok({ event: { event: started, events: reported, run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
 };
@@ -3153,7 +3156,7 @@ for (const [file, error] of [
   // the SDK's start hook first delivery does, and the refusal of that
   // start acknowledges the message.
   const w = new Vector(file.replace('resilient-start', 'first-start'), "a start hook candidate's first delivery starts the run without reading it, and a refusal of that start acknowledges its message", deliveryStart({ message: { runInput: input } }));
-  const [f, k] = w.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const [f, k] = w.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
   w.answer(f, error).answer(k, ok({ encryptionKey: null }));
   w.log(refusal).done({ type: 'ack' }).write(`${SPEC9} > orchestrate (startHookFirstDelivery); runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
 }
@@ -3224,7 +3227,7 @@ for (const [file, name, answer] of [
 ]) {
   const input = runInput();
   const v = new Vector(file, name, deliveryStart({ message: { runInput: input } }));
-  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key());
+  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key());
   v.answer(s, answer).answer(k, ok({ encryptionKey: null }));
   // A refused start restarts in place, as the SDK logs it.
   const refused = answer.err !== undefined;
@@ -3942,7 +3945,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const [s1, s2] = idsOf('step', 'step');
   const input = runInput();
   const v = new Vector('orchestrator-inline-latency', "a turbo delivery runs each new inline step while the batch creating it is written, and records the latency of its first step from the run's creation and start, and of the next from the previous step's outcome, with the replay that scheduled each", inlineStart({ message: { runInput: input } }));
-  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
   const created = slotEvent(1, 'run_created', creationData(input), T0);
   const started = slotEvent(2, 'run_started', undefined, T0 + 50);
   v.now = NOW + 5;
@@ -3997,7 +4000,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const [s1] = idsOf('step');
   const input = runInput();
   const v = new Vector('orchestrator-turbo-optimistic-start-off', "a turbo delivery whose optimistic inline start is turned off starts its inline step once the batch creating it committed", inlineStart({ message: { runInput: input }, optimizations: { optimisticInlineStart: false } }));
-  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
   const created = slotEvent(1, 'run_created', creationData(input), T0);
   const started = slotEvent(2, 'run_started', undefined, T0 + 50);
   v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
@@ -4022,7 +4025,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const [s1, s2] = idsOf('step', 'step');
   const input = runInput();
   const v = new Vector('orchestrator-turbo-fan-out', "a turbo fan-out starts its inline step while the batch creating both steps is written, and queues the background step once it committed", inlineStart({ message: { runInput: input }, limits: { maxInlineSteps: 1 } }));
-  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
   const created = slotEvent(1, 'run_created', creationData(input), T0);
   const started = slotEvent(2, 'run_started', undefined, T0 + 50);
   v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
@@ -4049,7 +4052,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const [s1] = idsOf('step');
   const input = runInput();
   const v = new Vector('orchestrator-turbo-start-refused', "a turbo delivery whose batch the fence refuses after its inline body started waits for the body, drops its outcome and asks for its message again", inlineStart({ message: { runInput: input } }));
-  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
   const started = slotEvent(2, 'run_started', undefined, T0 + 50);
   v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
   v.replay(activation());
@@ -4527,7 +4530,7 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
   const message = 'Invalid WORKFLOW_VM value: "bogus". Expected one of: node, quickjs.';
   const input = runInput();
   const v = new Vector('orchestrator-invalid-engine-turbo', "a turbo delivery on a host whose WORKFLOW_VM names no engine fails the run it started, as a write of the SDK's current spec version", deliveryStart({ message: { runInput: input }, workflowVms: ['node', 'quickjs'], workflowVm: 'bogus' }));
-  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
   const started = slotEvent(2, 'run_started', undefined, T0 + 50);
   v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
   const error = b64(await ser.dehydrateRunError(noStack(new errs.WorkflowRuntimeError(message)), RUN_ID, undefined, globalThis, false));

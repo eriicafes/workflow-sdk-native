@@ -383,8 +383,9 @@ environment (see Waits in the worker protocol), and `optimizations` reads
 - `runs.get` reads with the call's `resolveData`, `"all"` when it names
   none; `events.list` and `events.get` read with `resolveData: "all"`.
   `events.list` reads the log in ascending order unless its pagination asks
-  for `desc`. `events.create` asks for no preload (`skipPreload`), so a
-  `run_started` answers no events.
+  for `desc`. `events.create` passes the call's `skipPreload`, which the
+  core sets on the `run_started` a run's first delivery writes without
+  reading the log, as the SDK does.
 - `events.create` with a `run_created`, or a `run_started` that carries the
   run's creation, is the SDK's `events.create` of that event, with a null
   run ID when the call's is empty.

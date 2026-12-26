@@ -111,6 +111,7 @@ impl OrchestratorDelivery {
         let mut call = self.event_call(self.run_started(now));
         if let WorldCall::EventsCreate(create) = &mut call {
             create.options.event_count = Some(FIRST_EVENT_SLOT);
+            create.options.skip_preload = true;
         }
         self.state = State::FirstStart;
         Some(Action::Effects(vec![call, key]))

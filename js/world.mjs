@@ -364,7 +364,7 @@ async function answer(world, { method, input }) {
       return { event: { event: await world.events.get(input.runId, input.eventId, { resolveData: "all" }) } };
     case "events.create": {
       const { occurredAt, consumedThrough, ...event } = worldEvent(input.event);
-      const params = { skipPreload: true, ...input.options };
+      const params = { ...input.options };
       // The SDK marks the writes it makes outside the run's orchestrator,
       // such as a step's start and outcome, out-of-band (`inBand: false`);
       // a run's creation carries no mark.

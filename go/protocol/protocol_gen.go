@@ -1897,6 +1897,11 @@ type EventsCreateOptions struct {
 	ResumeID *string `cbor:"resumeId,omitempty"`
 	// The hex SHA-256 of the resume's payload.
 	ResumePayloadDigest *string `cbor:"resumePayloadDigest,omitempty"`
+	// Asks a World that answers a `run_started` with the run's log not to:
+	// the writer reads no log from the answer. Set on the `run_started` a
+	// run's first delivery writes without reading the log, as the SDK's
+	// `skipPreload`. Advisory, and only for `run_started`.
+	SkipPreload bool `cbor:"skipPreload,omitempty"`
 	// When the step a first step_started starts was created. Telemetry.
 	StepCreatedAt *UnixMillis `cbor:"stepCreatedAt,omitempty"`
 }
@@ -14851,6 +14856,9 @@ func (v *EventsCreateOptions) fieldCount() int {
 	if len(v.ReplayDivergenceEventIDs) != 0 {
 		n++
 	}
+	if v.SkipPreload {
+		n++
+	}
 	return n
 }
 
@@ -14893,6 +14901,10 @@ func (v *EventsCreateOptions) encodeFields(e *encoder) {
 		for i0 := range v.ReplayDivergenceEventIDs {
 			e.text(string(v.ReplayDivergenceEventIDs[i0]))
 		}
+	}
+	if v.SkipPreload {
+		e.text("skipPreload")
+		e.bool(bool(v.SkipPreload))
 	}
 }
 
@@ -14969,6 +14981,8 @@ func (v *EventsCreateOptions) decodeCBOR(d *decoder) {
 			} else {
 				v.ReplayDivergenceEventIDs = nil
 			}
+		case "skipPreload":
+			v.SkipPreload = d.boolean()
 		default:
 			d.skip()
 		}

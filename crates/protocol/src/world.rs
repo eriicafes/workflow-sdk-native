@@ -212,6 +212,12 @@ pub struct EventsCreateOptions {
     /// newest 8, sent with `replay_divergence_count`. Telemetry, as it is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replay_divergence_event_ids: Vec<EventId>,
+    /// Asks a World that answers a `run_started` with the run's log not to:
+    /// the writer reads no log from the answer. Set on the `run_started` a
+    /// run's first delivery writes without reading the log, as the SDK's
+    /// `skipPreload`. Advisory, and only for `run_started`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub skip_preload: bool,
 }
 
 /// The arguments of `events.createBatch`.

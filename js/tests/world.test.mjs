@@ -324,7 +324,7 @@ test("events.create passes the event's time, consumed slots and options as param
   const answer = await callWorld(world, { method: "events.create", input: { runId, event, options: { inBand: true, expectedSeqInBand: 4 } } });
   assert.equal(answer.ok.event, result);
   assert.deepEqual(call.event, { eventType: "wait_completed", correlationId: "wait_1", specVersion: 9, eventData: { resumeAt: new Date(createdAt) } });
-  assert.deepEqual(call.params, { skipPreload: true, inBand: true, expectedSeqInBand: 4, occurredAt: new Date(createdAt), consumedThrough: 3 });
+  assert.deepEqual(call.params, { inBand: true, expectedSeqInBand: 4, occurredAt: new Date(createdAt), consumedThrough: 3 });
 });
 
 test("a run_started of a running run passes to the core as the World answers it", async () => {

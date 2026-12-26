@@ -5167,6 +5167,10 @@
             "$ref": "#/$defs/EventId"
           },
           "description": "The events those replays diverged at, oldest first and at most the\nnewest 8, sent with `replay_divergence_count`. Telemetry, as it is."
+        },
+        "skipPreload": {
+          "type": "boolean",
+          "description": "Asks a World that answers a `run_started` with the run's log not to:\nthe writer reads no log from the answer. Set on the `run_started` a\nrun's first delivery writes without reading the log, as the SDK's\n`skipPreload`. Advisory, and only for `run_started`."
         }
       },
       "description": "How an append is fenced and which events it returns."
