@@ -5,6 +5,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
-module=target/wasm32-unknown-unknown/release/workflow_native_wasm.wasm
+module="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/workflow_native_wasm.wasm"
 cp "$module" go/core/wasm/core.wasm
 cp "$module" js/core.wasm
