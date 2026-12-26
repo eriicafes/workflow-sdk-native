@@ -189,7 +189,8 @@ session holds one delivery:
   panicked: " and the panic's message, the session holds no delivery. In
   wasm a panic traps instead, and `wdk_panic_message` then returns where
   that text is, the address in the low 32 bits and the length in the high
-  32.
+  32. Reading it clears it, so it reads as empty until the next panic; the
+  text stays valid until the next `wdk_panic_message` call.
 - Input buffers stay the caller's. The output belongs to the session and
   stays valid until its next call; a null session's is static.
 - Both builds speak CBOR only unless built with the `json` feature

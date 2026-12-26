@@ -5,7 +5,7 @@
 //! plus `wdk_alloc` and `wdk_free`, so a host can place its input in the
 //! module's memory. It imports only zstd from its host, `zstd_compress` and
 //! `zstd_decompress` from the module `wfn` (`workflow-sdk-rs-ffi`'s
-//! `host_zstd`), and loads the same in every runtime. A panic traps, and `wdk_panic_message` then holds its message. It
+//! `host_zstd`), and loads the same in every runtime. A panic traps, and `wdk_panic_message` then holds its message until it is read. It
 //! speaks CBOR only, unless built with the `json` feature.
 
 pub use workflow_sdk_rs_ffi::*;

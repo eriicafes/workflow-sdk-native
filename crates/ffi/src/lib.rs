@@ -37,7 +37,7 @@
 
 #[cfg(target_arch = "wasm32")]
 mod host_zstd;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 mod panic_report;
 pub mod session;
 
