@@ -263,9 +263,16 @@ a running run. The core replies `Diverged`, and the SDK stops running workflow
 code and returns `Stopped`. A replay that returns with a declaration of the
 log it never reached diverges too, since every job was delivered. As the SDK
 does, the core then replays again within the delivery, from a fresh read of
-the run and its log. When the replay after 3 such recoveries diverges too,
-it fails the run with `errorCode` `CORRUPTED_EVENT_LOG`: a
-`CorruptedEventLogError` whose cause is the last `ReplayDivergenceError`.
+the run and its log. When the replay after `Limits.replayDivergenceMaxRetries`
+such recoveries (3 by default, as the SDK's
+`WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES`) diverges too, it fails the run
+with `errorCode` `CORRUPTED_EVENT_LOG`: a `CorruptedEventLogError` whose
+cause is the last `ReplayDivergenceError`. As the SDK's
+`ReplayRecoveryReporter`, the first `events.create` after a replay that got
+past the divergences, and the run's failure, carry
+`replayDivergenceCount` and `replayDivergenceEventIds` (the events the
+replays diverged at, oldest first, the newest 8), request telemetry a World
+may log and never stores.
 
 The core sends a workflow the SDK holds only the jobs it has not taken, as
 the Workflow SDK keeps its VM session between the passes of a delivery. The
@@ -526,7 +533,9 @@ default, held between 30 and 780) on everything but its inline steps and its
 waits for rate limit slots, measured by the `now` of the host's messages. A
 delivery that has spent it, at the start of a replay, ends with `Retry`
 ("Workflow replay exceeded maximum duration ({seconds}s)") on its first
-three deliveries, and on later ones fails the run with a `FatalError`
+`Limits.replayTimeoutMaxRetries` deliveries (3 by default, as the SDK's
+`WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES`), and on later ones fails the run
+with a `FatalError`
 (`REPLAY_TIMEOUT`), in-band.
 
 ### Inline steps

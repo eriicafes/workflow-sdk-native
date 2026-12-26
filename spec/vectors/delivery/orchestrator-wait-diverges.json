@@ -418,7 +418,11 @@
                 "options": {
                   "eventCount": 4,
                   "inBand": true,
-                  "expectedSeqInBand": 4
+                  "expectedSeqInBand": 4,
+                  "replayDivergenceCount": 1,
+                  "replayDivergenceEventIds": [
+                    "evnt_01JQ8Z5K3M0000000000000031"
+                  ]
                 }
               }
             }

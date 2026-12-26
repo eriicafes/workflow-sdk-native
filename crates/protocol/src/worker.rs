@@ -345,6 +345,17 @@ pub struct Limits {
     /// when unset, and never less than `orchestrator_poll_interval`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrator_feed_poll_interval: Option<Millis>,
+    /// How many replays an orchestrator delivery makes after its replay
+    /// diverged before it fails the run with a corrupted event log, as the
+    /// Workflow SDK's `WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES` sets it: 3
+    /// when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_divergence_max_retries: Option<u32>,
+    /// How many deliveries of a message may run out of replay budget before
+    /// the run fails with `REPLAY_TIMEOUT`, as the Workflow SDK's
+    /// `WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES` sets it: 3 when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_timeout_max_retries: Option<u32>,
 }
 
 /// What the host does next: the actions of a session's start or of a

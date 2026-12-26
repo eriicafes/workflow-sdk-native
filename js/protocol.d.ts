@@ -2024,6 +2024,17 @@ export type EventsCreateOptions = {
    * When the step a first step_started starts was created. Telemetry.
    */
   stepCreatedAt?: UnixMillis | null;
+  /**
+   * The replays of the delivery that diverged before the replay that
+   * made this write got past them, on the first write after they did.
+   * Telemetry: a World may log it and never stores it.
+   */
+  replayDivergenceCount?: number | null;
+  /**
+   * The events those replays diverged at, oldest first and at most the
+   * newest 8, sent with `replay_divergence_count`. Telemetry, as it is.
+   */
+  replayDivergenceEventIds?: EventId[];
 };
 
 /**
@@ -3009,6 +3020,19 @@ export type Limits = {
    * when unset, and never less than `orchestrator_poll_interval`.
    */
   orchestratorFeedPollInterval?: Millis | null;
+  /**
+   * How many replays an orchestrator delivery makes after its replay
+   * diverged before it fails the run with a corrupted event log, as the
+   * Workflow SDK's `WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES` sets it: 3
+   * when unset.
+   */
+  replayDivergenceMaxRetries?: number | null;
+  /**
+   * How many deliveries of a message may run out of replay budget before
+   * the run fails with `REPLAY_TIMEOUT`, as the Workflow SDK's
+   * `WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES` sets it: 3 when unset.
+   */
+  replayTimeoutMaxRetries?: number | null;
 };
 
 /**

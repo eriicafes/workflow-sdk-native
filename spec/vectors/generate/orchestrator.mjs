@@ -13,6 +13,7 @@ const worldPkg = await import(`${SDK}/@workflow/world/dist/index.js`);
 const { runIdCreatedAt } = await import(`${SDK}/@workflow/core/dist/runtime/run-id-time.js`);
 const { stepDispatchIdempotencyKey } = await import(`${SDK}/@workflow/core/dist/runtime/helpers.js`);
 const { computeStepLatencyTracking, computeStepLatencyEventData } = await import(`${SDK}/@workflow/core/dist/runtime/step-latency.js`);
+const { reportedDivergenceEventIds } = await import(`${SDK}/@workflow/core/dist/runtime/replay-recovery-reporter.js`);
 
 mkdirSync(OUT, { recursive: true });
 for (const f of readdirSync(OUT)) if (f.startsWith('orchestrator-')) unlinkSync(`${OUT}/${f}`);
@@ -488,7 +489,10 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   const ids4 = [bad.eventId, bad.eventId, bad.eventId, bad.eventId];
   const error = new errs.CorruptedEventLogError(`Workflow replay diverged 4 times after 3 recovery replays; latest divergent event was ${bad.eventId}; divergent event ids: ${ids4.join(', ')}. Last divergence: ${noStack(cause).message}`, { cause });
   const end = newEvent('run_failed', { error: await runError(error), errorCode: 'CORRUPTED_EVENT_LOG' });
-  const [c] = v.calls(call.create(end, 3, 3));
+  // The run's failure reports the divergences, as the SDK's failRun does.
+  const failure = call.create(end, 3, 3);
+  Object.assign(failure.input.options, { replayDivergenceCount: 4, ...reportedDivergenceEventIds(ids4) });
+  const [c] = v.calls(failure);
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} > replay recovery (CorruptedEventLogError); ${GW} runtime_test.go TestReplayDivergenceFailsRunWithoutReachingRunnerCode`);
 }
@@ -505,7 +509,9 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   v.replay(activation());
   v.replayed({ type: 'completed', output: val('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') });
-  const [c] = v.calls(call.create(end, 2, 3));
+  const create = call.create(end, 2, 3);
+  Object.assign(create.input.options, { replayDivergenceCount: 1, ...reportedDivergenceEventIds([stranded.eventId]) });
+  const [c] = v.calls(create);
   v.answer(c, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} > Replay finished without consuming event; ${GW} runtime_test.go TestReplayDivergenceCatchesUnreachedOperations, TestReplayDivergenceCatchesAnOperationASuspendedReplayNeverDeclared`);
 }
@@ -605,10 +611,14 @@ const timer = (id, resumeAt, { hopAt = resumeAt, attempt = 0, key, notBefore = h
 );
 const queued = (v, ids) => { for (const id of ids) v.answer(id, ok({ queued: {} })); };
 const WAIT_SOURCE = '@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js';
-const completeRun = (v, eventCount, seqInBand) => {
+// `recovered` is the events of the divergences the delivery recovered from,
+// which the run's completion reports as the SDK's ReplayRecoveryReporter does.
+const completeRun = (v, eventCount, seqInBand, recovered = []) => {
   v.replayed({ type: 'completed', output: val('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') });
-  const [c] = v.calls(call.create(end, eventCount, seqInBand));
+  const create = call.create(end, eventCount, seqInBand);
+  if (recovered.length) Object.assign(create.input.options, { replayDivergenceCount: recovered.length, ...reportedDivergenceEventIds(recovered) });
+  const [c] = v.calls(create);
   v.answer(c, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' });
 };
@@ -816,7 +826,7 @@ hopVector('orchestrator-wait-hops-raised', "a wait's timer hops at a maximum the
   read(v, {}, [runCreated(), runStarted(), waitCreated(w, resumeAt, MSG), waitCompleted(w, resumeAt, T0 + 70)], 4, false);
   v.replay(activation({ type: 'waitCompleted', at: T0 + 70, correlationId: w }));
   v.command(sleep(resumeAt), waitScheduled(w));
-  completeRun(v, 4, 4);
+  completeRun(v, 4, 4, [completion.eventId]);
   v.write(`${WAIT_SOURCE}; ${GW} durable_wait_test.go TestWaitCompletedForAnotherTimeThanItsWaitDiverges`);
 }
 

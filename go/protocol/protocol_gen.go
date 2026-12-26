@@ -1618,6 +1618,13 @@ type EventsCreateOptions struct {
 	// World fences with `expected_seq_in_band`. An out-of-band write is
 	// never refused.
 	InBand bool `cbor:"inBand,omitempty"`
+	// The replays of the delivery that diverged before the replay that
+	// made this write got past them, on the first write after they did.
+	// Telemetry: a World may log it and never stores it.
+	ReplayDivergenceCount *uint32 `cbor:"replayDivergenceCount,omitempty"`
+	// The events those replays diverged at, oldest first and at most the
+	// newest 8, sent with `replay_divergence_count`. Telemetry, as it is.
+	ReplayDivergenceEventIDs []EventID `cbor:"replayDivergenceEventIds,omitempty"`
 	// Names one logical resume of a hook, for deduplication.
 	ResumeID *string `cbor:"resumeId,omitempty"`
 	// The hex SHA-256 of the resume's payload.
@@ -2272,8 +2279,17 @@ type Limits struct {
 	// leaving it to the call's timer: 5 seconds by default, as the Workflow
 	// SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
 	RateWait *Millis `cbor:"rateWait,omitempty"`
+	// How many replays an orchestrator delivery makes after its replay
+	// diverged before it fails the run with a corrupted event log, as the
+	// Workflow SDK's `WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES` sets it: 3
+	// when unset.
+	ReplayDivergenceMaxRetries *uint32 `cbor:"replayDivergenceMaxRetries,omitempty"`
 	// How long one replay may run before the delivery gives up.
 	ReplayTimeout *Millis `cbor:"replayTimeout,omitempty"`
+	// How many deliveries of a message may run out of replay budget before
+	// the run fails with `REPLAY_TIMEOUT`, as the Workflow SDK's
+	// `WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES` sets it: 3 when unset.
+	ReplayTimeoutMaxRetries *uint32 `cbor:"replayTimeoutMaxRetries,omitempty"`
 	// The longest hop of a wait's timer, as the Workflow SDK's
 	// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
 	// unset (WAIT_CONTINUATION_MAX_DELAY_MS). A World's
@@ -13134,6 +13150,12 @@ func (v *EventsCreateOptions) fieldCount() int {
 	if v.StepCreatedAt != nil {
 		n++
 	}
+	if v.ReplayDivergenceCount != nil {
+		n++
+	}
+	if len(v.ReplayDivergenceEventIDs) != 0 {
+		n++
+	}
 	return n
 }
 
@@ -13165,6 +13187,17 @@ func (v *EventsCreateOptions) encodeFields(e *encoder) {
 	if v.StepCreatedAt != nil {
 		e.text("stepCreatedAt")
 		e.int(int64((*v.StepCreatedAt)))
+	}
+	if v.ReplayDivergenceCount != nil {
+		e.text("replayDivergenceCount")
+		e.uint(uint64((*v.ReplayDivergenceCount)))
+	}
+	if len(v.ReplayDivergenceEventIDs) != 0 {
+		e.text("replayDivergenceEventIds")
+		e.arrayHeader(len(v.ReplayDivergenceEventIDs))
+		for i0 := range v.ReplayDivergenceEventIDs {
+			e.text(string(v.ReplayDivergenceEventIDs[i0]))
+		}
 	}
 }
 
@@ -13220,6 +13253,26 @@ func (v *EventsCreateOptions) decodeCBOR(d *decoder) {
 				p0 := new(UnixMillis)
 				(*p0) = UnixMillis(d.millis())
 				v.StepCreatedAt = p0
+			}
+		case "replayDivergenceCount":
+			if d.null() {
+				v.ReplayDivergenceCount = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.ReplayDivergenceCount = p0
+			}
+		case "replayDivergenceEventIds":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]EventID, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 EventID
+					value0 = EventID(d.text())
+					list0 = append(list0, value0)
+				}
+				v.ReplayDivergenceEventIDs = list0
+			} else {
+				v.ReplayDivergenceEventIDs = nil
 			}
 		default:
 			d.skip()
@@ -16186,6 +16239,12 @@ func (v *Limits) fieldCount() int {
 	if v.OrchestratorFeedPollInterval != nil {
 		n++
 	}
+	if v.ReplayDivergenceMaxRetries != nil {
+		n++
+	}
+	if v.ReplayTimeoutMaxRetries != nil {
+		n++
+	}
 	return n
 }
 
@@ -16237,6 +16296,14 @@ func (v *Limits) encodeFields(e *encoder) {
 	if v.OrchestratorFeedPollInterval != nil {
 		e.text("orchestratorFeedPollInterval")
 		e.int(int64((*v.OrchestratorFeedPollInterval)))
+	}
+	if v.ReplayDivergenceMaxRetries != nil {
+		e.text("replayDivergenceMaxRetries")
+		e.uint(uint64((*v.ReplayDivergenceMaxRetries)))
+	}
+	if v.ReplayTimeoutMaxRetries != nil {
+		e.text("replayTimeoutMaxRetries")
+		e.uint(uint64((*v.ReplayTimeoutMaxRetries)))
 	}
 }
 
@@ -16344,6 +16411,22 @@ func (v *Limits) decodeCBOR(d *decoder) {
 				p0 := new(Millis)
 				(*p0) = Millis(d.millis())
 				v.OrchestratorFeedPollInterval = p0
+			}
+		case "replayDivergenceMaxRetries":
+			if d.null() {
+				v.ReplayDivergenceMaxRetries = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.ReplayDivergenceMaxRetries = p0
+			}
+		case "replayTimeoutMaxRetries":
+			if d.null() {
+				v.ReplayTimeoutMaxRetries = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.ReplayTimeoutMaxRetries = p0
 			}
 		default:
 			d.skip()

@@ -89,6 +89,10 @@ fn codec_from(var: impl Fn(&str) -> Option<String>) -> Codec {
 ///   nonnegative number of milliseconds; 0 turns the poll off.
 /// - `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS`: how often it polls while
 ///   the push is up, a nonnegative number of milliseconds.
+/// - `WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES`: how many replays a delivery
+///   makes after its replay diverged before the run fails, an integer.
+/// - `WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES`: how many deliveries may run out
+///   of replay budget before the run fails, an integer.
 ///
 /// The wait thresholds are read as the SDK's `envNumber` reads them: a value that
 /// isn't a finite number, or an integer where one is wanted, is ignored, and
@@ -160,7 +164,20 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
     limits.orchestrator_feed_poll_interval = limits.orchestrator_feed_poll_interval.or_else(|| {
         var("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS").and_then(|raw| millis(&raw))
     });
+    limits.replay_divergence_max_retries = limits
+        .replay_divergence_max_retries
+        .or_else(|| var("WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES").and_then(|raw| count(&raw)));
+    limits.replay_timeout_max_retries = limits
+        .replay_timeout_max_retries
+        .or_else(|| var("WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES").and_then(|raw| count(&raw)));
     limits
+}
+
+/// Reads an integer as the Workflow SDK's `envNumber` does, a negative one
+/// as 0.
+fn count(raw: &str) -> Option<u32> {
+    let n = raw.trim().parse::<f64>().ok()?;
+    (n.is_finite() && n.fract() == 0.0).then(|| n.clamp(0.0, f64::from(u32::MAX)) as u32)
 }
 
 /// Reads a number of seconds as the Workflow SDK's `envNumber` does, as

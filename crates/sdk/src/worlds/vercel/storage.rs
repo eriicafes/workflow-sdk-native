@@ -515,6 +515,10 @@ impl Operation {
                         .filter(|d| !d.is_empty()),
                     skip_preload: event_type == EventType::RunStarted,
                     workflow_name: None,
+                    replay_divergence: options.replay_divergence_count.map(|count| {
+                        let ids = options.replay_divergence_event_ids.iter();
+                        (count, ids.map(|id| id.0.clone()).collect())
+                    }),
                 };
                 let (meta, payload) = split(&input.event, &params);
                 let mut body = Vec::new();

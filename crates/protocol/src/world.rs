@@ -198,6 +198,15 @@ pub struct EventsCreateOptions {
     )]
     #[cfg_attr(feature = "schema", schemars(with = "Option<crate::time::UnixMillis>"))]
     pub step_created_at: Option<Timestamp>,
+    /// The replays of the delivery that diverged before the replay that
+    /// made this write got past them, on the first write after they did.
+    /// Telemetry: a World may log it and never stores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_divergence_count: Option<u32>,
+    /// The events those replays diverged at, oldest first and at most the
+    /// newest 8, sent with `replay_divergence_count`. Telemetry, as it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replay_divergence_event_ids: Vec<EventId>,
 }
 
 /// The arguments of `events.createBatch`.

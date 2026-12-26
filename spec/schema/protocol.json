@@ -4643,6 +4643,22 @@
             }
           ],
           "description": "When the step a first step_started starts was created. Telemetry."
+        },
+        "replayDivergenceCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The replays of the delivery that diverged before the replay that\nmade this write got past them, on the first write after they did.\nTelemetry: a World may log it and never stores it."
+        },
+        "replayDivergenceEventIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EventId"
+          },
+          "description": "The events those replays diverged at, oldest first and at most the\nnewest 8, sent with `replay_divergence_count`. Telemetry, as it is."
         }
       },
       "description": "How an append is fenced and which events it returns."
@@ -6230,6 +6246,24 @@
             }
           ],
           "description": "How often it polls while the World's live push covers the run, as\n`WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` sets it: 10 seconds\nwhen unset, and never less than `orchestrator_poll_interval`."
+        },
+        "replayDivergenceMaxRetries": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many replays an orchestrator delivery makes after its replay\ndiverged before it fails the run with a corrupted event log, as the\nWorkflow SDK's `WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES` sets it: 3\nwhen unset."
+        },
+        "replayTimeoutMaxRetries": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many deliveries of a message may run out of replay budget before\nthe run fails with `REPLAY_TIMEOUT`, as the Workflow SDK's\n`WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES` sets it: 3 when unset."
         }
       },
       "description": "Execution limits."

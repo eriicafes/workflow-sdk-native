@@ -700,7 +700,14 @@
                 "options": {
                   "eventCount": 3,
                   "inBand": true,
-                  "expectedSeqInBand": 3
+                  "expectedSeqInBand": 3,
+                  "replayDivergenceCount": 4,
+                  "replayDivergenceEventIds": [
+                    "evnt_01JQ8Z5K3M0000000000000011",
+                    "evnt_01JQ8Z5K3M0000000000000011",
+                    "evnt_01JQ8Z5K3M0000000000000011",
+                    "evnt_01JQ8Z5K3M0000000000000011"
+                  ]
                 }
               }
             }

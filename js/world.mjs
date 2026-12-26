@@ -55,6 +55,10 @@ export function describeWorld(world) {
  * - `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`: how far ahead a rate limit slot
  *   may be for an orchestrator to wait for it, a nonnegative number of
  *   milliseconds; 0 turns the wait off.
+ * - `WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES`: how many replays a delivery makes after its replay
+ *   diverged before the run fails, a nonnegative integer.
+ * - `WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES`: how many deliveries may run out of replay budget
+ *   before the run fails, a nonnegative integer.
  *
  * As the SDK's `envNumber`, a value that isn't a finite number, or an integer
  * where one is wanted, is ignored, and one below the minimum is clamped to
@@ -88,6 +92,10 @@ export function limits(env = process.env) {
   if (mismatch !== undefined) out.deploymentMismatchMaxRetries = mismatch;
   const rateWait = envMillis(env, "WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS");
   if (rateWait !== undefined) out.rateWait = rateWait;
+  const divergence = envInteger(env, "WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES", { min: 0, clampMin: true });
+  if (divergence !== undefined) out.replayDivergenceMaxRetries = divergence;
+  const timeoutRetries = envInteger(env, "WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES", { min: 0, clampMin: true });
+  if (timeoutRetries !== undefined) out.replayTimeoutMaxRetries = timeoutRetries;
   return out;
 }
 

@@ -69,8 +69,15 @@ pub use inline::{
 use timers::OpenWait;
 
 /// How many replays a delivery makes after its replay diverged before it
-/// fails the run with a corrupted event log, as the Workflow SDK does.
-pub const MAX_RECOVERY_REPLAYS: usize = 3;
+/// fails the run with a corrupted event log, unless the host sets
+/// [`Limits::replay_divergence_max_retries`], as the Workflow SDK's
+/// `REPLAY_DIVERGENCE_MAX_RETRIES`.
+///
+/// [`Limits::replay_divergence_max_retries`]: crate::protocol::worker::Limits::replay_divergence_max_retries
+pub const MAX_RECOVERY_REPLAYS: u32 = 3;
+/// The most divergent event IDs a write reports, the newest kept, as the
+/// Workflow SDK's `MAX_REPORTED_DIVERGENCE_EVENT_IDS`.
+const MAX_REPORTED_DIVERGENCE_EVENT_IDS: usize = 8;
 /// How long an orchestrator whose in-band write the World refused waits for its
 /// message again: long enough for the orchestrator that wrote first to finish.
 pub const FENCE_REFUSAL_REDELIVERY: Millis = Millis(1000);
@@ -83,7 +90,10 @@ pub const MIN_REPLAY_TIMEOUT: Millis = Millis(30_000);
 /// The longest replay budget a host may set.
 pub const MAX_REPLAY_TIMEOUT: Millis = Millis(780_000);
 /// The deliveries of a message that may run out of replay budget before
-/// its run fails.
+/// its run fails, unless the host sets
+/// [`Limits::replay_timeout_max_retries`].
+///
+/// [`Limits::replay_timeout_max_retries`]: crate::protocol::worker::Limits::replay_timeout_max_retries
 pub const REPLAY_TIMEOUT_MAX_RETRIES: u32 = 3;
 /// The first spec version whose runs this orchestrator runs: earlier runs
 /// have the Workflow SDK's earlier orchestrator.
@@ -167,6 +177,10 @@ pub(crate) struct OrchestratorDelivery {
     own: HashSet<EventId>,
     /// The divergences of the delivery's replays, oldest first.
     divergences: Vec<Divergence>,
+    /// The divergences the delivery's first `events.create` after a replay
+    /// got past them reports, as the Workflow SDK's
+    /// `ReplayRecoveryReporter`, and whether a replay got past them.
+    divergence_report: Option<(DivergenceReport, bool)>,
     /// The steps whose messages the delivery queued.
     queued: HashSet<String>,
     /// The waits whose timers the delivery queued.
@@ -429,6 +443,13 @@ struct PendingStep {
     input_error: Option<EncodedValue>,
 }
 
+/// The replay divergences a write reports.
+#[derive(Clone)]
+struct DivergenceReport {
+    count: u32,
+    event_ids: Vec<EventId>,
+}
+
 #[derive(Clone)]
 struct Divergence {
     event_id: EventId,
@@ -513,6 +534,7 @@ impl OrchestratorDelivery {
             restart: false,
             own: HashSet::new(),
             divergences: Vec::new(),
+            divergence_report: None,
             queued: HashSet::new(),
             armed: HashSet::new(),
             completed_chains: HashSet::new(),
@@ -1135,6 +1157,11 @@ impl OrchestratorDelivery {
         if let Some(divergence) = self.unreached(&pass) {
             return Ok(self.recover(now, divergence));
         }
+        // A replay got past the divergences: the next natural write reports
+        // them.
+        if let Some((_, active)) = &mut self.divergence_report {
+            *active = true;
+        }
         Ok(match result {
             ReplayResult::Suspended => self.declare(now, pass),
             ReplayResult::Completed { output } => {
@@ -1672,7 +1699,12 @@ impl OrchestratorDelivery {
         }
         let seconds = limit as f64 / 1000.0;
         let attempt = self.start.meta.attempt.max(1);
-        if attempt <= REPLAY_TIMEOUT_MAX_RETRIES {
+        let retries = self
+            .start
+            .limits
+            .replay_timeout_max_retries
+            .unwrap_or(REPLAY_TIMEOUT_MAX_RETRIES);
+        if attempt <= retries {
             return Some(retry(format!(
                 "Workflow replay exceeded maximum duration ({seconds}s)"
             )));
@@ -1770,35 +1802,49 @@ impl OrchestratorDelivery {
 
     /// Replays again from a fresh read of the run and its log after a
     /// divergence, as the Workflow SDK does, and fails the run with a
-    /// corrupted event log once [`MAX_RECOVERY_REPLAYS`] replays have
-    /// diverged too.
+    /// corrupted event log once the recovery replays the limits allow
+    /// ([`MAX_RECOVERY_REPLAYS`] unless set) have diverged too. The first
+    /// `events.create` after a replay that gets past the divergences
+    /// reports them, and so does the run's failure.
     fn recover(&mut self, now: Timestamp, divergence: Divergence) -> Action {
         self.divergences.push(divergence.clone());
-        let count = self.divergences.len();
-        if count <= MAX_RECOVERY_REPLAYS {
-            return self.read_run();
-        }
-        let ids: Vec<&str> = self
+        let count = self.divergences.len() as u32;
+        let max = self
+            .start
+            .limits
+            .replay_divergence_max_retries
+            .unwrap_or(MAX_RECOVERY_REPLAYS);
+        let ids: Vec<EventId> = self
             .divergences
             .iter()
             .rev()
-            .take(MAX_RECOVERY_REPLAYS + 1)
+            .take(max as usize + 1)
             .rev()
-            .map(|divergence| divergence.event_id.0.as_str())
+            .map(|divergence| divergence.event_id.clone())
             .collect();
+        let report = DivergenceReport {
+            count,
+            event_ids: ids.clone(),
+        };
+        if count <= max {
+            self.divergence_report = Some((report, false));
+            return self.read_run();
+        }
         let cause = ErrorRecord::runtime(
             "ReplayDivergenceError",
             &divergence.message,
             "replay-divergence",
         );
+        let ids: Vec<&str> = ids.iter().map(|id| id.0.as_str()).collect();
         let message = format!(
-            "Workflow replay diverged {count} times after {MAX_RECOVERY_REPLAYS} recovery replays; latest divergent event was {}; divergent event ids: {}. Last divergence: {}",
+            "Workflow replay diverged {count} times after {max} recovery replays; latest divergent event was {}; divergent event ids: {}. Last divergence: {}",
             divergence.event_id.0,
             ids.join(", "),
             cause.message
         );
         let error = ErrorRecord::runtime("CorruptedEventLogError", message, "corrupted-event-log")
             .with_cause(cause);
+        self.divergence_report = Some((report, true));
         self.fail_run(Some(now), error, "CORRUPTED_EVENT_LOG")
     }
 
@@ -2207,10 +2253,28 @@ impl OrchestratorDelivery {
     /// Returns the in-band write of `event`, after the outcomes the
     /// workflow took ahead of their write.
     fn create_event(&mut self, event: NewEvent) -> WorldCall {
-        if !self.ahead.is_empty() {
-            return self.create_after_ahead(event);
+        let mut call = if self.ahead.is_empty() {
+            self.event_call(event)
+        } else {
+            self.create_after_ahead(event)
+        };
+        let target = match (&mut call, &mut self.after_ahead) {
+            (_, Some(WorldCall::EventsCreate(input))) => Some(input),
+            (WorldCall::EventsCreate(input), _) => Some(input),
+            _ => None,
+        };
+        if let Some(input) = target
+            && let Some((report, true)) = &self.divergence_report
+        {
+            input.options.replay_divergence_count = Some(report.count);
+            let skip = report
+                .event_ids
+                .len()
+                .saturating_sub(MAX_REPORTED_DIVERGENCE_EVENT_IDS);
+            input.options.replay_divergence_event_ids = report.event_ids[skip..].to_vec();
+            self.divergence_report = None;
         }
-        self.event_call(event)
+        call
     }
 
     /// Returns the in-band write of `events`, after the outcomes the

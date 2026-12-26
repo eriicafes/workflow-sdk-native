@@ -100,6 +100,9 @@ pub(crate) struct Params {
     pub(crate) resume_payload_digest: Option<String>,
     /// `skipPreload`, on a materialized `run_started`.
     pub(crate) skip_preload: bool,
+    /// `replayDivergenceCount` and `replayDivergenceEventIds`: the replays
+    /// of the writer's delivery that diverged, as telemetry.
+    pub(crate) replay_divergence: Option<(u32, Vec<String>)>,
     /// The workflow a batch's payload frames take when they name none.
     pub(crate) workflow_name: Option<String>,
 }
@@ -148,6 +151,13 @@ pub(crate) fn split(event: &NewEvent, params: &Params) -> (Map, Vec<u8>) {
     }
     if let Some(slots) = params.max_slot {
         put("maxSlot", Value::Integer(slots.into()));
+    }
+    if let Some((count, ids)) = &params.replay_divergence {
+        put("replayDivergenceCount", Value::Integer((*count).into()));
+        if !ids.is_empty() {
+            let ids = ids.iter().map(|id| Value::Text(id.clone())).collect();
+            put("replayDivergenceEventIds", Value::Array(ids));
+        }
     }
     if let Some(expected) = params.in_band {
         put("inBand", Value::Bool(true));

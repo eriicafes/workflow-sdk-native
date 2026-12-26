@@ -15,16 +15,8 @@ export declare function describeWorld(world: object): {
 
 /**
  * Reads the execution limits the Workflow SDK reads from the environment,
- * `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS`,
- * `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS`,
- * `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS`,
- * `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS`,
- * `WORKFLOW_MAX_INLINE_STEPS`, `WORKFLOW_V2_TIMEOUT_MS`,
- * `WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS`, `WORKFLOW_REPLAY_TIMEOUT_MS`,
- * `WORKFLOW_MAX_EVENTS_OVERRIDE`, `WORKFLOW_MAX_QUEUE_DELIVERIES`,
- * `WORKFLOW_DEPLOYMENT_MISMATCH_MAX_RETRIES` and
- * `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`, as `DeliveryStart.limits` fields,
- * leaving out those unset or invalid.
+ * such as `WORKFLOW_MAX_INLINE_STEPS`, as `DeliveryStart.limits` fields,
+ * leaving out those unset or invalid. `world.mjs` lists the variables.
  */
 export declare function limits(env?: Record<string, string | undefined>): {
   maxInlineSteps?: number;
@@ -39,6 +31,8 @@ export declare function limits(env?: Record<string, string | undefined>): {
   nearElapsedWaitThreshold?: number;
   orchestratorPollInterval?: number;
   orchestratorFeedPollInterval?: number;
+  replayDivergenceMaxRetries?: number;
+  replayTimeoutMaxRetries?: number;
 };
 
 /**
