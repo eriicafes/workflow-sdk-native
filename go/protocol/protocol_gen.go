@@ -2325,10 +2325,12 @@ type Limits struct {
 	// the Workflow SDK's `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` sets it:
 	// 2 seconds when unset. `0` turns the poll off.
 	OrchestratorPollInterval *Millis `cbor:"orchestratorPollInterval,omitempty"`
-	// How long an orchestrator's poll of its run's log may take before it
-	// is abandoned and the next poll is armed, as the Workflow SDK's
+	// How long an orchestrator's read of its run's log may take before it
+	// is abandoned, as the Workflow SDK's
 	// `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS` sets it: 5 seconds when
-	// unset, and `0` reads without a deadline.
+	// unset, and `0` reads without a deadline. A poll of the log has one
+	// attempt; a read after other writers' events has 3, each twice as
+	// long as the last.
 	OrchestratorReadTimeout *Millis `cbor:"orchestratorReadTimeout,omitempty"`
 	// How far ahead its run's next wait may be due for it to linger until
 	// the wait is, as `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`:

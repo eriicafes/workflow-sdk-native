@@ -22,17 +22,19 @@
 //!
 //! Each page of a poll has the read deadline of the SDK's `readWithDeadline`
 //! with one attempt: a page that hasn't answered by then is abandoned, its
-//! answer dropped whenever it comes, and the poll counts as failed.
+//! answer dropped whenever it comes, and the poll counts as failed, with the
+//! SDK's "Event log read timed out" warning.
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::orchestrator::warnings::read_timed_out;
 use crate::protocol::client::Pagination;
 use crate::protocol::event::Event;
 use crate::protocol::ids::{EventId, RunId};
 use crate::protocol::rules::RulesRecord;
 use crate::protocol::store::StoreCommit;
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{Action, ActionId, Limits};
+use crate::protocol::worker::{Action, ActionId, Limits, LogRecord};
 use crate::protocol::world::{EventsListInput, WorldCall, WorldError, WorldResult};
 
 /// The poll interval without a push when the limits leave it unset, as the
@@ -63,6 +65,8 @@ pub(crate) struct LogWatch {
     /// How long a page of the poll may take; 0 for no deadline.
     read_timeout: i64,
     feed: Option<LiveFeed>,
+    /// What the feed logs, until the delivery takes it.
+    logs: Vec<LogRecord>,
 }
 
 struct LiveFeed {
@@ -113,7 +117,14 @@ impl LogWatch {
             feed_poll_interval,
             read_timeout,
             feed: None,
+            logs: Vec::new(),
         }
+    }
+
+    /// Takes what the feed logs: the SDK's warning for each page of a poll
+    /// that ran out of its read deadline.
+    pub(crate) fn take_logs(&mut self) -> Vec<LogRecord> {
+        std::mem::take(&mut self.logs)
     }
 
     /// Reports whether the feed brought another writer's event the
@@ -245,6 +256,13 @@ impl LogWatch {
         if let Some(poll) = feed.poll.take_if(|poll| poll.deadline == Some(id)) {
             // As a failed poll: the next starts at the poll interval.
             feed.abandoned.insert(poll.call);
+            self.logs.push(read_timed_out(
+                &self.run_id.0,
+                "Live event feed poll",
+                self.read_timeout,
+                1,
+                1,
+            ));
             feed.current = self.poll_interval;
             return self.arm(now, new_id);
         }

@@ -320,7 +320,7 @@ impl OrchestratorDelivery {
             return self.read_run();
         }
         if log_grew {
-            return self.read_run();
+            return self.read_after();
         }
         if self.unseen_events || until.is_some_and(|until| now.0 >= until.0) {
             return self.begin_pass(now);

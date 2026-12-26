@@ -332,7 +332,7 @@ impl OrchestratorDelivery {
             State::Waiting { until } => {
                 self.resume_budget(now);
                 if log_grew {
-                    return self.read_run();
+                    return self.read_after();
                 }
                 if now.0 < until.0 {
                     return self.wait_until(now, until);

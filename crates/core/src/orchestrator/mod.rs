@@ -25,7 +25,7 @@ mod linger;
 pub(crate) mod locks;
 mod replay;
 mod timers;
-mod warnings;
+pub(crate) mod warnings;
 
 use crate::affinity::{self, Guard};
 use crate::delivery::{
@@ -133,6 +133,14 @@ const START_HOOK_ADMISSION_REJECTED: &str = "START_HOOK_ADMISSION_REJECTED";
 /// deliveries.
 const MAX_DELIVERIES_EXCEEDED: &str = "MAX_DELIVERIES_EXCEEDED";
 
+/// How long a read may take when the limits leave it unset, as the SDK's
+/// `DEFAULT_ORCHESTRATOR_READ_TIMEOUT_MS`.
+const READ_TIMEOUT: i64 = 5_000;
+
+/// The attempts of a read of the log after other writers' events, as the
+/// SDK's `ORCHESTRATOR_READ_ATTEMPTS`.
+const READ_ATTEMPTS: u32 = 3;
+
 /// The spec version of the events the SDK's spec 8 orchestrator writes, as
 /// its `SPEC8_EVENT_SPEC_VERSION`.
 const SPEC8_EVENT_SPEC_VERSION: u32 = 8;
@@ -205,6 +213,12 @@ pub(crate) struct OrchestratorDelivery {
     /// The passes over the log the delivery began, as the SDK's
     /// `loopIteration`.
     passes: u32,
+    /// The attempt of the read of the log the delivery makes after other
+    /// writers' events, under a deadline, while it is in flight.
+    read_attempt: Option<u32>,
+    /// The deadline of the read the delivery just asked for, until the
+    /// delivery arms it.
+    read_deadline: Option<Millis>,
     /// The last `consumedThrough` mark a write carried: marks never
     /// decrease.
     consumed_through: u64,
@@ -589,6 +603,8 @@ impl OrchestratorDelivery {
             exit: None,
             handoff: false,
             passes: 0,
+            read_attempt: None,
+            read_deadline: None,
             consumed_through: 0,
             queued: HashSet::new(),
             armed: HashSet::new(),
@@ -813,6 +829,7 @@ impl OrchestratorDelivery {
                     };
                     return Action::Effects(vec![self.list_events(Some(cursor))]);
                 }
+                self.read_attempt = None;
                 if let Some(max) = self.past_max_deliveries {
                     return self.fail_max_deliveries(now, max);
                 }
@@ -2267,6 +2284,60 @@ impl OrchestratorDelivery {
         opts: QueueOptions,
     ) -> QueueInput {
         run_queue_input(delivery_prefix(&self.start), workflow_name, message, opts)
+    }
+
+    /// Reads the run and its log again after other writers' events, as the
+    /// SDK's `loadAfter` reads the log's tail: under the read deadline of
+    /// its `readWithDeadline`, doubling with each of its 3 attempts.
+    pub(super) fn read_after(&mut self) -> Action {
+        let timeout = self.read_timeout();
+        if timeout > 0 && self.ahead.is_empty() {
+            self.read_attempt = Some(1);
+            self.read_deadline = Some(Millis(timeout as u64));
+        }
+        self.read_run()
+    }
+
+    /// Takes the deadline of the read the delivery just asked for.
+    pub(crate) fn take_read_deadline(&mut self) -> Option<Millis> {
+        self.read_deadline.take()
+    }
+
+    /// Takes the passing of the deadline of the read in flight, whose calls
+    /// the delivery abandons: logs the SDK's warning, then reads again with
+    /// twice the deadline, or past the last attempt fails the delivery, to
+    /// be delivered again, with the SDK's `TIMEOUT` error. `None` when no
+    /// read is in flight.
+    pub(crate) fn read_timed_out(&mut self) -> Option<Action> {
+        let attempt = self.read_attempt?;
+        let timeout = self.read_timeout() << (attempt - 1);
+        let label = "Incremental event log read";
+        let record = warnings::read_timed_out(
+            &self.message.run_id.0,
+            label,
+            timeout,
+            attempt,
+            READ_ATTEMPTS,
+        );
+        self.logs.push(record);
+        if attempt >= READ_ATTEMPTS {
+            self.read_attempt = None;
+            return Some(retry(format!(
+                "{label} did not answer within {timeout}ms (attempt {attempt} of {READ_ATTEMPTS})"
+            )));
+        }
+        self.read_attempt = Some(attempt + 1);
+        self.read_deadline = Some(Millis((timeout * 2) as u64));
+        Some(self.read_run())
+    }
+
+    /// How long the first attempt of a read may take, as the SDK's
+    /// `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS`; 0 for no deadline.
+    fn read_timeout(&self) -> i64 {
+        self.start
+            .limits
+            .orchestrator_read_timeout
+            .map_or(READ_TIMEOUT, |timeout| timeout.0 as i64)
     }
 
     fn read_run(&mut self) -> Action {

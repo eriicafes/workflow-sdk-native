@@ -113,7 +113,7 @@ impl OrchestratorDelivery {
         self.resume_budget(now);
         self.add_linger_time(&linger, now);
         if log_grew {
-            return self.read_run();
+            return self.read_after();
         }
         if self
             .due_waits(now)

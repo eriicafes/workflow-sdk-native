@@ -6361,7 +6361,7 @@
               "type": "null"
             }
           ],
-          "description": "How long an orchestrator's poll of its run's log may take before it\nis abandoned and the next poll is armed, as the Workflow SDK's\n`WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS` sets it: 5 seconds when\nunset, and `0` reads without a deadline."
+          "description": "How long an orchestrator's read of its run's log may take before it\nis abandoned, as the Workflow SDK's\n`WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS` sets it: 5 seconds when\nunset, and `0` reads without a deadline. A poll of the log has one\nattempt; a read after other writers' events has 3, each twice as\nlong as the last."
         },
         "replayDivergenceMaxRetries": {
           "type": [

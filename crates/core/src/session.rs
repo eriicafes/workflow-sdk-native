@@ -136,6 +136,12 @@ impl Session {
         let mut actions = Vec::new();
         for answer in feed.answers {
             self.answer(answer, &mut actions)?;
+            // What the feed logs, the delivery reports in its order.
+            if let Some(watch) = &mut self.watch {
+                for record in watch.take_logs() {
+                    self.delivery.log(record);
+                }
+            }
         }
         actions.extend(self.advance());
         Ok(Turn { actions })
@@ -181,6 +187,12 @@ impl Session {
     /// Takes one answer, adding what the feed asks next to `actions`.
     fn answer(&mut self, answer: Answer, actions: &mut Vec<Action>) -> Result<(), ProtocolError> {
         let now = self.now;
+        if let Answer::Fired { id } = &answer
+            && self.delivery.owns_deadline(*id)
+        {
+            self.delivery.deadline_passed(now);
+            return Ok(());
+        }
         let delivery = &mut self.delivery;
         let mut new_id = || delivery.new_id();
         match answer {
@@ -192,6 +204,10 @@ impl Session {
                 }
                 if let Some(watch) = self.watch.as_mut().filter(|watch| watch.owns(id)) {
                     actions.extend(watch.polled(now, id, result, &mut new_id));
+                    return Ok(());
+                }
+                // The answer to a read whose deadline passed is dropped.
+                if self.delivery.abandoned(id) {
                     return Ok(());
                 }
                 if !self.delivery.awaits_call(id)
@@ -414,6 +430,8 @@ impl Session {
                 },
                 Asked::Replay(jobs) => actions.push(Action::Replay { jobs }),
                 Asked::Step(invocation) => actions.push(Action::StartStep(invocation)),
+                // A read's deadline follows the read.
+                Asked::Timer(id, at) => self.deferred.push(Action::Timer { id, at }),
             }
         }
     }

@@ -384,6 +384,17 @@ const read = (v, runFields, events, seqInBand = 2, key = true) => {
     v.answer(list, ok({ events: eventsPage({ data: events, seqInBand }) }));
   }
 };
+// Reads the run and its log again after other writers' events, as the SDK's
+// loadAfter reads the log's tail, under the read deadline of its
+// readWithDeadline: a timer the read never meets.
+const readAfter = (v, runFields, events, seqInBand) => {
+  const [get] = v.calls(call.runsGet());
+  const timeout = v.start.limits?.orchestratorReadTimeout ?? READ_TIMEOUT;
+  if (timeout > 0) v.turn.actions.push({ type: 'timer', id: ++v.id, at: v.now + timeout });
+  v.answer(get, ok({ run: run(runFields) }));
+  const [list] = v.calls(call.list());
+  v.answer(list, ok({ events: eventsPage({ data: events, seqInBand }) }));
+};
 // Declares new steps, then queues their messages.
 const declare = (v, steps, eventCount, seqInBand) => {
   const events = steps.map((id) => newEvent('step_created', stepCreatedData(STEP, true), id));
@@ -1445,7 +1456,7 @@ const suspensionHooks = (items) => new WorkflowSuspension(new Map(items.map((ite
   // what the workflow took, then the payload.
   const grown = [...before, createdEvents[s], hookReceived(h, t, '[5]', NOW + 5)];
   v.pushed(NOW + 10, grown);
-  read(v, {}, grown, 5, false);
+  readAfter(v, {}, grown, 5);
   v.replay(resumed({ type: 'hookReceived', at: NOW + 5, hookId: h, payload: val('[5]') }));
   v.replayed({ type: 'completed', output: val('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, NOW + 10);
@@ -2797,7 +2808,7 @@ const claimed = (v, r, at, eventCount, held = true) => {
   // The World pushes an event the delivery does not know, but the log read
   // again holds nothing new: the workflow stays blocked.
   v.pushed(NOW + 2_000, [{ ...created, eventId: slotOf(log.length + 1) }]);
-  read(v, R11, log, 3, false);
+  readAfter(v, R11, log, 3);
   v.wait(acquireAt + 15);
   v.woke(acquireAt + 15);
   claimed(v, r, acquireAt + 15, 3);
@@ -3137,7 +3148,7 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
   const theirs = { ...createdEvents[s], eventId: 'evnt_01JQ8Z5K3M00000000000000ZZ' };
   const grown = [...before, theirs, hookReceived(h, t, '[5]', NOW + 5)];
   v.pushed(NOW + 10, grown);
-  read(v, {}, grown, 5, false);
+  readAfter(v, {}, grown, 5);
   v.replay(activation(createdJob(h), { type: 'hookReceived', at: NOW + 5, hookId: h, payload: val('[5]') }));
   v.command(createHook(), hookCreated(h, t));
   v.command(schedule(), scheduled(s));
@@ -3936,7 +3947,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     v.wait(untilMs);
     const completed = stepCompleted(s, '[9]', NOW + 300);
     v.pushed(NOW + 300, [completed]);
-    read(v, {}, [...log, completed], 4, false);
+    readAfter(v, {}, [...log, completed], 4);
     // The workflow the SDK holds takes the outcome.
     v.replay(resumed({ type: 'stepCompleted', at: NOW + 300, correlationId: s, output: val('[9]') }));
     v.replayed({ type: 'completed', output: val('[1]') });
@@ -3944,6 +3955,59 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     const [c] = v.calls(call.create(end, 4, 4));
     v.answer(c, eventResult(event('run_completed', end.data, NOW + 300)));
     v.done({ type: 'ack' }, { lingered: { wait: 0, step: 300, hook: 0 } }).write(LINGER_SOURCE);
+  }
+
+  // The read of the log after another writer's event has the read deadline
+  // of the SDK's loadAfter (readWithDeadline, 3 attempts, each twice as long
+  // as the last): an attempt that runs out is abandoned with the SDK's
+  // warning, its late answer dropped, and the read sent again; past the last
+  // the delivery fails with the SDK's TIMEOUT error, to be delivered again.
+  const LOAD_AFTER = '@workflow/core 5.13.0 runtime/spec9/delivery.js > loadAfter; runtime/spec9/read-deadline.js > readWithDeadline';
+  const timedOut = (timeoutMs, attempt) => ({ level: 'warn', message: 'Event log read timed out', attributes: { workflowRunId: RUN_ID, read: 'Incremental event log read', timeoutMs, attempt, attempts: 3 } });
+  for (const [file, title, attempts] of [
+    ['orchestrator-read-after-timeout', "a read of the log after another writer's event that doesn't answer within the read deadline is sent again with twice the deadline, and its late answer dropped", 1],
+    ['orchestrator-read-after-gives-up', "a read of the log after another writer's event whose three attempts run out of time fails the delivery, to be delivered again", 3],
+  ]) {
+    const [s] = idsOf('step');
+    const v = new Vector(file, title, pushedStart());
+    eventSeq = 90;
+    const log = [runCreated(), runStarted(), stepCreated(s, T0 + 60, STEP, false)];
+    read(v, {}, log, 3);
+    v.replay(activation());
+    v.command(schedule(), scheduled(s));
+    v.replayed({ type: 'suspended' });
+    const { untilMs } = lingerUntil('step', undefined);
+    v.wait(untilMs);
+    const completed = stepCompleted(s, '[9]', NOW + 300);
+    v.pushed(NOW + 300, [completed]);
+    const late = [];
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const timeout = READ_TIMEOUT * 2 ** (attempt - 1);
+      const [get] = v.calls(call.runsGet());
+      const deadline = { type: 'timer', id: ++v.id, at: v.now + timeout };
+      v.turn.actions.push(deadline);
+      late.push(get);
+      v.now = deadline.at;
+      v.feed({ type: 'fired', id: deadline.id });
+      v.log(timedOut(timeout, attempt));
+    }
+    if (attempts === 3) {
+      v.done({ type: 'retry', message: `Incremental event log read did not answer within ${READ_TIMEOUT * 4}ms (attempt 3 of 3)` }, { lingered: { wait: 0, step: 300, hook: 0 } }).write(LOAD_AFTER);
+      continue;
+    }
+    const [get] = v.calls(call.runsGet());
+    v.turn.actions.push({ type: 'timer', id: ++v.id, at: v.now + READ_TIMEOUT * 2 });
+    // The abandoned attempt's answer comes late, and is dropped.
+    v.answer(late[0], ok({ run: run({}) }));
+    v.answer(get, ok({ run: run({}) }));
+    const [list] = v.calls(call.list());
+    v.answer(list, ok({ events: eventsPage({ data: [...log, completed], seqInBand: 4 }) }));
+    v.replay(resumed({ type: 'stepCompleted', at: NOW + 300, correlationId: s, output: val('[9]') }));
+    v.replayed({ type: 'completed', output: val('[1]') });
+    const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, v.now);
+    const [c] = v.calls(call.create(end, 4, 4));
+    v.answer(c, eventResult(event('run_completed', end.data, v.now)));
+    v.done({ type: 'ack' }, { lingered: { wait: 0, step: 300, hook: 0 } }).write(LOAD_AFTER);
   }
 
   // A linger that finds nothing ends the delivery when its time is up.
@@ -4039,6 +4103,8 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     v.wait(until);
     const list = v.poll();
     v.pollTimedOut();
+    // As the SDK's readWithDeadline warns of the attempt that ran out.
+    v.log({ level: 'warn', message: 'Event log read timed out', attributes: { workflowRunId: RUN_ID, read: 'Live event feed poll', timeoutMs: 2_000, attempt: 1, attempts: 1 } });
     v.answer(list, ok({ events: eventsPage({ data: [] }) }));
     v.woke(until);
     v.done({ type: 'ack' }, { lingered: { wait: 0, step: 5_000, hook: 0 } }).write(READ_SOURCE);

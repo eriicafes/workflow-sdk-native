@@ -6,6 +6,7 @@
 //! turns its actions into the protocol's turns, answers them from the
 //! host's feeds, and tells it when its waits are over.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use crate::aside::ParentNotice;
@@ -57,6 +58,11 @@ pub(crate) struct Delivery {
     exit: (Option<String>, bool),
     /// The ID the next World call or timer of the delivery takes.
     next_id: u32,
+    /// The timer of the deadline of the orchestrator's read in flight.
+    deadline: Option<ActionId>,
+    /// The World calls of a read whose deadline passed, whose answers are
+    /// dropped.
+    abandoned: HashSet<ActionId>,
     /// The World calls of the current [`Action::Effects`], and their
     /// results once answered.
     effects: Vec<CallState>,
@@ -74,6 +80,8 @@ pub(crate) enum Asked {
     Replay(Vec<Job>),
     /// A step to start.
     Step(StepInvocation),
+    /// A timer: the deadline of a read the orchestrator makes.
+    Timer(ActionId, Timestamp),
 }
 
 /// A message the session cannot accept in the delivery's state.
@@ -175,6 +183,8 @@ impl Delivery {
             logs: Vec::new(),
             exit: (None, false),
             next_id: 1,
+            deadline: None,
+            abandoned: HashSet::new(),
             effects: Vec::new(),
             running: Vec::new(),
             asked: Vec::new(),
@@ -233,6 +243,46 @@ impl Delivery {
         let id = ActionId(self.next_id);
         self.next_id += 1;
         id
+    }
+
+    /// Adds a record an orchestrator delivery reports for the host to log.
+    pub(crate) fn log(&mut self, record: LogRecord) {
+        if let Machine::Orchestrator(orchestrator) = &mut self.machine {
+            orchestrator.log(record);
+        }
+    }
+
+    /// Reports whether `id` is a World call of a read whose deadline
+    /// passed, whose answer is dropped.
+    pub(crate) fn abandoned(&self, id: ActionId) -> bool {
+        self.abandoned.contains(&id)
+    }
+
+    /// Reports whether `id` is the timer of the deadline of the
+    /// orchestrator's read.
+    pub(crate) fn owns_deadline(&self, id: ActionId) -> bool {
+        self.deadline == Some(id)
+    }
+
+    /// Takes the passing of the deadline of the orchestrator's read: when
+    /// the read is still in flight, its calls are abandoned and the
+    /// orchestrator reads again or gives up.
+    pub(crate) fn deadline_passed(&mut self, now: Timestamp) {
+        self.now = self.now.max(now);
+        self.deadline = None;
+        let Machine::Orchestrator(orchestrator) = &mut self.machine else {
+            return;
+        };
+        if self.effects.is_empty() {
+            return;
+        }
+        let Some(action) = orchestrator.read_timed_out() else {
+            return;
+        };
+        for (id, _, _) in self.effects.drain(..) {
+            self.abandoned.insert(id);
+        }
+        self.enter(action);
     }
 
     /// Reports whether `id` is a World call the delivery waits on.
@@ -416,6 +466,14 @@ impl Delivery {
                     let id = self.new_id();
                     self.effects.push((id, call.clone(), None));
                     self.asked.push(Asked::Call(id, call.clone()));
+                }
+                if let Machine::Orchestrator(orchestrator) = &mut self.machine
+                    && let Some(within) = orchestrator.take_read_deadline()
+                {
+                    let id = self.new_id();
+                    self.deadline = Some(id);
+                    self.asked
+                        .push(Asked::Timer(id, Timestamp(self.now.0 + within.0 as i64)));
                 }
             }
             Action::Replay(jobs) => self.asked.push(Asked::Replay(jobs.clone())),

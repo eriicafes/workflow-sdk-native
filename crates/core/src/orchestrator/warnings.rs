@@ -72,6 +72,11 @@ impl OrchestratorDelivery {
         });
     }
 
+    /// Adds a record the delivery reports, such as one its feed logs.
+    pub(crate) fn log(&mut self, record: LogRecord) {
+        self.logs.push(record);
+    }
+
     /// Takes the records the delivery reports.
     pub(crate) fn take_logs(&mut self) -> Vec<LogRecord> {
         std::mem::take(&mut self.logs)
@@ -340,4 +345,31 @@ impl OrchestratorDelivery {
 fn display_name(name: &str) -> &str {
     let name = name.rsplit_once("//").map_or(name, |(_, after)| after);
     name.rsplit_once('/').map_or(name, |(_, after)| after)
+}
+
+/// The warning the SDK's `readWithDeadline` logs for an attempt of the read
+/// `label` of `run_id` that ran out of its `timeout_ms`.
+pub(crate) fn read_timed_out(
+    run_id: &str,
+    label: &str,
+    timeout_ms: i64,
+    attempt: u32,
+    attempts: u32,
+) -> LogRecord {
+    let attributes: [(&str, JsonValue); 5] = [
+        ("workflowRunId", run_id.into()),
+        ("read", label.into()),
+        ("timeoutMs", timeout_ms.into()),
+        ("attempt", attempt.into()),
+        ("attempts", attempts.into()),
+    ];
+    LogRecord {
+        level: LogLevel::Warn,
+        once: None,
+        message: "Event log read timed out".into(),
+        attributes: attributes
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+    }
 }

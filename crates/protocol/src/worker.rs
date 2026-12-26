@@ -397,10 +397,12 @@ pub struct Limits {
     /// them for a run whose start stamped no setting of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_speculative_decisions: Option<bool>,
-    /// How long an orchestrator's poll of its run's log may take before it
-    /// is abandoned and the next poll is armed, as the Workflow SDK's
+    /// How long an orchestrator's read of its run's log may take before it
+    /// is abandoned, as the Workflow SDK's
     /// `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS` sets it: 5 seconds when
-    /// unset, and `0` reads without a deadline.
+    /// unset, and `0` reads without a deadline. A poll of the log has one
+    /// attempt; a read after other writers' events has 3, each twice as
+    /// long as the last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrator_read_timeout: Option<Millis>,
     /// How many replays an orchestrator delivery makes after its replay

@@ -332,7 +332,20 @@
               "wait": 0,
               "step": 5000,
               "hook": 0
-            }
+            },
+            "logs": [
+              {
+                "level": "warn",
+                "message": "Event log read timed out",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "read": "Live event feed poll",
+                  "timeoutMs": 2000,
+                  "attempt": 1,
+                  "attempts": 1
+                }
+              }
+            ]
           }
         ]
       }
