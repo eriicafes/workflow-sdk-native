@@ -14271,7 +14271,7 @@ func (v *HookResumeContext) fieldCount() int {
 	if v.NodeVersion != "" {
 		n++
 	}
-	if len(v.TraceCarrier) != 0 {
+	if v.TraceCarrier != nil {
 		n++
 	}
 	return n
@@ -14298,7 +14298,7 @@ func (v *HookResumeContext) encodeFields(e *encoder) {
 		e.text("nodeVersion")
 		e.text(v.NodeVersion)
 	}
-	if len(v.TraceCarrier) != 0 {
+	if v.TraceCarrier != nil {
 		e.text("traceCarrier")
 		if v.TraceCarrier == nil {
 			e.null()
@@ -24001,7 +24001,7 @@ func (v *RunsListInput) fieldCount() int {
 	if v.WorkflowName != nil {
 		n++
 	}
-	if len(v.Status) != 0 {
+	if v.Status != nil {
 		n++
 	}
 	if v.Pagination != nil {
@@ -24018,7 +24018,7 @@ func (v *RunsListInput) encodeFields(e *encoder) {
 		e.text("workflowName")
 		e.text((*v.WorkflowName))
 	}
-	if len(v.Status) != 0 {
+	if v.Status != nil {
 		e.text("status")
 		if v.Status == nil {
 			e.null()
@@ -26546,7 +26546,7 @@ func (v *WorkflowInvokePayload) fieldCount() int {
 	if v.Recovery {
 		n++
 	}
-	if len(v.TraceCarrier) != 0 {
+	if v.TraceCarrier != nil {
 		n++
 	}
 	if v.WakeEventID != nil {
@@ -26611,7 +26611,7 @@ func (v *WorkflowInvokePayload) encodeFields(e *encoder) {
 		e.text("recovery")
 		e.bool(bool(v.Recovery))
 	}
-	if len(v.TraceCarrier) != 0 {
+	if v.TraceCarrier != nil {
 		e.text("traceCarrier")
 		if v.TraceCarrier == nil {
 			e.null()

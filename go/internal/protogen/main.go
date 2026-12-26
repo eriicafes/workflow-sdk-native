@@ -595,7 +595,7 @@ func (g *generator) structCodec(name string, fields []field, indefinite bool) {
 	fmt.Fprintf(c, "func (v *%s) fieldCount() int {\n\tn := %d\n", name, always)
 	for _, f := range fields {
 		if !f.always {
-			fmt.Fprintf(c, "\tif %s {\n\t\tn++\n\t}\n", g.present("v."+f.name, f.typ))
+			fmt.Fprintf(c, "\tif %s {\n\t\tn++\n\t}\n", g.present("v."+f.name, f.typ, f.nullable))
 		}
 	}
 	fmt.Fprintf(c, "\treturn n\n}\n\n")
@@ -606,7 +606,7 @@ func (g *generator) structCodec(name string, fields []field, indefinite bool) {
 			c.WriteString(g.encode("v."+f.name, f.typ, f.nullable, 0))
 			continue
 		}
-		fmt.Fprintf(c, "\tif %s {\n\t\te.text(%q)\n", g.present("v."+f.name, f.typ), f.key)
+		fmt.Fprintf(c, "\tif %s {\n\t\te.text(%q)\n", g.present("v."+f.name, f.typ, f.nullable), f.key)
 		if inner, ok := strings.CutPrefix(f.typ, "*"); ok && g.kind(inner) != "struct" {
 			// The guard leaves the pointer set.
 			c.WriteString(g.encode("(*v."+f.name+")", inner, false, 0))
@@ -636,10 +636,13 @@ func (g *generator) indefinite(name string) bool {
 }
 
 // present returns the condition under which serde writes a field it skips
-// when empty.
-func (g *generator) present(x, typ string) string {
+// when empty. A nullable list or map is skipped only when nil, so an empty
+// one is written.
+func (g *generator) present(x, typ string, nullable bool) string {
 	switch {
 	case strings.HasPrefix(typ, "*"):
+		return x + " != nil"
+	case nullable && (strings.HasPrefix(typ, "[]") || strings.HasPrefix(typ, "map[")):
 		return x + " != nil"
 	case strings.HasPrefix(typ, "[]"), strings.HasPrefix(typ, "map["):
 		return "len(" + x + ") != 0"
