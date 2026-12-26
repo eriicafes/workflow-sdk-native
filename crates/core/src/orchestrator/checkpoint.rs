@@ -39,7 +39,7 @@ pub(super) struct Checkpoints {
     /// A snapshot may be stored for the run (`snapshotStored`).
     stored: bool,
     /// The read of the log after a checkpoint's cursor in flight.
-    tail: Option<TailRead>,
+    pub(super) tail: Option<TailRead>,
     /// The checkpoint the next boot restores from.
     restore: Option<CheckpointSource>,
     /// The checkpoint the delivery restored from.
@@ -106,9 +106,13 @@ impl Checkpoints {
 }
 
 /// A read of the log after a checkpoint's cursor.
-struct TailRead {
+pub(super) struct TailRead {
     source: CheckpointSource,
     event_count: u64,
+    /// Why a parked heap read for can't be restored, which the delivery
+    /// reports once the read is in, as the SDK reports a parked heap of
+    /// another engine only after its tail read.
+    unusable: Option<String>,
 }
 
 /// The events before a restored checkpoint the delivery reads of the
@@ -430,7 +434,7 @@ impl OrchestratorDelivery {
             } else if !running {
                 Some("not_applicable".to_owned())
             } else {
-                parked.unusable.clone()
+                None
             };
             if let Some(reason) = miss {
                 self.parked_miss(&reason);
@@ -440,6 +444,7 @@ impl OrchestratorDelivery {
                 CheckpointSource::Parked,
                 parked.events_cursor.clone(),
                 parked.event_count,
+                parked.unusable.clone(),
             ));
         }
         // The SDK's runtime reads the run of a message stamped with no spec
@@ -542,7 +547,12 @@ impl OrchestratorDelivery {
             } => {
                 self.checkpoint.stored = true;
                 if !after_load {
-                    return self.read_tail(CheckpointSource::Storage, events_cursor, event_count);
+                    return self.read_tail(
+                        CheckpointSource::Storage,
+                        events_cursor,
+                        event_count,
+                        None,
+                    );
                 }
                 // The log holds the snapshot's events: the workflow is
                 // handed the rest, unless an event after them was consumed
@@ -574,10 +584,17 @@ impl OrchestratorDelivery {
 
     /// Reads the log after a checkpoint's cursor, with the fence its first
     /// page carries.
-    fn read_tail(&mut self, source: CheckpointSource, cursor: String, event_count: u64) -> Action {
+    fn read_tail(
+        &mut self,
+        source: CheckpointSource,
+        cursor: String,
+        event_count: u64,
+        unusable: Option<String>,
+    ) -> Action {
         self.checkpoint.tail = Some(TailRead {
             source,
             event_count,
+            unusable,
         });
         self.log = Log0::tail(cursor);
         self.read_log()
@@ -592,6 +609,7 @@ impl OrchestratorDelivery {
         let cursor = self.log.base.clone().unwrap_or_default();
         let checked = match self.log.fence {
             None => Err("missing_fence_snapshot"),
+            Some(_) if tail.unusable.is_some() => Err(tail.unusable.as_deref().unwrap_or_default()),
             Some(fence) => validate_tail(
                 tail.event_count,
                 &self.log.events,
@@ -972,9 +990,11 @@ impl OrchestratorDelivery {
         self.checkpoint.suspended = matches!(result, SandboxResult::Suspended { .. });
     }
 
-    /// Notes the sleeps a restored workflow waits on whose creation is
-    /// before its checkpoint's cursor. Reports whether one is due, so the
-    /// delivery completes it before it goes on.
+    /// Notes the sleeps, and the rate limit and lock calls waiting for a
+    /// slot, a restored workflow waits on whose creation is before its
+    /// checkpoint's cursor, as the SDK's QuickJS orchestrator times them
+    /// from its VM's pending operations. Reports whether one is due, so the
+    /// delivery completes or claims it before it goes on.
     pub(super) fn note_restored_waits(&mut self, now: Timestamp, result: &SandboxResult) -> bool {
         if self.log.restored == 0 {
             return false;
@@ -984,7 +1004,13 @@ impl OrchestratorDelivery {
         };
         let held = |id: &str| {
             self.log.events.iter().any(|event| {
-                event.correlation_id == id && matches!(event.kind, EventKind::WaitCreated(_))
+                event.correlation_id == id
+                    && matches!(
+                        event.kind,
+                        EventKind::WaitCreated(_)
+                            | EventKind::RateCreated(_)
+                            | EventKind::LockCreated(_)
+                    )
             })
         };
         let waits: Vec<super::timers::OpenWait> = operations
@@ -1001,6 +1027,32 @@ impl OrchestratorDelivery {
                     slot: None,
                     creator: String::new(),
                 }),
+                SandboxOperation::Rate {
+                    correlation_id,
+                    has_created_event: true,
+                    resume_at: Some(resume_at),
+                    created_slot: Some(slot),
+                    ..
+                } if !held(correlation_id) => Some(super::timers::OpenWait {
+                    id: correlation_id.clone(),
+                    resume_at: *resume_at,
+                    kind: super::timers::WaitKind::Rate,
+                    slot: Some(*slot),
+                    creator: String::new(),
+                }),
+                SandboxOperation::Lock {
+                    correlation_id,
+                    has_created_event: true,
+                    retry_at,
+                    created_slot: Some(slot),
+                    ..
+                } if !held(correlation_id) => Some(super::timers::OpenWait {
+                    id: correlation_id.clone(),
+                    resume_at: retry_at.unwrap_or(super::timers::UNTIMED),
+                    kind: super::timers::WaitKind::Lock,
+                    slot: Some(*slot),
+                    creator: String::new(),
+                }),
                 _ => None,
             })
             .collect();
@@ -1010,9 +1062,13 @@ impl OrchestratorDelivery {
             .iter()
             .map(|wait| wait.id.as_str())
             .collect();
-        let new_due = waits
-            .iter()
-            .any(|wait| wait.resume_at <= now && !known.contains(wait.id.as_str()));
+        let new_due = waits.iter().any(|wait| {
+            !known.contains(wait.id.as_str())
+                && match wait.kind {
+                    super::timers::WaitKind::Lock => self.lock_due(&wait.id, now),
+                    _ => wait.resume_at <= now,
+                }
+        });
         self.checkpoint.restored_waits = waits;
         new_due && !self.due_waits(now).is_empty()
     }
@@ -1044,9 +1100,23 @@ impl OrchestratorDelivery {
     }
 
     /// Takes where the workflow stopped once it was handed the delivery's
-    /// own writes before the delivery ends. `None` when it wasn't.
+    /// own writes before the delivery ends. `None` when it wasn't, and when
+    /// those writes moved it on: it made an operation the log doesn't hold,
+    /// or ended, which the delivery handles as any replay's result before it
+    /// ends, as the SDK's QuickJS orchestrator loops again on what its VM
+    /// produces.
     pub(super) fn final_fed(&mut self, result: &SandboxResult) -> Option<Action> {
         let outcome = self.checkpoint.final_feed.take()?;
+        let moved_on = match result {
+            SandboxResult::Suspended { operations } => operations
+                .iter()
+                .any(|operation| !operation.has_created_event()),
+            SandboxResult::Completed { .. } | SandboxResult::Failed { .. } => true,
+            SandboxResult::Diverged { .. } | SandboxResult::Unrestored { .. } => false,
+        };
+        if moved_on {
+            return None;
+        }
         self.note_result(result);
         if !matches!(result, SandboxResult::Suspended { .. }) {
             // The workflow the engine holds no longer matches the log.
@@ -1096,13 +1166,11 @@ impl OrchestratorDelivery {
     }
 
     /// Notes a run the delivery found ended: its QuickJS checkpoints are
-    /// dropped.
-    pub(super) fn found_ended(&mut self, run: &crate::protocol::entities::Run) {
-        self.checkpoint.found_ended = super::engine::resolve(
-            &run.execution_context,
-            self.start.workflow_vm.as_deref(),
-            &self.start.workflow_vms,
-        ) == Ok(WorkflowVm::Quickjs);
+    /// dropped and the process forgets it reached its snapshot threshold,
+    /// whatever engine it records, as the SDK's delivery does for any run
+    /// it finds ended.
+    pub(super) fn found_ended(&mut self) {
+        self.checkpoint.found_ended = true;
     }
 
     /// What the host does with the run's checkpoints as the delivery ends,

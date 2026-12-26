@@ -729,9 +729,8 @@ const earlierSpecFailure = async (v, attempt, max) => {
   read(v, {}, held, 3);
   v.replay(activation());
   v.replayed({ type: 'suspended' });
-  // The SDK's message goes on with a description of the workflow's
-  // invocation queue, which the core has no counterpart of.
-  v.diverged({ eventId: stranded.eventId, log: held, message: divergenceMessage(`Replay finished without consuming event: eventType=step_created, correlationId=${ids[0]}, eventId=${stranded.eventId}.`, stranded.eventId) });
+  // The SDK's own replay of a workflow that waits without declaring it.
+  v.diverged({ eventId: stranded.eventId, log: held, message: await unconsumedMessage(held) });
   read(v, {}, [runCreated(), runStarted()], 3, false);
   v.replay(activation());
   v.replayed({ type: 'completed', output: val('[1]') });
@@ -1985,6 +1984,23 @@ function resendUntilWindowEnds(v, write, error) {
     const [again] = v.calls(write);
     v.answer(again, error);
   }
+}
+// The SDK's message for an event of `log` no declaration consumes: its
+// replay of a workflow that waits without declaring anything.
+async function unconsumedMessage(log) {
+  const { replayWorkflow } = await import(`${SDK}/@workflow/core/dist/workflow.js`);
+  const { ReplayPayloadCache } = await import(`${SDK}/@workflow/core/dist/replay-payload-cache.js`);
+  const { dehydrateWorkflowArguments } = await import(`${SDK}/@workflow/core/dist/serialization.js`);
+  const workflowCode = 'async function workflow() { await new Promise(() => {}); }\n;globalThis.__private_workflows = new Map(); globalThis.__private_workflows.set("workflow", workflow);';
+  const at = new Date(NOW);
+  const workflowRun = { runId: RUN_ID, workflowName: 'workflow', status: 'running', input: await dehydrateWorkflowArguments([], RUN_ID, undefined, []), createdAt: at, updatedAt: at, startedAt: at, deploymentId: '', attributes: {} };
+  const events = log.map((e) => ({ ...e, createdAt: new Date(e.createdAt) }));
+  try {
+    await replayWorkflow({ workflowCode, workflowRun, events, encryptionKey: undefined, replayPayloadCache: new ReplayPayloadCache(undefined), worldCapabilities: {} });
+  } catch (error) {
+    return error.message;
+  }
+  throw new Error('the replay consumed every event');
 }
 const worldErr = (code, message, sentinel) => ({ err: { code, message, ...(sentinel ? { sentinel } : {}) } });
 const worldError = (message, status) => new errs.WorkflowWorldError(message, { status });

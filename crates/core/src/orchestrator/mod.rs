@@ -893,7 +893,11 @@ impl OrchestratorDelivery {
                     Some(Err(error)) if self.past_max_deliveries.is_some() => {
                         return self.max_deliveries_unwritten("events.list", &error);
                     }
-                    Some(Err(error)) if first && self.log.base.is_some() => {
+                    // Any page of a checkpoint's tail, as the SDK's
+                    // `loadSnapshotTail` fails whole on any page.
+                    Some(Err(error))
+                        if (first && self.log.base.is_some()) || self.checkpoint.tail.is_some() =>
+                    {
                         return self.tail_refused(&error);
                     }
                     Some(Err(error)) => return retry(call_failed("events.list", &error)),
@@ -1474,7 +1478,11 @@ impl OrchestratorDelivery {
             self.pass = Some(pass);
             return Err("the workflow stopped without a divergence".into());
         }
-        if let Some(divergence) = self.unreached(&pass) {
+        // The SDK's replay finds an event no declaration consumed only once
+        // the workflow waits; one that returns or throws first ends with it.
+        if matches!(result, ReplayResult::Suspended)
+            && let Some(divergence) = self.unreached(&pass)
+        {
             return Ok(self.recover(now, divergence));
         }
         // A replay got past the divergences: the next natural write reports
@@ -2444,6 +2452,10 @@ impl OrchestratorDelivery {
 
     /// Returns the divergence of a replay that left a declaration of the log
     /// unreached: every job was delivered, so the workflow will not reach it.
+    /// Its message is the SDK's `onUnconsumedEvent` one, with the context
+    /// `describeDivergenceContext` gives it: no invocation pending at the
+    /// event's ID, the event consumer stopped at the event among the events
+    /// of the log, with nothing parked, after the event before it.
     fn unreached(&self, pass: &Pass) -> Option<Divergence> {
         let index = self
             .log
@@ -2456,10 +2468,16 @@ impl OrchestratorDelivery {
         Some(Divergence {
             event_id: event.event_id.clone(),
             message: format!(
-                "Replay finished without consuming event: eventType={}, correlationId={}, eventId={}.",
+                "Replay could not consume event: eventType={}, correlationId={}, eventId={}. \
+                 pending at this id: none. consumer: index={index}, length={}, parked=0, \
+                 lastConsumed={}",
                 event_type_name(&event.kind),
                 event.correlation_id,
-                event.event_id.0
+                event.event_id.0,
+                self.log.events.len(),
+                index
+                    .checked_sub(1)
+                    .map_or("none", |before| self.log.events[before].event_id.0.as_str()),
             ),
         })
     }
@@ -2483,7 +2501,7 @@ impl OrchestratorDelivery {
     /// reads the run's log, with its key on the delivery's first read.
     fn run_found(&mut self, run: Run) -> Action {
         if run.status.is_terminal() {
-            self.found_ended(&run);
+            self.found_ended();
             return Action::Done(DeliveryOutcome::Ack);
         }
         // Past the most deliveries, a run of an earlier spec fails as its

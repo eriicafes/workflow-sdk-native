@@ -326,8 +326,13 @@ takes the same jobs, and the logs it writes carry no marks.
 
 A mismatch is a divergence: the code is not deterministic, or it changed under
 a running run. The core replies `Diverged`, and the SDK stops running workflow
-code and returns `Stopped`. A replay that returns with a declaration of the
-log it never reached diverges too, since every job was delivered. As the SDK
+code and returns `Stopped`. A replay that suspends with a declaration of the
+log it never reached diverges too, since every job was delivered, with the
+SDK's message (`Replay could not consume event: ...`) and the context its
+`describeDivergenceContext` gives (no invocation pending at the event's ID,
+and the consumer stopped at the event's index among the log's events, with
+nothing parked, after the event before it); one that completes or fails
+first ends with it, as the SDK's replay does. As the SDK
 does, the core then replays again within the delivery, from a fresh read of
 the run and its log. When the replay after `Limits.replayDivergenceMaxRetries`
 such recoveries (3 by default, as the SDK's

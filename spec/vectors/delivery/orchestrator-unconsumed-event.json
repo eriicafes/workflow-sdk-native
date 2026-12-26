@@ -431,7 +431,7 @@
                   "isRecoveryReplay": false,
                   "hasHookInput": false,
                   "hasWaitContinuation": false,
-                  "errorMessage": "Replay finished without consuming event: eventType=step_created, correlationId=step_01JQ8Z5K3M6G4WXDR51YHYTE1C, eventId=evnt_01JQ8Z5K3M0000000000000021.\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence"
+                  "errorMessage": "Replay could not consume event: eventType=step_created, correlationId=step_01JQ8Z5K3M6G4WXDR51YHYTE1C, eventId=evnt_01JQ8Z5K3M0000000000000021. pending at this id: none. consumer: index=2, length=3, parked=0, lastConsumed=evnt_01JQ8Z5K3M0000000000000023\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence"
                 }
               }
             ]
