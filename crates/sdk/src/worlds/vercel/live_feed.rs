@@ -45,7 +45,7 @@ use super::errors;
 use super::frames::{self, Frames};
 use super::storage::read_frames;
 use crate::wire::cbor_x::{Map, field, uint};
-use crate::worlds::{BoxFuture, EventFeed, EventsSubscribeInput, World};
+use crate::worlds::{BoxFuture, EventFeed, EventsSubscribeInput, Storage};
 
 /// How long opening the socket may take.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -416,7 +416,7 @@ mod tests {
     use super::events_socket_url;
     use crate::worlds::vercel::testing::{Api, RUN, map, step_created_meta, text};
     use crate::worlds::vercel::{Options, VercelWorld};
-    use crate::worlds::{EventsSubscribeInput, World};
+    use crate::worlds::{EventsSubscribeInput, Storage};
 
     fn frame(meta: &Value, body: &[u8]) -> Vec<u8> {
         let mut encoded = Vec::new();

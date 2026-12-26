@@ -104,8 +104,8 @@ use workflow_native_core::protocol::rules::{RulesCall, RulesLimits};
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::world::Active;
 use workflow_native_core::protocol::world::{
-    Capabilities, EventsGetInput, Features, RunsGetEncryptionKeyInput, RunsGetInput,
-    StreamsWriteMultiInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    EventsGetInput, Features, RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
+    WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use workflow_native_core::rules::errors;
 
@@ -131,7 +131,7 @@ use self::runner::{Runner, RunnerOptions};
 use crate::Error;
 use crate::worlds::{
     BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, Executor, RunsGetManyInput,
-    RunsWaitForTerminalStatusInput, Runtime, World, world_error,
+    RunsWaitForTerminalStatusInput, Runtime, World, WorldCapabilities, world_error,
 };
 
 /// The World's storage: its database, and the listening connection its
@@ -400,7 +400,7 @@ struct Inner {
     config: Arc<Config>,
     storage: Storage,
     jobs: Jobs,
-    capabilities: Capabilities,
+    capabilities: WorldCapabilities,
     spec_version: u32,
     /// How deliveries reach the app, once the World is opened.
     target: Mutex<Option<Target>>,
@@ -473,7 +473,7 @@ impl PostgresWorld {
         };
         Ok(PostgresWorld {
             inner: Arc::new(Inner {
-                capabilities: Capabilities {
+                capabilities: WorldCapabilities {
                     hook_retention: Some(Active { active: true }),
                     atomic_start_hook: Some(Active { active: true }),
                     in_band_fence: true,
@@ -486,7 +486,7 @@ impl PostgresWorld {
                     hook_force_claim: true,
                     max_concurrency: true,
                     deployment_affinity: config.deployment_id.is_some(),
-                    ..Capabilities::default()
+                    ..WorldCapabilities::default()
                 },
                 spec_version: config.spec_version,
                 feeds: feeds::Feeds::new(config.worker_concurrency),
@@ -694,16 +694,12 @@ fn rand_byte() -> u8 {
 }
 
 impl World for PostgresWorld {
-    fn capabilities(&self) -> Capabilities {
+    fn capabilities(&self) -> WorldCapabilities {
         self.inner.capabilities.clone()
     }
 
     fn spec_version(&self) -> u32 {
         self.inner.spec_version
-    }
-
-    fn get_deployment_id(&self) -> String {
-        self.inner.config.reported_deployment_id().to_owned()
     }
 
     fn base_url(&self) -> String {
@@ -730,6 +726,14 @@ impl World for PostgresWorld {
     }
 
     crate::worlds::namespace_accessors!();
+}
+
+impl crate::worlds::Queue for PostgresWorld {
+    fn get_deployment_id(&self) -> String {
+        self.inner.config.reported_deployment_id().to_owned()
+    }
+
+    crate::worlds::queue_calls!();
 }
 
 impl PostgresWorld {

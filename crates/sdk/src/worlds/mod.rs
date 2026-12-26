@@ -3,7 +3,10 @@
 //! A [`World`] holds runs, their steps, event logs, hooks and streams, and a
 //! queue, each a namespace as in `@workflow/world`: `world.runs().get(..)`,
 //! `world.events().list(..)`. Its queue hands each delivery to an
-//! [`Executor`], bound to a [`Runtime`] of the World.
+//! [`Executor`], bound to a [`Runtime`] of the World. As `@workflow/world`'s
+//! `World` extends its `Storage`, `Queue` and `Streamer`, [`World`] extends
+//! [`Storage`] (runs, steps, event logs and hooks), [`Queue`] and
+//! [`Streamer`].
 //!
 //! The members `@workflow/world` marks optional have defaults a World
 //! overrides when it does better: [`Runs::get_many`] reads each run,
@@ -68,9 +71,9 @@ pub use workflow_native_core::protocol::queue::{
     QueueInput, QueueMeta, QueueOptions, QueuePayload, QueueResult, WorkflowInvokePayload,
 };
 pub use workflow_native_core::protocol::world::{
-    Capabilities, EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput,
-    EventsGetInput, EventsListInput, EventsPage, Features, LockTickParams, LockTickResult,
-    RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
+    Capabilities as WorldCapabilities, EventBatchResult, EventResult, EventsCreateBatchInput,
+    EventsCreateInput, EventsGetInput, EventsListInput, EventsPage, Features, LockTickParams,
+    LockTickResult, RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
     WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 
@@ -88,7 +91,7 @@ pub(crate) use self::dispatch::{call, queue_each};
     feature = "remote",
     feature = "postgres"
 ))]
-pub(crate) use self::dispatch::{namespace_accessors, serve_namespaces, served_flag};
+pub(crate) use self::dispatch::{namespace_accessors, queue_calls, serve_namespaces, served_flag};
 #[cfg(any(
     feature = "local",
     feature = "vercel",
@@ -109,7 +112,7 @@ pub(crate) use self::streams::direct_write_session;
 pub use self::streams::{
     StreamWriteSession, Streams, StreamsCreateWriteSessionInput, create_write_session,
 };
-pub use self::world::{Events, Hooks, Runs, Steps, World, get_each};
+pub use self::world::{Events, Hooks, Queue, Runs, Steps, Storage, Streamer, World, get_each};
 pub use crate::clock::Clock;
 pub use crate::runtime::{BoundExecutor, Executor, Runtime};
 

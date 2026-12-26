@@ -211,7 +211,8 @@ pub(crate) async fn client_call(
 
 /// Serves a World's namespaces from a type's protocol calls: its inherent
 /// `dispatch(WorldCall)`, `dispatch_client(ClientCall)` and
-/// `hook_by_token(HooksGetByTokenInput)`.
+/// `hook_by_token(HooksGetByTokenInput)`. It implements the namespaces and
+/// [`Storage`] and [`Streamer`], whose accessors return the World itself.
 ///
 /// The optional members keep their defaults unless named, in this order,
 /// each with an inherent method of the member's signature that serves it:
@@ -261,6 +262,25 @@ macro_rules! serve_namespaces {
                     ),
                     ..features
                 }
+            }
+        }
+        impl crate::worlds::Storage for $world {
+            fn runs(&self) -> &dyn crate::worlds::Runs {
+                self
+            }
+            fn steps(&self) -> &dyn crate::worlds::Steps {
+                self
+            }
+            fn events(&self) -> &dyn crate::worlds::Events {
+                self
+            }
+            fn hooks(&self) -> &dyn crate::worlds::Hooks {
+                self
+            }
+        }
+        impl crate::worlds::Streamer for $world {
+            fn streams(&self) -> &dyn crate::worlds::Streams {
+                self
             }
         }
         impl crate::worlds::Runs for $world {
@@ -977,10 +997,11 @@ macro_rules! served_flag {
 ))]
 pub(crate) use served_flag;
 
-/// The namespace accessors, queue calls and features of a World whose type
-/// serves them with [`serve_namespaces`]. Its features are those of its
-/// inherent `base_features()`, with the flags of the batch and feed members
-/// its namespaces serve, so a World can't serve one without listing it.
+/// The features and the lock and analytics accessors of a World whose
+/// type serves its namespaces with [`serve_namespaces`]. Its features are
+/// those of its inherent `base_features()`, with the flags of the batch and
+/// feed members its namespaces serve, so a World can't serve one without
+/// listing it.
 #[cfg(any(
     feature = "local",
     feature = "vercel",
@@ -992,21 +1013,6 @@ macro_rules! namespace_accessors {
         fn features(&self) -> crate::worlds::Features {
             self.served_features(self.base_features())
         }
-        fn runs(&self) -> &dyn crate::worlds::Runs {
-            self
-        }
-        fn steps(&self) -> &dyn crate::worlds::Steps {
-            self
-        }
-        fn events(&self) -> &dyn crate::worlds::Events {
-            self
-        }
-        fn hooks(&self) -> &dyn crate::worlds::Hooks {
-            self
-        }
-        fn streams(&self) -> &dyn crate::worlds::Streams {
-            self
-        }
         fn locks(&self) -> Option<&dyn crate::worlds::WorldLocks> {
             crate::worlds::World::capabilities(self)
                 .lock_ticks
@@ -1017,6 +1023,27 @@ macro_rules! namespace_accessors {
                 .analytics
                 .then_some(self as _)
         }
+    };
+}
+#[cfg(any(
+    feature = "local",
+    feature = "vercel",
+    feature = "remote",
+    feature = "postgres"
+))]
+pub(crate) use namespace_accessors;
+
+/// The queue calls of a World whose type serves its namespaces with
+/// [`serve_namespaces`], made with its inherent `dispatch(WorldCall)`, for
+/// its [`Queue`] implementation.
+#[cfg(any(
+    feature = "local",
+    feature = "vercel",
+    feature = "remote",
+    feature = "postgres"
+))]
+macro_rules! queue_calls {
+    () => {
         fn queue(
             &self,
             input: crate::worlds::QueueInput,
@@ -1063,10 +1090,10 @@ macro_rules! namespace_accessors {
     feature = "remote",
     feature = "postgres"
 ))]
-pub(crate) use namespace_accessors;
+pub(crate) use queue_calls;
 
 /// Queues a batch's messages one at a time.
-pub(crate) async fn queue_each<W: World + ?Sized>(
+pub(crate) async fn queue_each<W: Queue + ?Sized>(
     world: &W,
     input: QueueBatchInput,
 ) -> QueueBatchResult {

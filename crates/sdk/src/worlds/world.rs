@@ -1,13 +1,59 @@
-//! The World trait and its storage namespaces.
+//! The World trait, the SDK interfaces it extends and its storage
+//! namespaces.
 
 use std::time::Duration;
 
 use super::*;
 
-/// A World: runs, their event logs, hooks and streams, and a queue.
-pub trait World: Send + Sync + 'static {
+/// A World's storage, the Workflow SDK's `Storage` interface: its runs,
+/// steps, event logs and hooks.
+pub trait Storage: Send + Sync {
+    /// The World's runs.
+    fn runs(&self) -> &dyn Runs;
+
+    /// The World's steps.
+    fn steps(&self) -> &dyn Steps;
+
+    /// The World's event logs.
+    fn events(&self) -> &dyn Events;
+
+    /// The World's hooks.
+    fn hooks(&self) -> &dyn Hooks;
+}
+
+/// A World's queue, the Workflow SDK's `Queue` interface.
+pub trait Queue: Send + Sync {
+    /// The deployment this process runs, when the World has deployments, as
+    /// the Workflow SDK's `getDeploymentId()`.
+    fn get_deployment_id(&self) -> String {
+        String::new()
+    }
+
+    /// Queues one message.
+    fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>>;
+
+    /// Queues messages on one queue; each succeeds or fails on its own. By
+    /// default it queues them one at a time.
+    fn queue_batch(
+        &self,
+        input: QueueBatchInput,
+    ) -> BoxFuture<'_, Result<QueueBatchResult, WorldError>> {
+        Box::pin(async move { Ok(queue_each(self, input).await) })
+    }
+}
+
+/// A World's streams, the Workflow SDK's `Streamer` interface.
+pub trait Streamer: Send + Sync {
+    /// The World's streams.
+    fn streams(&self) -> &dyn Streams;
+}
+
+/// A World: runs, their event logs, hooks and streams, and a queue. It is
+/// the Workflow SDK's `World`, which extends [`Storage`], [`Queue`] and
+/// [`Streamer`].
+pub trait World: Storage + Queue + Streamer + 'static {
     /// What the World supports, which the core reads.
-    fn capabilities(&self) -> Capabilities;
+    fn capabilities(&self) -> WorldCapabilities;
 
     /// What else the World serves beyond its capabilities, such as batch
     /// writes and analytics. None by default. `get_many`, `cancel_many` and
@@ -31,12 +77,6 @@ pub trait World: Send + Sync + 'static {
     /// `mintedSpecVersion` picks it.
     fn spec_version(&self) -> u32 {
         self.capabilities().minted_spec_version()
-    }
-
-    /// The deployment this process runs, when the World has deployments, as
-    /// the Workflow SDK's `getDeploymentId()`.
-    fn get_deployment_id(&self) -> String {
-        String::new()
     }
 
     /// The environment the World writes in, such as Vercel's `production`,
@@ -97,33 +137,6 @@ pub trait World: Send + Sync + 'static {
         id
     }
 
-    /// The World's runs.
-    fn runs(&self) -> &dyn Runs;
-
-    /// The World's steps.
-    fn steps(&self) -> &dyn Steps;
-
-    /// The World's event logs.
-    fn events(&self) -> &dyn Events;
-
-    /// The World's hooks.
-    fn hooks(&self) -> &dyn Hooks;
-
-    /// The World's streams.
-    fn streams(&self) -> &dyn Streams;
-
-    /// Queues one message.
-    fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>>;
-
-    /// Queues messages on one queue; each succeeds or fails on its own. By
-    /// default it queues them one at a time.
-    fn queue_batch(
-        &self,
-        input: QueueBatchInput,
-    ) -> BoxFuture<'_, Result<QueueBatchResult, WorldError>> {
-        Box::pin(async move { Ok(queue_each(self, input).await) })
-    }
-
     /// The lock tick method, on a World that declares `lockTicks`.
     fn locks(&self) -> Option<&dyn WorldLocks> {
         None
@@ -144,8 +157,49 @@ pub trait World: Send + Sync + 'static {
     }
 }
 
+impl<W: Storage + ?Sized> Storage for Arc<W> {
+    fn runs(&self) -> &dyn Runs {
+        (**self).runs()
+    }
+
+    fn steps(&self) -> &dyn Steps {
+        (**self).steps()
+    }
+
+    fn events(&self) -> &dyn Events {
+        (**self).events()
+    }
+
+    fn hooks(&self) -> &dyn Hooks {
+        (**self).hooks()
+    }
+}
+
+impl<W: Queue + ?Sized> Queue for Arc<W> {
+    fn get_deployment_id(&self) -> String {
+        (**self).get_deployment_id()
+    }
+
+    fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
+        (**self).queue(input)
+    }
+
+    fn queue_batch(
+        &self,
+        input: QueueBatchInput,
+    ) -> BoxFuture<'_, Result<QueueBatchResult, WorldError>> {
+        (**self).queue_batch(input)
+    }
+}
+
+impl<W: Streamer + ?Sized> Streamer for Arc<W> {
+    fn streams(&self) -> &dyn Streams {
+        (**self).streams()
+    }
+}
+
 impl<W: World + ?Sized> World for Arc<W> {
-    fn capabilities(&self) -> Capabilities {
+    fn capabilities(&self) -> WorldCapabilities {
         (**self).capabilities()
     }
 
@@ -155,10 +209,6 @@ impl<W: World + ?Sized> World for Arc<W> {
 
     fn spec_version(&self) -> u32 {
         (**self).spec_version()
-    }
-
-    fn get_deployment_id(&self) -> String {
-        (**self).get_deployment_id()
     }
 
     fn get_environment(&self) -> String {
@@ -187,37 +237,6 @@ impl<W: World + ?Sized> World for Arc<W> {
 
     fn tag_run_id(&self, id: String, region: &str) -> String {
         (**self).tag_run_id(id, region)
-    }
-
-    fn runs(&self) -> &dyn Runs {
-        (**self).runs()
-    }
-
-    fn steps(&self) -> &dyn Steps {
-        (**self).steps()
-    }
-
-    fn events(&self) -> &dyn Events {
-        (**self).events()
-    }
-
-    fn hooks(&self) -> &dyn Hooks {
-        (**self).hooks()
-    }
-
-    fn streams(&self) -> &dyn Streams {
-        (**self).streams()
-    }
-
-    fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
-        (**self).queue(input)
-    }
-
-    fn queue_batch(
-        &self,
-        input: QueueBatchInput,
-    ) -> BoxFuture<'_, Result<QueueBatchResult, WorldError>> {
-        (**self).queue_batch(input)
     }
 
     fn locks(&self) -> Option<&dyn WorldLocks> {

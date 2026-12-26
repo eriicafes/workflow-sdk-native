@@ -868,7 +868,7 @@ mod tests {
     use super::*;
     use crate::runtime::{Executor, Runtime};
     use crate::worlds::local::LocalWorld;
-    use crate::worlds::{Capabilities, Features, HooksGetByTokenInput};
+    use crate::worlds::{Features, HooksGetByTokenInput, Queue, Storage, WorldCapabilities};
 
     /// Executes nothing, so the runs stay as the start left them.
     struct Idle;
@@ -951,7 +951,7 @@ mod tests {
     }
 
     impl World for Flaky {
-        fn capabilities(&self) -> Capabilities {
+        fn capabilities(&self) -> WorldCapabilities {
             self.world.capabilities()
         }
 
@@ -960,6 +960,10 @@ mod tests {
         }
 
         crate::worlds::namespace_accessors!();
+    }
+
+    impl Queue for Flaky {
+        crate::worlds::queue_calls!();
     }
 
     impl Flaky {

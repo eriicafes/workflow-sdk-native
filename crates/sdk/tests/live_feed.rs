@@ -117,11 +117,11 @@ mod local {
     use workflow::Registry;
     use workflow::worlds::local::LocalWorld;
     use workflow::worlds::{
-        Analytics, BoxFuture, Capabilities, Event, EventBatchResult, EventFeed, EventResult,
-        Events, EventsCreateBatchInput, EventsCreateInput, EventsGetInput,
-        EventsListByCorrelationIdInput, EventsListInput, EventsPage, EventsSubscribeInput,
-        Executor, Features, Hooks, Page, QueueBatchInput, QueueBatchResult, QueueHandlerResult,
-        QueueInput, QueueMeta, QueuePayload, QueueResult, Runs, Runtime, Steps, Streams, World,
+        Analytics, BoxFuture, Event, EventBatchResult, EventFeed, EventResult, Events,
+        EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListByCorrelationIdInput,
+        EventsListInput, EventsPage, EventsSubscribeInput, Executor, Features, Hooks, Page, Queue,
+        QueueBatchInput, QueueBatchResult, QueueHandlerResult, QueueInput, QueueMeta, QueuePayload,
+        QueueResult, Runs, Runtime, Steps, Storage, Streamer, Streams, World, WorldCapabilities,
         WorldError, WorldErrorCode, WorldLocks, world_error,
     };
 
@@ -221,7 +221,7 @@ mod local {
     }
 
     impl World for Pushless {
-        fn capabilities(&self) -> Capabilities {
+        fn capabilities(&self) -> WorldCapabilities {
             self.inner.capabilities()
         }
 
@@ -233,6 +233,16 @@ mod local {
             self.inner.spec_version()
         }
 
+        fn locks(&self) -> Option<&dyn WorldLocks> {
+            self.inner.locks()
+        }
+
+        fn analytics(&self) -> Option<&dyn Analytics> {
+            self.inner.analytics()
+        }
+    }
+
+    impl Storage for Pushless {
         fn runs(&self) -> &dyn Runs {
             self.inner.runs()
         }
@@ -248,11 +258,9 @@ mod local {
         fn hooks(&self) -> &dyn Hooks {
             self.inner.hooks()
         }
+    }
 
-        fn streams(&self) -> &dyn Streams {
-            self.inner.streams()
-        }
-
+    impl Queue for Pushless {
         fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
             self.inner.queue(input)
         }
@@ -263,13 +271,11 @@ mod local {
         ) -> BoxFuture<'_, Result<QueueBatchResult, WorldError>> {
             self.inner.queue_batch(input)
         }
+    }
 
-        fn locks(&self) -> Option<&dyn WorldLocks> {
-            self.inner.locks()
-        }
-
-        fn analytics(&self) -> Option<&dyn Analytics> {
-            self.inner.analytics()
+    impl Streamer for Pushless {
+        fn streams(&self) -> &dyn Streams {
+            self.inner.streams()
         }
     }
 

@@ -17,7 +17,9 @@ use tokio::net::TcpListener;
 use workflow::server::{Options, RemoteExecutor, handler};
 use workflow::worlds::local::{Config as LocalConfig, LocalWorld};
 use workflow::worlds::remote::{self, Config, QueueHandler, RemoteWorld};
-use workflow::worlds::{Payload, StreamRef, StreamsGetChunksInput, StreamsWriteMultiInput, World};
+use workflow::worlds::{
+    Payload, StreamRef, Streamer, StreamsGetChunksInput, StreamsWriteMultiInput, World,
+};
 use workflow::{Client, Registry, step, workflow};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Millis;

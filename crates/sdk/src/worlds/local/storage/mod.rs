@@ -42,8 +42,7 @@ use workflow_native_protocol::status::{Status, WaitStatus};
 use workflow_native_protocol::store::{StoreAnswer, StoreConfig};
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::{
-    Active, Capabilities, EventResult, EventsCreateInput, WorldCall, WorldError, WorldErrorCode,
-    WorldResult,
+    Active, EventResult, EventsCreateInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use workflow_native_protocol::{SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
 
@@ -54,7 +53,7 @@ use workflow_native_core::rules::{self, attributes, errors};
 use self::events::{Fail, Limits};
 use self::store::{Store, StoreError, StoreResult};
 use crate::clock::Clock;
-use crate::worlds::StoreTransaction;
+use crate::worlds::{StoreTransaction, WorldCapabilities};
 
 /// The data directory world-local uses when none is set.
 pub const DEFAULT_DATA_DIR: &str = ".workflow-data";
@@ -284,8 +283,8 @@ impl Storage {
 
     /// The capabilities world-local declares for its storage. The queue's,
     /// such as `maxConcurrency`, are its host's.
-    pub fn capabilities(&self) -> Capabilities {
-        Capabilities {
+    pub fn capabilities(&self) -> WorldCapabilities {
+        WorldCapabilities {
             hook_retention: Some(Active { active: true }),
             atomic_start_hook: Some(Active { active: true }),
             in_band_fence: true,
@@ -295,7 +294,7 @@ impl Storage {
             hook_resume_dedup: true,
             hook_force_claim: true,
             deployment_affinity: self.config.deployment_affinity,
-            ..Capabilities::default()
+            ..WorldCapabilities::default()
         }
     }
 

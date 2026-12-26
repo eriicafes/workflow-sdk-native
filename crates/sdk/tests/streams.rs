@@ -13,7 +13,7 @@ use workflow::devalue::Uint8Array;
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::worlds::{StreamRef, StreamsWriteMultiInput, World};
+use workflow::worlds::{StreamRef, Streamer, StreamsWriteMultiInput};
 use workflow::{
     Client, ReadableStream, Registry, WorkflowReadableStreamOptions, WritableStream, step, workflow,
 };

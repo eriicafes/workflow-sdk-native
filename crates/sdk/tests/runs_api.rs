@@ -12,7 +12,7 @@ mod support;
 use support::AppendOnlyWorld;
 use workflow::worlds::{
     CancelOutcome, DeleteDataOutcome, EventsListInput, HooksGetByTokenInput, Run as RunEntity,
-    RunsGetInput, World,
+    RunsGetInput, Storage,
 };
 use workflow::{Client, Registry, Run, StopSleepOptions, step, workflow};
 use workflow_native_core::protocol::event::{EventKind, EventType, JsonValue};

@@ -16,15 +16,15 @@ use workflow_native_core::protocol::entities::{Hook, Run};
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::QueueResult;
 use workflow_native_core::protocol::world::{
-    Capabilities, EventBatchResult, EventResult, Features, Spec, WorldCall, WorldError,
-    WorldErrorCode, WorldResult,
+    EventBatchResult, EventResult, Features, Spec, WorldCall, WorldError, WorldErrorCode,
+    WorldResult,
 };
 
 use crate::wire::{
     self, FrameReader, drop_empty, fill, flag, from_wire, get, incoming, int, integer, map, set,
     take, text, to_wire,
 };
-use crate::worlds::{BoxFuture, World, unsupported, world_error};
+use crate::worlds::{BoxFuture, Queue, World, WorldCapabilities, unsupported, world_error};
 
 /// How [`RemoteWorld::connect`] reaches the server.
 #[derive(Clone, Debug, Default)]
@@ -398,19 +398,12 @@ impl RemoteWorld {
 }
 
 impl World for RemoteWorld {
-    fn capabilities(&self) -> Capabilities {
+    fn capabilities(&self) -> WorldCapabilities {
         self.inner.spec.capabilities.clone()
     }
 
     fn spec_version(&self) -> u32 {
         self.inner.spec.spec_version
-    }
-
-    fn get_deployment_id(&self) -> String {
-        self.inner
-            .deployment_id
-            .clone()
-            .unwrap_or_else(|| self.inner.spec.deployment_id.clone())
     }
 
     /// The configured base URL, else
@@ -458,6 +451,17 @@ impl World for RemoteWorld {
     }
 
     crate::worlds::namespace_accessors!();
+}
+
+impl Queue for RemoteWorld {
+    fn get_deployment_id(&self) -> String {
+        self.inner
+            .deployment_id
+            .clone()
+            .unwrap_or_else(|| self.inner.spec.deployment_id.clone())
+    }
+
+    crate::worlds::queue_calls!();
 }
 
 impl RemoteWorld {

@@ -52,8 +52,8 @@ use workflow_native_core::protocol::event::Event;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::world::{
-    Capabilities, Features, RunsGetEncryptionKeyInput, RunsGetInput, WorldCall, WorldError,
-    WorldErrorCode, WorldResult,
+    Features, RunsGetEncryptionKeyInput, RunsGetInput, WorldCall, WorldError, WorldErrorCode,
+    WorldResult,
 };
 
 use self::storage::Storage;
@@ -61,8 +61,8 @@ use crate::Error;
 use crate::queue::{MemoryQueue, QueueConfig};
 use crate::worlds::{
     BoundExecutor, BoxFuture, Clock, EventFeed, EventsSubscribeInput, Executor, QueueInput,
-    RunsWaitForTerminalStatusInput, Runtime, World, default_base_url, normalize_base_url,
-    world_error,
+    RunsWaitForTerminalStatusInput, Runtime, World, WorldCapabilities, default_base_url,
+    normalize_base_url, world_error,
 };
 
 /// The environment variable that sets the app's base URL when the
@@ -121,7 +121,7 @@ pub struct LocalWorld {
 
 struct Inner {
     dir: PathBuf,
-    capabilities: Capabilities,
+    capabilities: WorldCapabilities,
     spec_version: u32,
     analytics: bool,
     base_url: Option<String>,
@@ -215,7 +215,7 @@ impl LocalWorld {
         let world = LocalWorld {
             inner: Arc::new(Inner {
                 dir,
-                capabilities: Capabilities {
+                capabilities: WorldCapabilities {
                     // The queue delivers a run's orchestrator messages one
                     // at a time.
                     max_concurrency: true,
@@ -419,7 +419,7 @@ impl Feed {
 }
 
 impl World for LocalWorld {
-    fn capabilities(&self) -> Capabilities {
+    fn capabilities(&self) -> WorldCapabilities {
         self.inner.capabilities.clone()
     }
 
@@ -460,6 +460,10 @@ impl World for LocalWorld {
     }
 
     crate::worlds::namespace_accessors!();
+}
+
+impl crate::worlds::Queue for LocalWorld {
+    crate::worlds::queue_calls!();
 }
 
 impl crate::worlds::Store for LocalWorld {

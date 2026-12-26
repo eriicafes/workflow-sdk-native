@@ -397,7 +397,7 @@ async fn hooks_resume_workflows() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn workflows_start_and_await_child_runs() {
-    use workflow::worlds::{RunsGetInput, World};
+    use workflow::worlds::{RunsGetInput, Storage};
     use workflow_native_core::protocol::event::JsonValue;
     use workflow_native_core::protocol::ids::RunId;
 
@@ -451,7 +451,7 @@ async fn a_failed_child_fails_its_wait() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_a_child_over_rpc_ends_its_parents_wait() {
     use ciborium::value::Value;
-    use workflow::worlds::{EventsListInput, HooksGetByTokenInput, World};
+    use workflow::worlds::{EventsListInput, HooksGetByTokenInput, Storage};
     use workflow_native_core::protocol::event::EventType;
     use workflow_native_core::protocol::ids::RunId;
 
@@ -523,7 +523,7 @@ async fn cancelling_a_child_over_rpc_ends_its_parents_wait() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn results_of_runs_whose_data_was_deleted_are_expired() {
-    use workflow::worlds::{RunsDeleteDataManyInput, World};
+    use workflow::worlds::{RunsDeleteDataManyInput, Storage};
     use workflow_native_core::protocol::ids::RunId;
 
     let (world, client) = worker();
@@ -675,7 +675,7 @@ async fn stream_chunks(
 /// whole.
 #[tokio::test(flavor = "multi_thread")]
 async fn frozen_step_values_are_stored_as_state_references() {
-    use workflow::worlds::{StepsListInput, World};
+    use workflow::worlds::{StepsListInput, Storage};
     use workflow_native_core::protocol::ids::RunId;
 
     let (world, client) = worker();
@@ -710,7 +710,7 @@ async fn frozen_step_values_are_stored_as_state_references() {
 /// written whole, as the Workflow SDK writes a new object.
 #[tokio::test(flavor = "multi_thread")]
 async fn frozen_values_are_known_by_identity() {
-    use workflow::worlds::{StepsListInput, World};
+    use workflow::worlds::{StepsListInput, Storage};
     use workflow_native_core::protocol::ids::RunId;
 
     let (world, client) = worker();

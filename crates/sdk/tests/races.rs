@@ -13,7 +13,7 @@ use workflow::future::{Either, any, race, select, timeout};
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::worlds::{EventsListInput, World};
+use workflow::worlds::{EventsListInput, Storage};
 use workflow::{Client, Limits, Registry, step, workflow};
 use workflow_native_core::protocol::event::EventKind;
 use workflow_native_core::protocol::ids::RunId;

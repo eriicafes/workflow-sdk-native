@@ -11,7 +11,7 @@ use std::time::Duration;
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::worlds::{QueueInput, QueuePayload, WorkflowInvokePayload, World};
+use workflow::worlds::{Queue, QueueInput, QueuePayload, WorkflowInvokePayload};
 use workflow::{
     Client, Registry, WorkflowLifecycleHooks, register_lifecycle_hooks, step, workflow,
 };

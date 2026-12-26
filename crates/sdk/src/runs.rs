@@ -735,7 +735,9 @@ mod tests {
     use crate::runtime::{Executor, Runtime};
     use crate::start::StartOptions;
     use crate::worlds::local::LocalWorld;
-    use crate::worlds::{BoxFuture, Capabilities, Features, Hook, HooksGetByTokenInput};
+    use crate::worlds::{
+        BoxFuture, Features, Hook, HooksGetByTokenInput, Queue, Storage, WorldCapabilities,
+    };
 
     /// Executes nothing, so the runs stay as their start left them.
     struct Idle;
@@ -813,7 +815,7 @@ mod tests {
     }
 
     impl World for Batch {
-        fn capabilities(&self) -> Capabilities {
+        fn capabilities(&self) -> WorldCapabilities {
             self.world.capabilities()
         }
 
@@ -822,6 +824,10 @@ mod tests {
         }
 
         crate::worlds::namespace_accessors!();
+    }
+
+    impl Queue for Batch {
+        crate::worlds::queue_calls!();
     }
 
     impl Batch {

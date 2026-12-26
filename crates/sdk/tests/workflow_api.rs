@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::worlds::{HooksGetByTokenInput, RunsGetInput, World};
+use workflow::worlds::{HooksGetByTokenInput, RunsGetInput, Storage};
 use workflow::{
     Client, HookOptions, Registry, SetAttributesOptions, TypedHook, WorkflowMetadata, define_hook,
     step, workflow,

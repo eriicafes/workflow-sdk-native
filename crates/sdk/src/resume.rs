@@ -426,7 +426,7 @@ mod world_tests {
     use workflow_native_core::protocol::world::{EventResult, WorldCall, WorldResult};
 
     use super::*;
-    use crate::worlds::{BoxFuture, Capabilities, Features, World, unsupported};
+    use crate::worlds::{BoxFuture, Features, Queue, World, WorldCapabilities, unsupported};
 
     /// A World that answers hook lookups, event writes and queueings as it
     /// is scripted to, and records the writes and queueings.
@@ -518,10 +518,10 @@ mod world_tests {
     }
 
     impl World for Scripted {
-        fn capabilities(&self) -> Capabilities {
-            Capabilities {
+        fn capabilities(&self) -> WorldCapabilities {
+            WorldCapabilities {
                 hook_resume_dedup: true,
-                ..Capabilities::default()
+                ..WorldCapabilities::default()
             }
         }
 
@@ -530,6 +530,10 @@ mod world_tests {
         }
 
         crate::worlds::namespace_accessors!();
+    }
+
+    impl Queue for Scripted {
+        crate::worlds::queue_calls!();
     }
 
     impl Scripted {

@@ -18,9 +18,9 @@ use workflow::server::{Middleware, Options, WEBHOOK_PATH};
 use workflow::worlds::local::LocalWorld;
 use workflow::worlds::remote::{self, Config, RemoteWorld};
 use workflow::worlds::{
-    BoxFuture, Executor, HooksGetByTokenInput, Payload, QueueHandlerResult, QueueMeta,
-    QueuePayload, Runtime, StreamRef, StreamsCreateWriteSessionInput, StreamsGetChunksInput, World,
-    create_write_session,
+    BoxFuture, Executor, HooksGetByTokenInput, Payload, Queue, QueueHandlerResult, QueueMeta,
+    QueuePayload, Runtime, Storage, StreamRef, Streamer, StreamsCreateWriteSessionInput,
+    StreamsGetChunksInput, World, create_write_session,
 };
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Millis;
@@ -567,7 +567,7 @@ async fn the_client_handshakes_and_calls() {
 async fn the_optional_run_members_are_forwarded() {
     use workflow::worlds::{
         BulkCancelWorkflowRunsRequest, ResolveData, RunsGetManyInput,
-        RunsWaitForTerminalStatusInput, WorldErrorCode,
+        RunsWaitForTerminalStatusInput, Storage, WorldErrorCode,
     };
     let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let run = RunId(create_run(&base, "wf").await);

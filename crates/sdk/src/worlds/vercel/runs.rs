@@ -334,7 +334,7 @@ mod tests {
     };
     use crate::worlds::{
         BulkCancelWorkflowRunsRequest, CancelOutcome, RunsGetManyInput,
-        RunsWaitForTerminalStatusInput, World,
+        RunsWaitForTerminalStatusInput, Storage,
     };
 
     fn run(id: &str, status: &str) -> Value {

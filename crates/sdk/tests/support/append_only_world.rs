@@ -24,15 +24,15 @@ use std::time::Duration;
 use tokio::sync::{Notify, watch};
 use workflow::worlds::store::call;
 use workflow::worlds::{
-    BoundExecutor, BoxFuture, Capabilities, Clock, DeleteDataOutcome, DeleteDataResult,
-    DeleteDataSummary, DeleteRunDataResult, Event, EventResult, Events, EventsCreateInput,
-    EventsGetInput, EventsListByCorrelationIdInput, EventsListInput, EventsPage, Executor,
-    Features, Hook, Hooks, HooksGetByTokenInput, HooksGetInput, HooksListInput, Page, Pagination,
-    Payload, QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult, ResolveData,
-    Run, RunRef, Runs, RunsDeleteDataManyInput, RunsGetInput, RunsListInput, Runtime, SortOrder,
-    Step, Steps, StepsGetInput, StepsListInput, Store, StoreTransaction, StreamChunksPage,
-    StreamInfo, StreamRef, Streams, StreamsGetChunksInput, StreamsWriteMultiInput, World,
-    WorldError, WorldErrorCode, WorldResult, world_error,
+    BoundExecutor, BoxFuture, Clock, DeleteDataOutcome, DeleteDataResult, DeleteDataSummary,
+    DeleteRunDataResult, Event, EventResult, Events, EventsCreateInput, EventsGetInput,
+    EventsListByCorrelationIdInput, EventsListInput, EventsPage, Executor, Features, Hook, Hooks,
+    HooksGetByTokenInput, HooksGetInput, HooksListInput, Page, Pagination, Payload,
+    QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult, ResolveData, Run, RunRef,
+    Runs, RunsDeleteDataManyInput, RunsGetInput, RunsListInput, Runtime, SortOrder, Step, Steps,
+    StepsGetInput, StepsListInput, Storage, Store, StoreTransaction, StreamChunksPage, StreamInfo,
+    StreamRef, Streamer, Streams, StreamsGetChunksInput, StreamsWriteMultiInput, World,
+    WorldCapabilities, WorldError, WorldErrorCode, WorldResult, world_error,
 };
 use workflow_native_core::protocol::client::StreamChunk;
 use workflow_native_core::protocol::entities::Wait;
@@ -209,8 +209,8 @@ impl AppendOnlyWorld {
 }
 
 impl World for AppendOnlyWorld {
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
+    fn capabilities(&self) -> WorldCapabilities {
+        WorldCapabilities {
             hook_retention: Some(Active { active: true }),
             atomic_start_hook: Some(Active { active: true }),
             max_concurrency: true,
@@ -220,7 +220,7 @@ impl World for AppendOnlyWorld {
             locks: true,
             hook_resume_dedup: true,
             hook_force_claim: true,
-            ..Capabilities::default()
+            ..WorldCapabilities::default()
         }
     }
 
@@ -242,7 +242,9 @@ impl World for AppendOnlyWorld {
             Ok(())
         })
     }
+}
 
+impl Storage for AppendOnlyWorld {
     fn runs(&self) -> &dyn Runs {
         self
     }
@@ -258,14 +260,18 @@ impl World for AppendOnlyWorld {
     fn hooks(&self) -> &dyn Hooks {
         self
     }
+}
 
-    fn streams(&self) -> &dyn Streams {
-        self
-    }
-
+impl workflow::worlds::Queue for AppendOnlyWorld {
     fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
         let result = self.inner.queue.enqueue(input, self.now());
         Box::pin(std::future::ready(result))
+    }
+}
+
+impl Streamer for AppendOnlyWorld {
+    fn streams(&self) -> &dyn Streams {
+        self
     }
 }
 

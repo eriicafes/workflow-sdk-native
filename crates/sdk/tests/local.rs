@@ -63,7 +63,7 @@ async fn runs_are_stored_in_the_data_directory() {
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
     use workflow::DeploymentId;
-    use workflow::worlds::{RunsGetInput, World};
+    use workflow::worlds::{Queue, RunsGetInput, Storage};
     use workflow_native_core::protocol::ids::RunId;
 
     let dir = data_dir("latest");
@@ -88,7 +88,7 @@ async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn start_options_are_set_on_the_created_run() {
-    use workflow::worlds::{HooksGetByTokenInput, RunsGetInput, World};
+    use workflow::worlds::{HooksGetByTokenInput, RunsGetInput, Storage};
     use workflow::{RunRetention, StartHookOptions, StartOptions};
     use workflow_native_core::protocol::ids::RunId;
 
@@ -251,7 +251,7 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
             .map(|(_, value)| value),
         _ => None,
     };
-    let deployment = workflow::worlds::World::get_deployment_id(&world);
+    let deployment = workflow::worlds::Queue::get_deployment_id(&world);
     assert_eq!(output, Some(Value::Text(deployment)));
     let get = http::Request::get("/v1/workflow/rpc")
         .body(Bytes::new())
@@ -294,7 +294,9 @@ async fn reopening_queues_runs_that_have_not_ended() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn client_calls_read_the_data_directory() {
-    use workflow::worlds::{RunsListInput, StreamsGetChunksInput, StreamsWriteMultiInput, World};
+    use workflow::worlds::{
+        RunsListInput, Storage, Streamer, StreamsGetChunksInput, StreamsWriteMultiInput, World,
+    };
     use workflow_native_core::protocol::ids::RunId;
 
     let dir = data_dir("client");
@@ -481,7 +483,7 @@ async fn optional_world_members_are_served() {
     use futures_util::StreamExt;
     use workflow::worlds::{
         BulkCancelWorkflowRunsRequest, EventsSubscribeInput, ResolveData, RunsGetManyInput,
-        RunsWaitForTerminalStatusInput, World, WorldErrorCode,
+        RunsWaitForTerminalStatusInput, Storage, World, WorldErrorCode,
     };
     use workflow_native_core::protocol::ids::RunId;
     use workflow_native_core::protocol::status::Status;

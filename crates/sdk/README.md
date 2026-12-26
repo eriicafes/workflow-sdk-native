@@ -918,7 +918,11 @@ Worlds without deployments start them on the current deployment.
 ## Writing a World
 
 A World implements `workflow::worlds::World` and its namespaces, as
-`@workflow/world` defines them. The members `@workflow/world` marks
+`@workflow/world` defines them. `World` extends `Storage` (`runs`,
+`steps`, `events`, `hooks`), `Queue` (`get_deployment_id`, `queue`,
+`queue_batch`) and `Streamer` (`streams`), as the SDK's `World` extends
+its `Storage`, `Queue` and `Streamer`, so a World implements each of
+them. The members `@workflow/world` marks
 optional have defaults a World overrides when its backend does better:
 
 | Member | Default |

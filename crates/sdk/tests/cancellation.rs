@@ -11,7 +11,7 @@ use workflow::future::{Either, select};
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::worlds::{EventsListInput, World};
+use workflow::worlds::{EventsListInput, Storage};
 use workflow::{AbortController, AbortSignal, Client, Registry, step, workflow};
 use workflow_native_core::protocol::event::EventKind;
 use workflow_native_core::protocol::ids::RunId;

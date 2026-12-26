@@ -14,7 +14,7 @@ use workflow::webhook::{WEBHOOK_PATH, body_from_text, webhook_url};
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::worlds::{HooksListInput, World};
+use workflow::worlds::{HooksListInput, Storage, World};
 use workflow::{
     Client, HookOptions, Registry, RespondWith, WebhookOptions, WebhookRequest, create_hook_with,
     create_webhook, create_webhook_with, step, workflow,

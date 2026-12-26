@@ -50,7 +50,9 @@ use self::run_id::RunIds;
 use self::storage::Config;
 use crate::runtime::now;
 use crate::wire::delivery::Envelope;
-use crate::worlds::{BoundExecutor, BoxFuture, Executor, Runtime, World, world_error};
+use crate::worlds::{
+    BoundExecutor, BoxFuture, Executor, Runtime, World, WorldCapabilities, world_error,
+};
 use bytes::Bytes;
 use workflow_native_core::protocol::client::{ClientCall, ClientResult};
 use workflow_native_core::protocol::entities::Hook;
@@ -61,7 +63,7 @@ use workflow_native_core::protocol::queue::{
 };
 use workflow_native_core::protocol::time::{Millis, Timestamp};
 use workflow_native_core::protocol::world::{
-    Capabilities, Features, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    Features, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 
 /// Returns the handler of the flow route Vercel Queues pushes `world`'s
@@ -893,7 +895,7 @@ impl VercelWorld {
 }
 
 impl World for VercelWorld {
-    fn capabilities(&self) -> Capabilities {
+    fn capabilities(&self) -> WorldCapabilities {
         storage::capabilities()
     }
 
@@ -904,10 +906,6 @@ impl World for VercelWorld {
             "" => crate::worlds::default_base_url(),
             url => url.to_owned(),
         }
-    }
-
-    fn get_deployment_id(&self) -> String {
-        self.inner.options.deployment_id.clone()
     }
 
     fn get_environment(&self) -> String {
@@ -944,6 +942,14 @@ impl World for VercelWorld {
     }
 
     crate::worlds::namespace_accessors!();
+}
+
+impl crate::worlds::Queue for VercelWorld {
+    fn get_deployment_id(&self) -> String {
+        self.inner.options.deployment_id.clone()
+    }
+
+    crate::worlds::queue_calls!();
 }
 
 impl VercelWorld {

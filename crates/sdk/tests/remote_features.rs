@@ -18,14 +18,14 @@ use workflow::worlds::local::LocalWorld;
 use workflow::worlds::remote::{Config, RemoteWorld};
 use workflow::worlds::{
     BoxFuture, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsRequest,
-    BulkCancelWorkflowRunsResult, CancelManySummary, CancelOutcome, Capabilities, DeleteDataResult,
+    BulkCancelWorkflowRunsResult, CancelManySummary, CancelOutcome, DeleteDataResult,
     EventBatchResult, EventFeed, EventResult, EventsCreateBatchInput, EventsCreateInput,
     EventsGetInput, EventsListByCorrelationIdInput, EventsListInput, EventsPage,
-    EventsSubscribeInput, Executor, Features, Hooks, Page, Payload, QueueBatchInput,
+    EventsSubscribeInput, Executor, Features, Hooks, Page, Payload, Queue, QueueBatchInput,
     QueueBatchResult, QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult, Run,
     Runs, RunsDeleteDataManyInput, RunsGetEncryptionKeyInput, RunsGetInput, RunsGetManyInput,
-    RunsListInput, RunsSetAttributesInput, RunsWaitForTerminalStatusInput, Runtime, Steps, Streams,
-    World, WorldError, WorldErrorCode, unsupported,
+    RunsListInput, RunsSetAttributesInput, RunsWaitForTerminalStatusInput, Runtime, Steps, Storage,
+    Streamer, Streams, World, WorldCapabilities, WorldError, WorldErrorCode, unsupported,
 };
 use workflow_native_core::protocol::event::{Event, EventKind, NewEvent};
 use workflow_native_core::protocol::ids::RunId;
@@ -454,7 +454,7 @@ struct Served {
 }
 
 impl World for Served {
-    fn capabilities(&self) -> Capabilities {
+    fn capabilities(&self) -> WorldCapabilities {
         self.inner.capabilities()
     }
 
@@ -471,7 +471,9 @@ impl World for Served {
     fn spec_version(&self) -> u32 {
         self.inner.spec_version()
     }
+}
 
+impl Storage for Served {
     fn runs(&self) -> &dyn Runs {
         self
     }
@@ -487,11 +489,9 @@ impl World for Served {
     fn hooks(&self) -> &dyn Hooks {
         self.inner.hooks()
     }
+}
 
-    fn streams(&self) -> &dyn Streams {
-        self.inner.streams()
-    }
-
+impl Queue for Served {
     fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
         self.inner.queue(input)
     }
@@ -501,6 +501,12 @@ impl World for Served {
         input: QueueBatchInput,
     ) -> BoxFuture<'_, Result<QueueBatchResult, WorldError>> {
         self.inner.queue_batch(input)
+    }
+}
+
+impl Streamer for Served {
+    fn streams(&self) -> &dyn Streams {
+        self.inner.streams()
     }
 }
 
