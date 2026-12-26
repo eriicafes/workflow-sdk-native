@@ -3585,6 +3585,10 @@
           "type": "boolean",
           "description": "Reports that the host executes dynamic workflows, which a health\ncheck answers with its `dynamicWorkflowVersion`."
         },
+        "frozenIdentity": {
+          "type": "boolean",
+          "description": "Reports that the host keeps the identity of the frozen values it is\nhanded. The core then hands it each object of a value it rebuilds\nfrom the run's state records wrapped as `[\"Frozen\", index, token]`\n([`FROZEN_TAG`]), and the host wraps the object with the same token\nwhen it passes it on, so the core knows it for the same object, as a\nJavaScript workflow passes on the object it got back from a step."
+        },
         "capabilities": {
           "anyOf": [
             {

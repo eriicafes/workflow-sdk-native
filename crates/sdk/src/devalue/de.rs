@@ -11,6 +11,7 @@ impl<'de> de::Deserializer<'de> for Node {
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         match self {
+            Node::Frozen { value, .. } => value.deserialize_any(visitor),
             Node::Undefined => visitor.visit_unit(),
             Node::Null => visitor.visit_none(),
             Node::Bool(value) => visitor.visit_bool(value),
@@ -51,6 +52,9 @@ impl<'de> de::Deserializer<'de> for Node {
     }
 
     fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_bool(visitor);
+        }
         match self {
             Node::Bool(value) => visitor.visit_bool(value),
             other => Err(mismatch(&other, "a boolean")),
@@ -58,50 +62,86 @@ impl<'de> de::Deserializer<'de> for Node {
     }
 
     fn deserialize_i8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_i8(visitor);
+        }
         visitor.visit_i64(self.integer()?)
     }
 
     fn deserialize_i16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_i16(visitor);
+        }
         visitor.visit_i64(self.integer()?)
     }
 
     fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_i32(visitor);
+        }
         visitor.visit_i64(self.integer()?)
     }
 
     fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_i64(visitor);
+        }
         visitor.visit_i64(self.integer()?)
     }
 
     fn deserialize_i128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_i128(visitor);
+        }
         visitor.visit_i128(self.integer()?)
     }
 
     fn deserialize_u8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_u8(visitor);
+        }
         visitor.visit_u64(self.integer()?)
     }
 
     fn deserialize_u16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_u16(visitor);
+        }
         visitor.visit_u64(self.integer()?)
     }
 
     fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_u32(visitor);
+        }
         visitor.visit_u64(self.integer()?)
     }
 
     fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_u64(visitor);
+        }
         visitor.visit_u64(self.integer()?)
     }
 
     fn deserialize_u128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_u128(visitor);
+        }
         visitor.visit_u128(self.integer()?)
     }
 
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_f32(visitor);
+        }
         self.deserialize_f64(visitor)
     }
 
     fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_f64(visitor);
+        }
         match self.float() {
             Some(value) => visitor.visit_f64(value),
             None => Err(mismatch(&self, "a number")),
@@ -109,14 +149,23 @@ impl<'de> de::Deserializer<'de> for Node {
     }
 
     fn deserialize_char<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_char(visitor);
+        }
         self.deserialize_string(visitor)
     }
 
     fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_str(visitor);
+        }
         self.deserialize_string(visitor)
     }
 
     fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_string(visitor);
+        }
         match self {
             Node::String(value) => visitor.visit_string(value),
             // A Date, URL or BigInt reads as its text.
@@ -128,10 +177,16 @@ impl<'de> de::Deserializer<'de> for Node {
     }
 
     fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_bytes(visitor);
+        }
         self.deserialize_byte_buf(visitor)
     }
 
     fn deserialize_byte_buf<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_byte_buf(visitor);
+        }
         match self {
             Node::Typed(_, value) if matches!(*value, Node::String(_)) => {
                 let Node::String(text) = *value else {
@@ -146,6 +201,9 @@ impl<'de> de::Deserializer<'de> for Node {
     }
 
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_option(visitor);
+        }
         match self {
             Node::Null | Node::Undefined => visitor.visit_none(),
             other => visitor.visit_some(other),
@@ -153,6 +211,9 @@ impl<'de> de::Deserializer<'de> for Node {
     }
 
     fn deserialize_unit<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_unit(visitor);
+        }
         match self {
             Node::Null | Node::Undefined => visitor.visit_unit(),
             // An empty argument list decodes as `()`, as a zero-element
@@ -167,6 +228,9 @@ impl<'de> de::Deserializer<'de> for Node {
         _name: &'static str,
         visitor: V,
     ) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_unit_struct(_name, visitor);
+        }
         self.deserialize_unit(visitor)
     }
 
@@ -175,12 +239,20 @@ impl<'de> de::Deserializer<'de> for Node {
         name: &'static str,
         visitor: V,
     ) -> Result<V::Value, Error> {
+        if let Node::Frozen { token, value, .. } = self {
+            if name == super::FROZEN_TOKEN {
+                super::frozen::set_reading(token);
+                return visitor.visit_newtype_struct(*value);
+            }
+            return value.deserialize_newtype_struct(name, visitor);
+        }
         if name == super::RAW_TOKEN {
-            return visitor.visit_string(super::node::write(&self));
+            return visitor.visit_string(super::node::write_plain(&self));
         }
         if name == super::VALUE_TOKEN {
             // A `Value` reads the node whole, as its devalue text.
-            return visitor.visit_map(RawAccess(Some(super::node::write(&self))));
+            let text = super::node::write_plain(&self);
+            return visitor.visit_map(RawAccess(Some(text)));
         }
         let Some(tag) = name.strip_prefix(super::TYPED_PREFIX) else {
             return visitor.visit_newtype_struct(self);
@@ -198,6 +270,9 @@ impl<'de> de::Deserializer<'de> for Node {
     }
 
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_seq(visitor);
+        }
         match self {
             Node::Array(items) => visitor.visit_seq(SeqAccess::new(items, None)),
             Node::Typed(name, value) if name == "Set" => match *value {
@@ -210,6 +285,9 @@ impl<'de> de::Deserializer<'de> for Node {
     }
 
     fn deserialize_tuple<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_tuple(len, visitor);
+        }
         match self {
             // Missing trailing items read as undefined, as JavaScript reads
             // arguments a caller left out.
@@ -224,10 +302,16 @@ impl<'de> de::Deserializer<'de> for Node {
         len: usize,
         visitor: V,
     ) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_tuple_struct(_name, len, visitor);
+        }
         self.deserialize_tuple(len, visitor)
     }
 
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_map(visitor);
+        }
         match self {
             Node::Object(entries) => visitor.visit_map(MapAccess::object(entries)),
             Node::Typed(name, value) if name == "Map" => match *value {
@@ -248,6 +332,9 @@ impl<'de> de::Deserializer<'de> for Node {
         _fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_struct(_name, _fields, visitor);
+        }
         self.deserialize_map(visitor)
     }
 
@@ -257,6 +344,9 @@ impl<'de> de::Deserializer<'de> for Node {
         _variants: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_enum(_name, _variants, visitor);
+        }
         match self {
             Node::String(variant) => visitor.visit_enum(variant.into_deserializer()),
             Node::Object(mut entries) if entries.len() == 1 => {
@@ -268,10 +358,16 @@ impl<'de> de::Deserializer<'de> for Node {
     }
 
     fn deserialize_identifier<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_identifier(visitor);
+        }
         self.deserialize_string(visitor)
     }
 
     fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+        if let Node::Frozen { value, .. } = self {
+            return value.deserialize_ignored_any(visitor);
+        }
         visitor.visit_unit()
     }
 }

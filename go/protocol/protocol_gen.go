@@ -1371,6 +1371,13 @@ type DeliveryStart struct {
 	// A run's first message from a client in another environment is
 	// acknowledged without running it, so the run isn't created twice.
 	Environment string `cbor:"environment,omitempty"`
+	// Reports that the host keeps the identity of the frozen values it is
+	// handed. The core then hands it each object of a value it rebuilds
+	// from the run's state records wrapped as `["Frozen", index, token]`
+	// (FROZEN_TAG), and the host wraps the object with the same token
+	// when it passes it on, so the core knows it for the same object, as a
+	// JavaScript workflow passes on the object it got back from a step.
+	FrozenIdentity bool `cbor:"frozenIdentity,omitempty"`
 	// Execution limits; defaults apply to unset fields.
 	Limits *Limits `cbor:"limits,omitempty"`
 	// The furthest ahead the World's queue takes a message, when it has a
@@ -11944,6 +11951,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.DynamicWorkflows {
 		n++
 	}
+	if v.FrozenIdentity {
+		n++
+	}
 	if v.Capabilities != nil {
 		n++
 	}
@@ -11994,6 +12004,10 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	if v.DynamicWorkflows {
 		e.text("dynamicWorkflows")
 		e.bool(bool(v.DynamicWorkflows))
+	}
+	if v.FrozenIdentity {
+		e.text("frozenIdentity")
+		e.bool(bool(v.FrozenIdentity))
 	}
 	if v.Capabilities != nil {
 		e.text("capabilities")
@@ -12067,6 +12081,8 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 			v.NodeVersion = d.text()
 		case "dynamicWorkflows":
 			v.DynamicWorkflows = d.boolean()
+		case "frozenIdentity":
+			v.FrozenIdentity = d.boolean()
 		case "capabilities":
 			if d.null() {
 				v.Capabilities = nil

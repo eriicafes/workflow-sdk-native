@@ -125,6 +125,14 @@ pub struct DeliveryStart {
     /// check answers with its `dynamicWorkflowVersion`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dynamic_workflows: bool,
+    /// Reports that the host keeps the identity of the frozen values it is
+    /// handed. The core then hands it each object of a value it rebuilds
+    /// from the run's state records wrapped as `["Frozen", index, token]`
+    /// ([`FROZEN_TAG`]), and the host wraps the object with the same token
+    /// when it passes it on, so the core knows it for the same object, as a
+    /// JavaScript workflow passes on the object it got back from a step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frozen_identity: bool,
     /// What the World supports: the Workflow SDK World's `capabilities`
     /// object as the World declares it, unset when it declares none. The
     /// core reads it as the SDK does, tolerantly: an unknown key is ignored
@@ -935,7 +943,9 @@ pub const READ_RETURN_VALUE_STEP: &str = concat!(
 /// writes a frozen value, and everything it holds, as a state reference to
 /// the versions the run's log holds, as the Workflow SDK writes frozen
 /// values, and writes the payload without the type. Unmarked values are
-/// written as they are.
+/// written as they are. `["Frozen", index, token]` marks an object the core
+/// handed the host with that token ([`DeliveryStart::frozen_identity`]): the
+/// core takes it for that object when it holds the same data.
 pub const FROZEN_TAG: &str = "Frozen";
 
 /// The name of an abort controller's stream: `strm_`, the ULID of its hook

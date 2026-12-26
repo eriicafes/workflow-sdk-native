@@ -1625,6 +1625,15 @@ export type DeliveryStart = {
    */
   dynamicWorkflows?: boolean;
   /**
+   * Reports that the host keeps the identity of the frozen values it is
+   * handed. The core then hands it each object of a value it rebuilds
+   * from the run's state records wrapped as `["Frozen", index, token]`
+   * ([`FROZEN_TAG`]), and the host wraps the object with the same token
+   * when it passes it on, so the core knows it for the same object, as a
+   * JavaScript workflow passes on the object it got back from a step.
+   */
+  frozenIdentity?: boolean;
+  /**
    * What the World supports: the Workflow SDK World's `capabilities`
    * object as the World declares it, unset when it declares none. The
    * core reads it as the SDK does, tolerantly: an unknown key is ignored

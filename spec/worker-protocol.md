@@ -658,8 +658,12 @@ over with its state context, handing over the value the records stand for.
 A new step's input is written with the context and marked `stateRefs: 1`,
 and a step's output is written with the context its input was read with:
 the values an SDK wraps in devalue's `Frozen` type (`FROZEN_TAG`) are
-written as state, without the type, and everything else as it is. An inline step's input is read with the
-replay's context, and its output written against it in a layer of its own.
+written as state, without the type, and everything else as it is. With
+`DeliveryStart.frozenIdentity`, each object of a value the core rebuilds
+from state is handed over as `["Frozen", index, token]`, and the SDK wraps
+the object with that token when it passes it on, so the core knows it for
+the same object. An inline step's input is read with the replay's context,
+and its output written against it in a layer of its own.
 
 ### Step messages
 

@@ -654,6 +654,7 @@ mod tests {
             codec: Default::default(),
             node_version: String::new(),
             dynamic_workflows: false,
+            frozen_identity: false,
             capabilities: None,
             spec_version: None,
             methods: Vec::new(),

@@ -5,6 +5,9 @@ use std::fmt::Write;
 
 use super::Error;
 
+/// The devalue type a frozen value is wrapped in for the native core.
+const FROZEN_TAG: &str = workflow_native_core::protocol::worker::FROZEN_TAG;
+
 /// devalue's indexes of values that are not stored.
 const UNDEFINED: i64 = -1;
 const HOLE: i64 = -2;
@@ -29,6 +32,16 @@ pub(crate) enum Node {
     Object(Vec<(String, Node)>),
     /// A reduced type, `["Type", value]`, such as a Date or an Error.
     Typed(String, Box<Node>),
+    /// A value the workflow froze, `["Frozen", value]`, or
+    /// `["Frozen", value, token]` for an object the native core handed the
+    /// SDK with that token. Each frozen value is written once wherever it
+    /// recurs: those with the same `identity` (a [`super::Frozen`]'s and
+    /// its clones') or the same token are one object.
+    Frozen {
+        identity: Option<u64>,
+        token: Option<String>,
+        value: Box<Node>,
+    },
 }
 
 impl Node {
@@ -43,6 +56,7 @@ impl Node {
             Node::Array(_) => "an array".into(),
             Node::Object(_) => "an object".into(),
             Node::Typed(name, _) => format!("a {name}"),
+            Node::Frozen { value, .. } => value.kind(),
         }
     }
 
@@ -94,7 +108,20 @@ impl Node {
 /// each value gets the next index, children follow their parent depth
 /// first, and equal primitives share one index.
 pub(crate) fn write(node: &Node) -> String {
-    let mut writer = Writer::default();
+    write_with(node, true)
+}
+
+/// Writes a node as devalue text with its frozen values written as the
+/// values themselves, each still written once wherever it recurs.
+pub(crate) fn write_plain(node: &Node) -> String {
+    write_with(node, false)
+}
+
+fn write_with(node: &Node, marks: bool) -> String {
+    let mut writer = Writer {
+        marks,
+        ..Writer::default()
+    };
     let root = writer.add(node);
     if root < 0 {
         return root.to_string();
@@ -136,8 +163,14 @@ pub(crate) fn parse(text: &str) -> Result<Node, Error> {
 
 #[derive(Default)]
 struct Writer {
+    /// Whether frozen values are written wrapped in their type.
+    marks: bool,
     items: Vec<String>,
     primitives: HashMap<String, i64>,
+    /// The index of each frozen value written, by its identity.
+    frozen: HashMap<u64, i64>,
+    /// The index of each frozen value written, by its token.
+    tokens: HashMap<String, i64>,
 }
 
 impl Writer {
@@ -178,6 +211,43 @@ impl Writer {
             Node::Typed(name, value) => {
                 let index = self.reserve();
                 let out = format!("[{},{}]", string_literal(name), self.add(value));
+                self.items[index as usize] = out;
+                return index;
+            }
+            Node::Frozen {
+                identity,
+                token,
+                value,
+            } => {
+                let known = identity
+                    .and_then(|identity| self.frozen.get(&identity))
+                    .or_else(|| token.as_ref().and_then(|token| self.tokens.get(token)));
+                if let Some(&index) = known {
+                    return index;
+                }
+                if !self.marks {
+                    let index = self.add(value);
+                    if let Some(identity) = identity {
+                        self.frozen.insert(*identity, index);
+                    }
+                    if let Some(token) = token {
+                        self.tokens.insert(token.clone(), index);
+                    }
+                    return index;
+                }
+                let index = self.reserve();
+                if let Some(identity) = identity {
+                    self.frozen.insert(*identity, index);
+                }
+                if let Some(token) = token {
+                    self.tokens.insert(token.clone(), index);
+                }
+                let mut out = format!("[{},{}", string_literal(FROZEN_TAG), self.add(value));
+                if let Some(token) = token {
+                    out.push(',');
+                    out.push_str(&string_literal(token));
+                }
+                out.push(']');
                 self.items[index as usize] = out;
                 return index;
             }
@@ -311,6 +381,21 @@ impl Hydrator {
                     .map(|item| self.reference(item))
                     .collect::<Result<_, _>>()?;
                 return Ok(Node::Typed("Set".into(), Box::new(Node::Array(items))));
+            }
+            FROZEN_TAG => {
+                let value = match rest.first() {
+                    Some(raw) => self.reference(raw)?,
+                    None => Node::Undefined,
+                };
+                let token = match rest.get(1) {
+                    Some(Json::String(token)) => Some(token.clone()),
+                    _ => None,
+                };
+                return Ok(Node::Frozen {
+                    identity: None,
+                    token,
+                    value: Box::new(value),
+                });
             }
             "Map" if rest.len() > 1 => {
                 let mut pairs = Vec::new();

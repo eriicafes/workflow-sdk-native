@@ -775,6 +775,7 @@ impl StepDelivery {
                 // rebuilt from its log only when the input refers to versions
                 // a fresh context lacks.
                 let mut context = StateContext::new();
+                context.set_marks_identity(self.start.frozen_identity);
                 if input
                     .devalue()
                     .is_some_and(|text| context.needs_recovery(text))

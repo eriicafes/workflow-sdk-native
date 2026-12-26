@@ -321,6 +321,13 @@ async fn add_item(cart: Frozen<Cart>, item: Item) -> Frozen<Cart> {
 }
 ```
 
+A frozen value has an identity, as a JavaScript object has: the value a
+step returned, or a clone of it, is known for the version it was read as
+when the workflow passes it on, while `Frozen::new` makes a new value,
+however equal. Parts kept from version to version are known only when
+they are `Frozen` too (`items: Vec<Frozen<Item>>`). Within one payload, a
+frozen value written in several places is written once.
+
 ## Hooks, attributes and metadata
 
 `workflow::create_hook_with(HookOptions)` takes the Workflow SDK's hook

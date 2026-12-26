@@ -130,6 +130,7 @@ impl Value {
                     .collect(),
             ),
             Node::Typed(tag, value) => Value::Typed(tag, Box::new(Value::from_node(*value))),
+            Node::Frozen { value, .. } => Value::from_node(*value),
         }
     }
 

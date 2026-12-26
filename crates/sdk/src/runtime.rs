@@ -336,6 +336,7 @@ impl Runtime {
             codec: crate::limits::codec(),
             node_version: String::new(),
             dynamic_workflows: false,
+            frozen_identity: true,
             capabilities: Some(self.world.capabilities().into()),
             spec_version: Some(self.world.spec_version()),
             methods: features.methods(),

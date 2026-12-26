@@ -367,6 +367,7 @@ fn worker_messages_round_trip() {
         codec: Codec::Gzip,
         node_version: "24.11.0".into(),
         dynamic_workflows: true,
+        frozen_identity: true,
         capabilities: Default::default(),
         spec_version: Some(11),
         methods: vec!["events.createBatch".into()],

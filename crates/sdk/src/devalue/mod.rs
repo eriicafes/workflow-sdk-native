@@ -65,7 +65,7 @@ pub use value::{Value, from_value, to_value};
 /// Serializes a value to devalue text. [`Frozen`] values are written as
 /// the values themselves.
 pub fn to_string<T: ?Sized + Serialize>(value: &T) -> Result<String, Error> {
-    Ok(node::write(&frozen::thaw(to_node(value)?)))
+    Ok(node::write_plain(&to_node(value)?))
 }
 
 /// Serializes a step's result to devalue text, its [`Frozen`] values
@@ -107,6 +107,9 @@ pub(crate) const TYPED_PREFIX: &str = "$workflow::devalue::";
 /// The name of a newtype struct of a `(tag, value)` pair the serializer
 /// writes as a reduced value of that tag.
 pub(crate) const TYPED_TOKEN: &str = "$workflow::Typed";
+
+/// The serde name a [`Frozen`] value is written and read under.
+pub(crate) const FROZEN_TOKEN: &str = "$workflow::devalue::Frozen";
 
 /// The name a [`Value`] deserializes under, which the deserializer answers
 /// with the node whole.
@@ -218,7 +221,7 @@ impl Arguments {
     /// Returns the list as devalue text, its [`Frozen`] values written as
     /// the values themselves.
     pub fn finish(self) -> String {
-        node::write(&frozen::thaw(Node::Array(self.items)))
+        node::write_plain(&Node::Array(self.items))
     }
 
     /// Returns a step's argument list as devalue text, its [`Frozen`]
@@ -257,6 +260,29 @@ mod tests {
         assert_eq!(
             Arguments::new().arg(&cart).unwrap().finish(),
             r#"[[1],[2],"a"]"#
+        );
+    }
+
+    #[test]
+    fn frozen_values_are_written_once_by_identity() {
+        let item = Frozen::new(vec![1]);
+        let pair = (item.clone(), item.clone(), Frozen::new(vec![1]));
+        assert_eq!(
+            to_step_string(&pair).unwrap(),
+            r#"[[1,1,4],["Frozen",2],[3],1,["Frozen",5],[3]]"#
+        );
+        assert_eq!(to_string(&pair).unwrap(), r#"[[1,1,3],[2],1,[2]]"#);
+    }
+
+    #[test]
+    fn frozen_values_keep_the_token_they_are_read_with() {
+        let text = r#"[[1,1,4],["Frozen",2,"1.4"],[3],1,["Frozen",2]]"#;
+        let [a, b, c]: [Frozen<Vec<u8>>; 3] = from_str(text).unwrap();
+        assert!(a.same(&b));
+        assert!(!a.same(&c));
+        assert_eq!(
+            to_step_string(&(a, c, b)).unwrap(),
+            r#"[[1,4,1],["Frozen",2,"1.4"],[3],1,["Frozen",5],[3]]"#
         );
     }
 

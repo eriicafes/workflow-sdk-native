@@ -428,6 +428,14 @@ impl OrchestratorDelivery {
             .map_or(&self.loose_state, |pass| &pass.state)
     }
 
+    /// A new state context, which hands the host the identity of the
+    /// objects it rebuilds when the host asks for it.
+    fn state_context(&self) -> StateContext {
+        let mut context = StateContext::new();
+        context.set_marks_identity(self.start.frozen_identity);
+        context
+    }
+
     /// Reads an opened step output with the state context, which registers
     /// the versions it holds: the value without its records.
     fn read_output(&self, value: EncodedValue) -> Result<EncodedValue, String> {
@@ -486,7 +494,11 @@ impl OrchestratorDelivery {
             completed_chains: HashSet::new(),
             wake_up: message.complete_waits.iter().cloned().collect(),
             ran_inline: HashSet::new(),
-            loose_state: Default::default(),
+            loose_state: std::cell::RefCell::new({
+                let mut context = StateContext::new();
+                context.set_marks_identity(start.frozen_identity);
+                context
+            }),
             inline_queue: VecDeque::new(),
             starting: Vec::new(),
             running: Vec::new(),

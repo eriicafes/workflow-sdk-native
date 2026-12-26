@@ -301,6 +301,18 @@ async fn fill_cart(items: Vec<String>, freeze: bool) -> Cart {
     cart
 }
 
+/// Fills a cart freezing a new copy of it before each step: each copy is a
+/// new value, however equal to the one the step returned.
+#[workflow]
+async fn fill_refrozen_cart(items: Vec<String>) -> Cart {
+    let mut cart = workflow::Frozen::new(Cart::default());
+    for item in items {
+        let copy = workflow::Frozen::new((*cart).clone());
+        cart = add_frozen_item(copy, item).await;
+    }
+    cart.into_inner()
+}
+
 fn worker() -> (AppendOnlyWorld, Client) {
     let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
@@ -689,6 +701,39 @@ async fn frozen_step_values_are_stored_as_state_references() {
             assert!(!input.contains("Frozen") && !output.contains("Frozen"));
             let refs = output.contains("StateRefV1") && (i == 0 || input.contains("StateRefV1"));
             assert_eq!(refs, freeze, "freeze {freeze}: step {i} {input} {output}");
+        }
+    }
+}
+
+/// A frozen value a step returned is passed on as a reference to the
+/// version it was read as; an equal value frozen anew is a new value,
+/// written whole, as the Workflow SDK writes a new object.
+#[tokio::test(flavor = "multi_thread")]
+async fn frozen_values_are_known_by_identity() {
+    use workflow::worlds::{StepsListInput, World};
+    use workflow_native_core::protocol::ids::RunId;
+
+    let (world, client) = worker();
+    let items: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+    for refreeze in [false, true] {
+        let run = if refreeze {
+            client.start(fill_refrozen_cart, items.clone()).await
+        } else {
+            client.start(fill_cart, (items.clone(), true)).await
+        }
+        .unwrap();
+        assert_eq!(run.return_value().await.unwrap().items, items);
+        let input = StepsListInput {
+            run_id: RunId(run.run_id().to_owned()),
+            ..StepsListInput::default()
+        };
+        let mut steps = world.steps().list(input).await.unwrap().data;
+        steps.sort_by_key(|step| step.created_at);
+        for step in &steps[1..] {
+            let input = step.input.as_ref().map_or(&[][..], |p| p.as_bytes());
+            let input = String::from_utf8_lossy(input);
+            assert_eq!(input.contains(r#""ref""#), !refreeze, "{input}");
+            assert_eq!(input.contains(r#""full""#), refreeze, "{input}");
         }
     }
 }

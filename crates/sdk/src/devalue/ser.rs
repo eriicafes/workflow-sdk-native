@@ -144,6 +144,14 @@ impl ser::Serializer for Serializer {
                 _ => Err(Error::message("a reduced value without its type")),
             };
         }
+        if name == super::FROZEN_TOKEN {
+            let (identity, token) = super::frozen::take_writing();
+            return Ok(Node::Frozen {
+                identity,
+                token,
+                value: Box::new(value.serialize(self)?),
+            });
+        }
         if let Some(tag) = name.strip_prefix(super::TYPED_PREFIX) {
             return Ok(typed(tag.to_owned(), value.serialize(self)?));
         }

@@ -119,7 +119,7 @@ impl OrchestratorDelivery {
             serial,
             children: Children::default(),
             aborted: HashSet::new(),
-            state: Default::default(),
+            state: std::cell::RefCell::new(self.state_context()),
         });
         self.add_source(&state_source_id(None), &input);
         self.unseen_events = false;
