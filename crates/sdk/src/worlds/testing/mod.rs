@@ -273,13 +273,33 @@ impl Deref for TestWorld {
     }
 }
 
-/// How long [`wait_for_sleep_with`] waits, and how often it reads the run.
+/// How long [`wait_for_sleep_with`] waits, and how often it reads the run:
+/// [`WaitOptions::new`] waits as [`wait_for_sleep`] does, and each method
+/// sets one option.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WaitOptions {
-    /// The longest to wait: [`DEFAULT_WAIT_TIMEOUT`] by default.
-    pub timeout: Duration,
-    /// How often to read the run: [`DEFAULT_POLL_INTERVAL`] by default.
-    pub poll_interval: Duration,
+    timeout: Duration,
+    poll_interval: Duration,
+}
+
+impl WaitOptions {
+    /// Returns the options of a wait of [`DEFAULT_WAIT_TIMEOUT`] that reads
+    /// the run every [`DEFAULT_POLL_INTERVAL`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the longest to wait.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Sets how often to read the run.
+    pub fn poll_interval(mut self, poll_interval: Duration) -> Self {
+        self.poll_interval = poll_interval;
+        self
+    }
 }
 
 impl Default for WaitOptions {
@@ -303,7 +323,7 @@ pub struct WaitForHookOptions {
 
 impl WaitForHookOptions {
     /// Returns the options of a wait for any hook, as long and as often as
-    /// [`WaitOptions::default`].
+    /// [`WaitOptions::new`].
     pub fn new() -> Self {
         Self::default()
     }
@@ -336,12 +356,12 @@ impl WaitForHookOptions {
 ///
 /// ```ignore
 /// let sleep = workflow::worlds::testing::wait_for_sleep(&run).await?;
-/// run.wake_up_with(StopSleepOptions { correlation_ids: vec![sleep], ..Default::default() }).await?;
+/// run.wake_up_with(StopSleepOptions::new().correlation_ids([sleep])).await?;
 /// ```
 ///
 /// It fails when no sleep is pending after [`DEFAULT_WAIT_TIMEOUT`].
 pub async fn wait_for_sleep<T>(run: &Run<T>) -> Result<String, Error> {
-    wait_for_sleep_with(run, WaitOptions::default()).await
+    wait_for_sleep_with(run, WaitOptions::new()).await
 }
 
 /// Waits for a pending sleep as [`wait_for_sleep`] does, as long and as
@@ -388,7 +408,7 @@ pub async fn wait_for_sleep_with<T>(run: &Run<T>, options: WaitOptions) -> Resul
 /// with, are skipped. It fails when no hook is pending after
 /// [`DEFAULT_WAIT_TIMEOUT`].
 pub async fn wait_for_hook<T>(run: &Run<T>) -> Result<Hook, Error> {
-    wait_for_hook_with(run, WaitForHookOptions::default()).await
+    wait_for_hook_with(run, WaitForHookOptions::new()).await
 }
 
 /// Waits for a pending hook as [`wait_for_hook`] does, the one `options`

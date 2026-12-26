@@ -28,19 +28,40 @@ use crate::worlds::{
 use crate::{Error, executor};
 
 /// The options of [`Run::wake_up_with`], as the Workflow SDK's
-/// `StopSleepOptions` holds them.
+/// `StopSleepOptions` holds them: [`StopSleepOptions::new`] wakes as
+/// [`Run::wake_up`] does, and each method sets one option.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StopSleepOptions {
-    /// The correlation IDs of the sleeps to wake; every pending sleep when
-    /// empty.
     #[serde(default)]
-    pub correlation_ids: Vec<String>,
-    /// The queue namespace of the run's deployment, which the run is
-    /// queued on. `None` uses the namespace the run's start recorded, or
-    /// else the one `WORKFLOW_QUEUE_NAMESPACE` names.
+    correlation_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub namespace: Option<String>,
+    namespace: Option<String>,
+}
+
+impl StopSleepOptions {
+    /// Returns the options of a wake-up of every pending sleep.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Wakes only the sleeps with these correlation IDs.
+    pub fn correlation_ids<I>(mut self, ids: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: Into<String>,
+    {
+        self.correlation_ids = ids.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Sets the queue namespace of the run's deployment, which the run is
+    /// queued on. Without it the wake-up uses the namespace the run's
+    /// start recorded, or else the one `WORKFLOW_QUEUE_NAMESPACE` names.
+    pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
+        self.namespace = Some(namespace.into());
+        self
+    }
 }
 
 /// The options of [`Run::cancel_with`] and [`cancel_runs`], as the

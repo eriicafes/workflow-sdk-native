@@ -475,7 +475,8 @@ async fn collect(order: String) -> Result<Vec<u32>, workflow::Error> {
 ```
 
 `workflow::set_attributes_with` sets attributes with the reserved `$`
-prefix when `SetAttributesOptions::allow_reserved_attributes` allows it.
+prefix when `SetAttributesOptions::new().allow_reserved_attributes()`
+allows it.
 `workflow::get_workflow_metadata()` describes the run in workflow and step
 code: its ID, workflow, start time, the app's base URL (`url`, the World's
 `base_url`) and `features.encryption`.
@@ -608,7 +609,7 @@ async fn an_approved_order_ships() {
 
     // Wake its sleep early instead of waiting it out.
     let sleep = wait_for_sleep(&run).await.unwrap();
-    run.wake_up_with(StopSleepOptions { correlation_ids: vec![sleep], ..Default::default() })
+    run.wake_up_with(StopSleepOptions::new().correlation_ids([sleep]))
         .await
         .unwrap();
     assert!(run.return_value().await.unwrap());
@@ -626,7 +627,7 @@ async fn an_approved_order_ships() {
 | `events(&run)` | The run's event log, oldest first, with its data. |
 
 The wait helpers give up after 30 seconds, reading the run every 100 ms;
-`WaitOptions` changes both. Steps are plain async functions: test them by
+`WaitOptions::new().timeout(..).poll_interval(..)` changes both. Steps are plain async functions: test them by
 calling them.
 
 A `TestWorld` checks that workflows are deterministic, as a replayer

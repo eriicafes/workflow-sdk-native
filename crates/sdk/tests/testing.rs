@@ -150,10 +150,7 @@ async fn a_pending_sleep_is_found_and_woken() {
     let run = world.start(monthly, "c_1".to_owned()).await.unwrap();
     let sleep = wait_for_sleep(&run).await.unwrap();
     let woken = run
-        .wake_up_with(StopSleepOptions {
-            correlation_ids: vec![sleep],
-            ..Default::default()
-        })
+        .wake_up_with(StopSleepOptions::new().correlation_ids([sleep]))
         .await
         .unwrap();
     assert_eq!(woken.stopped_count, 1);
@@ -183,12 +180,9 @@ async fn a_sleep_being_woken_is_skipped_for_the_next() {
     let world = TestWorld::new();
     let run = world.start(two_sleeps, ()).await.unwrap();
     let first = wait_for_sleep(&run).await.unwrap();
-    run.wake_up_with(StopSleepOptions {
-        correlation_ids: vec![first.clone()],
-        ..Default::default()
-    })
-    .await
-    .unwrap();
+    run.wake_up_with(StopSleepOptions::new().correlation_ids([first.clone()]))
+        .await
+        .unwrap();
     let second = wait_for_sleep(&run).await.unwrap();
     assert_ne!(first, second);
     run.wake_up().await.unwrap();
@@ -243,10 +237,9 @@ async fn the_wait_helpers_time_out() {
     let world = TestWorld::new();
     let run = world.start(review, "7".to_owned()).await.unwrap();
     wait_for_hook(&run).await.unwrap();
-    let quick = WaitOptions {
-        timeout: Duration::from_millis(200),
-        poll_interval: Duration::from_millis(20),
-    };
+    let quick = WaitOptions::new()
+        .timeout(Duration::from_millis(200))
+        .poll_interval(Duration::from_millis(20));
     let error = wait_for_sleep_with(&run, quick).await.unwrap_err();
     assert!(error.to_string().contains("no pending sleep"), "{error}");
     let error = wait_for_hook_with(

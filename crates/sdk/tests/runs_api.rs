@@ -174,10 +174,7 @@ async fn wake_up_ends_sleeps_early() {
     let (world, client) = worker();
     let run = client.start(sleepy, 1).await.unwrap();
     wait_for_event(&world, run.run_id(), EventType::WaitCreated).await;
-    let options = StopSleepOptions {
-        correlation_ids: vec!["wait_unknown".to_owned()],
-        ..Default::default()
-    };
+    let options = StopSleepOptions::new().correlation_ids(["wait_unknown"]);
     assert_eq!(run.wake_up_with(options).await.unwrap().stopped_count, 0);
     assert_eq!(run.wake_up().await.unwrap().stopped_count, 1);
     let result = tokio::time::timeout(Duration::from_secs(30), run.return_value())

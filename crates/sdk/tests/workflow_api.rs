@@ -62,9 +62,7 @@ async fn resume_order(order: &Order) -> Result<(), workflow::Error> {
 async fn sets_reserved_attributes() -> Result<String, workflow::Error> {
     workflow::set_attributes_with(
         [("$owner", Some("ada")), ("plain", Some("yes"))],
-        SetAttributesOptions {
-            allow_reserved_attributes: true,
-        },
+        SetAttributesOptions::new().allow_reserved_attributes(),
     )
     .await?;
     Ok("set".to_owned())

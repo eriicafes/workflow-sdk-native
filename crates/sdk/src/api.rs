@@ -191,16 +191,29 @@ where
     K: Into<String>,
     V: Into<String>,
 {
-    set_attributes_with(attributes, SetAttributesOptions::default()).await
+    set_attributes_with(attributes, SetAttributesOptions::new()).await
 }
 
-/// Options of [`set_attributes_with`].
+/// Options of [`set_attributes_with`]: [`SetAttributesOptions::new`] sets
+/// attributes as [`set_attributes`] does, and each method sets one option.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SetAttributesOptions {
+    allow_reserved_attributes: bool,
+}
+
+impl SetAttributesOptions {
+    /// Returns the options of [`set_attributes`].
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// Permits keys with the reserved `$` prefix, which the SDK's own
     /// attributes use, such as `$retention`, as the Workflow SDK's
     /// `allowReservedAttributes` does.
-    pub allow_reserved_attributes: bool,
+    pub fn allow_reserved_attributes(mut self) -> Self {
+        self.allow_reserved_attributes = true;
+        self
+    }
 }
 
 /// Sets run attributes with options, as the Workflow SDK's
