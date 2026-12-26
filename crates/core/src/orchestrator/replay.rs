@@ -34,6 +34,7 @@ use super::{OrchestratorDelivery, Pass, State, attributes, event_correlation_uli
 use crate::delivery::{Action, retry};
 use crate::devalue;
 use crate::envelope;
+use crate::protocol::client::ResolveData;
 use crate::protocol::event::{Event, EventKind, LockAcquiredData, WaitCompletedData};
 use crate::protocol::ids::{HookId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
@@ -43,6 +44,7 @@ use crate::protocol::worker::{
     ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, DeliveryOutcome, Job, LogLevel,
     LogRecord, READ_FINISHED_RUNS_STEP, READ_RETURN_VALUE_STEP, ReplayResult,
 };
+use crate::protocol::world::{RunsGetInput, WorldCall};
 use crate::seed::{RunSeed, run_created_at};
 use crate::state::state_source_id;
 
@@ -79,6 +81,21 @@ impl OrchestratorDelivery {
             .is_some_and(|limit| self.workflow_events() >= limit as usize)
         {
             return self.fail_max_events();
+        }
+        // As the SDK's orchestrator replays a log without its creation (a
+        // legacy run, or a World whose log starts later): the input is the
+        // run's, read with all its data. A sandboxed engine reads it from
+        // the events it is given.
+        if node
+            && self.log.restored == 0
+            && self.log.creation().is_none()
+            && self.run_input.is_none()
+        {
+            self.state = State::ReadInput;
+            return Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
+                run_id: self.message.run_id.clone(),
+                resolve_data: ResolveData::All,
+            })]);
         }
         self.warn();
         self.rename_ahead();
@@ -123,10 +140,15 @@ impl OrchestratorDelivery {
         let started = run_created_at(&run.run_id.0)
             .map(|time| Timestamp(time as i64))
             .unwrap_or(run.created_at);
-        let Some(created) = self.log.creation() else {
-            unreachable!("the log starts with the run's creation");
+        let Some(created) = self
+            .log
+            .creation()
+            .map(|created| &created.input)
+            .or(self.run_input.as_ref())
+        else {
+            unreachable!("the run's input was read");
         };
-        let input = match envelope::open_value(&created.input.0, self.keys.as_ref()) {
+        let input = match envelope::open_value(&created.0, self.keys.as_ref()) {
             Ok(input) => EncodedValue::from(input),
             Err(error) => {
                 let message = format!("run {}'s input: {error}", run.run_id.0);

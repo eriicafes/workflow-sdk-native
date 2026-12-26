@@ -4705,3 +4705,16 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
     v.done({ type: 'ack' }).write(`${INLINE_SOURCE}; runtime/spec9/step-executor.js > executeStep (hydrateStepArguments); serialization/encryption.js > decrypt`);
   }
 }
+
+// A log without the run's creation (a legacy run, or a World whose log
+// starts later) replays with the input of the run, read with all its data.
+{
+  eventSeq = 95;
+  const v = new Vector('orchestrator-input-from-run', "a log without the run's creation replays with the run's input, read with all its data", deliveryStart());
+  read(v, {}, [runStarted()], 1);
+  const [get] = v.calls({ method: 'runs.get', input: { runId: RUN_ID, resolveData: 'all' } });
+  v.answer(get, ok({ run: run({ input: b64('devl' + INPUT) }) }));
+  v.replay(activation());
+  completeRun(v, 1, 1);
+  v.write(`${SPEC9} (runInputValue: world.runs.get(runId, { resolveData: 'all' }).input when the log holds no isRunCreationEvent)`);
+}

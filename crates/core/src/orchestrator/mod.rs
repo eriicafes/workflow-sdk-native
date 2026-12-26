@@ -192,6 +192,9 @@ pub(crate) struct OrchestratorDelivery {
     /// A payload of the log that failed to decrypt, which fails the run
     /// instead of the delivery being retried.
     unopened: std::cell::Cell<Option<envelope::EnvelopeError>>,
+    /// The run's input as `runs.get` returned it with all its data, for a
+    /// log that holds no creation.
+    run_input: Option<Payload>,
     log: Log,
     /// The run's in-band count as of the last read or write, which fences
     /// the orchestrator's writes.
@@ -502,6 +505,9 @@ enum State {
     HandOn,
     /// Waiting for the message re-routed to the run's deployment.
     Reroute,
+    /// Waiting for the run with all its data, for the input of a log that
+    /// holds no creation.
+    ReadInput,
     /// Waiting for the run's `DEPLOYMENT_MISMATCH` failure.
     Mismatch,
     /// Waiting for the run's `MAX_DELIVERIES_EXCEEDED` failure.
@@ -680,6 +686,7 @@ impl OrchestratorDelivery {
             keys: None,
             keys_read: false,
             unopened: std::cell::Cell::new(None),
+            run_input: None,
             log: Log::default(),
             in_band: 0,
             pass: None,
@@ -974,12 +981,6 @@ impl OrchestratorDelivery {
                 if let Some(action) = self.tail_read() {
                     return action;
                 }
-                if self.log.restored == 0 && self.log.creation().is_none() {
-                    return retry(format!(
-                        "the event log of run {} does not start with run_created",
-                        self.message.run_id.0
-                    ));
-                }
                 let reroute = self.queue_input(
                     &self.run().workflow_name,
                     WorkflowInvokePayload {
@@ -1180,6 +1181,17 @@ impl OrchestratorDelivery {
                 Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) => crate::delivery::retry_call("queue.queue", &error),
                 None => retry("queue.queue returned no result"),
+            },
+            State::ReadInput => match results.next() {
+                Some(Ok(WorldResult::Run(run))) => match run.input {
+                    Some(input) => {
+                        self.run_input = Some(input);
+                        self.replay(now)
+                    }
+                    None => retry(format!("run {} has no input", self.message.run_id.0)),
+                },
+                Some(Err(error)) => crate::delivery::retry_call("runs.get", &error),
+                _ => retry("runs.get returned no run"),
             },
             State::Reroute => match results.next() {
                 Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),

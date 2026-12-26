@@ -478,8 +478,10 @@ writer.
    together. The run's creation data is the log's first event: its
    `run_created`, or a `run_started` at the first slot carrying it, which
    is how a World records a run its resilient start created (the SDK's
-   `isRunCreationEvent`); a log that starts with neither ends with
-   `Retry`. The first page's `snapshot.seqInBand` fences the
+   `isRunCreationEvent`). A log that starts with neither (a legacy run,
+   or a World whose log starts later) replays on `node` with the input of
+   the run, read with `runs.get` and `resolveData: all` before the replay;
+   a sandboxed engine is given the events alone. The first page's `snapshot.seqInBand` fences the
    orchestrator's writes. The read
    stops early once it holds as many events as the run's ceiling (see Event
    ceiling).
