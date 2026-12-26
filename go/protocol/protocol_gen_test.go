@@ -375,6 +375,7 @@ var protocolTypes = map[string]func() any{
 	"WaitCompletedData":                            func() any { return new(WaitCompletedData) },
 	"WaitContinuation":                             func() any { return new(WaitContinuation) },
 	"WaitCreatedData":                              func() any { return new(WaitCreatedData) },
+	"Warning":                                      func() any { return new(Warning) },
 	"WorkflowInvokePayload":                        func() any { return new(WorkflowInvokePayload) },
 	"WorldCall":                                    func() any { return new(WorldCall) },
 	"WorldCallEventsCreate":                        func() any { return new(WorldCallEventsCreate) },

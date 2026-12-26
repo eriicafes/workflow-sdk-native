@@ -27,7 +27,7 @@ use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::worker::{
     Action, ActionId, Answer, Command, CommandReply, DeliveryOutcome, DeliveryStart, Feed,
     InlinePolicy, Job, LingerTimes, RegisteredStep, Registry, ReplayResult, RunEnded, RunInfo,
-    StepCommand, StepOutcome, Turn,
+    StepCommand, StepOutcome, Turn, Warning,
 };
 use workflow_sdk_rs_protocol::world::{
     EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions, EventsListInput,
@@ -572,6 +572,10 @@ fn worker_messages_round_trip() {
             step: 300,
             hook: 0,
         }),
+        warnings: vec![Warning {
+            key: "events:wrun_1:0.5".into(),
+            message: "Workflow run is approaching the per-run event limit".into(),
+        }],
     });
     round_trip(&Action::Done {
         outcome: DeliveryOutcome::Ack,
@@ -584,6 +588,7 @@ fn worker_messages_round_trip() {
             error_code: "USER_ERROR".into(),
         }],
         lingered: None,
+        warnings: vec![],
     });
     round_trip(&Action::WorldCall {
         id: ActionId(5),

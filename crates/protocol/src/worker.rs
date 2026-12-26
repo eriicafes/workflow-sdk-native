@@ -338,6 +338,18 @@ pub struct Limits {
     /// it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrator_wait_linger: Option<Millis>,
+    /// How many times a step must run one after another in a run before
+    /// an orchestrator warns of it, as the Workflow SDK's
+    /// `WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD` sets it: 100 when unset,
+    /// warning again at 5 and 10 times that; `0` turns the warning off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeated_step_warning_threshold: Option<u32>,
+    /// How many times a step must run out of retries in a run before an
+    /// orchestrator warns of it, as the Workflow SDK's
+    /// `WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD` sets it: 10 when
+    /// unset; `0` turns the warning off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_exhaustion_warning_threshold: Option<u32>,
     /// The longest hop of a wait's timer, as the Workflow SDK's
     /// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
     /// unset ([`WAIT_CONTINUATION_MAX_DELAY_MS`]). A World's
@@ -490,7 +502,23 @@ pub enum Action {
         /// `workflow.linger.*_ms` attributes. Absent when it never lingered.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lingered: Option<LingerTimes>,
+        /// What the host logs as warnings, as the Workflow SDK logs them
+        /// about the run's log: each once per process by its key.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<Warning>,
     },
+}
+
+/// A warning a delivery reports for the host to log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Warning {
+    /// What the host logs the warning once per process by: the run, the
+    /// warning and its milestone.
+    pub key: String,
+    /// The warning's text.
+    pub message: String,
 }
 
 /// The time an orchestrator delivery lingered with nothing left to run, in

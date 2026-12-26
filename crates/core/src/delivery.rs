@@ -25,7 +25,7 @@ use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
     ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, LingerTimes,
-    ReplayResult, RunEnded, RunInfo, StepCommand, StepInvocation, StepOutcome,
+    ReplayResult, RunEnded, RunInfo, StepCommand, StepInvocation, StepOutcome, Warning,
 };
 use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
@@ -47,6 +47,8 @@ pub(crate) struct Delivery {
     run_ended: Vec<RunEnded>,
     /// How long the orchestrator lingered.
     lingered: Option<LingerTimes>,
+    /// The warnings the orchestrator reports.
+    warnings: Vec<Warning>,
     /// The ID the next World call or timer of the delivery takes.
     next_id: u32,
     /// The World calls of the current [`Action::Effects`], and their
@@ -163,6 +165,7 @@ impl Delivery {
             errors: refusal.into_iter().collect(),
             run_ended: Vec::new(),
             lingered: None,
+            warnings: Vec::new(),
             next_id: 1,
             effects: Vec::new(),
             running: Vec::new(),
@@ -195,14 +198,14 @@ impl Delivery {
         self.parent_notice.take()
     }
 
-    /// Takes the errors the host logs and the runs whose end the delivery
-    /// wrote.
-    pub(crate) fn take_report(&mut self) -> (Vec<String>, Vec<RunEnded>, Option<LingerTimes>) {
-        (
-            std::mem::take(&mut self.errors),
-            std::mem::take(&mut self.run_ended),
-            self.lingered.take(),
-        )
+    /// Takes what the delivery's end reports to the host.
+    pub(crate) fn take_report(&mut self) -> Report {
+        Report {
+            errors: std::mem::take(&mut self.errors),
+            run_ended: std::mem::take(&mut self.run_ended),
+            lingered: self.lingered.take(),
+            warnings: std::mem::take(&mut self.warnings),
+        }
     }
 
     /// The run whose log an orchestrator delivery watches.
@@ -435,6 +438,7 @@ impl Delivery {
                     self.parent_notice = orchestrator.take_parent_notice();
                     self.errors.extend(orchestrator.take_errors());
                     self.lingered = orchestrator.linger_times();
+                    self.warnings = orchestrator.take_warnings();
                 }
                 self.machine = Machine::Done;
             }
@@ -758,6 +762,18 @@ fn cross_environment(start: &DeliveryStart) -> Option<String> {
          as matches the environment of the deployment it targets. The run it created is still \
          pending in \"{creator}\" and will not run."
     ))
+}
+
+/// What a delivery's end reports to the host.
+pub(crate) struct Report {
+    /// What the host logs as errors.
+    pub(crate) errors: Vec<String>,
+    /// The runs whose end the delivery wrote.
+    pub(crate) run_ended: Vec<RunEnded>,
+    /// How long the orchestrator lingered.
+    pub(crate) lingered: Option<LingerTimes>,
+    /// What the host logs as warnings.
+    pub(crate) warnings: Vec<Warning>,
 }
 
 #[cfg(test)]

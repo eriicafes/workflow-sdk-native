@@ -87,6 +87,11 @@ export type Action = {
    * `workflow.linger.*_ms` attributes. Absent when it never lingered.
    */
   lingered?: LingerTimes | null;
+  /**
+   * What the host logs as warnings, as the Workflow SDK logs them
+   * about the run's log: each once per process by its key.
+   */
+  warnings?: Warning[];
 };
 
 /**
@@ -3018,6 +3023,20 @@ export type Limits = {
    * it off.
    */
   orchestratorWaitLinger?: Millis | null;
+  /**
+   * How many times a step must run one after another in a run before
+   * an orchestrator warns of it, as the Workflow SDK's
+   * `WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD` sets it: 100 when unset,
+   * warning again at 5 and 10 times that; `0` turns the warning off.
+   */
+  repeatedStepWarningThreshold?: number | null;
+  /**
+   * How many times a step must run out of retries in a run before an
+   * orchestrator warns of it, as the Workflow SDK's
+   * `WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD` sets it: 10 when
+   * unset; `0` turns the warning off.
+   */
+  retryExhaustionWarningThreshold?: number | null;
   /**
    * The longest hop of a wait's timer, as the Workflow SDK's
    * `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
@@ -6181,6 +6200,21 @@ export type WaitId = string;
  * The state of a wait.
  */
 export type WaitStatus = "waiting" | "completed";
+
+/**
+ * A warning a delivery reports for the host to log.
+ */
+export type Warning = {
+  /**
+   * What the host logs the warning once per process by: the run, the
+   * warning and its milestone.
+   */
+  key: string;
+  /**
+   * The warning's text.
+   */
+  message: string;
+};
 
 /**
  * A run's orchestrator or step message.

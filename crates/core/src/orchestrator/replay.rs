@@ -56,6 +56,7 @@ impl OrchestratorDelivery {
         {
             return self.fail_max_events();
         }
+        self.warn();
         self.rename_ahead();
         let jobs = self.job_events();
         let restart = std::mem::take(&mut self.restart);

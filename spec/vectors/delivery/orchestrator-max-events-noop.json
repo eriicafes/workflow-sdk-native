@@ -267,6 +267,12 @@
                 "workflowName": "order",
                 "status": "completed"
               }
+            ],
+            "warnings": [
+              {
+                "key": "events:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX:0.5",
+                "message": "Workflow run is approaching the per-run event limit (2 of 3 events, 50%). The run will fail with MAX_EVENTS_EXCEEDED when it reaches the limit. If this run keeps looping over the same steps, hooks or sleeps, check the loop for a missing stop condition or deadline (see https://workflow-sdk.dev/err/timeout-in-workflow). Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with."
+              }
             ]
           }
         ]

@@ -102,6 +102,9 @@ type ActionDone struct {
 	// The runs whose end the delivery wrote, for the host's lifecycle
 	// hooks.
 	RunEnded []RunEnded `cbor:"runEnded,omitempty"`
+	// What the host logs as warnings, as the Workflow SDK logs them
+	// about the run's log: each once per process by its key.
+	Warnings []Warning `cbor:"warnings,omitempty"`
 }
 
 // ActionID is the identifier of a World call or a timer within one delivery.
@@ -2304,6 +2307,11 @@ type Limits struct {
 	// leaving it to the call's timer: 5 seconds by default, as the Workflow
 	// SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
 	RateWait *Millis `cbor:"rateWait,omitempty"`
+	// How many times a step must run one after another in a run before
+	// an orchestrator warns of it, as the Workflow SDK's
+	// `WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD` sets it: 100 when unset,
+	// warning again at 5 and 10 times that; `0` turns the warning off.
+	RepeatedStepWarningThreshold *uint32 `cbor:"repeatedStepWarningThreshold,omitempty"`
 	// How many replays an orchestrator delivery makes after its replay
 	// diverged before it fails the run with a corrupted event log, as the
 	// Workflow SDK's `WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES` sets it: 3
@@ -2315,6 +2323,11 @@ type Limits struct {
 	// the run fails with `REPLAY_TIMEOUT`, as the Workflow SDK's
 	// `WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES` sets it: 3 when unset.
 	ReplayTimeoutMaxRetries *uint32 `cbor:"replayTimeoutMaxRetries,omitempty"`
+	// How many times a step must run out of retries in a run before an
+	// orchestrator warns of it, as the Workflow SDK's
+	// `WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD` sets it: 10 when
+	// unset; `0` turns the warning off.
+	RetryExhaustionWarningThreshold *uint32 `cbor:"retryExhaustionWarningThreshold,omitempty"`
 	// The longest hop of a wait's timer, as the Workflow SDK's
 	// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
 	// unset (WAIT_CONTINUATION_MAX_DELAY_MS). A World's
@@ -4563,6 +4576,15 @@ const (
 	WaitStatusCompleted WaitStatus = "completed"
 )
 
+// Warning is a warning a delivery reports for the host to log.
+type Warning struct {
+	// What the host logs the warning once per process by: the run, the
+	// warning and its milestone.
+	Key string `cbor:"key"`
+	// The warning's text.
+	Message string `cbor:"message"`
+}
+
 // WorkflowInvokePayload is a run's orchestrator or step message.
 type WorkflowInvokePayload struct {
 	// The run the message belongs to.
@@ -4788,7 +4810,7 @@ type WorldResult struct {
 // objects: "bytes", "time", "object:Type", or "array:" or "map:" and a kind.
 var FieldKinds = map[string]map[string]string{
 	"ActionCommit":                                 {"commit": "object:StoreCommit"},
-	"ActionDone":                                   {"lingered": "object:LingerTimes", "runEnded": "array:object:RunEnded"},
+	"ActionDone":                                   {"lingered": "object:LingerTimes", "runEnded": "array:object:RunEnded", "warnings": "array:object:Warning"},
 	"ActionTimer":                                  {"at": "time"},
 	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
 	"AnalyticsAttributeKeyList":                    {"data": "array:object:AnalyticsAttributeKey", "pageInfo": "object:PageInfo"},
@@ -5425,6 +5447,9 @@ func (v *ActionDone) fieldCount() int {
 	if v.Lingered != nil {
 		n++
 	}
+	if len(v.Warnings) != 0 {
+		n++
+	}
 	return n
 }
 
@@ -5451,6 +5476,13 @@ func (v *ActionDone) encodeFields(e *encoder) {
 			e.null()
 		} else {
 			v.Lingered.encodeCBOR(e)
+		}
+	}
+	if len(v.Warnings) != 0 {
+		e.text("warnings")
+		e.arrayHeader(len(v.Warnings))
+		for i0 := range v.Warnings {
+			v.Warnings[i0].encodeCBOR(e)
 		}
 	}
 }
@@ -5496,6 +5528,17 @@ func (v *ActionDone) decodeCBOR(d *decoder) {
 				p0 := new(LingerTimes)
 				p0.decodeCBOR(d)
 				v.Lingered = p0
+			}
+		case "warnings":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Warning, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Warning{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Warnings = list0
+			} else {
+				v.Warnings = nil
 			}
 		default:
 			d.skip()
@@ -16291,6 +16334,12 @@ func (v *Limits) fieldCount() int {
 	if v.OrchestratorWaitLinger != nil {
 		n++
 	}
+	if v.RepeatedStepWarningThreshold != nil {
+		n++
+	}
+	if v.RetryExhaustionWarningThreshold != nil {
+		n++
+	}
 	if v.WaitContinuationMaxDelay != nil {
 		n++
 	}
@@ -16359,6 +16408,14 @@ func (v *Limits) encodeFields(e *encoder) {
 	if v.OrchestratorWaitLinger != nil {
 		e.text("orchestratorWaitLinger")
 		e.int(int64((*v.OrchestratorWaitLinger)))
+	}
+	if v.RepeatedStepWarningThreshold != nil {
+		e.text("repeatedStepWarningThreshold")
+		e.uint(uint64((*v.RepeatedStepWarningThreshold)))
+	}
+	if v.RetryExhaustionWarningThreshold != nil {
+		e.text("retryExhaustionWarningThreshold")
+		e.uint(uint64((*v.RetryExhaustionWarningThreshold)))
 	}
 	if v.WaitContinuationMaxDelay != nil {
 		e.text("waitContinuationMaxDelay")
@@ -16486,6 +16543,22 @@ func (v *Limits) decodeCBOR(d *decoder) {
 				p0 := new(Millis)
 				(*p0) = Millis(d.millis())
 				v.OrchestratorWaitLinger = p0
+			}
+		case "repeatedStepWarningThreshold":
+			if d.null() {
+				v.RepeatedStepWarningThreshold = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.RepeatedStepWarningThreshold = p0
+			}
+		case "retryExhaustionWarningThreshold":
+			if d.null() {
+				v.RetryExhaustionWarningThreshold = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.RetryExhaustionWarningThreshold = p0
 			}
 		case "waitContinuationMaxDelay":
 			if d.null() {
@@ -27964,6 +28037,46 @@ func (v *WaitCreatedData) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *Warning) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Warning) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *Warning) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("message")
+	e.text(v.Message)
+}
+
+func (v *Warning) decodeCBOR(d *decoder) {
+	*v = Warning{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "message":
+			v.Message = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Warning", key)
+			return
+		}
+	}
+}
+
 func (v *WorkflowInvokePayload) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -32270,6 +32383,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		e.text(string(v))
 	case WaitStatus:
 		e.text(string(v))
+	case Warning:
+		v.encodeCBOR(e)
+	case *Warning:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case WorkflowInvokePayload:
 		v.encodeCBOR(e)
 	case *WorkflowInvokePayload:
@@ -33200,6 +33321,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = WaitID(d.text())
 	case *WaitStatus:
 		*v = WaitStatus(d.text())
+	case *Warning:
+		v.decodeCBOR(d)
 	case *WorkflowInvokePayload:
 		v.decodeCBOR(d)
 	case *WorldCall:
@@ -37689,6 +37812,18 @@ func (v WaitCreatedData) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *WaitCreatedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Warning) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Warning) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

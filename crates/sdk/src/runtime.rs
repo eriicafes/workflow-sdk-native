@@ -13,7 +13,7 @@ use workflow_sdk_rs_core::protocol::entities::Run;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{
-    QueueHandlerResult, QueueMeta, QueuePayload, QueueResult, queue_workflow_name,
+    QueueHandlerResult, QueueMeta, QueuePayload, QueueResult,
 };
 use workflow_sdk_rs_core::protocol::rules::{RulesRecord, RulesWrite};
 use workflow_sdk_rs_core::protocol::store::{StoreAnswer, StoreCommit, StoreRequest};
@@ -29,7 +29,7 @@ use workflow_sdk_rs_core::session::Session as Machine;
 
 use crate::error::timestamp;
 use crate::registry::Registry;
-use crate::warnings::RunLog;
+use crate::run_log::RunLog;
 use crate::worlds::{BoxFuture, EventsSubscribeInput, StoreTransaction, World};
 use crate::{Error, executor, lifecycle, step, telemetry};
 
@@ -290,7 +290,6 @@ impl Runtime {
         message: QueuePayload,
         meta: QueueMeta,
     ) -> DeliveryOutcome {
-        let queue_name = meta.queue_name.clone();
         let watch = Watch {
             trace: telemetry::DeliveryTrace::start(&message, &meta),
             run_span: Mutex::new(None),
@@ -302,8 +301,6 @@ impl Runtime {
             .instrument(self.drive(registry, message, meta, &watch))
             .await;
         watch.end_workflow(None);
-        let workflow_name = queue_workflow_name(&queue_name).unwrap_or_default();
-        lock(&watch.log).warn(registry, workflow_name);
         let ends = std::mem::take(&mut *lock(&watch.ends));
         lifecycle::dispatch(&self.world, ends);
         watch.trace.end(&outcome);
@@ -441,9 +438,15 @@ impl Runtime {
                         errors,
                         run_ended,
                         lingered,
+                        warnings,
                     } => {
                         for error in errors {
                             tracing::error!(run_id = %run_id, "{error}");
+                        }
+                        for warning in warnings {
+                            if warned(warning.key) {
+                                tracing::warn!(run_id = %run_id, "{}", warning.message);
+                            }
                         }
                         if let Some(lingered) = lingered {
                             watch.trace.lingered(&lingered);
@@ -638,4 +641,23 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The most warnings remembered as logged before the memory is cleared, as
+/// the Workflow SDK's `MAX_WARNED_KEYS`.
+const MAX_WARNED_KEYS: usize = 10_000;
+
+/// Records the warning of `key` as logged, and reports whether this process
+/// had not logged it before.
+fn warned(key: String) -> bool {
+    static WARNED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+    let mut warned = lock(&WARNED);
+    let warned = warned.get_or_insert_with(Default::default);
+    if warned.contains(&key) {
+        return false;
+    }
+    if warned.len() >= MAX_WARNED_KEYS {
+        warned.clear();
+    }
+    warned.insert(key)
 }

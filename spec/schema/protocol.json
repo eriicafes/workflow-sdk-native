@@ -254,6 +254,13 @@
                 }
               ],
               "description": "How long an orchestrator delivery lingered, by what for, which\nthe host sets on the delivery's span as the Workflow SDK's\n`workflow.linger.*_ms` attributes. Absent when it never lingered."
+            },
+            "warnings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Warning"
+              },
+              "description": "What the host logs as warnings, as the Workflow SDK logs them\nabout the run's log: each once per process by its key."
             }
           },
           "required": [
@@ -6246,6 +6253,24 @@
             }
           ],
           "description": "How far ahead its run's next wait may be due for it to linger until\nthe wait is, as `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`:\n`orchestrator_linger` by default, and never more than it. `0` turns\nit off."
+        },
+        "repeatedStepWarningThreshold": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many times a step must run one after another in a run before\nan orchestrator warns of it, as the Workflow SDK's\n`WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD` sets it: 100 when unset,\nwarning again at 5 and 10 times that; `0` turns the warning off."
+        },
+        "retryExhaustionWarningThreshold": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many times a step must run out of retries in a run before an\norchestrator warns of it, as the Workflow SDK's\n`WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD` sets it: 10 when\nunset; `0` turns the warning off."
         },
         "waitContinuationMaxDelay": {
           "anyOf": [
@@ -12325,6 +12350,24 @@
         }
       ],
       "description": "The state of a wait."
+    },
+    "Warning": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "What the host logs the warning once per process by: the run, the\nwarning and its milestone."
+        },
+        "message": {
+          "type": "string",
+          "description": "The warning's text."
+        }
+      },
+      "required": [
+        "key",
+        "message"
+      ],
+      "description": "A warning a delivery reports for the host to log."
     },
     "WorkflowInvokePayload": {
       "type": "object",

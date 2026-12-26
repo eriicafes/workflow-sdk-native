@@ -25,6 +25,7 @@ mod linger;
 pub(crate) mod locks;
 mod replay;
 mod timers;
+mod warnings;
 
 use crate::affinity::{self, Guard};
 use crate::delivery::{
@@ -190,6 +191,8 @@ pub(crate) struct OrchestratorDelivery {
     past_max_deliveries: Option<u32>,
     /// How long the delivery lingered, by what for.
     linger_times: Option<crate::protocol::worker::LingerTimes>,
+    /// The warnings the run's log called for.
+    warnings: Vec<crate::protocol::worker::Warning>,
     /// The steps whose messages the delivery queued.
     queued: HashSet<String>,
     /// The waits whose timers the delivery queued.
@@ -555,6 +558,7 @@ impl OrchestratorDelivery {
             divergence_report: None,
             past_max_deliveries: None,
             linger_times: None,
+            warnings: Vec::new(),
             queued: HashSet::new(),
             armed: HashSet::new(),
             completed_chains: HashSet::new(),

@@ -69,6 +69,10 @@ export function describeWorld(world) {
  * - `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS`: how long an orchestrator's poll of its run's log
  *   may take before it is abandoned, a nonnegative number of milliseconds; 0 reads
  *   without a deadline.
+ * - `WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD`: when an orchestrator warns of a step the run
+ *   keeps repeating, a nonnegative integer; 0 turns the warning off.
+ * - `WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD`: when it warns of a step that keeps running
+ *   out of retries, a nonnegative integer; 0 turns the warning off.
  *
  * As the SDK's `envNumber`, a value that isn't a finite number, or an integer
  * where one is wanted, is ignored, and one below the minimum is clamped to
@@ -114,6 +118,10 @@ export function limits(env = process.env) {
   if (waitLinger !== undefined) out.orchestratorWaitLinger = waitLinger;
   const readTimeout = envMillis(env, "WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS");
   if (readTimeout !== undefined) out.orchestratorReadTimeout = readTimeout;
+  const repeated = envInteger(env, "WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD", { min: 0 });
+  if (repeated !== undefined) out.repeatedStepWarningThreshold = repeated;
+  const exhausted = envInteger(env, "WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD", { min: 0 });
+  if (exhausted !== undefined) out.retryExhaustionWarningThreshold = exhausted;
   return out;
 }
 

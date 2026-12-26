@@ -347,14 +347,15 @@ impl Session {
             Some((_, false)) => return,
             None => {}
         }
-        let (mut errors, run_ended, lingered) = self.delivery.take_report();
-        errors.append(&mut aside_errors);
+        let mut report = self.delivery.take_report();
+        report.errors.append(&mut aside_errors);
         self.ended = true;
         actions.push(Action::Done {
             outcome,
-            errors,
-            run_ended,
-            lingered,
+            errors: report.errors,
+            run_ended: report.run_ended,
+            lingered: report.lingered,
+            warnings: report.warnings,
         });
     }
 

@@ -49,8 +49,9 @@ loop:
                          -> subscribe to the World's push of the run's
                             events after the slot;       later Events{eventIds},
                                                          Watched{live}
-    Done{outcome, errors, runEnded, lingered}
-                         -> log the errors; call the lifecycle hooks of
+    Done{outcome, errors, runEnded, lingered, warnings}
+                         -> log the errors and the warnings not logged
+                            yet; call the lifecycle hooks of
                             the runs that ended; set the linger times on
                             the delivery's span;
                             ack, redeliver or fail the message; stop
@@ -87,6 +88,18 @@ loop:
   World took: their workflow, status, and for a failure its stored error and
   code, which the host's lifecycle hooks report. `Done.lingered` is how
   long an orchestrator lingered (see Lingering), for the host's span.
+- `Done.warnings` are the warnings the SDK's orchestrator logs about the
+  run's log before each replay, in its order and with its text: a run
+  nearing its event limit (at half, 80% and 95% of it), a step the run
+  keeps repeating (`Limits.repeatedStepWarningThreshold`, 100 by default,
+  again at 5 and 10 times that; steps of one name that run concurrently
+  count once), and a step that keeps running out of retries
+  (`retryExhaustionWarningThreshold`, 10 by default: a `step_failed` after
+  a retry and a new start, with its attempt past the step's `maxRetries`,
+  or any such failure of a step the registry doesn't list). `0` turns a
+  step warning off. Each has a key naming the run, the warning and its
+  milestone; the host logs a warning only when it hasn't logged its key,
+  remembering up to 10,000 keys, as the SDK does.
 - The push's `Events` carry only the events' IDs, which hold their slots:
   the core reads the events it does not know from the log.
 - `DeliveryStart.registry` lists the workflows and steps the SDK registered,

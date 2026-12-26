@@ -652,6 +652,33 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
 }
 
 
+// The SDK's warnings about a run's log, and what they log: the framing line
+// of each warning logged while `fn` runs, with `env` set. The SDK reads its
+// events' data as `eventData`.
+const { maybeWarnApproachingEventLimit, _resetEventLimitWarningsForTests } = await import(`${SDK}/@workflow/core/dist/runtime/event-limit-warning.js`);
+const { maybeWarnRepeatedSteps, _resetRepeatedStepWarningsForTests } = await import(`${SDK}/@workflow/core/dist/runtime/repeated-step-warning.js`);
+const { scanRetryExhaustions, maybeWarnRepeatedRetryExhaustion, _resetRetryExhaustionWarningsForTests } = await import(`${SDK}/@workflow/core/dist/runtime/retry-exhaustion-warning.js`);
+const sdkWarnings = (fn) => {
+  const logged = [];
+  const warn = console.warn;
+  // Each vector is a delivery in a fresh process.
+  _resetEventLimitWarningsForTests();
+  _resetRepeatedStepWarningsForTests();
+  _resetRetryExhaustionWarningsForTests();
+  console.warn = (line) => logged.push(String(line).split('\n')[0].replace(/^\[workflow-sdk\] /, ''));
+  try { fn(); } finally { console.warn = warn; }
+  return logged;
+};
+const withEnv = (env, fn) => {
+  const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try { return fn(); } finally {
+    for (const [k, value] of Object.entries(saved)) { if (value === undefined) delete process.env[k]; else process.env[k] = value; }
+  }
+};
+const sdkEvents = (events) => events.map((e) => ({ ...e, eventData: e.data }));
+const eventLimitWarning = (eventCount, limit) => sdkWarnings(() => maybeWarnApproachingEventLimit({ runId: RUN_ID, workflowName: WORKFLOW, eventCount, limit, isQuickJS: false }));
+
 // Waits.
 const HOUR = 3_600_000;
 const idsOf = (...prefixes) => {
@@ -1472,7 +1499,10 @@ const maxEventsFailure = async (v, count, limit, lowerBound, eventCount) => {
   const v = new Vector('orchestrator-max-events-noop', 'the ceiling does not count noop events', deliveryStart());
   readPages(v, {}, [{ data: [runCreated(), runStarted(), event('noop', undefined, T0 + 60)], seqInBand: 3, maxEvents: 3 }]);
   v.replay(activation());
+  // The SDK warns of the two events it counts.
+  const [message] = eventLimitWarning(2, 3);
   completeRun(v, 3, 3);
+  v.turn.actions.at(-1).warnings = [{ key: `events:${RUN_ID}:0.5`, message }];
   v.write(`${MAX_SOURCE} (countWorkflowEvents)`);
 }
 {
@@ -3827,4 +3857,41 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     v.woke(until);
     v.done({ type: 'ack' }, { lingered: { wait: 0, step: 5_000, hook: 0 } }).write(READ_SOURCE);
   }
+}
+
+// The warnings the SDK logs about a run's log before a replay, which the
+// delivery reports for the host to log once per process by their keys.
+{
+  const [s] = idsOf('step');
+  const boom = await stepErrorText(new Error('declined'));
+  eventSeq = 110;
+  const attempt = (n, at) => event('step_started', { stepName: STEP, attempt: n }, at, s);
+  const retrying = (n, at) => event('step_retrying', { stepName: STEP, workflowName: WORKFLOW, attempt: n, error: b64('devl' + boom) }, at, s);
+  const failed = event('step_failed', { stepName: STEP, workflowName: WORKFLOW, attempt: 3, error: b64('devl' + boom) }, T0 + 160, s);
+  const log = [runCreated(), runStarted(), stepCreated(s), attempt(1, T0 + 70), retrying(1, T0 + 80), attempt(2, T0 + 100), retrying(2, T0 + 110), attempt(3, T0 + 150), failed];
+  const maxEvents = 16;
+  const limits = { maxInlineSteps: 0, maxEvents, repeatedStepWarningThreshold: 1, retryExhaustionWarningThreshold: 1 };
+  // The step's retries, as the vector's registry declares them.
+  const maxRetriesOf = (name) => (name === STEP ? 2 : undefined);
+  if (scanRetryExhaustions(sdkEvents(log), undefined, maxRetriesOf).counts.get(STEP) !== 1) throw new Error('the step ran out of retries once');
+  const messages = withEnv({ WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD: '1', WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD: '1' }, () => sdkWarnings(() => {
+    maybeWarnApproachingEventLimit({ runId: RUN_ID, workflowName: WORKFLOW, eventCount: log.length, limit: maxEvents, isQuickJS: false });
+    maybeWarnRepeatedSteps({ runId: RUN_ID, workflowName: WORKFLOW, events: sdkEvents(log), eventCount: () => log.length });
+    // The step isn't registered in this process, so every failure after a
+    // retry and a start counts, as the registered step's third attempt does.
+    maybeWarnRepeatedRetryExhaustion({ runId: RUN_ID, workflowName: WORKFLOW, events: sdkEvents(log) });
+  }));
+  if (messages.length !== 3) throw new Error(`the SDK logs three warnings, not ${messages.length}`);
+  const keys = [`events:${RUN_ID}:0.5`, `repeated:${RUN_ID}:${STEP}:1`, `retries:${RUN_ID}:${STEP}`];
+  const v = new Vector('orchestrator-warnings', "a delivery reports the warnings the SDK logs about the run's log: the event limit near, a step repeated and a step out of retries", deliveryStart({ limits }));
+  read(v, {}, log, 9);
+  v.replay(activation({ type: 'stepFailed', at: T0 + 160, correlationId: s, error: val(boom) }));
+  v.command(schedule(), scheduled(s));
+  const thrown = await stepErrorText(new Error('order failed'));
+  v.replayed({ type: 'failed', error: val(thrown) });
+  const end = newEvent('run_failed', { error: b64('devl' + thrown), errorCode: 'USER_ERROR' });
+  const [c] = v.calls(call.create(end, 9, 9));
+  v.answer(c, eventResult(event('run_failed', end.data, NOW)));
+  v.done({ type: 'ack' }, { warnings: messages.map((message, i) => ({ key: keys[i], message })) })
+    .write('@workflow/core 5.13.0 runtime/event-limit-warning.js > maybeWarnApproachingEventLimit; runtime/repeated-step-warning.js > maybeWarnRepeatedSteps; runtime/retry-exhaustion-warning.js > maybeWarnRepeatedRetryExhaustion');
 }

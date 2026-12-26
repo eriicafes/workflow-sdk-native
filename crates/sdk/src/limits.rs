@@ -108,6 +108,11 @@ fn codec_from(var: impl Fn(&str) -> Option<String>) -> Codec {
 ///   with nothing left to run stays while its run waits on a background
 ///   step, on open hooks, and for a wait due soon, nonnegative numbers of
 ///   milliseconds; 0 turns a linger off.
+/// - `WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD` and
+///   `WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD`: when the core warns of a
+///   step the run keeps repeating and of one that keeps running out of
+///   retries, nonnegative integers; 0 turns a warning off, and any other
+///   value is ignored with a warning.
 ///
 /// The wait thresholds are read as the SDK's `envNumber` reads them: a value that
 /// isn't a finite number, or an integer where one is wanted, is ignored, and
@@ -206,7 +211,42 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
     limits.orchestrator_wait_linger = limits
         .orchestrator_wait_linger
         .or_else(|| var("WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS").and_then(|raw| millis(&raw)));
+    for (name, threshold) in [
+        (
+            "WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD",
+            &mut limits.repeated_step_warning_threshold,
+        ),
+        (
+            "WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD",
+            &mut limits.retry_exhaustion_warning_threshold,
+        ),
+    ] {
+        if threshold.is_none() {
+            *threshold = var(name).and_then(|raw| warning_threshold(name, &raw));
+        }
+    }
     limits
+}
+
+/// Reads a warning threshold as the Workflow SDK does: a nonnegative
+/// integer, or else the core's default with a warning.
+fn warning_threshold(name: &str, raw: &str) -> Option<u32> {
+    if raw.is_empty() {
+        return None;
+    }
+    let threshold = raw
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= f64::from(u32::MAX))
+        .map(|n| n as u32);
+    if threshold.is_none() {
+        warn_once(
+            raw,
+            &format!("Ignoring {name}: not a nonnegative integer; using default"),
+        );
+    }
+    threshold
 }
 
 /// Reads an integer as the Workflow SDK's `envNumber` does, a negative one
