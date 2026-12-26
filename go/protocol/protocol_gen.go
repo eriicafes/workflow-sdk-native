@@ -3922,6 +3922,9 @@ type RunInfo struct {
 	// Whether the run's payloads are encrypted: it has a key. Workflow
 	// and step code read it as `workflowMetadata.features.encryption`.
 	Encryption bool `cbor:"encryption"`
+	// The spec version the run was created with, which decides what its
+	// workflow may do, such as call rate limits and locks.
+	SpecVersion uint32 `cbor:"specVersion"`
 	// The prefix of the names of the run's user streams,
 	// `strm_<ULID>_user`: a stream with a namespace is named the prefix,
 	// `_`, then the namespace in base64url without padding.
@@ -24813,7 +24816,7 @@ func (v *RunInfo) encodeCBOR(e *encoder) {
 }
 
 func (v *RunInfo) fieldCount() int {
-	n := 8
+	n := 9
 	return n
 }
 
@@ -24834,6 +24837,8 @@ func (v *RunInfo) encodeFields(e *encoder) {
 	e.bool(bool(v.Encryption))
 	e.text("streamPrefix")
 	e.text(v.StreamPrefix)
+	e.text("specVersion")
+	e.uint(uint64(v.SpecVersion))
 }
 
 func (v *RunInfo) decodeCBOR(d *decoder) {
@@ -24861,6 +24866,8 @@ func (v *RunInfo) decodeCBOR(d *decoder) {
 			v.Encryption = d.boolean()
 		case "streamPrefix":
 			v.StreamPrefix = d.text()
+		case "specVersion":
+			v.SpecVersion = uint32(d.uint32())
 		default:
 			d.skip()
 		}

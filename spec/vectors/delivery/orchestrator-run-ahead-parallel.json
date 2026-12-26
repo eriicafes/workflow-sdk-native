@@ -169,7 +169,8 @@
                   "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                   "url": "",
                   "encryption": false,
-                  "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user"
+                  "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user",
+                  "specVersion": 9
                 }
               }
             ]
@@ -327,7 +328,8 @@
               "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "url": "",
               "encryption": false,
-              "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user"
+              "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user",
+              "specVersion": 9
             },
             "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
             "stepName": "charge",
@@ -354,7 +356,8 @@
               "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "url": "",
               "encryption": false,
-              "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user"
+              "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user",
+              "specVersion": 9
             },
             "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
             "stepName": "charge",

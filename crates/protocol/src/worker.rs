@@ -674,6 +674,10 @@ pub struct RunInfo {
     /// `_`, then the namespace in base64url without padding.
     #[serde(default)]
     pub stream_prefix: String,
+    /// The spec version the run was created with, which decides what its
+    /// workflow may do, such as call rate limits and locks.
+    #[serde(default)]
+    pub spec_version: u32,
 }
 
 /// One thing that happened to the workflow. Each job carries `at`, the replay

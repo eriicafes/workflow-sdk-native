@@ -45,7 +45,14 @@ const generator = () => {
 };
 const ids = (() => { const g = generator(); return Array.from({ length: 4 }, () => g.stepId()); })();
 
-const run = (fields = {}) => ({ runId: RUN_ID, workflowName: WORKFLOW, status: 'running', specVersion: 9, createdAt: T0, updatedAt: T0, ...fields });
+// The run as the World answers with it. The spec version of the last one
+// built is the one the workflow's run info carries.
+let runSpec = 9;
+const run = (fields = {}) => {
+  const answer = { runId: RUN_ID, workflowName: WORKFLOW, status: 'running', specVersion: 9, createdAt: T0, updatedAt: T0, ...fields };
+  runSpec = answer.specVersion;
+  return answer;
+};
 let eventSeq = 0;
 const event = (eventType, data, createdAt, correlationId) => ({
   runId: RUN_ID, eventId: `evnt_01JQ8Z5K3M00000000000000${String(++eventSeq).padStart(2, '0')}`,
@@ -324,9 +331,9 @@ const runContext = (r) => ({
 // unless a vector sets it.
 let runStartedAt = T0 + 50;
 let rootRunId = RUN_ID;
-const runInfo = () => ({
+const runInfo = (specVersion = runSpec) => ({
   runId: RUN_ID, workflowName: WORKFLOW, deploymentId: '', startedAt: runStartedAt, rootRunId,
-  url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user`,
+  url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user`, specVersion,
 });
 // The jobs of a replay of the run from its start: the SDK discards the
 // workflow it holds and calls the workflow function again.
@@ -1813,7 +1820,9 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   const end = newEvent('run_completed', { output: b64(`devl[${STEPS}]`) });
   const [c] = v.calls(call.create(end, log.length, inBand));
   v.answer(c, eventResult({ ...ev('run_completed', end.data, NOW) }));
-  v.done({ type: 'ack' });
+  // The SDK warns of the step the run repeated.
+  const [repeated] = sdkWarnings(() => maybeWarnRepeatedSteps({ runId: RUN_ID, workflowName: WORKFLOW, events: sdkEvents(log), eventCount: () => log.length }));
+  v.done({ type: 'ack' }, { warnings: [{ key: `repeated:${RUN_ID}:${STEP}:100`, message: repeated }] });
   writeFileSync(`${OUT}/../bench/orchestrator-replay.json`, JSON.stringify({ name: v.name, source: `${SPEC9} > runWorkflowDelivery`, kind: 'delivery', start: v.start, script: v.script }) + '\n');
 }
 

@@ -703,6 +703,7 @@ pub(crate) fn run_info(
         url: workflow_url(&start.base_url),
         encryption,
         stream_prefix: crate::pure::stream_prefix(&run.run_id.0),
+        spec_version: run.spec_version,
     }
 }
 

@@ -145,7 +145,7 @@ const startAttempt = (v, attempt, options, startedAt, firstStartedAt = startedAt
     v.answer(k, ok({ encryptionKey: null }));
   }
   v.startStep({
-    run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: runStartedAt, rootRunId, url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user` },
+    run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: runStartedAt, rootRunId, url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user`, specVersion: 9 },
     stepId: STEP_ID, stepName: STEP, input: val(INPUT), attempt, maxAttempts: 3, startedAt: firstStartedAt, inline: false,
   });
 };
@@ -598,7 +598,7 @@ console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).len
   const [k] = v.calls(call.key());
   v.answer(k, ok({ encryptionKey: null }));
   v.startStep({
-    run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: RUN_STARTED, rootRunId: RUN_ID, url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user` },
+    run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: RUN_STARTED, rootRunId: RUN_ID, url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user`, specVersion: 9 },
     stepId: STEP_ID, stepName: STEP, input: val(INPUT), attempt: 1, maxAttempts: 3, startedAt: NOW, inline: false,
   });
   const [start] = v.calls(call.create('step_started', { stepName: STEP, attempt: 1 }, { stepCreatedAt: CREATED }));
@@ -618,7 +618,7 @@ console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).len
   const [k] = v.calls(call.key());
   v.answer(k, ok({ encryptionKey: null }));
   v.startStep({
-    run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: RUN_STARTED, rootRunId: RUN_ID, url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user` },
+    run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: RUN_STARTED, rootRunId: RUN_ID, url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user`, specVersion: 9 },
     stepId: STEP_ID, stepName: STEP, input: val(INPUT), attempt: 1, maxAttempts: 3, startedAt: NOW, inline: false,
   });
   const [start] = v.calls(call.create('step_started', { stepName: STEP, attempt: 1 }, { stepCreatedAt: CREATED }));

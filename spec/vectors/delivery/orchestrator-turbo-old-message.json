@@ -223,7 +223,8 @@
                   "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                   "url": "",
                   "encryption": false,
-                  "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user"
+                  "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user",
+                  "specVersion": 9
                 }
               }
             ]

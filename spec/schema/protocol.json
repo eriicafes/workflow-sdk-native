@@ -10689,6 +10689,13 @@
           "type": "string",
           "description": "The prefix of the names of the run's user streams,\n`strm_<ULID>_user`: a stream with a namespace is named the prefix,\n`_`, then the namespace in base64url without padding.",
           "default": ""
+        },
+        "specVersion": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The spec version the run was created with, which decides what its\nworkflow may do, such as call rate limits and locks.",
+          "default": 0
         }
       },
       "required": [

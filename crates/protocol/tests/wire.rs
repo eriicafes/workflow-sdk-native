@@ -317,6 +317,7 @@ fn worker_messages_round_trip() {
         url: "https://app.example".into(),
         encryption: true,
         stream_prefix: "strm_01J_user".into(),
+        spec_version: 9,
     };
     round_trip(&DeliveryStart {
         protocol_version: PROTOCOL_VERSION,

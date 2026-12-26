@@ -5175,6 +5175,11 @@ export type RunInfo = {
    * `_`, then the namespace in base64url without padding.
    */
   streamPrefix?: string;
+  /**
+   * The spec version the run was created with, which decides what its
+   * workflow may do, such as call rate limits and locks.
+   */
+  specVersion?: number;
 };
 
 /**
