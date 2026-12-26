@@ -865,15 +865,6 @@ pub enum Job {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<EncodedValue>,
     },
-    /// The run was cancelled. Workflow code sees cancellation where it
-    /// awaits.
-    Cancel {
-        /// The replay clock.
-        at: Timestamp,
-        /// Why, when the canceller said.
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        reason: String,
-    },
 }
 
 /// A durable operation workflow code declares. The machine answers each at

@@ -160,7 +160,6 @@ var protocolTypes = map[string]func() any{
 	"Job":                                          func() any { return new(Job) },
 	"JobAborted":                                   func() any { return new(JobAborted) },
 	"JobAttributesSet":                             func() any { return new(JobAttributesSet) },
-	"JobCancel":                                    func() any { return new(JobCancel) },
 	"JobChildRunCompleted":                         func() any { return new(JobChildRunCompleted) },
 	"JobChildRunFailed":                            func() any { return new(JobChildRunFailed) },
 	"JobHookClaimed":                               func() any { return new(JobHookClaimed) },

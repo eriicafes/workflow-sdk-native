@@ -665,12 +665,6 @@ impl Replay {
                 });
                 Key::Lock(lock_id)
             }
-            // Workflow code never sees a cancellation: the World refuses the
-            // cancelled run's writes.
-            Job::Cancel { at, .. } => {
-                self.now.set(at);
-                return;
-            }
         };
         if let Some(waker) = self.wakers.borrow_mut().remove(&key) {
             waker.wake();

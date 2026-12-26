@@ -2087,9 +2087,6 @@ type Job struct {
 	// of its hook. The SDK aborts the controller's signal here, unless it
 	// already did, and fires its listeners.
 	Aborted *JobAborted `cbor:"-"`
-	// The run was cancelled. Workflow code sees cancellation where it
-	// awaits.
-	Cancel *JobCancel `cbor:"-"`
 }
 
 type JobStartWorkflow struct {
@@ -2246,13 +2243,6 @@ type JobAborted struct {
 	HookID HookID `cbor:"hookId"`
 	// The abort's reason; none reads as an `AbortError`.
 	Reason EncodedValue `cbor:"reason,omitempty"`
-}
-
-type JobCancel struct {
-	// The replay clock.
-	At Timestamp `cbor:"at"`
-	// Why, when the canceller said.
-	Reason string `cbor:"reason,omitempty"`
 }
 
 // Limits is execution limits.
@@ -4914,7 +4904,6 @@ var FieldKinds = map[string]map[string]string{
 	"HooksListInput":                               {"pagination": "object:Pagination"},
 	"HttpResponse":                                 {"headers": "array:object:HttpHeader"},
 	"JobAborted":                                   {"at": "time", "reason": "bytes"},
-	"JobCancel":                                    {"at": "time"},
 	"JobChildRunCompleted":                         {"at": "time", "output": "bytes"},
 	"JobChildRunFailed":                            {"at": "time", "error": "bytes"},
 	"JobHookClaimed":                               {"at": "time", "claimedBy": "object:HookForceClaim"},
@@ -15442,11 +15431,6 @@ func (u *Job) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("aborted")
 		u.Aborted.encodeFields(e)
-	case u.Cancel != nil:
-		e.mapHeader(1 + u.Cancel.fieldCount())
-		e.text("type")
-		e.text("cancel")
-		u.Cancel.encodeFields(e)
 	default:
 		e.fail(errNoVariant("Job"))
 	}
@@ -15506,9 +15490,6 @@ func (u *Job) decodeCBOR(d *decoder) {
 	case "aborted":
 		u.Aborted = new(JobAborted)
 		u.Aborted.decodeCBOR(d)
-	case "cancel":
-		u.Cancel = new(JobCancel)
-		u.Cancel.decodeCBOR(d)
 	default:
 		if d.err == nil {
 			d.fail(errUnknownVariant("Job", tag))
@@ -16297,51 +16278,6 @@ func (v *JobAborted) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("JobAborted", key)
-			return
-		}
-	}
-}
-
-func (v *JobCancel) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *JobCancel) fieldCount() int {
-	n := 1
-	if v.Reason != "" {
-		n++
-	}
-	return n
-}
-
-func (v *JobCancel) encodeFields(e *encoder) {
-	e.text("at")
-	e.time(int64(v.At))
-	if v.Reason != "" {
-		e.text("reason")
-		e.text(v.Reason)
-	}
-}
-
-func (v *JobCancel) decodeCBOR(d *decoder) {
-	*v = JobCancel{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "at":
-			v.At = Timestamp(d.time())
-		case "reason":
-			v.Reason = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("JobCancel", key)
 			return
 		}
 	}
@@ -30724,14 +30660,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case JobCancel:
-		v.encodeCBOR(e)
-	case *JobCancel:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case JobChildRunCompleted:
 		v.encodeCBOR(e)
 	case *JobChildRunCompleted:
@@ -32949,8 +32877,6 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *JobAborted:
 		v.decodeCBOR(d)
 	case *JobAttributesSet:
-		v.decodeCBOR(d)
-	case *JobCancel:
 		v.decodeCBOR(d)
 	case *JobChildRunCompleted:
 		v.decodeCBOR(d)
@@ -35499,18 +35425,6 @@ func (v JobAborted) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *JobAborted) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v JobCancel) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *JobCancel) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

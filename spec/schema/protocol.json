@@ -6126,28 +6126,6 @@
             "hookId"
           ],
           "description": "An abort controller's abort is recorded: the first `hook_received`\nof its hook. The SDK aborts the controller's signal here, unless it\nalready did, and fires its listeners."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "cancel"
-            },
-            "at": {
-              "$ref": "#/$defs/Timestamp",
-              "description": "The replay clock."
-            },
-            "reason": {
-              "type": "string",
-              "description": "Why, when the canceller said."
-            }
-          },
-          "required": [
-            "type",
-            "at"
-          ],
-          "description": "The run was cancelled. Workflow code sees cancellation where it\nawaits."
         }
       ],
       "description": "One thing that happened to the workflow. Each job carries `at`, the replay\nclock: workflow code that reads the time after the job sees `at`, so every\nreplay reads the same times."

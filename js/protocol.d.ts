@@ -2957,16 +2957,6 @@ export type Job = {
    * The abort's reason; none reads as an `AbortError`.
    */
   reason?: EncodedValue | null;
-} | {
-  type: "cancel";
-  /**
-   * The replay clock.
-   */
-  at: Timestamp;
-  /**
-   * Why, when the canceller said.
-   */
-  reason?: string;
 };
 
 /**
