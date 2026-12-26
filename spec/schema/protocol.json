@@ -7154,9 +7154,14 @@
           "type": "string",
           "const": "warn",
           "description": "A warning."
+        },
+        {
+          "type": "string",
+          "const": "error",
+          "description": "An error, such as the failure of a run the SDK logs as\n`Error while running workflow`."
         }
       ],
-      "description": "The level of a [`LogRecord`]. The SDK prints warnings always, and info\nrecords only when debug logging names its runtime logger."
+      "description": "The level of a [`LogRecord`]. The SDK prints warnings and errors always,\nand info records only when debug logging names its runtime logger."
     },
     "LogRecord": {
       "type": "object",

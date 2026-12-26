@@ -2667,8 +2667,8 @@ type LockWake struct {
 	WorkflowName *string `cbor:"workflowName,omitempty"`
 }
 
-// LogLevel is the level of a LogRecord. The SDK prints warnings always, and info
-// records only when debug logging names its runtime logger.
+// LogLevel is the level of a LogRecord. The SDK prints warnings and errors always,
+// and info records only when debug logging names its runtime logger.
 type LogLevel string
 
 const (
@@ -2676,6 +2676,9 @@ const (
 	LogLevelInfo LogLevel = "info"
 	// A warning.
 	LogLevelWarn LogLevel = "warn"
+	// An error, such as the failure of a run the SDK logs as
+	// `Error while running workflow`.
+	LogLevelError LogLevel = "error"
 )
 
 // LogRecord is a log record a delivery reports for the host to log, as the Workflow

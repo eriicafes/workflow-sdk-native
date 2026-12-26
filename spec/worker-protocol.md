@@ -93,12 +93,13 @@ loop:
   code, which the host's lifecycle hooks report. `Done.lingered` is how
   long an orchestrator lingered (see Lingering), for the host's span.
 - `Done.logs` are the records the SDK's runtime logger logs during an
-  orchestrator delivery, in order, each with its level (`info` or `warn`),
+  orchestrator delivery, in order, each with its level (`info`, `warn` or
+  `error`),
   text and structured attributes (`workflowRunId` and the others the SDK
   logs with it). The host logs a record with a `once` key only when it
   hasn't logged that key, remembering up to 10,000 keys, as the SDK does.
-  The SDK prints warnings always and info records only when debug logging
-  names its runtime logger; a host logs them at those levels. The info
+  The SDK prints warnings and errors always and info records only when
+  debug logging names its runtime logger; a host logs them at those levels. The info
   records are the SDK's: "Invocation deadline reached, handing the run to
   the next delivery" (see Inline steps), "run_started conflicted with an
   earlier start of the run; continuing in place from a full load", and "First
@@ -324,7 +325,12 @@ cause is the last `ReplayDivergenceError`. As the SDK's
 past the divergences, and the run's failure, carry
 `replayDivergenceCount` and `replayDivergenceEventIds` (the events the
 replays diverged at, oldest first, the newest 8), request telemetry a World
-may log and never stores.
+may log and never stores. Each recovery logs the SDK's warning "Workflow
+replay diverged; replaying again from a fresh load before declaring the
+event log corrupted", and the failure the error "Error while running
+workflow", with the SDK's fields (`divergenceEventId`, `divergenceCount`,
+`isRecoveryReplay` and the rest; `loopIteration` only for a run on a
+sandboxed engine, where the SDK's is 0).
 
 The core sends a workflow the SDK holds only the jobs it has not taken, as
 the Workflow SDK keeps its VM session between the passes of a delivery. The

@@ -55,7 +55,8 @@ use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
     ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, Command, CommandReply, DeliveryOutcome,
-    DeliveryStart, InlinePolicy, ReplayResult, RunInfo, StepInvocation, StepOutcome,
+    DeliveryStart, InlinePolicy, LogLevel, LogRecord, ReplayResult, RunInfo, StepInvocation,
+    StepOutcome,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
@@ -2200,6 +2201,11 @@ impl OrchestratorDelivery {
     /// `events.create` after a replay that gets past the divergences
     /// reports them, and so does the run's failure.
     fn recover(&mut self, now: Timestamp, divergence: Divergence) -> Action {
+        let prior = self
+            .divergences
+            .last()
+            .map(|prior| prior.event_id.0.clone());
+        let recovering = !self.divergences.is_empty();
         self.divergences.push(divergence.clone());
         let count = self.divergences.len() as u32;
         let max = self
@@ -2219,7 +2225,49 @@ impl OrchestratorDelivery {
             count,
             event_ids: ids.clone(),
         };
+        let mut fields = vec![
+            ("errorCode", JsonValue::from("REPLAY_DIVERGENCE")),
+            ("divergenceEventId", divergence.event_id.0.clone().into()),
+        ];
+        if let Some(prior) = prior {
+            fields.push(("priorDivergenceEventId", prior.into()));
+        }
+        fields.extend([
+            (
+                "divergenceEventIds",
+                JsonValue::Array(ids.iter().map(|id| id.0.clone().into()).collect()),
+            ),
+            ("divergenceCount", count.into()),
+            ("maxRecoveryReplays", max.into()),
+        ]);
+        // The SDK's QuickJS orchestrator replays before the loop that
+        // counts iterations on `node`, which the core doesn't count.
+        if self.sandboxed() {
+            fields.push(("loopIteration", 0u32.into()));
+        }
+        fields.extend([
+            ("deliveryAttempt", self.start.meta.attempt.into()),
+            ("eventLogLength", self.log.events.len().into()),
+        ]);
+        if let Some(last) = self.log.events.last() {
+            fields.push(("eventLogLastEventId", last.event_id.0.clone().into()));
+        }
+        fields.extend([
+            ("isRecoveryReplay", recovering.into()),
+            ("hasHookInput", self.message.hook_input.is_some().into()),
+            (
+                "hasWaitContinuation",
+                self.message.wait_continuation.is_some().into(),
+            ),
+        ]);
         if count <= max {
+            fields.push(("errorMessage", divergence.message.clone().into()));
+            let record = self.run_log(
+                LogLevel::Warn,
+                "Workflow replay diverged; replaying again from a fresh load before declaring the event log corrupted",
+                fields,
+            );
+            self.log(record);
             self.divergence_report = Some((report, false));
             return self.read_run();
         }
@@ -2237,6 +2285,22 @@ impl OrchestratorDelivery {
         );
         let error = ErrorRecord::runtime("CorruptedEventLogError", message, "corrupted-event-log")
             .with_cause(cause);
+        fields.extend([
+            ("workflowRunId", self.message.run_id.0.clone().into()),
+            ("errorCode", "CORRUPTED_EVENT_LOG".into()),
+            ("errorName", "CorruptedEventLogError".into()),
+            ("errorMessage", error.message.clone().into()),
+        ]);
+        let record = LogRecord {
+            level: LogLevel::Error,
+            once: None,
+            message: "Error while running workflow".into(),
+            attributes: fields
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+        };
+        self.log(record);
         self.divergence_report = Some((report, true));
         self.fail_run(Some(now), error, "CORRUPTED_EVENT_LOG")
     }

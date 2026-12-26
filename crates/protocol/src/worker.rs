@@ -621,8 +621,8 @@ pub struct LogRecord {
     pub attributes: BTreeMap<String, JsonValue>,
 }
 
-/// The level of a [`LogRecord`]. The SDK prints warnings always, and info
-/// records only when debug logging names its runtime logger.
+/// The level of a [`LogRecord`]. The SDK prints warnings and errors always,
+/// and info records only when debug logging names its runtime logger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -631,6 +631,9 @@ pub enum LogLevel {
     Info,
     /// A warning.
     Warn,
+    /// An error, such as the failure of a run the SDK logs as
+    /// `Error while running workflow`.
+    Error,
 }
 
 /// The time an orchestrator delivery lingered with nothing left to run, in

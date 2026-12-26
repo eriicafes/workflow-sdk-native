@@ -73,6 +73,33 @@ impl OrchestratorDelivery {
         });
     }
 
+    /// A record about the run, as the SDK's run logger
+    /// (`runtimeLogger.forRun`) logs it: with the run and its workflow.
+    pub(super) fn run_log(
+        &self,
+        level: LogLevel,
+        message: &str,
+        attributes: Vec<(&str, JsonValue)>,
+    ) -> LogRecord {
+        let mut all: BTreeMap<String, JsonValue> = BTreeMap::new();
+        all.insert("workflowRunId".into(), self.message.run_id.0.clone().into());
+        all.insert(
+            "workflowName".into(),
+            self.workflow_name().to_owned().into(),
+        );
+        all.extend(
+            attributes
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value)),
+        );
+        LogRecord {
+            level,
+            once: None,
+            message: message.to_owned(),
+            attributes: all,
+        }
+    }
+
     /// Adds a record the delivery reports, such as one its feed logs.
     pub(crate) fn log(&mut self, record: LogRecord) {
         self.logs.push(record);

@@ -3602,10 +3602,10 @@ export type LockWake = {
 };
 
 /**
- * The level of a [`LogRecord`]. The SDK prints warnings always, and info
- * records only when debug logging names its runtime logger.
+ * The level of a [`LogRecord`]. The SDK prints warnings and errors always,
+ * and info records only when debug logging names its runtime logger.
  */
-export type LogLevel = "info" | "warn";
+export type LogLevel = "info" | "warn" | "error";
 
 /**
  * A log record a delivery reports for the host to log, as the Workflow

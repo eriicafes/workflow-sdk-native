@@ -695,6 +695,7 @@ fn log(record: LogRecord) {
     match record.level {
         LogLevel::Info => tracing::info!(attributes = %attributes, "{}", record.message),
         LogLevel::Warn => tracing::warn!(attributes = %attributes, "{}", record.message),
+        LogLevel::Error => tracing::error!(attributes = %attributes, "{}", record.message),
     }
 }
 
