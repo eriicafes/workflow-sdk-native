@@ -356,6 +356,8 @@ impl Session {
             run_ended: report.run_ended,
             lingered: report.lingered,
             warnings: report.warnings,
+            turbo: report.turbo,
+            turbo_skipped_message_age_ms: report.turbo_skipped_message_age_ms,
         });
     }
 

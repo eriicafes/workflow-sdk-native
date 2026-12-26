@@ -102,6 +102,16 @@ type ActionDone struct {
 	// The runs whose end the delivery wrote, for the host's lifecycle
 	// hooks.
 	RunEnded []RunEnded `cbor:"runEnded,omitempty"`
+	// Whether an orchestrator delivery took the Workflow SDK's turbo
+	// path, starting the run without reading it, which the host sets
+	// on the delivery's span as `workflow.turbo`. A later restart in
+	// place leaves it set.
+	Turbo bool `cbor:"turbo,omitempty"`
+	// The age of a first delivery's message too old for the turbo
+	// path, which may replay a first delivery that already ran: the
+	// host sets it on the span as
+	// `workflow.turbo_skipped_message_age_ms`.
+	TurboSkippedMessageAgeMs *uint64 `cbor:"turboSkippedMessageAgeMs,omitempty"`
 	// What the host logs as warnings, as the Workflow SDK logs them
 	// about the run's log: each once per process by its key.
 	Warnings []Warning `cbor:"warnings,omitempty"`
@@ -5462,6 +5472,12 @@ func (v *ActionDone) fieldCount() int {
 	if len(v.Warnings) != 0 {
 		n++
 	}
+	if v.Turbo {
+		n++
+	}
+	if v.TurboSkippedMessageAgeMs != nil {
+		n++
+	}
 	return n
 }
 
@@ -5496,6 +5512,14 @@ func (v *ActionDone) encodeFields(e *encoder) {
 		for i0 := range v.Warnings {
 			v.Warnings[i0].encodeCBOR(e)
 		}
+	}
+	if v.Turbo {
+		e.text("turbo")
+		e.bool(bool(v.Turbo))
+	}
+	if v.TurboSkippedMessageAgeMs != nil {
+		e.text("turboSkippedMessageAgeMs")
+		e.uint(uint64((*v.TurboSkippedMessageAgeMs)))
 	}
 }
 
@@ -5551,6 +5575,16 @@ func (v *ActionDone) decodeCBOR(d *decoder) {
 				v.Warnings = list0
 			} else {
 				v.Warnings = nil
+			}
+		case "turbo":
+			v.Turbo = d.boolean()
+		case "turboSkippedMessageAgeMs":
+			if d.null() {
+				v.TurboSkippedMessageAgeMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.TurboSkippedMessageAgeMs = p0
 			}
 		default:
 			d.skip()

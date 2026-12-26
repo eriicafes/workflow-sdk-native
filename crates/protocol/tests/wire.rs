@@ -577,6 +577,8 @@ fn worker_messages_round_trip() {
             key: "events:wrun_1:0.5".into(),
             message: "Workflow run is approaching the per-run event limit".into(),
         }],
+        turbo: true,
+        turbo_skipped_message_age_ms: None,
     });
     round_trip(&Action::Done {
         outcome: DeliveryOutcome::Ack,
@@ -590,6 +592,8 @@ fn worker_messages_round_trip() {
         }],
         lingered: None,
         warnings: vec![],
+        turbo: false,
+        turbo_skipped_message_age_ms: Some(16_000),
     });
     round_trip(&Action::WorldCall {
         id: ActionId(5),

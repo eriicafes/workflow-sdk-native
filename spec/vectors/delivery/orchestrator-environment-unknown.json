@@ -173,7 +173,8 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "turbo": true
           }
         ]
       }

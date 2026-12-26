@@ -380,7 +380,10 @@ writer.
    `startHookFirstDelivery` does, but its delivery is not turbo: it records
    no `turbo`, and starts no step ahead of its creation. A refusal of its
    start hook ends with `Ack`, and any other conflict reads the run from
-   step 1. Such a delivery finds the run pending with
+   step 1. `Done.turbo` reports a turbo delivery, which the host sets on
+   its span as the SDK's `workflow.turbo`, and
+   `Done.turboSkippedMessageAgeMs` the age of a first delivery's message
+   too old for it, as `workflow.turbo_skipped_message_age_ms`. Such a delivery finds the run pending with
    only its `run_created`, so it writes the `run_started` of step 4 with
    `runInput`'s creation data first, fenced at the in-band count right
    after the run's creation (1) and `eventCount` 1, and reads the run's key

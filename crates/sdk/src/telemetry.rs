@@ -37,6 +37,7 @@ use std::collections::BTreeMap;
 /// Returns the short name spans give a workflow or step: the function after
 /// the last `//` and `/`, so `workflow//app::flows//order` displays as
 /// `order`.
+#[cfg(any(feature = "opentelemetry", test))]
 pub(crate) fn display_name(name: &str) -> &str {
     let name = name.rsplit_once("//").map_or(name, |(_, after)| after);
     name.rsplit_once('/').map_or(name, |(_, after)| after)
@@ -492,6 +493,19 @@ mod imp {
             span.set_attribute(KeyValue::new("workflow.linger.hook_ms", times.hook as i64));
         }
 
+        /// Records whether an orchestrator delivery took the turbo path,
+        /// and the age of a first message too old for it.
+        pub(crate) fn turbo(&self, turbo: bool, skipped_message_age_ms: Option<u64>) {
+            let span = self.cx.span();
+            span.set_attribute(KeyValue::new("workflow.turbo", turbo));
+            if let Some(age) = skipped_message_age_ms {
+                span.set_attribute(KeyValue::new(
+                    "workflow.turbo_skipped_message_age_ms",
+                    age as i64,
+                ));
+            }
+        }
+
         pub(crate) fn end(self, outcome: &DeliveryOutcome) {
             let span = self.cx.span();
             span.set_attribute(KeyValue::new(
@@ -901,6 +915,8 @@ mod imp {
         }
 
         pub(crate) fn lingered(&self, _: &LingerTimes) {}
+
+        pub(crate) fn turbo(&self, _: bool, _: Option<u64>) {}
 
         pub(crate) fn end(self, _: &DeliveryOutcome) {}
     }

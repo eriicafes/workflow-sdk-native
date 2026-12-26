@@ -318,6 +318,9 @@ impl Runtime {
             .invoke()
             .map(|message| message.run_id.clone())
             .unwrap_or_default();
+        let orchestrator = message
+            .invoke()
+            .is_some_and(|message| message.step_id.is_none());
         let mut entropy = vec![0u8; 32];
         getrandom::fill(&mut entropy).expect("the system has no randomness");
         let features = self.world.features();
@@ -439,6 +442,8 @@ impl Runtime {
                         run_ended,
                         lingered,
                         warnings,
+                        turbo,
+                        turbo_skipped_message_age_ms,
                     } => {
                         for error in errors {
                             tracing::error!(run_id = %run_id, "{error}");
@@ -450,6 +455,9 @@ impl Runtime {
                         }
                         if let Some(lingered) = lingered {
                             watch.trace.lingered(&lingered);
+                        }
+                        if orchestrator {
+                            watch.trace.turbo(turbo, turbo_skipped_message_age_ms);
                         }
                         lock(&watch.ends).extend(run_ended);
                         return outcome;

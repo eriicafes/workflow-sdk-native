@@ -261,6 +261,19 @@
                 "$ref": "#/$defs/Warning"
               },
               "description": "What the host logs as warnings, as the Workflow SDK logs them\nabout the run's log: each once per process by its key."
+            },
+            "turbo": {
+              "type": "boolean",
+              "description": "Whether an orchestrator delivery took the Workflow SDK's turbo\npath, starting the run without reading it, which the host sets\non the delivery's span as `workflow.turbo`. A later restart in\nplace leaves it set."
+            },
+            "turboSkippedMessageAgeMs": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The age of a first delivery's message too old for the turbo\npath, which may replay a first delivery that already ran: the\nhost sets it on the span as\n`workflow.turbo_skipped_message_age_ms`."
             }
           },
           "required": [

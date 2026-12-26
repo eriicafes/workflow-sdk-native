@@ -518,6 +518,18 @@ pub enum Action {
         /// about the run's log: each once per process by its key.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<Warning>,
+        /// Whether an orchestrator delivery took the Workflow SDK's turbo
+        /// path, starting the run without reading it, which the host sets
+        /// on the delivery's span as `workflow.turbo`. A later restart in
+        /// place leaves it set.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        turbo: bool,
+        /// The age of a first delivery's message too old for the turbo
+        /// path, which may replay a first delivery that already ran: the
+        /// host sets it on the span as
+        /// `workflow.turbo_skipped_message_age_ms`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turbo_skipped_message_age_ms: Option<u64>,
     },
 }
 

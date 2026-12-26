@@ -14,6 +14,7 @@ const { runIdCreatedAt } = await import(`${SDK}/@workflow/core/dist/runtime/run-
 const { stepDispatchIdempotencyKey } = await import(`${SDK}/@workflow/core/dist/runtime/helpers.js`);
 const { computeStepLatencyTracking, computeStepLatencyEventData } = await import(`${SDK}/@workflow/core/dist/runtime/step-latency.js`);
 const { reportedDivergenceEventIds } = await import(`${SDK}/@workflow/core/dist/runtime/replay-recovery-reporter.js`);
+const { isTurboFirstDeliveryAgeAdmitted } = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
 
 mkdirSync(OUT, { recursive: true });
 for (const f of readdirSync(OUT)) if (f.startsWith('orchestrator-')) unlinkSync(`${OUT}/${f}`);
@@ -129,6 +130,11 @@ class Vector {
   calls(...calls) {
     return calls.map((call) => {
       const id = ++this.id;
+      // A delivery whose first call writes run_started takes the turbo
+      // path, unless the run's creation carries a start hook.
+      if (id === 1 && call.method === 'events.create' && call.input.event.eventType === 'run_started') {
+        this.turbo = this.start.message.runInput?.startHook === undefined;
+      }
       const key = call.method === 'queue.queue' ? call.input.opts?.idempotencyKey : undefined;
       const once = typeof key === 'string' && /^wait:.*:s\d+$/.test(key) ? { once: key } : {};
       this.turn.actions.push({ type: 'worldCall', id, call, ...once });
@@ -198,8 +204,17 @@ class Vector {
   pushed(now, events) { this.now = now; return this.feed({ type: 'events', eventIds: events.map((e) => e.eventId) }); }
   done(outcome, fields = {}) {
     const runEnded = this.runEnded.length > 0 ? { runEnded: this.runEnded } : {};
-    this.turn.actions.push({ type: 'done', outcome, ...fields, ...runEnded });
+    this.turn.actions.push({ type: 'done', outcome, ...fields, ...runEnded, ...this.turboReport() });
     return this;
+  }
+  // What the delivery's span records of the SDK's turbo path: whether it
+  // took it (`startFirst` without a start hook), and the age of a first
+  // message the SDK finds too old for it (`isTurboFirstDeliveryAgeAdmitted`).
+  turboReport() {
+    const { meta, message, now } = this.start;
+    const tooOld = message.runInput !== undefined && (meta.deliveryCount ?? 1) === 1 && meta.createdAt !== undefined
+      && !isTurboFirstDeliveryAgeAdmitted(new Date(meta.createdAt), now);
+    return { ...(this.turbo ? { turbo: true } : {}), ...(tooOld ? { turboSkippedMessageAgeMs: now - meta.createdAt } : {}) };
   }
   watch() {
     if (this.watching) return;

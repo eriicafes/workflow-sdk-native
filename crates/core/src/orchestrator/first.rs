@@ -45,6 +45,12 @@ const FIRST_EVENT_SLOT: u64 = 1;
 const TURBO_FIRST_DELIVERY_MAX_AGE_MS: i64 = 15_000;
 
 impl OrchestratorDelivery {
+    /// Whether the delivery took the turbo path when it began, and the age
+    /// of a first message too old for it, for the delivery's span.
+    pub(crate) fn turbo_report(&self) -> (bool, Option<u64>) {
+        (self.turbo_taken, self.turbo_skipped_message_age_ms)
+    }
+
     /// Starts the run without reading it, when turbo is on and the delivery
     /// is the first of the run's first message: its first attempt and
     /// delivery, queued at most [`TURBO_FIRST_DELIVERY_MAX_AGE_MS`] before,
@@ -58,6 +64,13 @@ impl OrchestratorDelivery {
             .meta
             .created_at
             .is_none_or(|created| now.0 - created.0 <= TURBO_FIRST_DELIVERY_MAX_AGE_MS);
+        if !young && start.meta.delivery_count == 1 {
+            self.turbo_skipped_message_age_ms = start
+                .meta
+                .created_at
+                .map(|created| (now.0 - created.0).max(0) as u64);
+        }
+        let start = &self.start;
         let first = start.optimizations.turbo()
             && young
             && start.meta.attempt == 1
@@ -71,6 +84,7 @@ impl OrchestratorDelivery {
             return None;
         }
         self.turbo = input.start_hook.is_none();
+        self.turbo_taken = self.turbo;
         self.turbo_optimistic =
             self.turbo && !self.start.optimizations.optimistic_inline_start_disabled();
         let key = WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {

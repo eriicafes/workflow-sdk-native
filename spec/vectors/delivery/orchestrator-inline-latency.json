@@ -711,7 +711,8 @@
                 "workflowName": "order",
                 "status": "completed"
               }
-            ]
+            ],
+            "turbo": true
           }
         ]
       }

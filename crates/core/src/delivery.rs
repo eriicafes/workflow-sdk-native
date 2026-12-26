@@ -47,6 +47,9 @@ pub(crate) struct Delivery {
     run_ended: Vec<RunEnded>,
     /// How long the orchestrator lingered.
     lingered: Option<LingerTimes>,
+    /// Whether the orchestrator took the turbo path, and the age of a first
+    /// message too old for it.
+    turbo: (bool, Option<u64>),
     /// The warnings the orchestrator reports.
     warnings: Vec<Warning>,
     /// The ID the next World call or timer of the delivery takes.
@@ -165,6 +168,7 @@ impl Delivery {
             errors: refusal.into_iter().collect(),
             run_ended: Vec::new(),
             lingered: None,
+            turbo: (false, None),
             warnings: Vec::new(),
             next_id: 1,
             effects: Vec::new(),
@@ -204,6 +208,8 @@ impl Delivery {
             errors: std::mem::take(&mut self.errors),
             run_ended: std::mem::take(&mut self.run_ended),
             lingered: self.lingered.take(),
+            turbo: self.turbo.0,
+            turbo_skipped_message_age_ms: self.turbo.1,
             warnings: std::mem::take(&mut self.warnings),
         }
     }
@@ -438,6 +444,7 @@ impl Delivery {
                     self.parent_notice = orchestrator.take_parent_notice();
                     self.errors.extend(orchestrator.take_errors());
                     self.lingered = orchestrator.linger_times();
+                    self.turbo = orchestrator.turbo_report();
                     self.warnings = orchestrator.take_warnings();
                 }
                 self.machine = Machine::Done;
@@ -775,6 +782,10 @@ pub(crate) struct Report {
     pub(crate) lingered: Option<LingerTimes>,
     /// What the host logs as warnings.
     pub(crate) warnings: Vec<Warning>,
+    /// Whether the orchestrator took the turbo path.
+    pub(crate) turbo: bool,
+    /// The age of a first message too old for the turbo path.
+    pub(crate) turbo_skipped_message_age_ms: Option<u64>,
 }
 
 #[cfg(test)]

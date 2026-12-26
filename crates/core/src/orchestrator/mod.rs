@@ -283,6 +283,11 @@ pub(crate) struct OrchestratorDelivery {
     /// The delivery takes the SDK's turbo path: it started the run without
     /// reading it, as the first delivery of the run's first message.
     turbo: bool,
+    /// The delivery took the turbo path when it began, whatever it did
+    /// after.
+    turbo_taken: bool,
+    /// The age of a first message too old for the turbo path.
+    turbo_skipped_message_age_ms: Option<u64>,
     /// Turbo still starts new inline steps' bodies while their creation is
     /// written; it stops for the rest of the delivery once the workflow
     /// holds anything but steps and attribute writes.
@@ -602,6 +607,8 @@ impl OrchestratorDelivery {
             replay_retained: false,
             batch_tracking: None,
             turbo: false,
+            turbo_taken: false,
+            turbo_skipped_message_age_ms: None,
             turbo_optimistic: false,
             unconfirmed: HashSet::new(),
             errors: Vec::new(),
