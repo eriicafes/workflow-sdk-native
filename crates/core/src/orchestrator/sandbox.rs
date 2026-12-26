@@ -111,13 +111,21 @@ impl OrchestratorDelivery {
         now: Timestamp,
         result: SandboxResult,
     ) -> Result<Action, String> {
+        if let Some(action) = self.final_fed(&result) {
+            return Ok(action);
+        }
         let result = match self.hydrate(now, result) {
             Ok(action) => return Ok(action),
             Err(result) => result,
         };
         self.note_result(&result);
+        if self.note_restored_waits(now, &result) {
+            // A sleep the restored workflow holds is due: complete it, then
+            // hand the workflow its completion.
+            return Ok(self.begin_pass(now));
+        }
         let operations = match &result {
-            SandboxResult::Unrestored { .. } => return Ok(self.unrestored()),
+            SandboxResult::Unrestored { reason } => return Ok(self.unrestored(reason.clone())),
             SandboxResult::Diverged { message, event_id } => {
                 // The workflow the engine holds is discarded with it.
                 self.sandbox_fed = None;

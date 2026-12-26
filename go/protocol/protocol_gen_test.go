@@ -63,6 +63,7 @@ var protocolTypes = map[string]func() any{
 	"CheckpointLoadLoaded":                    func() any { return new(CheckpointLoadLoaded) },
 	"CheckpointLoadMissing":                   func() any { return new(CheckpointLoadMissing) },
 	"CheckpointLoadUnusable":                  func() any { return new(CheckpointLoadUnusable) },
+	"CheckpointTelemetry":                     func() any { return new(CheckpointTelemetry) },
 	"ClientCall":                              func() any { return new(ClientCall) },
 	"ClientCallAnalyticsAttributesList":       func() any { return new(ClientCallAnalyticsAttributesList) },
 	"ClientCallAnalyticsEventsGet":            func() any { return new(ClientCallAnalyticsEventsGet) },

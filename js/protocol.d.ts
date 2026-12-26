@@ -1196,6 +1196,12 @@ export type CheckpointDone = {
    * ...), which the host reports as the SDK does.
    */
   parkedMiss?: string | null;
+  /**
+   * What the delivery's span records of the run's checkpoints, as the
+   * SDK's QuickJS orchestrator records it for a run that snapshots or
+   * restored a parked heap; unset for any other.
+   */
+  telemetry?: CheckpointTelemetry | null;
 };
 
 /**
@@ -1233,6 +1239,28 @@ export type CheckpointLoad = {
  * Where the checkpoint a replay restores the workflow from is held.
  */
 export type CheckpointSource = "parked" | "storage";
+
+/**
+ * What a delivery's span records of its run's checkpoints.
+ */
+export type CheckpointTelemetry = {
+  /**
+   * The checkpoint the workflow was restored from, unset when it was
+   * replayed from the run's start.
+   */
+  restored?: CheckpointSource | null;
+  /**
+   * The delivery read only the log after the checkpoint's cursor
+   * (`workflow.quickjs.snapshot.tail_load`), rather than finding the
+   * snapshot once it read the whole log.
+   */
+  tailLoad?: boolean;
+  /**
+   * Why the delivery didn't restore from a stored snapshot, as the SDK
+   * names it (`workflow.quickjs.snapshot.fallback_reason`).
+   */
+  fallbackReason?: string | null;
+};
 
 /**
  * A World call a tool or client makes.

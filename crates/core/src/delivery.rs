@@ -579,6 +579,9 @@ impl Delivery {
                     if let Some(owed) = orchestrator.owed_sends(self.now, outcome) {
                         return self.enter(owed);
                     }
+                    if let Some(feed) = orchestrator.feed_before_capture(self.now, outcome) {
+                        return self.enter(feed);
+                    }
                     self.parent_notice = orchestrator.take_parent_notice();
                     self.errors.extend(orchestrator.take_errors());
                     self.lingered = orchestrator.linger_times();

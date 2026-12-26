@@ -63,7 +63,8 @@ pub(super) enum WaitKind {
 /// never due by the clock, and never timed.
 pub(super) const UNTIMED: Timestamp = Timestamp(i64::MAX);
 
-/// A wait the log records that has not completed.
+/// A wait the log records, or a restored workflow holds, that has not
+/// completed.
 #[derive(Clone)]
 pub(super) struct OpenWait {
     pub(super) id: String,
@@ -777,6 +778,13 @@ impl OrchestratorDelivery {
                 Some(at) if kind == WaitKind::Rate => open[at] = wait,
                 Some(_) => {}
                 None => open.push(wait),
+            }
+        }
+        for wait in &self.checkpoint.restored_waits {
+            if !completed.contains(wait.id.as_str())
+                && !open.iter().any(|known| known.id == wait.id)
+            {
+                open.push(wait.clone());
             }
         }
         open

@@ -806,6 +806,10 @@ type CheckpointDone struct {
 	// parked, as the SDK names a parked miss (`cursor_rejected`, `gap`,
 	// ...), which the host reports as the SDK does.
 	ParkedMiss *string `cbor:"parkedMiss,omitempty"`
+	// What the delivery's span records of the run's checkpoints, as the
+	// SDK's QuickJS orchestrator records it for a run that snapshots or
+	// restored a parked heap; unset for any other.
+	Telemetry *CheckpointTelemetry `cbor:"telemetry,omitempty"`
 }
 
 // CheckpointLoad is what the host found of the run's stored snapshot after an
@@ -853,6 +857,20 @@ const (
 	// loaded.
 	CheckpointSourceStorage CheckpointSource = "storage"
 )
+
+// CheckpointTelemetry is what a delivery's span records of its run's checkpoints.
+type CheckpointTelemetry struct {
+	// Why the delivery didn't restore from a stored snapshot, as the SDK
+	// names it (`workflow.quickjs.snapshot.fallback_reason`).
+	FallbackReason *string `cbor:"fallbackReason,omitempty"`
+	// The checkpoint the workflow was restored from, unset when it was
+	// replayed from the run's start.
+	Restored *CheckpointSource `cbor:"restored,omitempty"`
+	// The delivery read only the log after the checkpoint's cursor
+	// (`workflow.quickjs.snapshot.tail_load`), rather than finding the
+	// snapshot once it read the whole log.
+	TailLoad bool `cbor:"tailLoad,omitempty"`
+}
 
 // ClientCall is a World call a tool or client makes.
 type ClientCall struct {
@@ -5369,7 +5387,7 @@ var FieldKinds = map[string]map[string]string{
 	"CallNextDone":                                 {"lockHandoffs": "array:object:LockHandoff"},
 	"CallStart":                                    {"now": "time", "store": "object:StoreConfig"},
 	"Capabilities":                                 {"atomicStartHook": "object:Active", "hookRetention": "object:Active"},
-	"CheckpointDone":                               {"capture": "object:CheckpointCapture"},
+	"CheckpointDone":                               {"capture": "object:CheckpointCapture", "telemetry": "object:CheckpointTelemetry"},
 	"ClientCallAnalyticsAttributesList":            {"input": "object:AnalyticsAttributesListInput"},
 	"ClientCallAnalyticsEventsGet":                 {"input": "object:AnalyticsEventRef"},
 	"ClientCallAnalyticsEventsGetMany":             {"input": "object:AnalyticsEventsGetManyInput"},
@@ -9682,6 +9700,9 @@ func (v *CheckpointDone) fieldCount() int {
 	if v.ParkedMiss != nil {
 		n++
 	}
+	if v.Telemetry != nil {
+		n++
+	}
 	return n
 }
 
@@ -9713,6 +9734,14 @@ func (v *CheckpointDone) encodeFields(e *encoder) {
 	if v.ParkedMiss != nil {
 		e.text("parkedMiss")
 		e.text((*v.ParkedMiss))
+	}
+	if v.Telemetry != nil {
+		e.text("telemetry")
+		if v.Telemetry == nil {
+			e.null()
+		} else {
+			v.Telemetry.encodeCBOR(e)
+		}
 	}
 }
 
@@ -9754,6 +9783,14 @@ func (v *CheckpointDone) decodeCBOR(d *decoder) {
 				p0 := new(string)
 				(*p0) = d.text()
 				v.ParkedMiss = p0
+			}
+		case "telemetry":
+			if d.null() {
+				v.Telemetry = nil
+			} else {
+				p0 := new(CheckpointTelemetry)
+				p0.decodeCBOR(d)
+				v.Telemetry = p0
 			}
 		default:
 			d.skip()
@@ -9924,6 +9961,77 @@ func (v *CheckpointLoadLoaded) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("CheckpointLoadLoaded", key)
+			return
+		}
+	}
+}
+
+func (v *CheckpointTelemetry) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CheckpointTelemetry) fieldCount() int {
+	n := 0
+	if v.Restored != nil {
+		n++
+	}
+	if v.TailLoad {
+		n++
+	}
+	if v.FallbackReason != nil {
+		n++
+	}
+	return n
+}
+
+func (v *CheckpointTelemetry) encodeFields(e *encoder) {
+	if v.Restored != nil {
+		e.text("restored")
+		e.text(string((*v.Restored)))
+	}
+	if v.TailLoad {
+		e.text("tailLoad")
+		e.bool(bool(v.TailLoad))
+	}
+	if v.FallbackReason != nil {
+		e.text("fallbackReason")
+		e.text((*v.FallbackReason))
+	}
+}
+
+func (v *CheckpointTelemetry) decodeCBOR(d *decoder) {
+	*v = CheckpointTelemetry{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "restored":
+			if d.null() {
+				v.Restored = nil
+			} else {
+				p0 := new(CheckpointSource)
+				(*p0) = CheckpointSource(d.text())
+				v.Restored = p0
+			}
+		case "tailLoad":
+			v.TailLoad = d.boolean()
+		case "fallbackReason":
+			if d.null() {
+				v.FallbackReason = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.FallbackReason = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CheckpointTelemetry", key)
 			return
 		}
 	}
@@ -32478,6 +32586,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		}
 	case CheckpointSource:
 		e.text(string(v))
+	case CheckpointTelemetry:
+		v.encodeCBOR(e)
+	case *CheckpointTelemetry:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case ClientCall:
 		v.encodeCBOR(e)
 	case *ClientCall:
@@ -35508,6 +35624,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *CheckpointSource:
 		*v = CheckpointSource(d.text())
+	case *CheckpointTelemetry:
+		v.decodeCBOR(d)
 	case *ClientCall:
 		v.decodeCBOR(d)
 	case *ClientCallAnalyticsAttributesList:
@@ -36981,6 +37099,18 @@ func (v CheckpointLoadLoaded) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *CheckpointLoadLoaded) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CheckpointTelemetry) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CheckpointTelemetry) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

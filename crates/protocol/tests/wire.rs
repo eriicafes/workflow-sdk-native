@@ -635,6 +635,11 @@ fn worker_messages_round_trip() {
             forget: false,
             below_threshold: Some(false),
             parked_miss: Some("gap".into()),
+            telemetry: Some(workflow_sdk_rs_protocol::sandbox::CheckpointTelemetry {
+                restored: Some(workflow_sdk_rs_protocol::sandbox::CheckpointSource::Parked),
+                tail_load: true,
+                fallback_reason: None,
+            }),
         }),
     });
     round_trip(&Action::WorldCall {

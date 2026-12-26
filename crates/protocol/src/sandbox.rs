@@ -392,6 +392,26 @@ pub struct ParkedCheckpoint {
     pub scan: Option<crate::event::JsonValue>,
 }
 
+/// What a delivery's span records of its run's checkpoints.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointTelemetry {
+    /// The checkpoint the workflow was restored from, unset when it was
+    /// replayed from the run's start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored: Option<CheckpointSource>,
+    /// The delivery read only the log after the checkpoint's cursor
+    /// (`workflow.quickjs.snapshot.tail_load`), rather than finding the
+    /// snapshot once it read the whole log.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tail_load: bool,
+    /// Why the delivery didn't restore from a stored snapshot, as the SDK
+    /// names it (`workflow.quickjs.snapshot.fallback_reason`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_reason: Option<String>,
+}
+
 /// Where the checkpoint a replay restores the workflow from is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -470,6 +490,11 @@ pub struct CheckpointDone {
     /// ...), which the host reports as the SDK does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked_miss: Option<String>,
+    /// What the delivery's span records of the run's checkpoints, as the
+    /// SDK's QuickJS orchestrator records it for a run that snapshots or
+    /// restored a parked heap; unset for any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<CheckpointTelemetry>,
 }
 
 /// A capture of a suspended workflow's heap, to store, to park, or both.

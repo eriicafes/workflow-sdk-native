@@ -2057,6 +2057,17 @@
             "null"
           ],
           "description": "Why the delivery couldn't restore from the heap the host holds\nparked, as the SDK names a parked miss (`cursor_rejected`, `gap`,\n...), which the host reports as the SDK does."
+        },
+        "telemetry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckpointTelemetry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the delivery's span records of the run's checkpoints, as the\nSDK's QuickJS orchestrator records it for a run that snapshots or\nrestored a parked heap; unset for any other."
         }
       },
       "description": "What the host does with the run's checkpoints as a delivery ends, as\n[`Action::Done`](crate::worker::Action::Done) carries it."
@@ -2143,6 +2154,34 @@
         }
       ],
       "description": "Where the checkpoint a replay restores the workflow from is held."
+    },
+    "CheckpointTelemetry": {
+      "type": "object",
+      "properties": {
+        "restored": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckpointSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The checkpoint the workflow was restored from, unset when it was\nreplayed from the run's start."
+        },
+        "tailLoad": {
+          "type": "boolean",
+          "description": "The delivery read only the log after the checkpoint's cursor\n(`workflow.quickjs.snapshot.tail_load`), rather than finding the\nsnapshot once it read the whole log."
+        },
+        "fallbackReason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the delivery didn't restore from a stored snapshot, as the SDK\nnames it (`workflow.quickjs.snapshot.fallback_reason`)."
+        }
+      },
+      "description": "What a delivery's span records of its run's checkpoints."
     },
     "ClientCall": {
       "oneOf": [

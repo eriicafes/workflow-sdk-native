@@ -11,8 +11,8 @@ use crate::protocol::client::{EventsListByCorrelationIdInput, Pagination};
 use crate::protocol::event::{Event, EventKind, JsonValue};
 use crate::protocol::ids::EventId;
 use crate::protocol::sandbox::{
-    CheckpointCapture, CheckpointDone, CheckpointLoad, CheckpointSource, QuickJsSettings,
-    SandboxOperation, SandboxResult, WorkflowVm,
+    CheckpointCapture, CheckpointDone, CheckpointLoad, CheckpointSource, CheckpointTelemetry,
+    QuickJsSettings, SandboxOperation, SandboxResult, WorkflowVm,
 };
 use crate::protocol::status::Status;
 use crate::protocol::time::Timestamp;
@@ -63,6 +63,21 @@ pub(super) struct Checkpoints {
     evict: bool,
     /// Why the delivery couldn't restore from the parked heap.
     parked_miss: Option<String>,
+    /// Why the delivery didn't restore from a stored snapshot.
+    fallback: Option<String>,
+    /// The delivery restores from the snapshot it found once it read the
+    /// whole log.
+    loaded_after_load: bool,
+    /// The delivery hands the workflow its own writes before it ends with
+    /// this outcome, so the heap it captures consumed them.
+    final_feed: Option<crate::protocol::worker::DeliveryOutcome>,
+    /// The delivery handed the workflow its own writes before it ended.
+    fed_final: bool,
+    /// The sleeps of a restored workflow created before its checkpoint's
+    /// cursor, which the log the delivery read doesn't hold: the SDK's
+    /// QuickJS orchestrator completes them from its VM's pending
+    /// operations.
+    pub(super) restored_waits: Vec<super::timers::OpenWait>,
 }
 
 impl Checkpoints {
@@ -336,6 +351,21 @@ impl OrchestratorDelivery {
         }
     }
 
+    /// The threshold the delivery stores snapshots at: the run's, on a
+    /// World that stores snapshots, for a run with a key unless unencrypted
+    /// snapshots are allowed; 0 otherwise.
+    fn handler_threshold(&mut self) -> u64 {
+        let unencrypted = self
+            .start
+            .quickjs
+            .as_ref()
+            .is_some_and(|settings| settings.unencrypted_snapshots);
+        if self.keys.is_none() && !unencrypted {
+            return 0;
+        }
+        self.policy_threshold()
+    }
+
     /// The run's snapshot threshold on a World that stores snapshots, 0
     /// on any other.
     fn policy_threshold(&mut self) -> u64 {
@@ -493,6 +523,7 @@ impl OrchestratorDelivery {
                     // The delivery goes on as if it had read the log after
                     // the snapshot's cursor.
                     self.log.cut(event_count, events_cursor);
+                    self.checkpoint.loaded_after_load = true;
                     self.checkpoint.restore = Some(CheckpointSource::Storage);
                 }
             }
@@ -841,8 +872,9 @@ impl OrchestratorDelivery {
     /// checkpoint the replay named: reads the whole log and boots from the
     /// run's start, as the SDK's QuickJS orchestrator falls back. A snapshot
     /// stays stored, for the run's end to delete.
-    pub(super) fn unrestored(&mut self) -> Action {
+    pub(super) fn unrestored(&mut self, reason: String) -> Action {
         self.sandbox_fed = None;
+        self.checkpoint.fallback = Some(reason);
         if self.checkpoint.restored == Some(CheckpointSource::Parked) {
             self.checkpoint.evict = true;
         }
@@ -855,6 +887,126 @@ impl OrchestratorDelivery {
     /// may capture as it ends.
     pub(super) fn note_result(&mut self, result: &SandboxResult) {
         self.checkpoint.suspended = matches!(result, SandboxResult::Suspended { .. });
+    }
+
+    /// Notes the sleeps a restored workflow waits on whose creation is
+    /// before its checkpoint's cursor. Reports whether one is due, so the
+    /// delivery completes it before it goes on.
+    pub(super) fn note_restored_waits(&mut self, now: Timestamp, result: &SandboxResult) -> bool {
+        if self.log.restored == 0 {
+            return false;
+        }
+        let SandboxResult::Suspended { operations } = result else {
+            return false;
+        };
+        let held = |id: &str| {
+            self.log.events.iter().any(|event| {
+                event.correlation_id == id && matches!(event.kind, EventKind::WaitCreated(_))
+            })
+        };
+        let waits: Vec<super::timers::OpenWait> = operations
+            .iter()
+            .filter_map(|operation| match operation {
+                SandboxOperation::Wait {
+                    correlation_id,
+                    resume_at,
+                    has_created_event: true,
+                } if !held(correlation_id) => Some(super::timers::OpenWait {
+                    id: correlation_id.clone(),
+                    resume_at: *resume_at,
+                    kind: super::timers::WaitKind::Wait,
+                    slot: None,
+                    creator: String::new(),
+                }),
+                _ => None,
+            })
+            .collect();
+        let known: HashSet<&str> = self
+            .checkpoint
+            .restored_waits
+            .iter()
+            .map(|wait| wait.id.as_str())
+            .collect();
+        let new_due = waits
+            .iter()
+            .any(|wait| wait.resume_at <= now && !known.contains(wait.id.as_str()));
+        self.checkpoint.restored_waits = waits;
+        new_due && !self.due_waits(now).is_empty()
+    }
+
+    /// Before the delivery ends with `outcome`: hands the workflow the
+    /// writes of the delivery's own it hasn't seen, when the delivery will
+    /// capture its heap, as the SDK's QuickJS orchestrator hands its VM its
+    /// own creations before it captures. `None` ends the delivery.
+    pub(crate) fn feed_before_capture(
+        &mut self,
+        now: Timestamp,
+        outcome: &crate::protocol::worker::DeliveryOutcome,
+    ) -> Option<Action> {
+        if self.checkpoint.fed_final || !self.start.optimizations.retains_workflow() {
+            return None;
+        }
+        self.checkpoint.fed_final = true;
+        self.capture_plan()?;
+        let fed = self.sandbox_fed.as_ref()?;
+        let unfed = self.log.events.len() - self.log.hydrated > fed.len();
+        if !unfed || self.restart {
+            return None;
+        }
+        self.checkpoint.final_feed = Some(outcome.clone());
+        Some(self.sandbox_replay(now, WorkflowVm::Quickjs))
+    }
+
+    /// Takes where the workflow stopped once it was handed the delivery's
+    /// own writes before the delivery ends. `None` when it wasn't.
+    pub(super) fn final_fed(&mut self, result: &SandboxResult) -> Option<Action> {
+        let outcome = self.checkpoint.final_feed.take()?;
+        self.note_result(result);
+        if !matches!(result, SandboxResult::Suspended { .. }) {
+            // The workflow the engine holds no longer matches the log.
+            self.checkpoint.suspended = false;
+            self.sandbox_fed = None;
+        }
+        Some(Action::Done(outcome))
+    }
+
+    /// Whether the delivery, ending now, captures the workflow's heap: to
+    /// store it, and to park it.
+    fn capture_plan(&mut self) -> Option<(bool, bool)> {
+        let settings = self.start.quickjs.clone()?;
+        self.run.as_ref()?;
+        if self.engine() != Ok(WorkflowVm::Quickjs)
+            || !self.checkpoint.suspended
+            || self.checkpoint.off
+            || self.checkpoint.found_ended
+        {
+            return None;
+        }
+        let ended = self.log.events.iter().any(|event| {
+            matches!(
+                event.kind,
+                EventKind::RunCompleted(_) | EventKind::RunFailed(_) | EventKind::RunCancelled(_)
+            )
+        });
+        if ended {
+            return None;
+        }
+        let total = self.total_events();
+        let configured = self.configured_threshold();
+        let threshold = self.handler_threshold();
+        let persist = threshold > 0 && self.checkpoint.fed_since >= threshold;
+        let park =
+            configured > 0 && settings.parking && (persist || total >= settings.parking_min_events);
+        // The workflow consumed every event the delivery read; its own
+        // writes it may not have seen, as the SDK's log view leaves them
+        // unbuffered.
+        ((persist || park)
+            && !self.unseen_events
+            && self.ahead.is_empty()
+            && self.unconfirmed.is_empty()
+            && !settings.oversized
+            && self.log.cursor.is_some())
+        .then_some((persist, park))
     }
 
     /// Notes a run the delivery found ended: its QuickJS checkpoints are
@@ -899,6 +1051,19 @@ impl OrchestratorDelivery {
         });
         let policy = self.policy_threshold();
         let total = self.total_events();
+        let restored_parked = self.checkpoint.restored == Some(CheckpointSource::Parked);
+        if self.handler_threshold() > 0 || restored_parked {
+            done.telemetry = Some(CheckpointTelemetry {
+                restored: self.checkpoint.restored,
+                tail_load: self.checkpoint.restored.is_some() && !self.checkpoint.loaded_after_load,
+                fallback_reason: self.checkpoint.fallback.clone().or_else(|| {
+                    self.checkpoint
+                        .probed
+                        .as_ref()
+                        .and_then(|(_, reason)| reason.clone())
+                }),
+            });
+        }
         if ended {
             done.evict = true;
             done.forget = true;
@@ -909,28 +1074,13 @@ impl OrchestratorDelivery {
         if !self.checkpoint.suspended || self.checkpoint.off {
             return Some(done).filter(|done| done.evict || done.parked_miss.is_some());
         }
-        let configured = self.configured_threshold();
-        let threshold = if !settings.run_keys && !settings.unencrypted_snapshots {
-            0
-        } else {
-            policy
-        };
+        let threshold = self.handler_threshold();
         if threshold > 0 {
             let restored = self.checkpoint.restored;
             done.below_threshold =
                 Some(restored != Some(CheckpointSource::Storage) && total < threshold);
         }
-        let persist = threshold > 0 && self.checkpoint.fed_since >= threshold;
-        let park =
-            configured > 0 && settings.parking && (persist || total >= settings.parking_min_events);
-        // The workflow consumed every event the delivery read; its own
-        // writes it may not have seen, as the SDK's log view leaves them
-        // unbuffered.
-        if (persist || park)
-            && !self.unseen_events
-            && self.ahead.is_empty()
-            && self.unconfirmed.is_empty()
-            && !settings.oversized
+        if let Some((persist, park)) = self.capture_plan()
             && let Some(cursor) = self.log.cursor.clone()
         {
             let slot_tracked = self
