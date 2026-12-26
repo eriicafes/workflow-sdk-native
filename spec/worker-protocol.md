@@ -592,9 +592,11 @@ attributes. The core checks the changes as the Workflow SDK does: keys of 1
 to 256 UTF-16 units, without the reserved `$` prefix unless allowed, values
 of at most 256 UTF-8 bytes, no key twice, at most 64 values. A failed check
 answers `Rejected{message, name: "FatalError", code: "attributes_invalid"}`,
-without drawing an ID. Otherwise the core draws the write's ID, `attr_<ULID>`, and
-rejects data over 8192 UTF-8 JSON bytes (`attributes_too_large`) unless
-the log already holds the write. It answers `AttributesScheduled{attributesId}`.
+or `code: "attribute_key_reserved"` with the key and the prefix in `fields`
+for a reserved key, without drawing an ID. Otherwise the core draws the
+write's ID, `attr_<ULID>`, and rejects data over 8192 UTF-8 JSON bytes
+(`attributes_too_large`, with `bytes` and `max` in `fields`) unless the log
+already holds the write. It answers `AttributesScheduled{attributesId}`.
 
 A write the log holds must match: an `attr_set` of that ID, written by the
 workflow, with the same changes and `allowReservedAttributes`; otherwise the

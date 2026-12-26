@@ -539,7 +539,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
     type: 'call',
     call: { method: 'events.create', input: { runId: RUN_ID, event: { eventType: 'attr_set', data: { changes, writer: { type: 'step', stepId: STEP_ID, attempt: 1 } }, specVersion: 9 }, options: {} } },
   });
-  v.stepCommand({ type: 'setAttributes', changes: reserved }, { type: 'rejected', message, name: 'FatalError', code: 'attributes_invalid' });
+  v.stepCommand({ type: 'setAttributes', changes: reserved }, { type: 'rejected', message, name: 'FatalError', code: 'attribute_key_reserved', fields: { key: '$tenant', prefix: '$' } });
   v.stepDone({ type: 'completed', output: val('[42]') });
   const [w] = v.calls(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
   v.answer(w, eventResult(event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, NOW + 6)));

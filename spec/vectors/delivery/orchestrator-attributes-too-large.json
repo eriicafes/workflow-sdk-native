@@ -349,7 +349,11 @@
         "type": "rejected",
         "message": "Attribute eventData exceeds limit 8192 UTF-8 JSON bytes (received 11032 bytes). Split the changes into smaller setAttributes() calls.",
         "name": "FatalError",
-        "code": "attributes_too_large"
+        "code": "attributes_too_large",
+        "fields": {
+          "bytes": 11032,
+          "max": 8192
+        }
       }
     },
     {

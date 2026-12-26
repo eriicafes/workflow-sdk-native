@@ -12,6 +12,7 @@ use super::OrchestratorDelivery;
 use super::hooks::rejected;
 use crate::affinity::run_write_spec_version;
 use crate::protocol::entities::{AttributeChange, AttributeWriter, Run};
+use crate::protocol::event::JsonValue;
 use crate::protocol::event::{AttrSetData, Event, EventKind, NewEvent};
 use crate::protocol::worker::{CommandReply, ErrorClass, Job, StepInvocation};
 use crate::protocol::world::{EventsCreateInput, EventsCreateOptions, WorldCall};
@@ -34,8 +35,8 @@ impl OrchestratorDelivery {
         changes: Vec<AttributeChange>,
         allow_reserved_attributes: bool,
     ) -> Result<CommandReply, String> {
-        if let Err(message) = check_changes(&changes, allow_reserved_attributes) {
-            return Ok(invalid(message));
+        if let Err(refusal) = check_changes_coded(&changes, allow_reserved_attributes) {
+            return Ok(invalid(refusal));
         }
         let pass = self
             .pass
@@ -53,11 +54,11 @@ impl OrchestratorDelivery {
             allow_reserved_attributes,
         };
         let recorded = self.log.declarations.get(&ulid).copied();
-        if let Err(message) = check_size(&data) {
+        if let Err((message, bytes)) = check_size(&data) {
             // A write the log already holds stands, as the SDK keeps old
             // histories replaying.
             if recorded.is_none() {
-                return Ok(too_large(message));
+                return Ok(too_large(message, bytes));
             }
         }
         let Some(index) = recorded else {
@@ -91,8 +92,8 @@ pub(crate) fn step_write(
     changes: Vec<AttributeChange>,
     allow_reserved_attributes: bool,
 ) -> CommandReply {
-    if let Err(message) = check_changes(&changes, allow_reserved_attributes) {
-        return invalid(message);
+    if let Err(refusal) = check_changes_coded(&changes, allow_reserved_attributes) {
+        return invalid(refusal);
     }
     let data = AttrSetData {
         changes,
@@ -103,8 +104,8 @@ pub(crate) fn step_write(
         },
         allow_reserved_attributes,
     };
-    if let Err(message) = check_size(&data) {
-        return too_large(message);
+    if let Err((message, bytes)) = check_size(&data) {
+        return too_large(message, bytes);
     }
     CommandReply::Call {
         call: Box::new(WorldCall::EventsCreate(Box::new(EventsCreateInput {
@@ -134,65 +135,89 @@ pub(super) fn attributes_job(event: &Event) -> Job {
     }
 }
 
-/// Checks changes as the Workflow SDK's `validateAttributeChanges` does.
+/// Checks changes as the Workflow SDK's `validateAttributeChanges` does,
+/// and returns its message when it refuses them.
 pub fn check_changes(changes: &[AttributeChange], allow_reserved: bool) -> Result<(), String> {
+    check_changes_coded(changes, allow_reserved).map_err(|(_, message, _)| message)
+}
+
+/// A refused attribute change: the check's code, the SDK's message and the
+/// values it names.
+type Refusal = (&'static str, String, Vec<(&'static str, JsonValue)>);
+
+/// Checks changes as [`check_changes`], with the code and values of the
+/// check that refused them: `attribute_key_reserved` for a reserved key,
+/// with the key and the prefix, and `attributes_invalid` otherwise.
+fn check_changes_coded(changes: &[AttributeChange], allow_reserved: bool) -> Result<(), Refusal> {
+    let invalid = |message: String| ("attributes_invalid", message, Vec::new());
     for change in changes {
         let units: Vec<u16> = change.key.encode_utf16().collect();
         if units.is_empty() {
-            return Err("Attribute key must not be empty".into());
+            return Err(invalid("Attribute key must not be empty".into()));
         }
         if units.len() > ATTRIBUTE_KEY_MAX_LENGTH {
-            return Err(format!(
+            return Err(invalid(format!(
                 "Attribute key length {} exceeds limit {ATTRIBUTE_KEY_MAX_LENGTH}: {}…",
                 units.len(),
                 json_string(&units[..32])
-            ));
+            )));
         }
         if !allow_reserved && change.key.starts_with(RESERVED_PREFIX) {
-            return Err(format!(
-                "Attribute key {} starts with reserved prefix \"{RESERVED_PREFIX}\" — that namespace is reserved for framework/library code. Set {{ allowReservedAttributes: true }} only if your caller is framework-level.",
-                json_string(&units)
+            return Err((
+                "attribute_key_reserved",
+                format!(
+                    "Attribute key {} starts with reserved prefix \"{RESERVED_PREFIX}\" — that namespace is reserved for framework/library code. Set {{ allowReservedAttributes: true }} only if your caller is framework-level.",
+                    json_string(&units)
+                ),
+                vec![
+                    ("key", change.key.clone().into()),
+                    ("prefix", RESERVED_PREFIX.to_string().into()),
+                ],
             ));
         }
         if let Some(value) = &change.value
             && value.len() > ATTRIBUTE_VALUE_MAX_BYTES
         {
-            return Err(format!(
+            return Err(invalid(format!(
                 "Attribute value byte length {} exceeds limit {ATTRIBUTE_VALUE_MAX_BYTES}",
                 value.len()
-            ));
+            )));
         }
     }
     let mut seen = std::collections::HashSet::new();
     let mut count = 0;
     for change in changes {
         if !seen.insert(change.key.as_str()) {
-            return Err(format!(
+            return Err(invalid(format!(
                 "Attribute key {} appears more than once in the same batch",
                 json_string(&change.key.encode_utf16().collect::<Vec<_>>())
-            ));
+            )));
         }
         if change.value.is_some() {
             count += 1;
         }
     }
     if count > ATTRIBUTE_MAX_PER_RUN {
-        return Err(format!(
+        return Err(invalid(format!(
             "Run attribute count would exceed limit {ATTRIBUTE_MAX_PER_RUN} (post-merge {count})"
-        ));
+        )));
     }
     Ok(())
 }
 
 /// Checks an `attr_set`'s size as the Workflow SDK's
-/// `validateAttributeEventDataSize` does.
-pub(crate) fn check_size(data: &AttrSetData) -> Result<(), String> {
+/// `validateAttributeEventDataSize` does: past it, its message and the
+/// data's size in bytes.
+fn check_size(data: &AttrSetData) -> Result<(), (String, usize)> {
     let bytes = serde_json::to_vec(data)
         .expect("attribute data serializes")
         .len();
     if bytes > ATTRIBUTE_EVENT_DATA_MAX_BYTES {
-        return Err(format!(
-            "Attribute eventData exceeds limit {ATTRIBUTE_EVENT_DATA_MAX_BYTES} UTF-8 JSON bytes (received {bytes} bytes). Split the changes into smaller setAttributes() calls."
+        return Err((
+            format!(
+                "Attribute eventData exceeds limit {ATTRIBUTE_EVENT_DATA_MAX_BYTES} UTF-8 JSON bytes (received {bytes} bytes). Split the changes into smaller setAttributes() calls."
+            ),
+            bytes,
         ));
     }
     Ok(())
@@ -221,21 +246,20 @@ fn json_string(units: &[u16]) -> String {
 }
 
 /// The rejection of an attribute change the SDK's validation refuses.
-fn invalid(message: String) -> CommandReply {
-    rejected(
-        ErrorClass::FatalError,
-        "attributes_invalid",
-        message,
-        Vec::new(),
-    )
+fn invalid((code, message, fields): Refusal) -> CommandReply {
+    rejected(ErrorClass::FatalError, code, message, fields)
 }
 
-/// The rejection of an attribute write past the size the SDK allows.
-fn too_large(message: String) -> CommandReply {
+/// The rejection of an attribute write of `bytes` bytes, past the size the
+/// SDK allows.
+fn too_large(message: String, bytes: usize) -> CommandReply {
     rejected(
         ErrorClass::FatalError,
         "attributes_too_large",
         message,
-        Vec::new(),
+        vec![
+            ("bytes", bytes.into()),
+            ("max", ATTRIBUTE_EVENT_DATA_MAX_BYTES.into()),
+        ],
     )
 }

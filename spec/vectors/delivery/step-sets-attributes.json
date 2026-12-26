@@ -220,7 +220,11 @@
         "type": "rejected",
         "message": "Attribute key \"$tenant\" starts with reserved prefix \"$\" — that namespace is reserved for framework/library code. Set { allowReservedAttributes: true } only if your caller is framework-level.",
         "name": "FatalError",
-        "code": "attributes_invalid"
+        "code": "attribute_key_reserved",
+        "fields": {
+          "key": "$tenant",
+          "prefix": "$"
+        }
       }
     },
     {

@@ -1903,7 +1903,8 @@ const attrv = await import(`${SDK}/@workflow/world/dist/attributes-validation.js
 const ATTR_SOURCE = '@workflow/core 5.13.0 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set)';
 const rejection = (fn) => { try { fn(); } catch (e) { return e.message; } throw new Error('no rejection'); };
 // The core's rejection of an attribute change the SDK's validation refuses,
-// which the SDK's attribute dispatcher throws as a FatalError.
+// which the SDK's attribute dispatcher throws as a FatalError. A reserved key
+// is refused with its own code, the key and the prefix.
 const attrRejected = (message) => ({ type: 'rejected', message, name: 'FatalError', code: 'attributes_invalid' });
 const setAttrs = (changes, allow) => ({ type: 'setAttributes', changes, ...(allow ? { allowReservedAttributes: true } : {}) });
 const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
@@ -1927,7 +1928,7 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   const v = new Vector('orchestrator-attributes-rejected', 'an invalid attribute change is rejected before it draws an ID', deliveryStart());
   read(v, {}, [runCreated(), runStarted()]);
   v.replay(activation());
-  v.command(setAttrs([{ key: '$agent', value: 'x' }]), attrRejected(message));
+  v.command(setAttrs([{ key: '$agent', value: 'x' }]), { ...attrRejected(message), code: 'attribute_key_reserved', fields: { key: '$agent', prefix: '$' } });
   const longKey = 'a'.repeat(31) + '\u{1F600}' + 'b'.repeat(300);
   v.command(setAttrs([{ key: longKey, value: 'x' }]), attrRejected(rejection(() => attrv.validateAttributeChanges([{ key: longKey, value: 'x' }], {}))));
   v.command(setAttrs([{ key: 'a', value: '1' }, { key: 'a', value: null }]), attrRejected(rejection(() => attrv.validateAttributeChanges([{ key: 'a', value: '1' }, { key: 'a', value: null }], {}))));
@@ -1944,7 +1945,8 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   const v = new Vector('orchestrator-attributes-too-large', 'an attribute write past 8192 bytes is rejected after it draws its ID', deliveryStart());
   read(v, {}, [runCreated(), runStarted()]);
   v.replay(activation());
-  v.command(setAttrs(changes), { type: 'rejected', message, name: 'FatalError', code: 'attributes_too_large' });
+  const bytes = Number(/received (\d+) bytes/.exec(message)[1]);
+  v.command(setAttrs(changes), { type: 'rejected', message, name: 'FatalError', code: 'attributes_too_large', fields: { bytes, max: 8192 } });
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
   declare(v, [s2], 2, 2);
