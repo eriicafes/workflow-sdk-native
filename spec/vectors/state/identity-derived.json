@@ -1,0 +1,374 @@
+{
+  "name": "values made from parts of known ones",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4",
+  "ops": [
+    {
+      "op": "context",
+      "context": "replay"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":2},[-1],{\"label\":3},\"x\"]",
+      "expect": "[{\"args\":1,\"closureVars\":2,\"stateRefs\":4},[-1],{\"label\":3},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":2,\"stateRefs\":4},[-1],{\"label\":3},\"x\",1]",
+      "labels": {
+        "0": "2:0",
+        "1": "2:1",
+        "2": "2:2"
+      },
+      "expect": "[{\"args\":1,\"closureVars\":2},[-1],{\"label\":3},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"items\":1,\"meta\":5},[2],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"owner\":6,\"tags\":7},\"ada\",[8],\"a\"]",
+      "frozen": [
+        0,
+        1,
+        2,
+        5,
+        7
+      ],
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"items\":6,\"meta\":10},[7],{\"id\":8,\"text\":9},1,\"line 1 line 1 line 1 \",{\"owner\":11,\"tags\":12},\"ada\",[13],\"a\"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"items\":6,\"meta\":10},[7],{\"id\":8,\"text\":9},1,\"line 1 line 1 line 1 \",{\"owner\":11,\"tags\":12},\"ada\",[13],\"a\"]",
+      "labels": {
+        "0": "4:0",
+        "1": "4:1",
+        "2": "4:2",
+        "5": "4:5",
+        "7": "4:7"
+      },
+      "expect": "[{\"items\":1,\"meta\":5},[2],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"owner\":6,\"tags\":7},\"ada\",[8],\"a\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":11},[2],{\"items\":3,\"meta\":7},[4],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"owner\":8,\"tags\":9},\"ada\",[10],\"a\",{\"label\":12},\"x\"]",
+      "labels": {
+        "2": "4:0",
+        "3": "4:1",
+        "4": "4:2",
+        "7": "4:5",
+        "9": "4:7"
+      },
+      "frozen": [
+        2,
+        3,
+        4,
+        7,
+        9
+      ],
+      "expect": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v2\",{\"label\":8},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v2\",{\"label\":8},\"x\",1]",
+      "labels": {
+        "0": "6:0",
+        "1": "6:1",
+        "2": "4:0",
+        "3": "4:1",
+        "4": "4:2",
+        "7": "4:5",
+        "9": "4:7",
+        "11": "6:11"
+      },
+      "expect": "[{\"args\":1,\"closureVars\":11},[2],{\"items\":3,\"meta\":7},[4],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"owner\":8,\"tags\":9},\"ada\",[10],\"a\",{\"label\":12},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"items\":1,\"meta\":8},[2,5],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"id\":6,\"text\":7},2,\"line 2 line 2 line 2 \",{\"owner\":9,\"tags\":10},\"ada\",[11],\"a\"]",
+      "labels": {
+        "2": "4:2",
+        "8": "4:5",
+        "10": "4:7"
+      },
+      "frozen": [
+        0,
+        1,
+        2,
+        5,
+        8,
+        10
+      ],
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v2\",\"v3\",[7],{\"op\":8,\"path\":9,\"items\":11},\"append\",[10],\"items\",[12],{\"id\":13,\"text\":14},2,\"line 2 line 2 line 2 \"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v2\",\"v3\",[7],{\"op\":8,\"path\":9,\"items\":11},\"append\",[10],\"items\",[12],{\"id\":13,\"text\":14},2,\"line 2 line 2 line 2 \"]",
+      "labels": {
+        "0": "8:0",
+        "1": "8:1",
+        "2": "4:2",
+        "5": "8:5",
+        "8": "4:5",
+        "10": "4:7"
+      },
+      "expect": "[{\"items\":1,\"meta\":8},[2,5],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"id\":6,\"text\":7},2,\"line 2 line 2 line 2 \",{\"owner\":9,\"tags\":10},\"ada\",[11],\"a\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":14},[2],{\"items\":3,\"meta\":10},[4,7],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"id\":8,\"text\":9},2,\"line 2 line 2 line 2 \",{\"owner\":11,\"tags\":12},\"ada\",[13],\"a\",{\"label\":15},\"x\"]",
+      "labels": {
+        "2": "8:0",
+        "3": "8:1",
+        "4": "4:2",
+        "7": "8:5",
+        "10": "4:5",
+        "12": "4:7"
+      },
+      "frozen": [
+        2,
+        3,
+        4,
+        7,
+        10,
+        12
+      ],
+      "expect": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v3\",{\"label\":8},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v3\",{\"label\":8},\"x\",1]",
+      "labels": {
+        "0": "10:0",
+        "1": "10:1",
+        "2": "8:0",
+        "3": "8:1",
+        "4": "4:2",
+        "7": "8:5",
+        "10": "4:5",
+        "12": "4:7",
+        "14": "10:14"
+      },
+      "expect": "[{\"args\":1,\"closureVars\":14},[2],{\"items\":3,\"meta\":10},[4,7],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"id\":8,\"text\":9},2,\"line 2 line 2 line 2 \",{\"owner\":11,\"tags\":12},\"ada\",[13],\"a\",{\"label\":15},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"items\":1,\"meta\":8},[2,5],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"id\":6,\"text\":7},2,\"line 2 line 2 line 2 \",{\"owner\":9,\"tags\":10},\"grace\",[11],\"a\"]",
+      "labels": {
+        "1": "8:1",
+        "2": "4:2",
+        "5": "8:5",
+        "10": "4:7"
+      },
+      "frozen": [
+        0,
+        1,
+        2,
+        5,
+        8,
+        10
+      ],
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v3\",\"v4\",[7],{\"op\":8,\"path\":9,\"value\":12},\"set\",[10,11],\"meta\",\"owner\",\"grace\"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v3\",\"v4\",[7],{\"op\":8,\"path\":9,\"value\":12},\"set\",[10,11],\"meta\",\"owner\",\"grace\"]",
+      "labels": {
+        "0": "12:0",
+        "1": "8:1",
+        "2": "4:2",
+        "5": "8:5",
+        "8": "12:8",
+        "10": "4:7"
+      },
+      "expect": "[{\"items\":1,\"meta\":8},[2,5],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"id\":6,\"text\":7},2,\"line 2 line 2 line 2 \",{\"owner\":9,\"tags\":10},\"grace\",[11],\"a\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1,\"closureVars\":14},[2],{\"items\":3,\"meta\":10},[4,7],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"id\":8,\"text\":9},2,\"line 2 line 2 line 2 \",{\"owner\":11,\"tags\":12},\"grace\",[13],\"a\",{\"label\":15},\"x\"]",
+      "labels": {
+        "2": "12:0",
+        "3": "8:1",
+        "4": "4:2",
+        "7": "8:5",
+        "10": "12:8",
+        "12": "4:7"
+      },
+      "frozen": [
+        2,
+        3,
+        4,
+        7,
+        10,
+        12
+      ],
+      "expect": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v4\",{\"label\":8},\"x\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"closureVars\":7,\"stateRefs\":9},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v4\",{\"label\":8},\"x\",1]",
+      "labels": {
+        "0": "14:0",
+        "1": "14:1",
+        "2": "12:0",
+        "3": "8:1",
+        "4": "4:2",
+        "7": "8:5",
+        "10": "12:8",
+        "12": "4:7",
+        "14": "14:14"
+      },
+      "expect": "[{\"args\":1,\"closureVars\":14},[2],{\"items\":3,\"meta\":10},[4,7],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",{\"id\":8,\"text\":9},2,\"line 2 line 2 line 2 \",{\"owner\":11,\"tags\":12},\"grace\",[13],\"a\",{\"label\":15},\"x\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"items\":1,\"meta\":8,\"extra\":3},[2,5],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"id\":6,\"text\":7},2,\"line 2 line 2 line 2 \",{\"owner\":9,\"tags\":10},\"grace\",[11],\"a\"]",
+      "frozen": [
+        0,
+        1,
+        2,
+        5,
+        8,
+        10
+      ],
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v4\",\"v5\",[7],{\"op\":8,\"path\":9,\"value\":11},\"set\",[10],\"extra\",1]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v1\",\"v4\",\"v5\",[7],{\"op\":8,\"path\":9,\"value\":11},\"set\",[10],\"extra\",1]",
+      "labels": {
+        "0": "16:0",
+        "1": "8:1",
+        "2": "4:2",
+        "5": "8:5",
+        "8": "12:8",
+        "10": "4:7"
+      },
+      "expect": "[{\"items\":1,\"meta\":8,\"extra\":3},[2,5],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",{\"id\":6,\"text\":7},2,\"line 2 line 2 line 2 \",{\"owner\":9,\"tags\":10},\"grace\",[11],\"a\"]"
+    },
+    {
+      "op": "context",
+      "context": "other"
+    },
+    {
+      "op": "write",
+      "context": "other",
+      "input": false,
+      "tracked": true,
+      "text": "[{\"list\":1},[2,4],{\"n\":3},1,{\"n\":5},2]",
+      "frozen": [
+        0,
+        1,
+        2,
+        4
+      ],
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v6\",\"v7\",{\"list\":6},[7,9],{\"n\":8},1,{\"n\":10},2]"
+    },
+    {
+      "op": "read",
+      "context": "other",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v6\",\"v7\",{\"list\":6},[7,9],{\"n\":8},1,{\"n\":10},2]",
+      "labels": {
+        "0": "19:0",
+        "1": "19:1",
+        "2": "19:2",
+        "4": "19:4"
+      },
+      "expect": "[{\"list\":1},[2,4],{\"n\":3},1,{\"n\":5},2]"
+    },
+    {
+      "op": "write",
+      "context": "other",
+      "input": false,
+      "tracked": true,
+      "text": "[{\"list\":1},[2],{\"n\":3},3]",
+      "frozen": [
+        0,
+        1,
+        2
+      ],
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v8\",\"v9\",{\"list\":6},[7],{\"n\":8},3]"
+    },
+    {
+      "op": "read",
+      "context": "other",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v8\",\"v9\",{\"list\":6},[7],{\"n\":8},3]",
+      "labels": {
+        "0": "21:0",
+        "1": "21:1",
+        "2": "21:2"
+      },
+      "expect": "[{\"list\":1},[2],{\"n\":3},3]"
+    },
+    {
+      "op": "write",
+      "context": "other",
+      "input": false,
+      "tracked": true,
+      "text": "[{\"x\":1,\"y\":3},{\"n\":2},1,{\"n\":4},3]",
+      "labels": {
+        "1": "19:2",
+        "3": "21:2"
+      },
+      "frozen": [
+        0,
+        1,
+        3
+      ],
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"base\":4,\"version\":5,\"ops\":6},\"patch\",\"v8\",\"v9\",\"v10\",[7,11,17],{\"op\":8,\"path\":9},\"del\",[10],\"list\",{\"op\":12,\"path\":13,\"value\":15},\"set\",[14],\"x\",{\"n\":16},1,{\"op\":12,\"path\":18,\"value\":20},[19],\"y\",{\"n\":21},3]"
+    },
+    {
+      "op": "write",
+      "context": "other",
+      "input": false,
+      "tracked": true,
+      "text": "[{\"whole\":1,\"n\":4},{\"list\":2},[3,5],{\"n\":4},1,{\"n\":6},2]",
+      "labels": {
+        "1": "19:0",
+        "2": "19:1",
+        "3": "19:2",
+        "5": "19:4"
+      },
+      "frozen": [
+        0,
+        1,
+        2,
+        3,
+        5
+      ],
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v11\",\"v12\",{\"whole\":6,\"n\":11},[\"StateRefV1\",7],{\"kind\":8,\"logId\":9,\"version\":10},\"ref\",\"v6\",\"v7\",1]"
+    }
+  ]
+}

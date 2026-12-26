@@ -4,10 +4,11 @@
 // what the SDK writes or reads for it.
 import { writeFileSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { SDK, VECTORS } from './paths.mjs';
+import * as devalue from 'devalue';
 const ser = await import(`${SDK}/@workflow/core/dist/serialization.js`);
 const refs = await import(`${SDK}/@workflow/core/dist/serialization/state-refs.js`);
 const { devalueCodec } = await import(`${SDK}/@workflow/core/dist/serialization/codec-devalue.js`);
-const { getCommonRevivers } = await import(`${SDK}/@workflow/core/dist/serialization/reducers/common.js`);
+const { getCommonReducers, getCommonRevivers } = await import(`${SDK}/@workflow/core/dist/serialization/reducers/common.js`);
 const SOURCE = '@workflow/core 5.13.0 and devalue 6.0.4';
 const OUT = `${VECTORS}/state`;
 mkdirSync(OUT, { recursive: true });
@@ -42,13 +43,62 @@ const deepFreeze = (value) => {
   }
   return value;
 };
-/** The plain text a read hands the host: the value without the step input's marker. */
+/**
+ * The objects of a value by the index devalue writes each at: devalue gives
+ * an index to each thing it writes, then calls the reducers on it, so the
+ * first reducer sees the things in index order.
+ */
+const indexes = (value) => {
+  const things = [];
+  const spy = (thing) => {
+    things.push(thing);
+    return false;
+  };
+  const text = devalue.stringify(value, { Spy: spy, ...getCommonReducers(globalThis) });
+  if (text !== plain(value)) throw new Error('the spied text is not the plain text');
+  const out = new Map();
+  things.forEach((thing, index) => {
+    if (thing !== null && typeof thing === 'object') out.set(index, thing);
+  });
+  return out;
+};
+
+/**
+ * Each object a read hands the workflow gets a label, the first time it is
+ * read: `<op>:<index>`. A vector records the labels of the objects each
+ * read hands over and each write holds, by their index in the op's text,
+ * so a runner knows which objects are the same.
+ */
+const labelled = new WeakMap();
+const labelsOf = (value, op) => {
+  const out = {};
+  for (const [index, thing] of indexes(value)) {
+    if (op !== undefined && !labelled.has(thing)) labelled.set(thing, `${op}:${index}`);
+    if (labelled.has(thing)) out[index] = labelled.get(thing);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+};
+
+/**
+ * What a write's vector records of the objects it holds: their labels, and
+ * the indexes of those frozen, which a host marks frozen.
+ */
+const marksOf = (value) => {
+  const frozen = [];
+  for (const [index, thing] of indexes(value)) {
+    if ((Array.isArray(thing) || Object.getPrototypeOf(thing) === Object.prototype || Object.getPrototypeOf(thing) === null) && Object.isFrozen(thing))
+      frozen.push(index);
+  }
+  return { labels: labelsOf(value), ...(frozen.length > 0 ? { frozen } : {}) };
+};
+
+/** What a read hands the host: the value without the step input's marker. */
 const readBack = (value) => {
   if (value !== null && typeof value === 'object' && value[refs.STATE_REFS_FIELD] === 1) {
     const { [refs.STATE_REFS_FIELD]: _, ...rest } = value;
-    return plain(rest);
+    return rest;
   }
-  return plain(value);
+  return value;
 };
 
 /**
@@ -102,44 +152,50 @@ class Scenario {
     // The workflow passes its state; the invocation around it is the SDK's own.
     if (tracked) for (const arg of value.args) deepFreeze(arg);
     const t = plain(value);
+    const marks = marksOf(value);
     const bytes = await ser.dehydrateStepArguments(value, RUN, undefined, this.bind(name));
     const out = text(bytes);
-    this.ops.push({ op: 'write', context: name, input: true, tracked, text: t, expect: out === t ? null : out });
+    this.ops.push({ op: 'write', context: name, input: true, tracked, text: t, ...marks, expect: out === t ? null : out });
     return out;
   }
   /** The step reads its input, and opens the layer its output is written in. */
   async readInput(name, t) {
     const result = await ser.hydrateStepArguments(devl(t), RUN, undefined, [], globalThis, {}, undefined, undefined, undefined, this.top(name));
     this.contexts.get(name).push(refs.stateContextForData(result));
-    const back = readBack(result);
-    this.ops.push({ op: 'readInput', context: name, text: t, expect: back === t ? null : back });
+    const value = readBack(result);
+    const back = plain(value);
+    const labels = labelsOf(value, this.ops.length);
+    this.ops.push({ op: 'readInput', context: name, text: t, labels, expect: back === t ? null : back });
     return result;
   }
   /** The step writes its output in the layer `readInput` opened, then drops it. */
   async writeOutput(name, value, { tracked = true } = {}) {
     if (tracked) deepFreeze(value);
     const t = plain(value);
+    const marks = marksOf(value);
     const stack = this.contexts.get(name);
     const layer = stack.pop();
     const bytes = await ser.dehydrateStepReturnValue(value, RUN, undefined, [], globalThis, false, false, false, undefined, [], false, layer);
     const out = text(bytes);
-    this.ops.push({ op: 'write', context: name, input: false, tracked, step: true, text: t, expect: out === t ? null : out });
+    this.ops.push({ op: 'write', context: name, input: false, tracked, step: true, text: t, ...marks, expect: out === t ? null : out });
     return out;
   }
   /** Writes a value straight into a context, as a step layer that is kept would. */
-  async writeKept(name, value) {
-    deepFreeze(value);
+  async writeKept(name, value, { tracked = true } = {}) {
+    if (tracked) deepFreeze(value);
     const t = plain(value);
+    const marks = marksOf(value);
     const out = dec.decode(devalueCodec.serialize(value, 'step', { stateContext: this.top(name) }));
-    this.ops.push({ op: 'write', context: name, input: false, tracked: true, text: t, expect: out === t ? null : out });
+    this.ops.push({ op: 'write', context: name, input: false, tracked, text: t, ...marks, expect: out === t ? null : out });
     return out;
   }
   /** Replay reads a step's output. */
   async readOutput(name, t) {
     this.bind(name);
     const value = await ser.hydrateStepReturnValue(devl(t), RUN, undefined, globalThis);
-    const back = readBack(value);
-    this.ops.push({ op: 'read', context: name, text: t, expect: back === t ? null : back });
+    const back = plain(readBack(value));
+    const labels = labelsOf(readBack(value), this.ops.length);
+    this.ops.push({ op: 'read', context: name, text: t, labels, expect: back === t ? null : back });
     return value;
   }
   /** A read the SDK refuses. */
@@ -242,11 +298,10 @@ const line = (i) => `line ${i} `.repeat(3);
   const s = new Scenario('snapshot-bytes', 'changes passing 64 KiB and half the value write it whole');
   s.context('replay');
   const chunk = (i) => String.fromCharCode(97 + (i % 26)).repeat(17_000);
-  let state = { base: { text: 'z'.repeat(200_000) }, chunks: [] };
-  await s.writeKept('replay', state);
+  // Each version is made from the one read back, as a workflow makes it.
+  let state = await s.readOutput('replay', await s.writeKept('replay', { base: { text: 'z'.repeat(200_000) }, chunks: [] }));
   for (let i = 0; i < 16; i++) {
-    state = { ...state, chunks: [...state.chunks, chunk(i)] };
-    await s.writeKept('replay', state);
+    state = await s.readOutput('replay', await s.writeKept('replay', { ...state, chunks: [...state.chunks, chunk(i)] }));
   }
   s.write();
 }
@@ -254,8 +309,8 @@ const line = (i) => `line ${i} `.repeat(3);
 {
   const s = new Scenario('snapshot-records', 'a thousand changes write the value whole');
   s.context('replay');
-  const keep = { a: 1 };
-  for (let i = 0; i <= 1_002; i++) await s.writeKept('replay', { n: i, keep });
+  let state = { keep: { a: 1 } };
+  for (let i = 0; i <= 1_002; i++) state = await s.readOutput('replay', await s.writeKept('replay', { n: i, keep: state.keep }));
   s.write({ compact: true });
 }
 
@@ -324,12 +379,95 @@ const line = (i) => `line ${i} `.repeat(3);
 {
   const s = new Scenario('missing', 'records the context lacks');
   s.context('replay');
-  const first = { a: { b: 1 }, c: { d: 1 } };
-  const out = await s.writeKept('replay', first);
+  const out = await s.writeKept('replay', { a: { b: 1 }, c: { d: 1 } });
+  const first = await s.readOutput('replay', out);
   const patched = await s.writeKept('replay', { ...first, a: { b: 2 } });
   s.context('fresh');
   await s.readFails('fresh', out.replace('"full"', '"ref"'), false);
   await s.readFails('fresh', patched, false);
   await s.readFails('fresh', out.replace('"full"', '"other"'), false);
+  s.write();
+}
+
+{
+  const s = new Scenario('identity-shared', 'one object held twice, and equal objects held apart');
+  s.context('replay');
+  const item = { id: 1, text: line(1) };
+  const state = await s.readOutput(
+    'replay',
+    await s.writeKept('replay', { first: item, again: item, equal: { id: 1, text: line(1) }, list: [item, { id: 1, text: line(1) }] }),
+  );
+  // A change of the object held twice changes it in both places.
+  const changed = { ...state.first, text: line(3) };
+  await s.readOutput('replay', await s.writeKept('replay', { ...state, first: changed, again: changed }));
+  // Equal objects written apart in a step's input.
+  await s.writeInput('replay', { args: [state.equal, state.first, state.list] });
+  s.write();
+}
+
+{
+  const s = new Scenario('identity-passed-on', 'a frozen value passed on, and an equal value frozen again');
+  s.context('replay');
+  const state = await s.readOutput('replay', await s.writeKept('replay', { items: [{ id: 1, text: line(1) }], owner: 'ada' }));
+  // The value read, passed on: a reference.
+  await s.writeInput('replay', { args: [state] });
+  // An equal value in new objects, frozen again: no known version holds
+  // its objects, so it starts a log of its own.
+  await s.writeInput('replay', { args: [structuredClone(state)] });
+  // A known version's part passed on inside a value the workflow didn't
+  // freeze.
+  await s.writeInput('replay', { args: [{ note: 'x', part: state.items[0] }] }, { tracked: false });
+  // A step whose input is the value read compares a value frozen again
+  // with its input.
+  const input = await s.writeInput('replay', { args: [state] });
+  const read = await s.readInput('replay', input);
+  await s.writeOutput('replay', structuredClone(read.args[0]));
+  s.write();
+}
+
+{
+  const s = new Scenario('identity-derived', 'values made from parts of known ones');
+  await inlineRun(
+    s,
+    [
+      () => ({ items: [{ id: 1, text: line(1) }], meta: { owner: 'ada', tags: ['a'] } }),
+      // Unchanged parts kept: a patch on the version they belong to.
+      (st) => ({ ...st, items: [...st.items, { id: 2, text: line(2) }] }),
+      // Parts of two versions: built on the one most parts belong to.
+      (st) => ({ items: st.items, meta: { ...st.meta, owner: 'grace' } }),
+      // Every part copied: compared with the step's input by value.
+      (st) => structuredClone({ ...st, extra: 1 }),
+    ],
+    undefined,
+  );
+  s.context('other');
+  const a = await s.readOutput('other', await s.writeKept('other', { list: [{ n: 1 }, { n: 2 }] }));
+  const b = await s.readOutput('other', await s.writeKept('other', { list: [{ n: 3 }] }));
+  // A value holding parts of both: the newest wins a tie.
+  await s.writeKept('other', { x: a.list[0], y: b.list[0] });
+  // A value holding a known version whole: a reference inside a new log.
+  await s.writeKept('other', { whole: a, n: 1 });
+  s.write();
+}
+
+{
+  const s = new Scenario('identity-share-previous', 'a whole copy read on the previous version of its log');
+  s.context('replay');
+  s.context('reader');
+  const outputs = [await s.writeKept('replay', { big: 'a'.repeat(70_000), log: [{ x: 1 }, { x: 2 }] })];
+  const first = await s.readOutput('replay', outputs[0]);
+  // The changes pass 64 KiB and half the value: written whole on the log.
+  outputs.push(await s.writeKept('replay', { ...first, big: 'b'.repeat(70_000) }));
+  const second = await s.readOutput('replay', outputs[1]);
+  // A part of a whole copy the payload also holds outside it stays as read.
+  const third = deepFreeze({ ...second, big: 'c'.repeat(70_000), log: [...second.log] });
+  outputs.push(await s.writeKept('replay', { state: third, first: third.log[0] }, { tracked: false }));
+  for (const output of outputs) await s.readOutput('reader', output);
+  // The same data in new objects whose parts are known: a reference.
+  const input = await s.writeInput('replay', { args: [third] });
+  // Rebuilt from the log for a step whose input refers to the last.
+  s.context('step', { recovered: true });
+  for (const output of outputs) s.ingest('step', output);
+  await s.readInput('step', input);
   s.write();
 }

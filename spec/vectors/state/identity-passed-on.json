@@ -1,0 +1,124 @@
+{
+  "name": "a frozen value passed on, and an equal value frozen again",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4",
+  "ops": [
+    {
+      "op": "context",
+      "context": "replay"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "text": "[{\"items\":1,\"owner\":5},[2],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",\"ada\"]",
+      "frozen": [
+        0,
+        1,
+        2
+      ],
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"items\":6,\"owner\":10},[7],{\"id\":8,\"text\":9},1,\"line 1 line 1 line 1 \",\"ada\"]"
+    },
+    {
+      "op": "read",
+      "context": "replay",
+      "text": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4,\"value\":5},\"full\",\"v1\",\"v2\",{\"items\":6,\"owner\":10},[7],{\"id\":8,\"text\":9},1,\"line 1 line 1 line 1 \",\"ada\"]",
+      "labels": {
+        "0": "2:0",
+        "1": "2:1",
+        "2": "2:2"
+      },
+      "expect": "[{\"items\":1,\"owner\":5},[2],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",\"ada\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1},[2],{\"items\":3,\"owner\":7},[4],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",\"ada\"]",
+      "labels": {
+        "2": "2:0",
+        "3": "2:1",
+        "4": "2:2"
+      },
+      "frozen": [
+        2,
+        3,
+        4
+      ],
+      "expect": "[{\"args\":1,\"stateRefs\":7},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v2\",1]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1},[2],{\"items\":3,\"owner\":7},[4],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",\"ada\"]",
+      "frozen": [
+        2,
+        3,
+        4
+      ],
+      "expect": "[{\"args\":1,\"stateRefs\":10},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6,\"value\":7},\"full\",\"v3\",\"v4\",{\"items\":8,\"owner\":12},[9],{\"id\":10,\"text\":11},1,\"line 1 line 1 line 1 \",\"ada\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": false,
+      "text": "[{\"args\":1},[2],{\"note\":3,\"part\":4},\"x\",{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \"]",
+      "labels": {
+        "4": "2:2"
+      },
+      "frozen": [
+        4
+      ],
+      "expect": "[{\"args\":1,\"stateRefs\":10},[2],{\"note\":3,\"part\":4},\"x\",[\"StateRefV1\",5],{\"kind\":6,\"logId\":7,\"version\":8,\"value\":9},\"full\",\"v5\",\"v6\",{\"id\":10,\"text\":11},1,\"line 1 line 1 line 1 \"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": true,
+      "tracked": true,
+      "text": "[{\"args\":1},[2],{\"items\":3,\"owner\":7},[4],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",\"ada\"]",
+      "labels": {
+        "2": "2:0",
+        "3": "2:1",
+        "4": "2:2"
+      },
+      "frozen": [
+        2,
+        3,
+        4
+      ],
+      "expect": "[{\"args\":1,\"stateRefs\":7},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v2\",1]"
+    },
+    {
+      "op": "readInput",
+      "context": "replay",
+      "text": "[{\"args\":1,\"stateRefs\":7},[2],[\"StateRefV1\",3],{\"kind\":4,\"logId\":5,\"version\":6},\"ref\",\"v1\",\"v2\",1]",
+      "labels": {
+        "0": "7:0",
+        "1": "7:1",
+        "2": "2:0",
+        "3": "2:1",
+        "4": "2:2"
+      },
+      "expect": "[{\"args\":1},[2],{\"items\":3,\"owner\":7},[4],{\"id\":5,\"text\":6},1,\"line 1 line 1 line 1 \",\"ada\"]"
+    },
+    {
+      "op": "write",
+      "context": "replay",
+      "input": false,
+      "tracked": true,
+      "step": true,
+      "text": "[{\"items\":1,\"owner\":5},[2],{\"id\":3,\"text\":4},1,\"line 1 line 1 line 1 \",\"ada\"]",
+      "frozen": [
+        0,
+        1,
+        2
+      ],
+      "expect": "[[\"StateRefV1\",1],{\"kind\":2,\"logId\":3,\"version\":4},\"ref\",\"v1\",\"v2\"]"
+    }
+  ]
+}

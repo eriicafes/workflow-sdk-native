@@ -29,18 +29,214 @@ fn text(op: &J, field: &str) -> Option<String> {
     op.get(field).and_then(J::as_str).map(expand)
 }
 
-/// Whether two payloads hold the same value.
+/// Whether two payloads hold the same data, without the marks of the
+/// first.
 fn same(a: &str, b: &str) -> bool {
     let mut context = StateContext::new();
-    let a_items = parse_items(a.as_bytes()).expect("a payload");
+    let mut a_items = parse_items(a.as_bytes()).expect("a payload");
+    unwrap_frozen(&mut a_items);
     let b_items = parse_items(b.as_bytes()).expect("a payload");
     let a = Emit::new(&a_items).value(&mut context, a_items.root);
     let b = Emit::new(&b_items).value(&mut context, b_items.root);
-    a.is_some() && a == b
+    matches!((a, b), (Some(a), Some(b)) if equal(&context.arena, a, b))
+}
+
+/// Whether two values hold the same data, `Map`s and `Set`s included.
+fn equal(arena: &Arena, a: Id, b: Id) -> bool {
+    if a == b {
+        return true;
+    }
+    match (arena.get(a), arena.get(b)) {
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len()
+                && a.iter().zip(b.iter()).all(|(a, b)| match (a, b) {
+                    (Some(a), Some(b)) => equal(arena, *a, *b),
+                    (None, None) => true,
+                    _ => false,
+                })
+        }
+        (
+            Value::Object {
+                null_proto: a_null,
+                entries: a,
+            },
+            Value::Object {
+                null_proto: b_null,
+                entries: b,
+            },
+        ) => {
+            a_null == b_null
+                && a.len() == b.len()
+                && a.iter()
+                    .zip(b.iter())
+                    .all(|((ka, a), (kb, b))| ka == kb && equal(arena, *a, *b))
+        }
+        (Value::Typed { tag: ta, parts: a }, Value::Typed { tag: tb, parts: b }) => {
+            ta == tb
+                && a.len() == b.len()
+                && a.iter().zip(b.iter()).all(|(a, b)| match (a, b) {
+                    (Leaf::Value(a), Leaf::Value(b)) => equal(arena, *a, *b),
+                    (a, b) => a == b,
+                })
+        }
+        _ => false,
+    }
+}
+
+/// The objects a vector's reads handed the workflow, by label, and the
+/// tokens the core handed them with.
+#[derive(Default)]
+struct Labels {
+    tokens: HashMap<String, String>,
+    labels: HashMap<String, String>,
+}
+
+impl Labels {
+    /// Takes the tokens a read's output gives the objects the vector
+    /// labels: each object of the SDK's read, found at the same place in
+    /// the core's, must have one token, and each token one object.
+    fn read(&mut self, at: &str, op: &J, want: &str, got: &str) {
+        let Some(labels) = op["labels"].as_object() else {
+            return;
+        };
+        let want = parse_items(want.as_bytes()).expect("a payload");
+        let got = parse_items(got.as_bytes()).expect("a payload");
+        let mut found: HashMap<i64, String> = HashMap::new();
+        let mut seen = HashSet::new();
+        walk(&want, want.root, &got, got.root, &mut found, &mut seen, at);
+        for (index, label) in labels {
+            let index: i64 = index.parse().expect("an index");
+            let label = label.as_str().expect("a label").to_owned();
+            let Some(token) = found.get(&index) else {
+                continue;
+            };
+            match self.tokens.get(&label) {
+                Some(known) => assert_eq!(known, token, "{at}: {label} read as another object"),
+                None => {
+                    if let Some(other) = self.labels.get(token) {
+                        panic!("{at}: {label} read as the object {other} is");
+                    }
+                    self.tokens.insert(label.clone(), token.clone());
+                    self.labels.insert(token.clone(), label);
+                }
+            }
+        }
+    }
+
+    /// The marks a host writes a vector's write with: the objects read
+    /// before with their tokens, and the frozen objects without.
+    fn marks(&self, op: &J) -> Option<Marks> {
+        let mut tokens = Vec::new();
+        if let Some(labels) = op["labels"].as_object() {
+            for (index, label) in labels {
+                if let Some(token) = self.tokens.get(label.as_str().expect("a label")) {
+                    tokens.push((index.parse().expect("an index"), utf16(token)));
+                }
+            }
+        }
+        let frozen: HashSet<i64> = op["frozen"]
+            .as_array()
+            .map(|frozen| {
+                frozen
+                    .iter()
+                    .map(|i| i.as_i64().expect("an index"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut targets: Vec<i64> = frozen
+            .iter()
+            .copied()
+            .chain(tokens.iter().map(|(at, _)| *at))
+            .collect();
+        targets.sort_unstable();
+        targets.dedup();
+        (!targets.is_empty()).then_some(Marks {
+            targets,
+            tokens,
+            frozen,
+        })
+    }
+}
+
+/// Walks the SDK's read and the core's together, noting the token of each
+/// object of the SDK's the core wrapped with one.
+fn walk(
+    want: &Items,
+    want_at: i64,
+    got: &Items,
+    got_at: i64,
+    found: &mut HashMap<i64, String>,
+    seen: &mut HashSet<i64>,
+    at: &str,
+) {
+    if want_at < 0 || got_at < 0 {
+        return;
+    }
+    let mut got_at = got_at;
+    let mut token = None;
+    while let Item::Tagged { tag, parts } = &got.items[got_at as usize]
+        && utf16_eq(tag, FROZEN_TAG)
+    {
+        let [Part::Ref(inner), Part::String(t)] = parts.as_slice() else {
+            panic!("{at}: a mark without a token");
+        };
+        token = Some(String::from_utf16_lossy(t));
+        got_at = *inner;
+    }
+    if let Some(token) = token {
+        match found.get(&want_at) {
+            Some(known) => assert_eq!(known, &token, "{at}: one object read as two"),
+            None => {
+                found.insert(want_at, token);
+            }
+        }
+    }
+    if !seen.insert(want_at) {
+        return;
+    }
+    match (&want.items[want_at as usize], &got.items[got_at as usize]) {
+        (
+            Item::Array { slots, .. },
+            Item::Array {
+                slots: got_slots, ..
+            },
+        ) => {
+            for ((_, a), (_, b)) in slots.iter().zip(got_slots) {
+                walk(want, *a, got, *b, found, seen, at);
+            }
+        }
+        (
+            Item::Object { entries, .. },
+            Item::Object {
+                entries: got_entries,
+                ..
+            },
+        ) => {
+            for (key, a) in entries {
+                if let Some((_, b)) = got_entries.iter().find(|(k, _)| k == key) {
+                    walk(want, *a, got, *b, found, seen, at);
+                }
+            }
+        }
+        (
+            Item::Tagged { parts, .. },
+            Item::Tagged {
+                parts: got_parts, ..
+            },
+        ) => {
+            for (a, b) in parts.iter().zip(got_parts) {
+                if let (Part::Ref(a), Part::Ref(b)) = (a, b) {
+                    walk(want, *a, got, *b, found, seen, at);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn run(file: &str, vector: &J) {
     let mut contexts: HashMap<String, StateContext> = HashMap::new();
+    let mut labels = Labels::default();
     let mut steps: HashMap<String, StepState> = HashMap::new();
     let mut next = 0u64;
     let mut allocate = move || {
@@ -52,6 +248,7 @@ fn run(file: &str, vector: &J) {
         let name = op["context"].as_str().expect("a context").to_owned();
         if op["op"] == "context" {
             let mut context = StateContext::new();
+            context.set_marks_identity(true);
             if op["writesSourceRefs"] == J::Bool(false) {
                 context.set_writes_source_refs(false);
             }
@@ -75,30 +272,20 @@ fn run(file: &str, vector: &J) {
                 } else {
                     Write::StepOutput
                 };
-                let tracked = op["tracked"] == J::Bool(true);
                 let step = (op["step"] == J::Bool(true))
                     .then(|| steps.remove(&name).expect("a step that read its input"));
-                // The vectors' tracked values are the ones the SDK's
-                // workflow froze: each argument, or the whole output.
-                let got = if tracked {
-                    let items = parse_items(payload.as_bytes()).expect(&at);
-                    let roots = zone_roots(&items, input && envelope(&items));
-                    match &step {
-                        Some(step) => context.in_step_layer(step, |context| {
-                            context.write_items(&items, write, Some(roots), &mut allocate)
-                        }),
-                        None => context.write_items(&items, write, Some(roots), &mut allocate),
-                    }
-                    // The SDK's payloads carry no marks to remove.
-                    .map(|written| written.filter(|written| *written != payload))
-                } else {
-                    match &step {
-                        Some(step) => {
-                            context.write_step_output(step, payload.as_bytes(), &mut allocate)
-                        }
-                        None => context.write(payload.as_bytes(), write, &mut allocate),
-                    }
+                // The host marks what the SDK's workflow froze, and the
+                // objects it was handed before with their tokens.
+                let items = parse_items(payload.as_bytes()).expect(&at);
+                let marks = labels.marks(op);
+                let got = match &step {
+                    Some(step) => context.in_step_layer(step, |context| {
+                        context.write_items(&items, write, marks, &mut allocate)
+                    }),
+                    None => context.write_items(&items, write, marks, &mut allocate),
                 }
+                // The SDK's payloads carry no marks to remove.
+                .map(|written| written.filter(|written| *written != payload))
                 .expect(&at);
                 assert_eq!(got, expect, "{at}");
             }
@@ -113,6 +300,7 @@ fn run(file: &str, vector: &J) {
                 let want = expect.clone().unwrap_or_else(|| payload.clone());
                 let got = got.unwrap_or_else(|| payload.clone());
                 assert!(same(&got, &want), "{at}: read {got}, want {want}");
+                labels.read(&at, op, &want, &got);
             }
             "readFails" => {
                 let input = op["input"] == J::Bool(true);
@@ -214,8 +402,13 @@ fn frozen_marks_are_tracked_and_removed() {
     let marked = r#"[{"args":1},[2],["Frozen",3],{"a":4},1]"#;
     let items = parse_items(plain.as_bytes()).unwrap();
     let roots = zone_roots(&items, true);
+    let marks = Marks {
+        frozen: roots.iter().copied().collect(),
+        targets: roots,
+        tokens: Vec::new(),
+    };
     let want = StateContext::new()
-        .write_items(&items, Write::StepInput, Some(roots), &mut ids())
+        .write_items(&items, Write::StepInput, Some(marks), &mut ids())
         .unwrap()
         .unwrap();
     assert!(want.contains("StateRefV1"), "{want}");

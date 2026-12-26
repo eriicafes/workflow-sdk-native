@@ -1,8 +1,11 @@
 //! Changes between two versions of a value, in the Workflow SDK's own change
 //! format (`StateOp` in its `state.ts`), which the log stores.
 //!
-//! The SDK skips an object both versions hold by identity; here equal
-//! values are one id, which skips the same parts.
+//! As the SDK's `diffState`, a part both versions hold as the same node is
+//! skipped, and other parts are compared by their data (`sameState`).
+//! Applying changes copies only the containers on each changed path:
+//! everything else stays the same nodes, as `applyStateOps` keeps the
+//! same objects.
 
 use std::collections::HashMap;
 
@@ -83,7 +86,10 @@ fn diff_into(arena: &Arena, base: Id, next: Id, path: &mut Vec<Key>, out: &mut V
                 && base_items
                     .iter()
                     .zip(next_items.iter())
-                    .all(|(a, b)| a == b);
+                    .all(|(a, b)| match (a, b) {
+                        (Some(a), Some(b)) => arena.same(*a, *b),
+                        _ => false,
+                    });
             if prefix {
                 if next_items.len() > base_items.len() {
                     out.push(StateOp::Append {
@@ -159,10 +165,14 @@ fn diff_into(arena: &Arena, base: Id, next: Id, path: &mut Vec<Key>, out: &mut V
                 });
             }
         }
-        _ => out.push(StateOp::Set {
-            path: path.clone(),
-            value: next,
-        }),
+        _ => {
+            if !arena.same(base, next) {
+                out.push(StateOp::Set {
+                    path: path.clone(),
+                    value: next,
+                });
+            }
+        }
     }
 }
 
@@ -188,7 +198,7 @@ pub(crate) fn apply(arena: &mut Arena, base: Id, ops: &[StateOp]) -> Result<Id, 
                         .copied()
                         .chain(items.iter().map(|id| Some(*id)))
                         .collect();
-                    Ok(arena.intern(Value::Array(grown.into())))
+                    Ok(arena.add(Value::Array(grown.into())))
                 })?
             }
             StateOp::Order { path, keys } => {
@@ -212,7 +222,7 @@ pub(crate) fn apply(arena: &mut Arena, base: Id, ops: &[StateOp]) -> Result<Id, 
                     }
                     let ordered: Vec<(Str, Id)> =
                         keys.iter().map(|key| (key.clone(), values[key])).collect();
-                    Ok(arena.intern(Value::Object {
+                    Ok(arena.add(Value::Object {
                         null_proto,
                         entries: js_order(ordered).into(),
                     }))
@@ -237,7 +247,7 @@ pub(crate) fn apply(arena: &mut Arena, base: Id, ops: &[StateOp]) -> Result<Id, 
                         .filter(|(k, _)| *k != name)
                         .cloned()
                         .collect();
-                    Ok(arena.intern(Value::Object {
+                    Ok(arena.add(Value::Object {
                         null_proto,
                         entries: kept.into(),
                     }))
@@ -279,7 +289,7 @@ fn update_in(
                 copy.resize(index + 1, None);
             }
             copy[index] = Some(updated);
-            Ok(arena.intern(Value::Array(copy.into())))
+            Ok(arena.add(Value::Array(copy.into())))
         }
         Value::Object {
             null_proto,
@@ -293,7 +303,7 @@ fn update_in(
             let updated = update_in(arena, current, rest, update)?;
             let mut copy: Vec<(Str, Id)> = entries.to_vec();
             set_key(&mut copy, name, updated);
-            Ok(arena.intern(Value::Object {
+            Ok(arena.add(Value::Object {
                 null_proto,
                 entries: copy.into(),
             }))

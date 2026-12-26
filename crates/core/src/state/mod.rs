@@ -23,13 +23,22 @@
 //! the hook payloads and run input it is given ([`StateContext::add_source`]).
 //! Hosts never see a record: the core hands them the values rebuilt.
 //!
-//! The Workflow SDK tells what a new frozen value was made from by object
-//! identity. Here values are compared by value (`value.rs`): two equal
-//! values are the same value, so a value equal to a known version is a
-//! reference to it, and the parts of a new value equal to parts of a known
-//! version count as that version's, as an immer draft's unchanged objects
-//! do.
+//! The Workflow SDK tells which version a frozen value is, and what a new
+//! one was made from, by object identity. The core keeps the identity the
+//! payloads express (`value.rs`): an object devalue writes at one index is
+//! one object wherever it recurs, and a value rebuilt from a record is the
+//! same object each time it is read, as the SDK's revived values are. A
+//! host that carries identity across payloads asks for it
+//! ([`StateContext::set_marks_identity`]): each object of a rebuilt value is
+//! then handed to it marked `["Frozen", index, token]`, and the host marks
+//! the object with the same token when it writes it again, so the core
+//! knows it for the object it rebuilt. A token is only taken for an object
+//! holding the same data, so a host's copy changed since is a new object.
+//! Objects that are not the same are compared by their data where the SDK
+//! compares them so (`sameState`): a value equal to its base is a
+//! reference to it.
 
+mod aliases;
 mod ops;
 mod text;
 mod value;
@@ -37,7 +46,9 @@ mod value;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use aliases::PayloadAliases;
 use ops::{Key, StateOp, apply, diff, key_of, ops_bytes};
 use text::{Item, Items, Part, Primitive, Str, parse_items, utf16, utf16_eq, write_string};
 use value::{Arena, Id, Json, Leaf, Value};
@@ -124,8 +135,10 @@ impl fmt::Display for StateError {
 impl std::error::Error for StateError {}
 
 /// The devalue type an SDK wraps a value in to mark it frozen, as a
-/// JavaScript workflow freezes one: `["Frozen", index]`. The core tracks the
-/// value and everything it holds, and writes the payload without the type.
+/// JavaScript workflow freezes one: `["Frozen", index]`, or
+/// `["Frozen", index, token]` for an object the core handed the host with
+/// that token. The core tracks the value and everything it holds, and
+/// writes the payload without the type.
 pub const FROZEN_TAG: &str = crate::protocol::worker::FROZEN_TAG;
 
 /// What a payload being written is.
@@ -148,9 +161,18 @@ pub struct StepState {
     writes_source_refs: bool,
 }
 
+/// Numbers each context, so a token one context handed out is never taken
+/// for an object of another.
+static CONTEXTS: AtomicU64 = AtomicU64::new(0);
+
 /// One invocation's view of the tracked values and sources in a run's log.
 pub struct StateContext {
     arena: Arena,
+    /// This context's number, which its tokens start with.
+    serial: u64,
+    /// Whether values read are handed to the host with their objects'
+    /// tokens.
+    marks_identity: bool,
     /// The context's layers: the first is its own, and each later one a
     /// step's ([`StateContext::write_step_output`]), which sees those before it.
     layers: Vec<Layer>,
@@ -225,6 +247,8 @@ impl StateContext {
     pub fn new() -> Self {
         StateContext {
             arena: Arena::default(),
+            serial: CONTEXTS.fetch_add(1, Ordering::Relaxed),
+            marks_identity: false,
             layers: vec![Layer {
                 writes_source_refs: true,
                 writes_records: true,
@@ -283,6 +307,16 @@ impl StateContext {
         written
     }
 
+    /// Sets whether the values read are handed to the host with the
+    /// identity of their objects: each object of a value rebuilt from a
+    /// record is wrapped as `["Frozen", index, token]`, except the parts of
+    /// typed values other than a `Map`'s or `Set`'s contents. A host that
+    /// marks the object with the same token when it writes it again has it
+    /// written as the object the context rebuilt.
+    pub fn set_marks_identity(&mut self, marks: bool) {
+        self.marks_identity = marks;
+    }
+
     /// Sets whether changes refer to source strings. A context rebuilt from
     /// the whole log registers every hook payload, but replay registers only
     /// those it delivers, so only replay's context may refer to them.
@@ -325,6 +359,7 @@ impl StateContext {
             values: HashMap::new(),
             hydrating: HashSet::new(),
             register: !input,
+            aliases: PayloadAliases::new(&items),
         };
         if has_records {
             reader.visit(self, items.root, 0)?;
@@ -337,6 +372,7 @@ impl StateContext {
         let mut emit = Emit::new(&items);
         emit.records = records;
         emit.strip_mark = strip;
+        emit.marks_identity = self.marks_identity;
         Ok(Some(emit.finish(self)))
     }
 
@@ -396,30 +432,31 @@ impl StateContext {
             }
         }
         let mut items = parse_items(text)?;
-        let frozen = unwrap_frozen(&mut items);
-        self.write_items(&items, write, frozen, allocate)
+        let marks = unwrap_frozen(&mut items);
+        self.write_items(&items, write, marks, allocate)
     }
 
-    /// Writes parsed payload items whose values at `frozen`, and what they
-    /// hold, are frozen.
+    /// Writes parsed payload items, with the values they mark frozen.
     fn write_items(
         &mut self,
         items: &Items,
         write: Write,
-        frozen: Option<Vec<i64>>,
+        marks: Option<Marks>,
         allocate: &mut dyn FnMut() -> String,
     ) -> Result<Option<String>, StateError> {
         let mark = write == Write::StepInput && envelope(items);
         let mut emit = Emit::new(items);
         if self.top().writes_records
-            && let Some(frozen) = &frozen
+            && let Some(marks) = &marks
         {
-            emit.zone = zone(items, mark, frozen);
-            if !emit.zone.iter().any(|&z| z) {
+            emit.zone = zone(items, mark, &marks.targets);
+            if emit.zone.iter().any(|&z| z) {
+                emit.take_identity(self, marks);
+            } else {
                 emit.zone.clear();
             }
         }
-        if emit.zone.is_empty() && !mark && frozen.is_none() {
+        if emit.zone.is_empty() && !mark && marks.is_none() {
             return Ok(None);
         }
         emit.mark = mark;
@@ -455,6 +492,33 @@ impl StateContext {
             .iter()
             .rev()
             .find_map(|layer| layer.owners.get(&value))
+    }
+
+    /// The newest version of a log this context registered.
+    fn latest_version_of(&self, log_id: &str) -> Option<&Version> {
+        self.layers.iter().rev().find_map(|layer| {
+            layer
+                .latest_of_log
+                .get(log_id)
+                .and_then(|version| layer.versions.get(version))
+        })
+    }
+
+    /// The token the host is handed an object with.
+    fn token(&self, node: Id) -> String {
+        format!("{}.{node}", self.serial)
+    }
+
+    /// The object a host's token stands for, when this context handed it
+    /// out.
+    fn token_node(&self, token: &[u16]) -> Option<Id> {
+        let token = String::from_utf16(token).ok()?;
+        let (serial, node) = token.split_once('.')?;
+        if serial.parse::<u64>().ok()? != self.serial {
+            return None;
+        }
+        let node: Id = node.parse().ok()?;
+        ((node as usize) < self.arena.len() && self.arena.is_object(node)).then_some(node)
     }
 
     fn rank(&self, version: &str) -> u64 {
@@ -670,6 +734,7 @@ impl StateContext {
         items: &Items,
         record_item: i64,
         register: bool,
+        aliases: &mut PayloadAliases,
     ) -> Result<Id, StateError> {
         let field = |arena: &Arena, name: &str| -> Option<Id> {
             match arena.get(record) {
@@ -727,8 +792,9 @@ impl StateContext {
                     return Ok(known.value);
                 }
                 let (value, bytes_since_full, records_since_full) = if kind == "full" {
-                    let value =
+                    let fresh =
                         field(&self.arena, "value").unwrap_or_else(|| self.arena.undefined());
+                    let value = self.share_with_previous(&log_id, &version, fresh, aliases);
                     (value, 0, 0)
                 } else {
                     let base_id = field(&self.arena, "base");
@@ -755,6 +821,7 @@ impl StateContext {
                     let bytes = base.bytes_since_full + ops_bytes(&mut self.arena, &ops);
                     (value, bytes, base.records_since_full + 1)
                 };
+                self.arena.deep_freeze(value);
                 if register {
                     self.register(
                         version,
@@ -771,6 +838,35 @@ impl StateContext {
             }
             _ => Err(StateError::invalid("Unknown workflow state record")),
         }
+    }
+
+    /// A whole copy read from the log, rebuilt on the newest version of its
+    /// log this context knows, so the objects it shares with that version
+    /// are the same objects, as the Workflow SDK's `shareWithPrevious`.
+    /// Objects the payload also holds outside the record stay as read.
+    fn share_with_previous(
+        &mut self,
+        log_id: &str,
+        version: &str,
+        fresh: Id,
+        aliases: &mut PayloadAliases,
+    ) -> Id {
+        let Some(previous) = self.latest_version_of(log_id).map(|entry| entry.value) else {
+            return fresh;
+        };
+        if !self.arena.is_object(previous) || !self.arena.is_object(fresh) {
+            return fresh;
+        }
+        let Some(pinned) = aliases.pinned(&self.arena, log_id, version, fresh) else {
+            return fresh;
+        };
+        share_state(
+            &mut self.arena,
+            previous,
+            fresh,
+            &mut HashMap::new(),
+            &pinned,
+        )
     }
 
     /// Replaces the source references in a change with the strings they
@@ -822,7 +918,7 @@ impl StateContext {
                         None => None,
                     });
                 }
-                Ok(self.arena.intern(Value::Array(out.into())))
+                Ok(self.arena.add(Value::Array(out.into())))
             }
             Value::Object {
                 null_proto,
@@ -832,7 +928,7 @@ impl StateContext {
                 for (key, value) in entries.iter() {
                     out.push((key.clone(), self.resolve_source_refs(*value)?));
                 }
-                Ok(self.arena.intern(Value::Object {
+                Ok(self.arena.add(Value::Object {
                     null_proto,
                     entries: out.into(),
                 }))
@@ -917,6 +1013,7 @@ struct Reader<'a> {
     /// The record items being read, to refuse a record that holds itself.
     hydrating: HashSet<i64>,
     register: bool,
+    aliases: PayloadAliases<'a>,
 }
 
 impl Reader<'_> {
@@ -977,7 +1074,7 @@ impl Reader<'_> {
             return Err(StateError::invalid("Invalid workflow state record"));
         };
         let fields = self.hydrate(context, record, depth + 1)?;
-        let value = context.revive(fields, self.items, record, self.register)?;
+        let value = context.revive(fields, self.items, record, self.register, &mut self.aliases)?;
         self.values.insert(at, value);
         Ok(value)
     }
@@ -1002,13 +1099,13 @@ impl Reader<'_> {
             return Err(StateError::invalid("Invalid circular reference"));
         }
         let value = match item(self.items, at)? {
-            Item::Primitive(primitive) => context.arena.intern(Value::Primitive(primitive.clone())),
+            Item::Primitive(primitive) => context.arena.add(Value::Primitive(primitive.clone())),
             Item::Array { len, slots } => {
                 let mut values = vec![None; *len as usize];
                 for (index, slot) in slots {
                     values[*index as usize] = Some(self.hydrate(context, *slot, depth + 1)?);
                 }
-                context.arena.intern(Value::Array(values.into()))
+                context.arena.add(Value::Array(values.into()))
             }
             Item::Object {
                 null_proto,
@@ -1018,7 +1115,7 @@ impl Reader<'_> {
                 for (key, value) in entries {
                     values.push((key.clone(), self.hydrate(context, *value, depth + 1)?));
                 }
-                context.arena.intern(Value::Object {
+                context.arena.add(Value::Object {
                     null_proto: *null_proto,
                     entries: values.into(),
                 })
@@ -1038,7 +1135,7 @@ impl Reader<'_> {
                         Part::Number(n) => Leaf::Number(*n),
                     });
                 }
-                context.arena.intern(Value::Typed {
+                context.arena.add(Value::Typed {
                     tag: tag.clone(),
                     parts: leaves.into(),
                 })
@@ -1137,8 +1234,12 @@ enum Thing {
     /// An item of the payload, or a devalue constant.
     Item(i64),
     Primitive(Primitive),
-    /// A value of the context, written as a tree.
+    /// A value of the context, each of its objects written once.
     Value(Id),
+    /// A value of the context written as part of a typed value, never
+    /// wrapped with its token: its objects to this many levels down are
+    /// written so too.
+    Bare(Id, u32),
     Made(usize),
 }
 
@@ -1156,13 +1257,35 @@ enum Made {
     },
 }
 
-/// Identity in devalue's index: payload items and made values by who they
-/// are, primitives by value.
+/// Identity in devalue's index: payload items, the context's objects and
+/// made values by who they are, primitives by value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Identity {
     Item(i64),
+    /// An object of the context, wrapped with its token when the host is
+    /// handed tokens.
+    Node(Id),
+    /// An object of the context, without the wrapper.
+    Inner(Id),
     Made(usize),
     Primitive(Primitive),
+}
+
+/// The values a payload marks frozen.
+struct Marks {
+    /// The items marked.
+    targets: Vec<i64>,
+    /// The items marked with a token, and the token.
+    tokens: Vec<(i64, Str)>,
+    /// The items marked without a token: values the host froze.
+    frozen: HashSet<i64>,
+}
+
+/// Items matched with the context's objects while checking a token.
+#[derive(Default)]
+struct Tentative {
+    items: HashMap<i64, Id>,
+    nodes: HashSet<Id>,
 }
 
 /// devalue's `stringify`, over a payload as JavaScript would hold it, with
@@ -1178,8 +1301,16 @@ struct Emit<'a, 'b> {
     zone: Vec<bool>,
     /// Each payload item's value, when it has one.
     values: HashMap<i64, Option<Id>>,
-    /// The values of `StateRefV1` items read, which a reader writes instead.
+    /// The values of the items a reader read: those of `StateRefV1` items,
+    /// which it writes instead, and the objects inside them.
     records: HashMap<i64, Id>,
+    /// Hand the host the context's objects with their tokens.
+    marks_identity: bool,
+    /// The context's objects payload items are, by the host's tokens.
+    aliases: HashMap<i64, Id>,
+    aliased_nodes: HashSet<Id>,
+    /// The payload item each object of the payload's values was made from.
+    node_items: HashMap<Id, i64>,
     /// Set the step input's [`STATE_REFS_FIELD`].
     mark: bool,
     /// Leave out the step input's [`STATE_REFS_FIELD`].
@@ -1204,6 +1335,10 @@ impl<'a, 'b> Emit<'a, 'b> {
             zone: Vec::new(),
             values: HashMap::new(),
             records: HashMap::new(),
+            marks_identity: false,
+            aliases: HashMap::new(),
+            aliased_nodes: HashSet::new(),
+            node_items: HashMap::new(),
             mark: false,
             strip_mark: false,
             register: false,
@@ -1240,33 +1375,27 @@ impl<'a, 'b> Emit<'a, 'b> {
     fn flatten(&mut self, context: &mut StateContext, thing: Thing) -> i64 {
         let identity = match &thing {
             Thing::Item(at) if *at < 0 => return *at,
-            Thing::Item(at) => match &self.items.items[*at as usize] {
-                Item::Primitive(primitive) => return self.primitive(primitive.clone()),
-                Item::Tagged { tag, .. } if utf16_eq(tag, STATE_REF_REDUCER) => {
-                    if let Some(&value) = self.records.get(at) {
-                        if let Some(&index) = self.index.get(&Identity::Item(*at)) {
-                            return index;
-                        }
-                        let index = self.flatten(context, Thing::Value(value));
-                        self.index.insert(Identity::Item(*at), index);
-                        return index;
-                    }
-                    Identity::Item(*at)
+            Thing::Item(at) => {
+                if let Some(&value) = self.records.get(at) {
+                    return self.flatten(context, Thing::Value(value));
                 }
-                _ => Identity::Item(*at),
-            },
+                match &self.items.items[*at as usize] {
+                    Item::Primitive(primitive) => return self.primitive(primitive.clone()),
+                    _ => Identity::Item(*at),
+                }
+            }
             Thing::Primitive(primitive) => return self.primitive(primitive.clone()),
-            Thing::Value(id) => match context.arena.get(*id) {
+            Thing::Value(id) | Thing::Bare(id, _) => match context.arena.get(*id) {
                 Value::Undefined => return text::UNDEFINED,
                 Value::Primitive(primitive) => return self.primitive(primitive.clone()),
-                // A rebuilt value is written as a tree: no host reads its
-                // objects' identity.
                 _ => {
-                    let index = self.out.len() as i64;
-                    self.out.push(String::new());
-                    let text = self.write_value(context, *id);
-                    self.out[index as usize] = text;
-                    return index;
+                    if let Some(&at) = self.node_items.get(id) {
+                        return self.flatten(context, Thing::Item(at));
+                    }
+                    match thing {
+                        Thing::Value(id) if self.marks_identity => Identity::Node(id),
+                        _ => Identity::Inner(*id),
+                    }
                 }
             },
             Thing::Made(n) => Identity::Made(*n),
@@ -1287,7 +1416,17 @@ impl<'a, 'b> Emit<'a, 'b> {
                 None => self.write_item(context, at),
             },
             Thing::Made(n) => self.write_made(context, n),
-            Thing::Primitive(_) | Thing::Value(_) => unreachable!("written above"),
+            Thing::Value(id) if self.marks_identity => {
+                // The object wrapped with its token.
+                let inner = self.flatten(context, Thing::Bare(id, 0));
+                let mut text = format!("[\"{FROZEN_TAG}\",{inner},");
+                write_string(&utf16(&context.token(id)), &mut text);
+                text.push(']');
+                text
+            }
+            Thing::Value(id) => self.write_value(context, id, 0),
+            Thing::Bare(id, levels) => self.write_value(context, id, levels),
+            Thing::Primitive(_) => unreachable!("written above"),
         };
         self.depth -= 1;
         self.out[index as usize] = text;
@@ -1377,13 +1516,14 @@ impl<'a, 'b> Emit<'a, 'b> {
             .is_some_and(|value| context.is_known(value))
     }
 
-    /// A payload item's value, unless it is or holds a cycle.
+    /// A payload item's value, unless it is or holds a cycle: the object a
+    /// host's token made it, or one of its own.
     fn value(&mut self, context: &mut StateContext, at: i64) -> Option<Id> {
         let mut on_path = HashSet::new();
-        self.intern(context, at, &mut on_path, 0)
+        self.node(context, at, &mut on_path, 0)
     }
 
-    fn intern(
+    fn node(
         &mut self,
         context: &mut StateContext,
         at: i64,
@@ -1396,18 +1536,22 @@ impl<'a, 'b> Emit<'a, 'b> {
         if let Some(value) = self.values.get(&at) {
             return *value;
         }
+        if let Some(&node) = self.aliases.get(&at) {
+            self.values.insert(at, Some(node));
+            return Some(node);
+        }
         if depth > MAX_GRAPH_DEPTH || !on_path.insert(at) {
             return None;
         }
         let value = match &self.items.items[at as usize] {
             Item::Primitive(primitive) => {
-                Some(context.arena.intern(Value::Primitive(primitive.clone())))
+                Some(context.arena.add(Value::Primitive(primitive.clone())))
             }
             Item::Array { len, slots } => {
                 let mut values = vec![None; *len as usize];
                 let mut ok = true;
                 for (index, slot) in slots {
-                    match self.intern(context, *slot, on_path, depth + 1) {
+                    match self.node(context, *slot, on_path, depth + 1) {
                         Some(value) => values[*index as usize] = Some(value),
                         None => {
                             ok = false;
@@ -1415,7 +1559,7 @@ impl<'a, 'b> Emit<'a, 'b> {
                         }
                     }
                 }
-                ok.then(|| context.arena.intern(Value::Array(values.into())))
+                ok.then(|| context.arena.add(Value::Array(values.into())))
             }
             Item::Object {
                 null_proto,
@@ -1424,7 +1568,7 @@ impl<'a, 'b> Emit<'a, 'b> {
                 let mut values = Vec::with_capacity(entries.len());
                 let mut ok = true;
                 for (key, value) in entries {
-                    match self.intern(context, *value, on_path, depth + 1) {
+                    match self.node(context, *value, on_path, depth + 1) {
                         Some(value) => values.push((key.clone(), value)),
                         None => {
                             ok = false;
@@ -1433,7 +1577,7 @@ impl<'a, 'b> Emit<'a, 'b> {
                     }
                 }
                 ok.then(|| {
-                    context.arena.intern(Value::Object {
+                    context.arena.add(Value::Object {
                         null_proto: *null_proto,
                         entries: values.into(),
                     })
@@ -1444,21 +1588,19 @@ impl<'a, 'b> Emit<'a, 'b> {
                 let mut ok = true;
                 for part in parts {
                     leaves.push(match part {
-                        Part::Ref(value) => {
-                            match self.intern(context, *value, on_path, depth + 1) {
-                                Some(value) => Leaf::Value(value),
-                                None => {
-                                    ok = false;
-                                    break;
-                                }
+                        Part::Ref(value) => match self.node(context, *value, on_path, depth + 1) {
+                            Some(value) => Leaf::Value(value),
+                            None => {
+                                ok = false;
+                                break;
                             }
-                        }
+                        },
                         Part::String(s) => Leaf::String(s.clone()),
                         Part::Number(n) => Leaf::Number(*n),
                     });
                 }
                 ok.then(|| {
-                    context.arena.intern(Value::Typed {
+                    context.arena.add(Value::Typed {
                         tag: tag.clone(),
                         parts: leaves.into(),
                     })
@@ -1466,8 +1608,134 @@ impl<'a, 'b> Emit<'a, 'b> {
             }
         };
         on_path.remove(&at);
+        if let Some(node) = value
+            && context.arena.is_object(node)
+        {
+            self.node_items.insert(node, at);
+        }
         self.values.insert(at, value);
         value
+    }
+
+    /// Takes the objects the host's tokens name for the payload items they
+    /// mark, where the items hold the same data as the objects, then
+    /// freezes the values marked frozen without a token taken.
+    fn take_identity(&mut self, context: &mut StateContext, marks: &Marks) {
+        for (at, token) in &marks.tokens {
+            if !self.zone.get(*at as usize).copied().unwrap_or(false) {
+                continue;
+            }
+            let Some(node) = context.token_node(token) else {
+                continue;
+            };
+            let mut tentative = Tentative::default();
+            if self.matches(context, *at, node, &mut tentative, 0) {
+                for (item, node) in tentative.items {
+                    self.aliases.insert(item, node);
+                    self.aliased_nodes.insert(node);
+                    self.node_items.insert(node, item);
+                }
+            }
+        }
+        // A value taken for an object of the context is as frozen as that
+        // object, unless the host froze it again.
+        for &target in &marks.targets {
+            if target < 0
+                || !self.zone[target as usize]
+                || (self.aliases.contains_key(&target) && !marks.frozen.contains(&target))
+            {
+                continue;
+            }
+            if let Some(node) = self.value(context, target) {
+                context.arena.freeze(node);
+            }
+        }
+    }
+
+    /// Whether a payload item holds the same data as an object of the
+    /// context, each object it holds matched with one of the object's and
+    /// no two with the same.
+    fn matches(
+        &self,
+        context: &StateContext,
+        at: i64,
+        node: Id,
+        tentative: &mut Tentative,
+        depth: usize,
+    ) -> bool {
+        let arena = &context.arena;
+        if at < 0 {
+            return constant_is(arena, at, node);
+        }
+        let item = &self.items.items[at as usize];
+        if let Item::Primitive(primitive) = item {
+            return matches!(arena.get(node), Value::Primitive(p) if p == primitive);
+        }
+        if let Some(&matched) = self.aliases.get(&at).or_else(|| tentative.items.get(&at)) {
+            return matched == node;
+        }
+        if depth > MAX_GRAPH_DEPTH
+            || self.aliased_nodes.contains(&node)
+            || !tentative.nodes.insert(node)
+        {
+            return false;
+        }
+        tentative.items.insert(at, node);
+        match (item, arena.get(node)) {
+            (Item::Array { len, slots }, Value::Array(values)) => {
+                *len as usize == values.len()
+                    && slots.len() == values.iter().flatten().count()
+                    && slots
+                        .iter()
+                        .all(|(index, value)| match values[*index as usize] {
+                            Some(child) => {
+                                self.matches(context, *value, child, tentative, depth + 1)
+                            }
+                            None => false,
+                        })
+            }
+            (
+                Item::Object {
+                    null_proto,
+                    entries,
+                },
+                Value::Object {
+                    null_proto: node_null_proto,
+                    entries: node_entries,
+                },
+            ) => {
+                null_proto == node_null_proto
+                    && entries.len() == node_entries.len()
+                    && entries.iter().zip(node_entries.iter()).all(
+                        |((key, value), (node_key, child))| {
+                            key == node_key
+                                && self.matches(context, *value, *child, tentative, depth + 1)
+                        },
+                    )
+            }
+            (
+                Item::Tagged { tag, parts },
+                Value::Typed {
+                    tag: node_tag,
+                    parts: node_parts,
+                },
+            ) => {
+                tag == node_tag
+                    && parts.len() == node_parts.len()
+                    && parts
+                        .iter()
+                        .zip(node_parts.iter())
+                        .all(|(part, leaf)| match (part, leaf) {
+                            (Part::Ref(value), Leaf::Value(child)) => {
+                                self.matches(context, *value, *child, tentative, depth + 1)
+                            }
+                            (Part::String(a), Leaf::String(b)) => a == b,
+                            (Part::Number(a), Leaf::Number(b)) => a == b,
+                            _ => false,
+                        })
+            }
+            _ => false,
+        }
     }
 
     /// The record a tracked value is written as.
@@ -1928,15 +2196,25 @@ impl<'a, 'b> Emit<'a, 'b> {
         }
     }
 
-    /// A value of the context, as a tree.
-    fn write_value(&mut self, context: &mut StateContext, id: Id) -> String {
+    /// An object of the context. Its own objects are wrapped with their
+    /// tokens, unless they are written `levels` deeper than it, or are the
+    /// parts of a typed value: only a `Map`'s keys and values and a `Set`'s
+    /// members are.
+    fn write_value(&mut self, context: &mut StateContext, id: Id, levels: u32) -> String {
+        let child = |child: Id| {
+            if levels > 0 {
+                Thing::Bare(child, levels - 1)
+            } else {
+                Thing::Value(child)
+            }
+        };
         match context.arena.get(id).clone() {
             Value::Undefined | Value::Primitive(_) => unreachable!("written by value"),
             Value::Array(items) => {
                 let slots = items
                     .iter()
                     .enumerate()
-                    .filter_map(|(index, item)| item.map(|item| (index as u32, Thing::Value(item))))
+                    .filter_map(|(index, item)| item.map(|item| (index as u32, child(item))))
                     .collect();
                 self.write_array(context, items.len() as u32, slots)
             }
@@ -1951,20 +2229,34 @@ impl<'a, 'b> Emit<'a, 'b> {
                     }
                     write_string(key, &mut text);
                     text.push(if null_proto { ',' } else { ':' });
-                    text.push_str(&self.flatten(context, Thing::Value(*value)).to_string());
+                    text.push_str(&self.flatten(context, child(*value)).to_string());
                 }
                 text.push(if null_proto { ']' } else { '}' });
                 text
             }
             Value::Typed { tag, parts } => {
+                // A Map's list of entries and the entries are the reducer's,
+                // as is a Set's list; anything else a typed value holds is
+                // its own.
+                let structure = if levels > 0 {
+                    levels - 1
+                } else if utf16_eq(&tag, "Map") {
+                    1
+                } else if utf16_eq(&tag, "Set") {
+                    0
+                } else {
+                    u32::MAX
+                };
                 let mut text = String::from("[");
                 write_string(&tag, &mut text);
                 for part in parts.iter() {
                     text.push(',');
                     match part {
-                        Leaf::Value(value) => {
-                            text.push_str(&self.flatten(context, Thing::Value(*value)).to_string())
-                        }
+                        Leaf::Value(value) => text.push_str(
+                            &self
+                                .flatten(context, Thing::Bare(*value, structure))
+                                .to_string(),
+                        ),
                         Leaf::String(s) => write_string(s, &mut text),
                         Leaf::Number(n) => text.push_str(&text::js_number(f64::from_bits(*n))),
                     }
@@ -2050,12 +2342,132 @@ fn constant(arena: &mut Arena, at: i64) -> Result<Id, StateError> {
     let number = |n: f64| Value::Primitive(Primitive::Number(text::number_bits(n)));
     Ok(match at {
         text::UNDEFINED => arena.undefined(),
-        text::NAN => arena.intern(number(f64::NAN)),
-        text::POSITIVE_INFINITY => arena.intern(number(f64::INFINITY)),
-        text::NEGATIVE_INFINITY => arena.intern(number(f64::NEG_INFINITY)),
-        text::NEGATIVE_ZERO => arena.intern(number(-0.0)),
+        text::NAN => arena.add(number(f64::NAN)),
+        text::POSITIVE_INFINITY => arena.add(number(f64::INFINITY)),
+        text::NEGATIVE_INFINITY => arena.add(number(f64::NEG_INFINITY)),
+        text::NEGATIVE_ZERO => arena.add(number(-0.0)),
         _ => return Err(StateError::invalid("Invalid input")),
     })
+}
+
+/// Whether a node is the value of a devalue constant.
+fn constant_is(arena: &Arena, at: i64, node: Id) -> bool {
+    let number = |n: f64| matches!(arena.get(node), Value::Primitive(Primitive::Number(bits)) if *bits == text::number_bits(n));
+    match at {
+        text::UNDEFINED => matches!(arena.get(node), Value::Undefined),
+        text::NAN => number(f64::NAN),
+        text::POSITIVE_INFINITY => number(f64::INFINITY),
+        text::NEGATIVE_INFINITY => number(f64::NEG_INFINITY),
+        text::NEGATIVE_ZERO => number(-0.0),
+        _ => false,
+    }
+}
+
+/// `next` rebuilt to reuse the objects of `previous` it equals, at any
+/// depth, as the Workflow SDK's `shareState`: array items by position and
+/// object entries by key. Unfrozen objects of `next` are updated in place;
+/// frozen ones and `previous` are left as they are. An object in `pinned`
+/// is never swapped for an earlier one, because something else holds it;
+/// its entries are still shared.
+fn share_state(
+    arena: &mut Arena,
+    previous: Id,
+    next: Id,
+    seen: &mut HashMap<Id, Id>,
+    pinned: &HashSet<Id>,
+) -> Id {
+    if previous == next {
+        return previous;
+    }
+    if !arena.is_object(next) {
+        return next;
+    }
+    if let Some(&done) = seen.get(&next) {
+        return done;
+    }
+    let keep = pinned.contains(&next);
+    if arena.is_frozen(next) {
+        let kept = if !keep && arena.same(previous, next) {
+            previous
+        } else {
+            next
+        };
+        seen.insert(next, kept);
+        return kept;
+    }
+    match (arena.get(previous).clone(), arena.get(next).clone()) {
+        (Value::Array(old), Value::Array(new)) => {
+            if old.iter().any(Option::is_none) || new.iter().any(Option::is_none) {
+                return next;
+            }
+            seen.insert(next, next);
+            let mut same = !keep && old.len() == new.len();
+            let mut items: Vec<Option<Id>> = new.to_vec();
+            for (index, item) in items.iter_mut().enumerate() {
+                let (Some(Some(before)), Some(now)) = (old.get(index), *item) else {
+                    continue;
+                };
+                let shared = share_state(arena, *before, now, seen, pinned);
+                *item = Some(shared);
+                if shared != *before {
+                    same = false;
+                }
+            }
+            arena.replace_children(next, Value::Array(items.into()));
+            if same {
+                seen.insert(next, previous);
+                return previous;
+            }
+            next
+        }
+        (
+            Value::Object {
+                null_proto: old_null,
+                entries: old,
+            },
+            Value::Object {
+                null_proto,
+                entries: new,
+            },
+        ) if old_null == null_proto => {
+            seen.insert(next, next);
+            let mut same = !keep
+                && old.len() == new.len()
+                && old.iter().zip(new.iter()).all(|((a, _), (b, _))| a == b);
+            let before_of: HashMap<&Str, Id> = old.iter().map(|(k, v)| (k, *v)).collect();
+            let mut entries: Vec<(Str, Id)> = new.to_vec();
+            for (key, value) in entries.iter_mut() {
+                let Some(before) = before_of.get(key) else {
+                    same = false;
+                    continue;
+                };
+                let shared = share_state(arena, *before, *value, seen, pinned);
+                *value = shared;
+                if shared != *before {
+                    same = false;
+                }
+            }
+            arena.replace_children(
+                next,
+                Value::Object {
+                    null_proto,
+                    entries: entries.into(),
+                },
+            );
+            if same {
+                seen.insert(next, previous);
+                return previous;
+            }
+            next
+        }
+        _ => {
+            if !keep && arena.same(previous, next) {
+                previous
+            } else {
+                next
+            }
+        }
+    }
 }
 
 fn string_of(arena: &Arena, id: Id) -> Option<Str> {
@@ -2363,29 +2775,45 @@ const FROZEN_TAG_TEXT: &str = concat!("\"", "Frozen", "\"");
 
 /// Removes the [`FROZEN_TAG`] wrappers of a payload's items: what referred
 /// to a wrapper refers to the value it wraps. Returns the values wrapped,
-/// or `None` when the payload has no wrapper.
-fn unwrap_frozen(items: &mut Items) -> Option<Vec<i64>> {
-    let wrapped = |items: &Items, at: i64| -> Option<i64> {
+/// with the tokens they were wrapped with, or `None` when the payload has
+/// no wrapper.
+fn unwrap_frozen(items: &mut Items) -> Option<Marks> {
+    let wrapped = |items: &Items, at: i64| -> Option<(i64, Option<Str>)> {
         match items.items.get(usize::try_from(at).ok()?)? {
             Item::Tagged { tag, parts } if utf16_eq(tag, FROZEN_TAG) => match parts.as_slice() {
-                [Part::Ref(inner)] => Some(*inner),
+                [Part::Ref(inner)] => Some((*inner, None)),
+                [Part::Ref(inner), Part::String(token)] => Some((*inner, Some(token.clone()))),
                 _ => None,
             },
             _ => None,
         }
     };
     let mut targets: HashMap<i64, i64> = HashMap::new();
+    let mut tokens: HashMap<i64, Str> = HashMap::new();
+    let mut frozen = HashSet::new();
     for at in 0..items.items.len() as i64 {
         let mut inner = at;
+        let mut token = None;
+        let mut untokened = false;
         // A wrapper of a wrapper marks the same value; a loop marks none.
         for _ in 0..=items.items.len() {
             match wrapped(items, inner) {
-                Some(next) => inner = next,
+                Some((next, next_token)) => {
+                    inner = next;
+                    untokened |= next_token.is_none();
+                    token = token.or(next_token);
+                }
                 None => break,
             }
         }
         if inner != at {
             targets.insert(at, inner);
+            if let Some(token) = token {
+                tokens.entry(inner).or_insert(token);
+            }
+            if untokened {
+                frozen.insert(inner);
+            }
         }
     }
     if targets.is_empty() {
@@ -2413,10 +2841,16 @@ fn unwrap_frozen(items: &mut Items) -> Option<Vec<i64>> {
             Item::Primitive(_) => {}
         }
     }
-    let mut frozen: Vec<i64> = targets.into_values().collect();
-    frozen.sort_unstable();
-    frozen.dedup();
-    Some(frozen)
+    let mut marked: Vec<i64> = targets.into_values().collect();
+    marked.sort_unstable();
+    marked.dedup();
+    let mut tokens: Vec<(i64, Str)> = tokens.into_iter().collect();
+    tokens.sort_unstable_by_key(|(at, _)| *at);
+    Some(Marks {
+        targets: marked,
+        tokens,
+        frozen,
+    })
 }
 
 /// The payload items a tracked value may be found in: the frozen values

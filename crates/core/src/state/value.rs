@@ -1,12 +1,13 @@
-//! Values as the state rules see them: shared by value.
+//! Values as the state rules see them: objects with an identity.
 //!
 //! The Workflow SDK finds what a frozen value shares with the versions it
-//! knows by object identity. The core has no objects, only the values hosts
-//! encode, so it keeps every value it reads in an arena where equal values
-//! are one entry: two values are the same value exactly when their ids are
-//! equal. A value made from a known version by changing some of it holds
-//! the version's unchanged parts as the same entries, as an immer draft
-//! holds the same objects.
+//! knows by object identity, and compares the data of values that are not
+//! the same object with `sameState`. The arena keeps a node for each object
+//! it is given: an object devalue writes at one index is one node wherever
+//! it recurs, and two objects devalue writes apart are two nodes, however
+//! equal. Primitives have no identity and are held once. Each node also has
+//! a content id: two nodes hold the same data, as `sameState` compares it,
+//! exactly when their content ids are equal.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,8 +16,11 @@ use base64::Engine;
 
 use super::text::{Primitive, Str, js_number, json_string_len, utf16_eq};
 
-/// A value's id in its [`Arena`].
+/// A node's id in its [`Arena`].
 pub(crate) type Id = u32;
+
+/// A content id: what `sameState` compares of a node.
+type Cid = u32;
 
 /// The deepest a value may nest and still be tracked, as the Workflow SDK's
 /// `MAX_DEPTH`.
@@ -50,6 +54,19 @@ pub(crate) enum Leaf {
     Number(u64),
 }
 
+/// What `sameState` compares of a value: a primitive by value; arrays,
+/// plain objects, `Date`s and `Uint8Array`s by their data; anything else,
+/// such as a `Map`, by identity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Content {
+    Primitive(Id),
+    Array(Box<[Option<Cid>]>),
+    Object(bool, Box<[(Str, Cid)]>),
+    Date(Str),
+    Bytes(Box<[u8]>),
+    Unique(Id),
+}
+
 /// What `JSON.stringify` makes of a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Json {
@@ -74,28 +91,56 @@ struct Facts {
     height: u32,
 }
 
-/// Values, each held once.
+/// Nodes: each object given, and each primitive once.
 #[derive(Default)]
 pub(crate) struct Arena {
     values: Vec<Value>,
     facts: Vec<Facts>,
     json: Vec<Option<Json>>,
-    ids: HashMap<Value, Id>,
+    contents: Vec<Cid>,
+    /// Frozen, as `Object.freeze` leaves an object; freezing can't be
+    /// undone.
+    frozen: Vec<bool>,
+    /// Found to hold only frozen state, as the Workflow SDK's
+    /// `isFrozenState` caches what it found.
+    frozen_state: Vec<bool>,
+    primitives: HashMap<Value, Id>,
+    content_ids: HashMap<Content, Cid>,
 }
 
 impl Arena {
-    /// Holds a value, returning its id.
-    pub(crate) fn intern(&mut self, value: Value) -> Id {
-        if let Some(&id) = self.ids.get(&value) {
+    /// Holds a value: a primitive once, an object as a new node.
+    pub(crate) fn add(&mut self, value: Value) -> Id {
+        let primitive = matches!(value, Value::Undefined | Value::Primitive(_));
+        if primitive && let Some(&id) = self.primitives.get(&value) {
             return id;
         }
-        let facts = self.facts_of(&value);
         let id = self.values.len() as Id;
-        self.values.push(value.clone());
+        let facts = self.facts_of(&value);
+        let content = self.content_of(id, &value);
+        let content = match self.content_ids.get(&content) {
+            Some(&cid) => cid,
+            None => {
+                let cid = self.content_ids.len() as Cid;
+                self.content_ids.insert(content, cid);
+                cid
+            }
+        };
+        if primitive {
+            self.primitives.insert(value.clone(), id);
+        }
+        self.values.push(value);
         self.facts.push(facts);
         self.json.push(None);
-        self.ids.insert(value, id);
+        self.contents.push(content);
+        self.frozen.push(false);
+        self.frozen_state.push(false);
         id
+    }
+
+    /// How many nodes the arena holds.
+    pub(crate) fn len(&self) -> usize {
+        self.values.len()
     }
 
     pub(crate) fn get(&self, id: Id) -> &Value {
@@ -103,17 +148,102 @@ impl Arena {
     }
 
     pub(crate) fn undefined(&mut self) -> Id {
-        self.intern(Value::Undefined)
+        self.add(Value::Undefined)
     }
 
     pub(crate) fn string(&mut self, s: Str) -> Id {
-        self.intern(Value::Primitive(Primitive::String(s)))
+        self.add(Value::Primitive(Primitive::String(s)))
     }
 
-    /// Whether the value is tracked state: a plain object or array holding
-    /// only what state may hold.
-    pub(crate) fn is_state(&self, id: Id) -> bool {
-        self.facts[id as usize].state
+    /// Whether two values hold the same data, as the Workflow SDK's
+    /// `sameState`: the same node, or equal plain objects, arrays, dates or
+    /// byte arrays.
+    pub(crate) fn same(&self, a: Id, b: Id) -> bool {
+        a == b || self.contents[a as usize] == self.contents[b as usize]
+    }
+
+    /// Replaces a node's children with nodes holding the same data, as the
+    /// Workflow SDK's `shareState` updates an unfrozen object in place. Its
+    /// data, and so its content id, stay as they were.
+    pub(crate) fn replace_children(&mut self, id: Id, children: Value) {
+        debug_assert!(!self.frozen[id as usize]);
+        self.values[id as usize] = children;
+    }
+
+    pub(crate) fn is_frozen(&self, id: Id) -> bool {
+        self.frozen[id as usize]
+    }
+
+    /// The Workflow SDK's `deepFreeze` on a value it rebuilt: an object and
+    /// the plain objects and arrays it holds, down to what is already
+    /// frozen. A `Map`'s or `Set`'s contents are left as they are, and byte
+    /// views can't be frozen.
+    pub(crate) fn deep_freeze(&mut self, id: Id) {
+        let mut stack = vec![id];
+        while let Some(node) = stack.pop() {
+            if !self.is_object(node) || self.frozen[node as usize] || self.is_view(node) {
+                continue;
+            }
+            self.frozen[node as usize] = true;
+            if matches!(self.get(node), Value::Array(_) | Value::Object { .. }) {
+                stack.extend(self.children(node, false));
+            }
+        }
+    }
+
+    /// Freezes a value as a workflow freezes one before it passes it on: an
+    /// object, the objects it holds and the contents of its `Map`s and
+    /// `Set`s, down to what is already frozen.
+    pub(crate) fn freeze(&mut self, id: Id) {
+        let mut stack = vec![id];
+        while let Some(node) = stack.pop() {
+            if !self.is_object(node) || self.frozen[node as usize] {
+                continue;
+            }
+            match self.get(node) {
+                Value::Array(_) | Value::Object { .. } => {
+                    self.frozen[node as usize] = true;
+                    stack.extend(self.children(node, false));
+                }
+                Value::Typed { .. } => stack.extend(self.contents_of_leaf(node)),
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether the value is tracked state: a frozen plain object or array
+    /// holding only primitives, trusted leaves and more such values, as the
+    /// Workflow SDK's `isFrozenState`.
+    pub(crate) fn is_state(&mut self, id: Id) -> bool {
+        self.facts[id as usize].state && self.holds_frozen_state(id)
+    }
+
+    /// Whether every plain object and array a value holds, itself
+    /// included, and those its `Map`s and `Set`s hold, is frozen. Only
+    /// asked of values whose facts allow state, which nest at most
+    /// [`MAX_DEPTH`] deep.
+    fn holds_frozen_state(&mut self, id: Id) -> bool {
+        if self.frozen_state[id as usize] {
+            return true;
+        }
+        let held = match self.get(id) {
+            Value::Undefined | Value::Primitive(_) => return true,
+            Value::Array(_) | Value::Object { .. } => {
+                self.frozen[id as usize]
+                    && self
+                        .children(id, false)
+                        .into_iter()
+                        .all(|child| self.holds_frozen_state(child))
+            }
+            Value::Typed { .. } => self
+                .contents_of_leaf(id)
+                .into_iter()
+                .all(|child| self.holds_frozen_state(child)),
+        };
+        if held {
+            self.frozen_state[id as usize] = true;
+        }
+        held
     }
 
     /// Whether the value is an object: anything but a primitive.
@@ -127,6 +257,19 @@ impl Arena {
     pub(crate) fn is_trusted_leaf(&self, id: Id) -> bool {
         match self.get(id) {
             Value::Typed { tag, .. } => trusted_tag(tag),
+            _ => false,
+        }
+    }
+
+    /// Whether the value is a byte view, which can't be frozen.
+    fn is_view(&self, id: Id) -> bool {
+        match self.get(id) {
+            Value::Typed { tag, .. } => {
+                trusted_tag(tag)
+                    && !["Date", "Map", "Set", "ArrayBuffer"]
+                        .iter()
+                        .any(|name| utf16_eq(tag, name))
+            }
             _ => false,
         }
     }
@@ -146,6 +289,65 @@ impl Arena {
                 })
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// The keys and values of a `Map`, or the members of a `Set`; nothing
+    /// for any other value.
+    pub(crate) fn contents_of_leaf(&self, id: Id) -> Vec<Id> {
+        let Value::Typed { tag, parts } = self.get(id) else {
+            return Vec::new();
+        };
+        let map = utf16_eq(tag, "Map");
+        if !map && !utf16_eq(tag, "Set") {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for part in parts.iter() {
+            let Leaf::Value(list) = part else { continue };
+            let Value::Array(entries) = self.get(*list) else {
+                continue;
+            };
+            for entry in entries.iter().flatten() {
+                match self.get(*entry) {
+                    Value::Array(pair) if map => out.extend(pair.iter().flatten()),
+                    _ if !map => out.push(*entry),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// What `sameState` compares of a new node.
+    fn content_of(&self, id: Id, value: &Value) -> Content {
+        let cid = |id: &Id| self.contents[*id as usize];
+        match value {
+            Value::Undefined | Value::Primitive(_) => Content::Primitive(id),
+            Value::Array(items) => {
+                Content::Array(items.iter().map(|i| i.as_ref().map(cid)).collect())
+            }
+            Value::Object {
+                null_proto,
+                entries,
+            } => Content::Object(
+                *null_proto,
+                entries.iter().map(|(k, v)| (k.clone(), cid(v))).collect(),
+            ),
+            Value::Typed { tag, parts } if utf16_eq(tag, "Date") => {
+                match self.leaf_string(parts.first()) {
+                    // An invalid date's time is NaN, which equals nothing.
+                    Some(iso) if !utf16_eq(iso, ".") => Content::Date(iso.clone()),
+                    _ => Content::Unique(id),
+                }
+            }
+            Value::Typed { tag, parts } if utf16_eq(tag, "Uint8Array") => {
+                match self.typed_bytes(parts) {
+                    Some(bytes) => Content::Bytes(bytes.into()),
+                    None => Content::Unique(id),
+                }
+            }
+            Value::Typed { .. } => Content::Unique(id),
         }
     }
 
@@ -204,8 +406,8 @@ impl Arena {
     fn typed_json(&mut self, tag: &[u16], parts: &[Leaf]) -> Json {
         let tag = String::from_utf16_lossy(tag);
         match tag.as_str() {
-            "Date" => match parts.first() {
-                Some(Leaf::String(iso)) => Json::Len(json_string_len(iso)),
+            "Date" => match self.leaf_string(parts.first()) {
+                Some(iso) if !utf16_eq(iso, ".") => Json::Len(json_string_len(iso)),
                 _ => Json::Len(4),
             },
             "Int8Array" | "Uint8Array" | "Uint8ClampedArray" | "Int16Array" | "Uint16Array"
@@ -234,25 +436,7 @@ impl Arena {
     /// A typed array's elements as numbers, or `Err` for 64-bit integers,
     /// which `JSON.stringify` refuses; `None` when its buffer can't be read.
     fn typed_elements(&self, tag: &str, parts: &[Leaf]) -> Option<Result<Vec<f64>, ()>> {
-        let Some(Leaf::Value(buffer)) = parts.first() else {
-            return None;
-        };
-        let Value::Typed {
-            tag: buffer_tag,
-            parts: buffer_parts,
-        } = self.get(*buffer)
-        else {
-            return None;
-        };
-        if !utf16_eq(buffer_tag, "ArrayBuffer") {
-            return None;
-        }
-        let Some(Leaf::String(base64)) = buffer_parts.first() else {
-            return None;
-        };
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(String::from_utf16_lossy(base64))
-            .ok()?;
+        let bytes = self.buffer_bytes(parts)?;
         let size = match tag {
             "Int8Array" | "Uint8Array" | "Uint8ClampedArray" => 1,
             "Int16Array" | "Uint16Array" | "Float16Array" => 2,
@@ -283,6 +467,59 @@ impl Arena {
                 _ => f64::from_le_bytes(b.try_into().expect("eight bytes")),
             })
             .collect()))
+    }
+
+    /// The string a typed value's part holds, in place or as an item.
+    fn leaf_string<'a>(&'a self, part: Option<&'a Leaf>) -> Option<&'a Str> {
+        match part? {
+            Leaf::String(s) => Some(s),
+            Leaf::Value(id) => match self.get(*id) {
+                Value::Primitive(Primitive::String(s)) => Some(s),
+                _ => None,
+            },
+            Leaf::Number(_) => None,
+        }
+    }
+
+    /// The bytes a typed array's first part holds: the base64 the Workflow
+    /// SDK's reducers write, or the `ArrayBuffer` devalue's own format
+    /// refers to.
+    fn buffer_bytes(&self, parts: &[Leaf]) -> Option<Vec<u8>> {
+        let Some(Leaf::Value(buffer)) = parts.first() else {
+            return None;
+        };
+        let base64 = match self.get(*buffer) {
+            Value::Primitive(Primitive::String(base64)) => base64,
+            Value::Typed { tag, parts } if utf16_eq(tag, "ArrayBuffer") => match parts.first() {
+                Some(Leaf::String(base64)) => base64,
+                Some(Leaf::Value(string)) => match self.get(*string) {
+                    Value::Primitive(Primitive::String(base64)) => base64,
+                    _ => return None,
+                },
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if utf16_eq(base64, ".") {
+            return Some(Vec::new());
+        }
+        base64::engine::general_purpose::STANDARD
+            .decode(String::from_utf16_lossy(base64))
+            .ok()
+    }
+
+    /// The bytes a `Uint8Array` views.
+    fn typed_bytes(&self, parts: &[Leaf]) -> Option<Vec<u8>> {
+        let bytes = self.buffer_bytes(parts)?;
+        let number = |part: Option<&Leaf>| match part {
+            Some(Leaf::Number(bits)) => Some(f64::from_bits(*bits) as usize),
+            _ => None,
+        };
+        let offset = number(parts.get(1)).unwrap_or(0);
+        let length = number(parts.get(2)).unwrap_or(bytes.len().saturating_sub(offset));
+        bytes
+            .get(offset..offset.checked_add(length)?)
+            .map(<[u8]>::to_vec)
     }
 
     fn facts_of(&self, value: &Value) -> Facts {

@@ -194,20 +194,50 @@ other keys; a step whose input lacks the marker writes no records. The
 core marks every such input, its own steps' too.
 
 The Workflow SDK writes as state the values a workflow froze, with
-`Object.freeze` or immer, and tells what a new one was made from by object
-identity. Other languages mark a frozen value in a step's arguments or
-result by wrapping it in devalue's `Frozen` type, `["Frozen", index]`
-(`FROZEN_TAG`): go-workflow's `workflow.Frozen[T]` (`workflow.Freeze`) and
-the Rust SDK's `workflow::Frozen<T>`. The core writes each value a mark
-wraps, and everything it holds, as state, and writes the payload without
-the marks; unmarked values are written as they are, as a JavaScript
-workflow's unfrozen values are. Without JavaScript's identity, the core
-compares by value: a value equal to a known version is that version, and
-parts of a new value equal to parts of a known version are that version's.
-For state values, the records the core writes for the same values and log
-are the SDK's, byte for byte, except where two distinct JavaScript objects
-happen to be equal: the SDK writes them apart, the core as one. Version
-ids are random UUIDs, as the SDK's are.
+`Object.freeze` or immer, and knows them by object identity: a value is a
+known version when it is the object a step handed back (`versionOf`), and
+the parts of a new value that are objects of known versions (immer's
+shared subtrees) are those versions' parts. A value that is not a known
+object is compared with the closest known version by value
+(`sameState`): arrays and plain objects by their items and keys, Dates by
+their time and `Uint8Array`s by their bytes, and other objects (Maps,
+Sets, buffers and other typed arrays) by identity alone. Within one
+payload, devalue writes an object once wherever it recurs, and two
+separate equal objects apart.
+
+The core keeps those identities (`crates/core/src/state/`). Its arena gives
+each object of a payload its own node, never one node for equal objects,
+and the sharing a payload's devalue graph expresses is kept: a step output
+read back shares the objects it holds with the previous version of its log
+as the SDK's `shareState` shares them, except those the payload also holds
+outside the shared copy (`PayloadAliases`). Other languages mark a frozen
+value in a step's arguments or result by wrapping it in devalue's `Frozen`
+type (`FROZEN_TAG`): go-workflow's `workflow.Frozen[T]`
+(`workflow.Freeze`) and the Rust SDK's `workflow::Frozen<T>`. The core
+writes each value a mark wraps, and everything it holds, as state, and
+writes the payload without the marks; unmarked values are written as they
+are, as a JavaScript workflow's unfrozen values are.
+
+A host that sets `DeliveryStart.frozenIdentity` gets each object of a value
+the core rebuilds from state wrapped as `["Frozen", index, token]`: the
+token names that object in the core's state context (a workflow pass, or a
+step attempt), as JavaScript's identity names the object. The host keeps
+the token with the value it reads (a frozen value, and in Go also the
+pointers, maps and slices of its contents), and wraps the value with it
+when it passes the value on. The core takes a tokened value for its object
+when the value still holds the object's data, item for item, else as a new
+object. A value wrapped as `["Frozen", index]` without a token is a value
+frozen anew: a new object, however equal to a known one. Tokens are good
+only in the context that handed them out; a host can't keep identity
+across deliveries, nor can a JavaScript workflow, which replays.
+
+For the same object graph, the records the core writes are the SDK's, byte
+for byte, including those a step rebuilds from the log. A host's values
+carry identity only where the host gives them one: Go's value structs,
+arrays and strings, and Rust values other than `Frozen<T>`, have none,
+so parts kept from version to version keep their identity only when the
+host holds them as pointers, maps or slices (Go) or `Frozen<T>` (Rust).
+Version ids are random UUIDs, as the SDK's are.
 
 ## Wire encoding
 
