@@ -154,8 +154,9 @@ impl Webhook {
     }
 
     /// Waits for the webhook's creation and reports the run that holds its
-    /// token when another does, as the SDK's `getConflict()`.
-    pub async fn get_conflict(&self) -> Option<String> {
+    /// token when another does, as the SDK's `getConflict()`; see
+    /// [`Hook::get_conflict`].
+    pub async fn get_conflict(&self) -> Result<Option<String>, Error> {
         self.hook.get_conflict().await
     }
 

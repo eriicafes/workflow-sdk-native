@@ -405,9 +405,14 @@ impl<T: DeserializeOwned> Hook<T> {
     }
 
     /// Waits for the hook's creation and reports the run that holds its
-    /// token when another does, as the SDK's `hook.getConflict()`.
-    pub async fn get_conflict(&self) -> Option<String> {
-        let id = self.id.clone()?;
+    /// token when another does, as the SDK's `hook.getConflict()`: `None`
+    /// once the hook is created, or once another run took its token over.
+    /// A forced hook whose World answered with a conflict because it cannot
+    /// force-claim tokens fails with the SDK's `FatalError`.
+    pub async fn get_conflict(&self) -> Result<Option<String>, Error> {
+        let Some(id) = self.id.clone() else {
+            return Ok(None);
+        };
         with_replay(|replay| {
             replay.command(Command::AwaitHookCreation {
                 hook_id: id.clone(),
@@ -416,8 +421,12 @@ impl<T: DeserializeOwned> Hook<T> {
         std::future::poll_fn(|cx| {
             let polled = with_replay(|replay| {
                 replay.poll_hook(&id, cx, |hook| match &hook.conflict {
-                    Some(run) => Some(Some(run.0.clone())),
-                    None if hook.created => Some(None),
+                    Some(_) if self.force && hook.force_unsupported.is_some() => {
+                        let message = hook.force_unsupported.clone().unwrap_or_default();
+                        Some(Err(Error::named("FatalError", message).into_fatal()))
+                    }
+                    Some(run) => Some(Ok(Some(run.0.clone()))),
+                    None if hook.created || hook.claimed => Some(Ok(None)),
                     None => None,
                 })
             });
