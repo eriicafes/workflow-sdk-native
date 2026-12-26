@@ -3654,6 +3654,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f17a85883d4e6d00e8a97c586de764dabcc06133f7f1d55dce5cdc070ad7fe59"
 
 [[package]]
+name = "workflow-sdk-rs"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "ciborium",
+ "futures-util",
+ "getrandom 0.3.4",
+ "graphile_worker",
+ "graphile_worker_queries",
+ "hex",
+ "hkdf 0.12.4",
+ "http",
+ "linkme",
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "time",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "workflow-sdk-rs",
+ "workflow-sdk-rs-core",
+ "workflow-sdk-rs-macros",
+ "workflow-sdk-rs-protocol",
+]
+
+[[package]]
 name = "workflow-sdk-rs-core"
 version = "0.0.0"
 dependencies = [
@@ -3689,6 +3725,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "workflow-sdk-rs-macros"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "workflow-sdk-rs-protocol"
 version = "0.0.0"
 dependencies = [
@@ -3705,51 +3750,6 @@ name = "workflow-sdk-rs-wasm"
 version = "0.0.0"
 dependencies = [
  "workflow-sdk-rs-ffi",
-]
-
-[[package]]
-name = "workflow-sdk-rs"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.22.1",
- "bytes",
- "ciborium",
- "futures-util",
- "getrandom 0.3.4",
- "graphile_worker",
- "graphile_worker_queries",
- "hex",
- "hkdf 0.12.4",
- "http",
- "linkme",
- "opentelemetry",
- "opentelemetry_sdk",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_bytes",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "time",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "workflow-sdk-rs-core",
- "workflow-sdk-rs-protocol",
- "workflow-sdk-rs",
- "workflow-sdk-rs-macros",
-]
-
-[[package]]
-name = "workflow-sdk-rs-macros"
-version = "0.0.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
