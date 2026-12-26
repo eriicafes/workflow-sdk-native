@@ -38,9 +38,10 @@ async fn held_step(token: String) -> String {
 async fn step_or_hook(token: String) -> Result<String, workflow::Error> {
     let hook =
         workflow::create_hook_with::<String>(workflow::HookOptions::new().token(token.clone()));
-    match workflow::future::select(held_step(token), hook.into_future()).await {
-        Either::Left(step) => Ok(format!("step {step}")),
-        Either::Right(payload) => Ok(format!("hook {}", payload?)),
+    let step = std::pin::pin!(held_step(token));
+    match workflow::future::select(step, hook.into_future()).await {
+        Either::Left((step, _)) => Ok(format!("step {step}")),
+        Either::Right((payload, _)) => Ok(format!("hook {}", payload?)),
     }
 }
 

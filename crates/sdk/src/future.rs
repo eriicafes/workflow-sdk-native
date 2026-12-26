@@ -15,9 +15,10 @@
 //!
 //! # Losers
 //!
-//! [`select`], [`select_all`], [`race`], [`any`], [`timeout`] and
+//! [`select_all`], [`race`], [`any`], [`timeout`] and
 //! [`select!`](crate::select) drop the futures that lose, as `try_join_all`
-//! drops those still pending when one fails. Dropping a future in workflow
+//! drops those still pending when one fails, and [`select`] returns its
+//! loser for the caller to await or drop. Dropping a future in workflow
 //! code does not undo what it started:
 //!
 //! - a step it awaits keeps running, and its result is recorded;
@@ -102,17 +103,36 @@ pub async fn try_join_all<T, E, F: Future<Output = Result<T, E>>>(
 }
 
 /// Waits for the first of two futures, favoring the first when both are
-/// ready, and drops the other: see [Losers](self#losers). Pass a future by
-/// `&mut` to keep it after it loses, and await it again.
-pub async fn select<A: Future, B: Future>(a: A, b: B) -> Either<A::Output, B::Output> {
-    let mut a = Box::pin(a);
-    let mut b = Box::pin(b);
-    std::future::poll_fn(|cx| {
-        if let Poll::Ready(output) = a.as_mut().poll(cx) {
-            return Poll::Ready(Either::Left(output));
+/// ready, and returns its output with the other future, as
+/// `futures::future::select` does: await the loser to wait for it too, or
+/// drop it (see [Losers](self#losers)). Both futures must be `Unpin`: pin
+/// one that isn't with [`std::pin::pin!`] or [`Box::pin`].
+///
+/// ```ignore
+/// let step = std::pin::pin!(charge_card(order));
+/// match workflow::future::select(step, workflow::sleep(Duration::from_secs(60))).await {
+///     Either::Left((receipt, _timer)) => receipt,
+///     // The step still runs: awaiting it takes its result.
+///     Either::Right(((), step)) => step.await,
+/// }
+/// ```
+pub async fn select<A, B>(a: A, b: B) -> Either<(A::Output, B), (B::Output, A)>
+where
+    A: Future + Unpin,
+    B: Future + Unpin,
+{
+    let mut futures = Some((a, b));
+    std::future::poll_fn(move |cx| {
+        let (a, b) = futures
+            .as_mut()
+            .expect("select is not polled once it is ready");
+        if let Poll::Ready(output) = Pin::new(a).poll(cx) {
+            let (_, b) = futures.take().expect("the futures are held");
+            return Poll::Ready(Either::Left((output, b)));
         }
-        if let Poll::Ready(output) = b.as_mut().poll(cx) {
-            return Poll::Ready(Either::Right(output));
+        if let Poll::Ready(output) = Pin::new(b).poll(cx) {
+            let (a, _) = futures.take().expect("the futures are held");
+            return Poll::Ready(Either::Right((output, a)));
         }
         Poll::Pending
     })
@@ -195,9 +215,10 @@ pub async fn timeout<F: std::future::IntoFuture>(
     duration: std::time::Duration,
     future: F,
 ) -> Result<F::Output, crate::Error> {
-    match select(future.into_future(), crate::sleep(duration)).await {
-        Either::Left(output) => Ok(output),
-        Either::Right(()) => Err(crate::Error::named(
+    let future = std::pin::pin!(future.into_future());
+    match select(future, crate::sleep(duration)).await {
+        Either::Left((output, _)) => Ok(output),
+        Either::Right(((), _)) => Err(crate::Error::named(
             "TimeoutError",
             format!("The operation timed out after {}ms", duration.as_millis()),
         )),
@@ -431,8 +452,16 @@ mod tests {
 
     #[tokio::test]
     async fn select_favors_the_first() {
-        let picked = select(async { 1 }, async { 2 }).await;
-        assert!(matches!(picked, Either::Left(1)));
+        let picked = select(Box::pin(async { 1 }), Box::pin(async { 2 })).await;
+        assert!(matches!(picked, Either::Left((1, _))));
+        let mut slow = std::pin::pin!(async {
+            tokio::task::yield_now().await;
+            3
+        });
+        let Either::Right((4, loser)) = select(&mut slow, std::future::ready(4)).await else {
+            panic!("the ready future wins");
+        };
+        assert_eq!(loser.await, 3);
         let futures: [Pin<Box<dyn Future<Output = u8>>>; 2] = [
             Box::pin(std::future::pending()),
             Box::pin(std::future::ready(7)),

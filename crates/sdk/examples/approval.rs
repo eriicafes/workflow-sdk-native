@@ -30,15 +30,18 @@ async fn expense(request: String) -> Result<String, workflow::Error> {
     );
     notify(request.clone()).await;
     let reminder = workflow::sleep(std::time::Duration::from_secs(60 * 60 * 24));
-    match workflow::future::select(hook.next(), reminder).await {
-        workflow::future::Either::Left(decision) => {
+    let decision = std::pin::pin!(hook.next());
+    match workflow::future::select(decision, reminder).await {
+        workflow::future::Either::Left((decision, _reminder)) => {
             let decision = decision?;
             Ok(format!(
                 "{request}: approved={} by {}",
                 decision.approved, decision.by
             ))
         }
-        workflow::future::Either::Right(_) => Ok(format!("{request}: nobody answered in a day")),
+        workflow::future::Either::Right((_, _next)) => {
+            Ok(format!("{request}: nobody answered in a day"))
+        }
     }
 }
 

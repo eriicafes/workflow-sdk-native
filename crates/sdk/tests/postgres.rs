@@ -136,13 +136,13 @@ async fn slow(value: u32) -> u32 {
 /// Races an inline step against a shorter sleep, then awaits the step.
 #[workflow]
 async fn races_a_step(value: u32) -> Result<u32, workflow::Error> {
-    let mut step = slow(value);
-    if let workflow::future::Either::Left(value) =
-        workflow::future::select(&mut step, workflow::sleep(Duration::from_millis(100))).await
-    {
-        return Err(workflow::Error::new(format!("the step won with {value}")));
+    let step = std::pin::pin!(slow(value));
+    match workflow::future::select(step, workflow::sleep(Duration::from_millis(100))).await {
+        workflow::future::Either::Left((value, _)) => {
+            Err(workflow::Error::new(format!("the step won with {value}")))
+        }
+        workflow::future::Either::Right(((), step)) => Ok(step.await),
     }
-    Ok(step.await)
 }
 
 /// The timer's delivery leaves its wake on the run's delivery lease, which

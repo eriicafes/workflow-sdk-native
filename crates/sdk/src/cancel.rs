@@ -357,9 +357,11 @@ impl AbortSignal {
     /// it awaits stops only when the step took the signal too.
     pub async fn run<F: std::future::IntoFuture>(&self, future: F) -> Result<F::Output, Error> {
         self.throw_if_aborted()?;
-        match crate::future::select(future.into_future(), self.aborted()).await {
-            crate::future::Either::Left(output) => Ok(output),
-            crate::future::Either::Right(reason) => Err(reason),
+        let future = std::pin::pin!(future.into_future());
+        let aborted = std::pin::pin!(self.aborted());
+        match crate::future::select(future, aborted).await {
+            crate::future::Either::Left((output, _)) => Ok(output),
+            crate::future::Either::Right((reason, _)) => Err(reason),
         }
     }
 }

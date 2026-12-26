@@ -51,13 +51,13 @@ async fn select_then_await(
     step_ms: u64,
     sleep_ms: u64,
 ) -> Result<(String, u64), workflow::Error> {
-    let mut work = counted(key, step_ms);
-    let (winner, value) =
-        match select(&mut work, workflow::sleep(Duration::from_millis(sleep_ms))).await {
-            Either::Left(value) => ("step", value?),
-            // The step still runs: awaiting it takes its result.
-            Either::Right(()) => ("sleep", work.await?),
-        };
+    let work = std::pin::pin!(counted(key, step_ms));
+    let (winner, value) = match select(work, workflow::sleep(Duration::from_millis(sleep_ms))).await
+    {
+        Either::Left((value, _)) => ("step", value?),
+        // The step still runs: awaiting it takes its result.
+        Either::Right(((), work)) => ("sleep", work.await?),
+    };
     // A step after the race replays the log past it.
     workflow::sleep(Duration::from_millis(1)).await;
     Ok((winner.to_owned(), value))
@@ -114,13 +114,13 @@ async fn race_any_timeout(
     };
     trace.push(format!("timeout:{timed}"));
     // A guarded race of a step with a sleep, then an await of the step.
-    let mut work = counted(format!("{key}:scope"), step_ms);
+    let work = std::pin::pin!(counted(format!("{key}:scope"), step_ms));
     let scoped = {
         let controller = workflow::AbortController::new();
         let _abort = controller.abort_on_drop();
-        match select(&mut work, workflow::sleep(Duration::from_millis(sleep_ms))).await {
-            Either::Left(value) => value.map(|_| "step"),
-            Either::Right(()) => work.await.map(|_| "sleep"),
+        match select(work, workflow::sleep(Duration::from_millis(sleep_ms))).await {
+            Either::Left((value, _)) => value.map(|_| "step"),
+            Either::Right(((), work)) => work.await.map(|_| "sleep"),
         }
     }?;
     trace.push(format!("scope:{scoped}"));

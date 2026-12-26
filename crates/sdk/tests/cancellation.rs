@@ -53,11 +53,14 @@ async fn aborts_a_running_step() -> Result<Vec<String>, workflow::Error> {
     let controller = AbortController::new();
     let signal = controller.signal();
     let mut trace = vec![format!("before:{}", signal.is_aborted())];
-    let mut work = Box::pin(wait_for_abort(signal.clone()));
-    if let Either::Right(()) = select(&mut work, workflow::sleep(Duration::from_millis(200))).await
-    {
-        controller.abort();
-    }
+    let work = Box::pin(wait_for_abort(signal.clone()));
+    let work = match select(work, workflow::sleep(Duration::from_millis(200))).await {
+        Either::Left((_, _)) => unreachable!("the step waits for its abort"),
+        Either::Right(((), work)) => {
+            controller.abort();
+            work
+        }
+    };
     trace.push(format!("after:{}", signal.is_aborted()));
     let error = work.await.unwrap_err();
     trace.push(format!("{}:{}", error.name(), error.message()));
