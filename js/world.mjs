@@ -361,6 +361,10 @@ async function answer(world, { method, input }) {
     case "events.create": {
       const { occurredAt, consumedThrough, ...event } = worldEvent(input.event);
       const params = { skipPreload: true, ...input.options };
+      // The SDK marks the writes it makes outside the run's orchestrator,
+      // such as a step's start and outcome, out-of-band (`inBand: false`);
+      // a run's creation carries no mark.
+      if (!params.inBand && event.eventType !== "run_created") params.inBand = false;
       if (occurredAt) params.occurredAt = occurredAt;
       if (consumedThrough !== undefined) params.consumedThrough = consumedThrough;
       // An empty run ID asks the World to generate one for a run_created.
