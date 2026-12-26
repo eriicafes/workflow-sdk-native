@@ -524,8 +524,6 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   v.done({ type: 'ack' }).write(`${SDK_SOURCE} > readDeliveryDecision; runtime/spec9/step-delivery.js > stepDeliveryNeedsLogRead`);
 }
 
-console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).length);
-
 // Step code sets the run's attributes while its attempt runs: the core
 // checks the change and hands back the out-of-band write.
 {
@@ -638,3 +636,43 @@ console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).len
   wake(v);
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/constants.js > isOptimisticInlineStartExplicitlyDisabled`);
 }
+
+// A step message that carries the time to resume of the hook resume whose
+// delivery dispatched it, as the SDK's resumeTimingForMessage forwards it:
+// the first attempt reports it as its code is about to run, from its start's
+// write and answer, as the SDK's step executor (computeResumeTtrAttributes,
+// stepExecution 'dispatched').
+{
+  const { resumeTrackingFromMessage, computeResumeTtrAttributes } = await import(`${SDK}/@workflow/core/dist/runtime/resume-latency.js`);
+  const hookResumeTiming = {
+    resumeRequestedAtMs: NOW - 400, queuePublishRequestedAtMs: NOW - 380, strategy: 'sequential',
+    consumerStartedAtMs: NOW - 300, replayStartedAtMs: NOW - 290, nextStepEncounteredAtMs: NOW - 280, setupSource: 'event_load',
+  };
+  const creation = created();
+  const v = new Vector('step-resume-ttr', "a step message carrying a hook resume's timing reports its time to resume on the first attempt, as its code is about to run",
+    deliveryStart({ message: stepMessage(creation, { hookResumeTiming }) }));
+  const [start] = v.calls(call.create('step_started', { stepName: STEP, attempt: 1 }, { stepCreatedAt: CREATED }));
+  const claimStarted = v.now;
+  v.now = NOW + 3;
+  v.answer(start, eventResult(started(1, NOW + 3)));
+  const claimCompleted = v.now;
+  const [k] = v.calls(call.key());
+  v.now = NOW + 7;
+  v.answer(k, ok({ encryptionKey: null }));
+  const resumeAttributes = computeResumeTtrAttributes({
+    tracking: resumeTrackingFromMessage(hookResumeTiming, 'dispatched'), attempt: 1,
+    stepClaimStartedAtMs: claimStarted, stepClaimCompletedAtMs: claimCompleted, stepCodeStartedAtMs: v.now,
+  });
+  if (!resumeAttributes) throw new Error('the attempt reports the resume');
+  v.startStep({
+    run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: RUN_STARTED, rootRunId: RUN_ID, url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user`, specVersion: 9 },
+    stepId: STEP_ID, stepName: STEP, input: val(INPUT), attempt: 1, maxAttempts: 3, startedAt: NOW + 3, inline: false, resumeAttributes,
+  });
+  v.stepDone({ type: 'completed', output: val('[42]') });
+  const [w] = v.calls(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
+  v.answer(w, eventResult(event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, NOW + 9)));
+  wake(v);
+  v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime.js > resumeTrackingFromMessage; runtime/spec9/step-executor.js > reportResumeTtr; runtime/resume-latency.js > computeResumeTtrAttributes`);
+}
+
+console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).length);

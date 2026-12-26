@@ -670,6 +670,7 @@ impl Notify {
                     resume_requested_at_ms: self.resume_requested_at,
                     queue_publish_requested_at_ms: queue_publish_requested_at,
                     strategy: "sequential".to_owned(),
+                    ..Default::default()
                 }),
                 ..Default::default()
             })),

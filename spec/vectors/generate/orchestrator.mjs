@@ -3428,6 +3428,70 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.done({ type: 'ack' }, { exitReason: 'run-ahead-restart:the World does not return the consumedThrough of an in-band write', disableRunAheadLiveOrder: true }).write(`${RUN_AHEAD_SOURCE}; runtime/spec9/delivery.js > checkConsumedThrough; runtime/spec9/run-ahead.js > disableRunAheadLiveOrderFor`);
 }
 
+// Hook-resume time to resume: the wake of a hook resume carries when the
+// resume started and queued it, and the delivery tracks when it started,
+// first replayed and first reached a step (the SDK's
+// resumeTrackingFromMessage). The first step that runs inline reports the
+// resume's time to resume as its code is about to run
+// (computeResumeTtrAttributes); with no step inline, the first step message
+// carries the timing on (resumeTimingForMessage).
+{
+  const RESUME_SOURCE = '@workflow/core 5.13.0 runtime.js > resumeTrackingFromMessage; runtime/resume-latency.js; runtime/spec9/delivery.js > runWorkflowDelivery';
+  const { resumeTrackingFromMessage, resumeTimingForMessage, computeResumeTtrAttributes } = await import(`${SDK}/@workflow/core/dist/runtime/resume-latency.js`);
+  const hookResumeTiming = { resumeRequestedAtMs: NOW - 300, queuePublishRequestedAtMs: NOW - 280, strategy: 'sequential' };
+  // The tracking of the delivery the wake brings, with the boundaries it
+  // reached.
+  const tracking = (replayStartedAtMs, nextStepEncounteredAtMs) => {
+    const tracked = resumeTrackingFromMessage(hookResumeTiming, 'inline');
+    tracked.consumerStartedAtMs = NOW;
+    tracked.replayStartedAtMs = replayStartedAtMs;
+    tracked.nextStepEncounteredAtMs = nextStepEncounteredAtMs;
+    tracked.setupSource = 'event_load';
+    return tracked;
+  };
+  for (const inline of [true, false]) {
+    const [[h, t], s] = drawsOf('hook', 'step');
+    const v = inline
+      ? new Vector('orchestrator-resume-ttr-inline', "the first step the wake of a hook resume runs inline reports the resume's time to resume as its code is about to run", inlineStart({ message: { hookResumeTiming } }))
+      : new Vector('orchestrator-resume-ttr-dispatched', "with no step to run inline, the first step message the wake of a hook resume queues carries the resume's timing on", deliveryStart({ message: { hookResumeTiming } }));
+    const log = [runCreated(), runStarted(), hookCreatedEvent(h, { token: t }), hookReceived(h, t, '[5]', NOW - 290)];
+    v.now = NOW + 5;
+    read(v, {}, log, 4);
+    const replayStarted = v.now;
+    v.replay(activation(createdJob(h), { type: 'hookReceived', at: NOW - 290, hookId: h, payload: val('[5]') }));
+    v.command(createHook(), hookCreated(h, t));
+    v.command(schedule(), scheduled(s));
+    v.now = NOW + 12;
+    v.replayed({ type: 'suspended' });
+    const stepReached = v.now;
+    if (inline) {
+      const [b] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s, v.now)], 4, 4));
+      v.now = NOW + 20;
+      v.answer(b, batchResult([inlineStarted(s, NOW + 12)]));
+      const resumeAttributes = computeResumeTtrAttributes({
+        tracking: tracking(replayStarted, stepReached), attempt: 1,
+        stepClaimStartedAtMs: stepReached, stepClaimCompletedAtMs: v.now, stepCodeStartedAtMs: v.now,
+      });
+      if (!resumeAttributes) throw new Error('the step reports the resume');
+      const [start] = runStep(s, 1, NOW + 12);
+      v.steps([{ ...start, resumeAttributes }]);
+      v.now = NOW + 30;
+      stepOutcome(v, { type: 'completed', output: val('[9]') });
+      writeOutcome(v, newEvent('step_completed', completedData('[9]'), s, v.now), 5, 5);
+      v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
+      v.replayed({ type: 'suspended' });
+    } else {
+      const [b] = v.calls(call.batch([newEvent('step_created', stepCreatedData(STEP, true), s, v.now)], 4, 4));
+      v.now = NOW + 20;
+      v.answer(b, batchResult([stepCreated(s, NOW + 12, STEP, true)]));
+      const forwarded = resumeTimingForMessage(tracking(replayStarted, stepReached));
+      const sent = stepMessage(s, { createdAt: NOW + 12 });
+      queue(v, [{ ...sent, message: { ...sent.message, hookResumeTiming: forwarded } }]);
+    }
+    v.done({ type: 'ack' }).write(RESUME_SOURCE);
+  }
+}
+
 // WORKFLOW_RUN_AHEAD_DEPTH=0 turns running ahead off, as the SDK's
 // getRunAheadDepth reads it.
 {

@@ -235,8 +235,11 @@ pub struct WorkflowInvokePayload {
 }
 
 /// When a resume of a hook started and queued its run's wake, as the
-/// Workflow SDK's `resumeHook` reports them.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Workflow SDK's `resumeHook` reports them, and, on the first step message
+/// of the delivery the wake resumed, when that delivery started, replayed
+/// and reached the step, as the SDK's `resumeTimingForMessage` forwards
+/// them to the step's delivery.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookResumeTiming {
@@ -252,6 +255,34 @@ pub struct HookResumeTiming {
     /// before the wake is sent.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub strategy: String,
+    /// When the delivery the wake resumed started.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::time::number"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<crate::time::UnixMillis>"))]
+    pub consumer_started_at_ms: Option<Timestamp>,
+    /// When that delivery first began to replay the workflow.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::time::number"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<crate::time::UnixMillis>"))]
+    pub replay_started_at_ms: Option<Timestamp>,
+    /// When its replay first reached a step to run.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::time::number"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<crate::time::UnixMillis>"))]
+    pub next_step_encountered_at_ms: Option<Timestamp>,
+    /// How that delivery had the run in hand: `run_started` when it wrote
+    /// the run's start, `event_load` when it read the run's log.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub setup_source: String,
 }
 
 /// The recovery deliveries queued after a message's replay diverged.

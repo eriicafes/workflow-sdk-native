@@ -5533,13 +5533,50 @@
         "strategy": {
           "type": "string",
           "description": "The resume's dispatch: `sequential`, the hook_received written\nbefore the wake is sent."
+        },
+        "consumerStartedAtMs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnixMillis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the delivery the wake resumed started."
+        },
+        "replayStartedAtMs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnixMillis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When that delivery first began to replay the workflow."
+        },
+        "nextStepEncounteredAtMs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnixMillis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When its replay first reached a step to run."
+        },
+        "setupSource": {
+          "type": "string",
+          "description": "How that delivery had the run in hand: `run_started` when it wrote\nthe run's start, `event_load` when it read the run's log."
         }
       },
       "required": [
         "resumeRequestedAtMs",
         "queuePublishRequestedAtMs"
       ],
-      "description": "When a resume of a hook started and queued its run's wake, as the\nWorkflow SDK's `resumeHook` reports them."
+      "description": "When a resume of a hook started and queued its run's wake, as the\nWorkflow SDK's `resumeHook` reports them, and, on the first step message\nof the delivery the wake resumed, when that delivery started, replayed\nand reached the step, as the SDK's `resumeTimingForMessage` forwards\nthem to the step's delivery."
     },
     "HooksGetByTokenInput": {
       "type": "object",
@@ -11452,6 +11489,13 @@
             }
           ],
           "description": "The step latency telemetry the attempt's outcome records, when the\nattempt measures it. The host sets it on the attempt's span, as the\nWorkflow SDK sets `step.ttfs_ms`, `step.stso_ms`, `step.rsfs_ms`,\n`step.final_scheduling_replay_ms` and `step.latency_optimizations`\nbefore the step's code runs."
+        },
+        "resumeAttributes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          },
+          "description": "The time to resume of the hook resume this attempt follows, as the\nWorkflow SDK's `computeResumeTtrAttributes` computes it: the\n`workflow.resume.*` attributes the host sets on the attempt's span\nbefore the step's code runs. Empty when the attempt reports none."
         }
       },
       "required": [

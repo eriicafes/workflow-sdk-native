@@ -1,0 +1,406 @@
+{
+  "name": "with no step to run inline, the first step message the wake of a hook resume queues carries the resume's timing on",
+  "source": "@workflow/core 5.13.0 runtime.js > resumeTrackingFromMessage; runtime/resume-latency.js; runtime/spec9/delivery.js > runWorkflowDelivery",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "hookResumeTiming": {
+        "resumeRequestedAtMs": 1742984114776,
+        "queuePublishRequestedAtMs": 1742984114796,
+        "strategy": "sequential"
+      }
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "limits": {
+      "maxInlineSteps": 0
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
+  "script": [
+    {
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115081,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "ok": {
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 9,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 2,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          },
+          {
+            "type": "worldCall",
+            "id": 3,
+            "call": {
+              "method": "runs.getEncryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115081,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 2,
+            "result": {
+              "ok": {
+                "events": {
+                  "data": [
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000468",
+                      "eventType": "run_created",
+                      "data": {
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbMV0sMTAwXQ=="
+                      },
+                      "createdAt": 1742984105076,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000469",
+                      "eventType": "run_started",
+                      "createdAt": 1742984105126,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000470",
+                      "eventType": "hook_created",
+                      "data": {
+                        "isWebhook": false,
+                        "token": "tZFlNPIzXC_cbWxOGKCYQ"
+                      },
+                      "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                      "createdAt": 1742984105136,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000471",
+                      "eventType": "hook_received",
+                      "data": {
+                        "payload": "ZGV2bFs1XQ==",
+                        "token": "tZFlNPIzXC_cbWxOGKCYQ"
+                      },
+                      "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                      "createdAt": 1742984114786,
+                      "specVersion": 9
+                    }
+                  ],
+                  "hasMore": false,
+                  "snapshot": {
+                    "seq": 4,
+                    "seqInBand": 4
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "worldResult",
+            "id": 3,
+            "result": {
+              "ok": {
+                "encryptionKey": null
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "replay",
+            "jobs": [
+              {
+                "type": "startWorkflow",
+                "at": 1742984105076,
+                "input": "ZGV2bFtbMV0sMTAwXQ==",
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "deploymentId": "",
+                  "startedAt": 1742984105126,
+                  "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "url": "",
+                  "encryption": false,
+                  "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user",
+                  "specVersion": 9
+                }
+              },
+              {
+                "type": "hookCreated",
+                "at": 1742984105136,
+                "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+              },
+              {
+                "type": "hookReceived",
+                "at": 1742984114786,
+                "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                "payload": "ZGV2bFs1XQ=="
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "createHook",
+        "webhook": false,
+        "force": false
+      },
+      "reply": {
+        "type": "hookCreated",
+        "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+        "token": "tZFlNPIzXC_cbWxOGKCYQ"
+      }
+    },
+    {
+      "command": {
+        "type": "step",
+        "stepName": "charge",
+        "input": "ZGV2bFtbN11d"
+      },
+      "reply": {
+        "type": "stepScheduled",
+        "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D"
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115088,
+        "answers": [
+          {
+            "type": "replayed",
+            "result": {
+              "type": "suspended"
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 4,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 4,
+                "eventCount": 4,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                    "occurredAt": 1742984115088,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115096,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 4,
+            "result": {
+              "ok": {
+                "eventBatch": {
+                  "results": [
+                    {
+                      "ok": {
+                        "event": {
+                          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                          "eventId": "evnt_01JQ8Z5K3M00000000000000472",
+                          "eventType": "step_created",
+                          "data": {
+                            "stepName": "charge",
+                            "workflowName": "order",
+                            "input": "ZGV2bFtbN11d",
+                            "creatorMessageId": "msg_1"
+                          },
+                          "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                          "createdAt": 1742984115088,
+                          "specVersion": 9
+                        },
+                        "allocated": 1
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 5,
+            "call": {
+              "method": "queue.queueBatch",
+              "input": {
+                "queueName": "__wkf_workflow_order",
+                "items": [
+                  {
+                    "message": {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "runSpecVersion": 9,
+                      "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                      "stepName": "charge",
+                      "stepCreatedAt": 1742984115088,
+                      "stepCreatedEventId": "evnt_01JQ8Z5K3M00000000000000472",
+                      "stepInput": {
+                        "input": "ZGV2bFtbN11d"
+                      },
+                      "runContext": {
+                        "deploymentId": "",
+                        "specVersion": 9,
+                        "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                      },
+                      "hookResumeTiming": {
+                        "resumeRequestedAtMs": 1742984114776,
+                        "queuePublishRequestedAtMs": 1742984114796,
+                        "strategy": "sequential",
+                        "consumerStartedAtMs": 1742984115076,
+                        "replayStartedAtMs": 1742984115081,
+                        "nextStepEncounteredAtMs": 1742984115088,
+                        "setupSource": "event_load"
+                      }
+                    },
+                    "opts": {
+                      "idempotencyKey": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D:c0ca2371",
+                      "retentionSeconds": 604800,
+                      "specVersion": 9
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115096,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 5,
+            "result": {
+              "ok": {
+                "queuedBatch": [
+                  {
+                    "ok": {}
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "ack"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

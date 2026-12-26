@@ -1722,6 +1722,30 @@ the step's code runs: `step.ttfs_ms`, `step.stso_ms`, `step.rsfs_ms`,
 attempt whose outcome isn't written, such as an optimistic start the World
 refused, still carries them on its span.
 
+### Hook-resume time to resume
+
+The wake of a hook resume carries `hookResumeTiming`: when the resume
+started (T0) and asked to queue the wake (T1). Its delivery tracks it as the
+SDK's `resumeTrackingFromMessage` does, with T2 its `DeliveryStart.now`, T3
+the time of the feed it first asks to replay in, and T4 the time of the
+first replay that declares steps; the setup source is `run_started` when it
+wrote the run's start and `event_load` otherwise. The first of a batch's
+attempts that runs inline then reports the resume's time to resume as the
+SDK's step executor does: `StepInvocation.resumeAttributes` holds the
+`workflow.resume.*` attributes of `computeResumeTtrAttributes`, from the
+write of its start (T5, the batch or `step_started` that carries it), that
+write's answer (T6) and the start of its code (T7, the turn the core
+starts it in), which the host sets on the attempt's span before its code
+runs. The batch takes the resume, so it reports once, and not at all when
+none of its attempts can (only first attempts do, and only when the times
+never go back). When a pass's new steps all run from their own messages,
+the first step message it queues carries the timing on instead, with
+`consumerStartedAtMs`, `replayStartedAtMs`, `nextStepEncounteredAtMs` and
+`setupSource` (the SDK's `resumeTimingForMessage`), and the step delivery
+reports it on that attempt, with `stepExecution: "dispatched"`, from its own
+`step_started` write, answer and code start. A step message without
+`consumerStartedAtMs` reports nothing.
+
 ## Open questions
 
 - **Vercel's World against the live service.** The Rust SDK's Vercel World

@@ -545,6 +545,12 @@ fn worker_messages_round_trip() {
                     optimizations: Some(vec!["turbo".into(), "optimisticStart".into()]),
                     ..Default::default()
                 })),
+                resume_attributes: [
+                    ("workflow.resume.total_ms".to_owned(), 40i64.into()),
+                    ("workflow.resume.trigger".to_owned(), "hook".into()),
+                ]
+                .into_iter()
+                .collect(),
             }),
             Action::Timer {
                 id: ActionId(4),

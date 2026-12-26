@@ -2002,12 +2002,24 @@ type HookResumeInput struct {
 }
 
 // HookResumeTiming is when a resume of a hook started and queued its run's wake, as the
-// Workflow SDK's `resumeHook` reports them.
+// Workflow SDK's `resumeHook` reports them, and, on the first step message
+// of the delivery the wake resumed, when that delivery started, replayed
+// and reached the step, as the SDK's `resumeTimingForMessage` forwards
+// them to the step's delivery.
 type HookResumeTiming struct {
 	// When the resume started.
 	ResumeRequestedAtMs UnixMillis `cbor:"resumeRequestedAtMs"`
 	// When the resume asked its queue to send the wake.
 	QueuePublishRequestedAtMs UnixMillis `cbor:"queuePublishRequestedAtMs"`
+	// When the delivery the wake resumed started.
+	ConsumerStartedAtMs *UnixMillis `cbor:"consumerStartedAtMs,omitempty"`
+	// When its replay first reached a step to run.
+	NextStepEncounteredAtMs *UnixMillis `cbor:"nextStepEncounteredAtMs,omitempty"`
+	// When that delivery first began to replay the workflow.
+	ReplayStartedAtMs *UnixMillis `cbor:"replayStartedAtMs,omitempty"`
+	// How that delivery had the run in hand: `run_started` when it wrote
+	// the run's start, `event_load` when it read the run's log.
+	SetupSource string `cbor:"setupSource,omitempty"`
 	// The resume's dispatch: `sequential`, the hook_received written
 	// before the wake is sent.
 	Strategy string `cbor:"strategy,omitempty"`
@@ -4269,6 +4281,11 @@ type StepInvocation struct {
 	// `step.final_scheduling_replay_ms` and `step.latency_optimizations`
 	// before the step's code runs.
 	Latency *StepTelemetry `cbor:"latency,omitempty"`
+	// The time to resume of the hook resume this attempt follows, as the
+	// Workflow SDK's `computeResumeTtrAttributes` computes it: the
+	// `workflow.resume.*` attributes the host sets on the attempt's span
+	// before the step's code runs. Empty when the attempt reports none.
+	ResumeAttributes map[string]Value `cbor:"resumeAttributes,omitempty"`
 }
 
 // StepList is a page of a list of items.
@@ -15159,6 +15176,18 @@ func (v *HookResumeTiming) fieldCount() int {
 	if v.Strategy != "" {
 		n++
 	}
+	if v.ConsumerStartedAtMs != nil {
+		n++
+	}
+	if v.ReplayStartedAtMs != nil {
+		n++
+	}
+	if v.NextStepEncounteredAtMs != nil {
+		n++
+	}
+	if v.SetupSource != "" {
+		n++
+	}
 	return n
 }
 
@@ -15170,6 +15199,22 @@ func (v *HookResumeTiming) encodeFields(e *encoder) {
 	if v.Strategy != "" {
 		e.text("strategy")
 		e.text(v.Strategy)
+	}
+	if v.ConsumerStartedAtMs != nil {
+		e.text("consumerStartedAtMs")
+		e.int(int64((*v.ConsumerStartedAtMs)))
+	}
+	if v.ReplayStartedAtMs != nil {
+		e.text("replayStartedAtMs")
+		e.int(int64((*v.ReplayStartedAtMs)))
+	}
+	if v.NextStepEncounteredAtMs != nil {
+		e.text("nextStepEncounteredAtMs")
+		e.int(int64((*v.NextStepEncounteredAtMs)))
+	}
+	if v.SetupSource != "" {
+		e.text("setupSource")
+		e.text(v.SetupSource)
 	}
 }
 
@@ -15188,6 +15233,32 @@ func (v *HookResumeTiming) decodeCBOR(d *decoder) {
 			v.QueuePublishRequestedAtMs = UnixMillis(d.millis())
 		case "strategy":
 			v.Strategy = d.text()
+		case "consumerStartedAtMs":
+			if d.null() {
+				v.ConsumerStartedAtMs = nil
+			} else {
+				p0 := new(UnixMillis)
+				(*p0) = UnixMillis(d.millis())
+				v.ConsumerStartedAtMs = p0
+			}
+		case "replayStartedAtMs":
+			if d.null() {
+				v.ReplayStartedAtMs = nil
+			} else {
+				p0 := new(UnixMillis)
+				(*p0) = UnixMillis(d.millis())
+				v.ReplayStartedAtMs = p0
+			}
+		case "nextStepEncounteredAtMs":
+			if d.null() {
+				v.NextStepEncounteredAtMs = nil
+			} else {
+				p0 := new(UnixMillis)
+				(*p0) = UnixMillis(d.millis())
+				v.NextStepEncounteredAtMs = p0
+			}
+		case "setupSource":
+			v.SetupSource = d.text()
 		default:
 			d.skip()
 		}
@@ -26231,6 +26302,9 @@ func (v *StepInvocation) fieldCount() int {
 	if v.Latency != nil {
 		n++
 	}
+	if len(v.ResumeAttributes) != 0 {
+		n++
+	}
 	return n
 }
 
@@ -26258,6 +26332,10 @@ func (v *StepInvocation) encodeFields(e *encoder) {
 		} else {
 			v.Latency.encodeCBOR(e)
 		}
+	}
+	if len(v.ResumeAttributes) != 0 {
+		e.text("resumeAttributes")
+		e.anyMap(v.ResumeAttributes)
 	}
 }
 
@@ -26294,6 +26372,8 @@ func (v *StepInvocation) decodeCBOR(d *decoder) {
 				p0.decodeCBOR(d)
 				v.Latency = p0
 			}
+		case "resumeAttributes":
+			v.ResumeAttributes = d.anyMap()
 		default:
 			d.skip()
 		}

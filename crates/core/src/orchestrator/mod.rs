@@ -231,6 +231,9 @@ pub(crate) struct OrchestratorDelivery {
     /// stopped, as the SDK's `runAheadRestarts`: it runs ahead no more
     /// after one.
     run_ahead_restarts: u32,
+    /// The hook resume whose wake this delivery is, until a step reports
+    /// its time to resume or carries it on.
+    resume: Option<crate::resume::Tracking>,
     /// The steps whose messages the delivery queued.
     queued: HashSet<String>,
     /// The waits whose timers the delivery queued.
@@ -618,6 +621,11 @@ impl OrchestratorDelivery {
             mark_sent: None,
             live_order_disabled: false,
             run_ahead_restarts: 0,
+            resume: crate::resume::Tracking::from_message(
+                message.hook_resume_timing.as_ref(),
+                crate::resume::StepExecution::Inline,
+                Some(start.now),
+            ),
             queued: HashSet::new(),
             armed: HashSet::new(),
             completed_chains: HashSet::new(),
@@ -1008,6 +1016,11 @@ impl OrchestratorDelivery {
                 }
                 self.confirm_starts();
                 if rest.is_empty() {
+                    // The batch held the starts of the pass's new inline
+                    // steps.
+                    for run in self.inline_queue.iter_mut().filter(|run| run.started) {
+                        run.start_answered.get_or_insert(now);
+                    }
                     return self.queue_steps(now);
                 }
                 let chunk = rest.remove(0);
@@ -1391,6 +1404,11 @@ impl OrchestratorDelivery {
     /// at a time, then its steps and waits.
     fn declare(&mut self, now: Timestamp, pass: Pass) -> Action {
         self.batch_tracking = self.latency_tracking(now, &pass);
+        if !pass.steps.is_empty()
+            && let Some(resume) = &mut self.resume
+        {
+            resume.next_step_encountered(now);
+        }
         // As the SDK's turbo does, bodies stop starting ahead of their start
         // for the rest of the delivery once the workflow holds a hook, a
         // wait or a call another writer may answer.
@@ -1461,6 +1479,7 @@ impl OrchestratorDelivery {
                     preclaimed: true,
                     optimistic: false,
                     start_sent: Some(now),
+                    start_answered: None,
                     code_started: None,
                     tracking: None,
                 });
@@ -1567,6 +1586,9 @@ impl OrchestratorDelivery {
             run.code_started = Some(now);
             let mut invocation = self.invocation(&run);
             invocation.started_at = now;
+            let mut one = [invocation];
+            self.report_resume(std::slice::from_ref(&run), &mut one);
+            let [invocation] = one;
             start.push(invocation);
             self.unconfirmed.insert(run.id.0.clone());
             self.running.push(run);
@@ -1674,6 +1696,17 @@ impl OrchestratorDelivery {
             .collect();
         if items.is_empty() {
             return self.next_inline(now);
+        }
+        let mut items = items;
+        // With no step to run inline to report the resume's time to resume,
+        // the first step message carries it on, as the SDK's
+        // `resumeTimingForMessage`.
+        if self.inline_queue.is_empty()
+            && self.starting.is_empty()
+            && let Some(timing) = self.take_resume().and_then(|resume| resume.for_message())
+            && let QueuePayload::Invoke(message) = &mut items[0].message
+        {
+            message.hook_resume_timing = Some(timing);
         }
         let queue_name =
             workflow_queue_name(delivery_prefix(&self.start), &self.run().workflow_name);

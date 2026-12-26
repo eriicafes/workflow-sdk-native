@@ -29,6 +29,7 @@ pub mod health;
 mod lock_tick;
 pub mod orchestrator;
 pub mod pure;
+mod resume;
 pub mod rules;
 pub mod seed;
 pub mod session;

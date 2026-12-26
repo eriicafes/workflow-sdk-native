@@ -1376,6 +1376,12 @@ pub struct StepInvocation {
     /// before the step's code runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency: Option<Box<StepTelemetry>>,
+    /// The time to resume of the hook resume this attempt follows, as the
+    /// Workflow SDK's `computeResumeTtrAttributes` computes it: the
+    /// `workflow.resume.*` attributes the host sets on the attempt's span
+    /// before the step's code runs. Empty when the attempt reports none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub resume_attributes: BTreeMap<String, JsonValue>,
 }
 
 /// A command step code sends while its step runs, naming the step.

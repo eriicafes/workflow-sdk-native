@@ -61,6 +61,9 @@ impl OrchestratorDelivery {
         let jobs = self.job_events();
         let restart = std::mem::take(&mut self.restart);
         self.replay_began = now;
+        if let Some(resume) = &mut self.resume {
+            resume.replay_started(now);
+        }
         match self.pass.take() {
             Some(pass)
                 if !restart

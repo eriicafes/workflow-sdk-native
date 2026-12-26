@@ -469,6 +469,18 @@ mod imp {
                     Value::Array(Array::String(optimizations)),
                 ));
             }
+            // The hook resume's time to resume the attempt reports, as the
+            // SDK's step executor sets it before the step's code runs.
+            for (name, value) in &invocation.resume_attributes {
+                let value = match value {
+                    JsonValue::Integer(value) => Value::I64(*value),
+                    JsonValue::Float(value) => Value::F64(*value),
+                    JsonValue::String(value) => Value::String(value.clone().into()),
+                    JsonValue::Bool(value) => Value::Bool(*value),
+                    _ => continue,
+                };
+                attributes.push(KeyValue::new(name.clone(), value));
+            }
             let span = tracer
                 .span_builder(format!(
                     "step.execute {}",

@@ -69,6 +69,8 @@ pub(super) struct InlineRun {
     pub(super) optimistic: bool,
     /// When the delivery sent the write of the attempt's start.
     pub(super) start_sent: Option<Timestamp>,
+    /// When the write of the attempt's start was answered.
+    pub(super) start_answered: Option<Timestamp>,
     /// When the delivery had the host start the attempt.
     pub(super) code_started: Option<Timestamp>,
     /// What the attempt measures, when it is the first its batch runs.
@@ -156,6 +158,7 @@ impl OrchestratorDelivery {
                 preclaimed: false,
                 optimistic: false,
                 start_sent: None,
+                start_answered: None,
                 code_started: None,
                 tracking: None,
             });
@@ -228,6 +231,7 @@ impl OrchestratorDelivery {
                 if let Err(outcome) = self.read_inline_input(&mut run) {
                     return self.write_outcome(now, run, outcome);
                 }
+                run.start_answered.get_or_insert(now);
                 self.starting.push(run);
                 continue;
             }
@@ -258,6 +262,7 @@ impl OrchestratorDelivery {
                 if let Err(outcome) = self.read_inline_input(&mut run) {
                     return self.write_outcome(now, run, outcome);
                 }
+                run.start_answered = Some(now);
                 self.starting.push(run);
                 self.next_inline(now)
             }
@@ -290,7 +295,9 @@ impl OrchestratorDelivery {
         for run in &mut starting {
             run.code_started = Some(now);
         }
-        let start = starting.iter().map(|run| self.invocation(run)).collect();
+        let mut start: Vec<StepInvocation> =
+            starting.iter().map(|run| self.invocation(run)).collect();
+        self.report_resume(&starting, &mut start);
         self.running.extend(starting);
         let until = if self.unseen_events || self.reload_log {
             Some(now)
@@ -553,6 +560,47 @@ impl OrchestratorDelivery {
         }
     }
 
+    /// Puts the time to resume of the hook resume this delivery is on the
+    /// first of the batch's attempts `runs` whose code reports it, as the
+    /// SDK's step executor does: the batch takes the resume, so it reports
+    /// once, or not at all when none of its attempts can.
+    pub(super) fn report_resume(&mut self, runs: &[InlineRun], invocations: &mut [StepInvocation]) {
+        if runs.is_empty() {
+            return;
+        }
+        let Some(tracking) = self.take_resume() else {
+            return;
+        };
+        for (run, invocation) in runs.iter().zip(invocations) {
+            let Some(code_started) = run.code_started else {
+                continue;
+            };
+            let claim = crate::resume::Claim {
+                attempt: run.attempt,
+                started: run.start_sent,
+                completed: run.start_answered.filter(|at| *at <= code_started),
+                code_started,
+            };
+            if let Some(attributes) = tracking.attributes(&claim) {
+                invocation.resume_attributes = attributes;
+                return;
+            }
+        }
+    }
+
+    /// Takes the hook resume this delivery is, with how the delivery has
+    /// the run in hand: `run_started` when it wrote the run's start, else
+    /// `event_load`.
+    pub(super) fn take_resume(&mut self) -> Option<crate::resume::Tracking> {
+        let mut tracking = self.resume.take()?;
+        tracking.set_setup_source(if self.run_started_at.is_some() {
+            "run_started"
+        } else {
+            "event_load"
+        });
+        Some(tracking)
+    }
+
     /// Returns the invocation of an inline attempt for the SDK.
     pub(super) fn invocation(&self, run: &InlineRun) -> StepInvocation {
         let started_at = self
@@ -570,6 +618,7 @@ impl OrchestratorDelivery {
             inline: true,
             latency: Some(Box::new(step_telemetry(run)))
                 .filter(|telemetry| **telemetry != StepTelemetry::default()),
+            resume_attributes: Default::default(),
         }
     }
 

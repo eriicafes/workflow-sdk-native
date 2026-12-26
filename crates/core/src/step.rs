@@ -8,6 +8,8 @@
 //! writes the outcome, and queues an orchestrator to consume it. Every write is
 //! out-of-band.
 
+use std::collections::BTreeMap;
+
 use crate::affinity::{self, Guard};
 use crate::delivery::StepCompletion;
 use crate::delivery::{
@@ -29,6 +31,7 @@ use crate::protocol::pure::Codec;
 use crate::protocol::queue::{QueueInput, QueueOptions, RunDispatchContext, WorkflowInvokePayload};
 use crate::protocol::status::Status;
 use crate::protocol::time::Timestamp;
+use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
     DeliveryOutcome, DeliveryStart, RunInfo, StepInvocation, StepOutcome,
 };
@@ -87,6 +90,13 @@ pub(crate) struct StepDelivery {
     /// written, as with the Workflow SDK's
     /// `WORKFLOW_OPTIMISTIC_BACKGROUND_START`.
     optimistic_start: Option<WorldCall>,
+    /// The hook resume whose time to resume the attempt reports, from the
+    /// message's `hookResumeTiming`.
+    resume: Option<crate::resume::Tracking>,
+    /// When the write of the attempt's start was sent, and answered.
+    claim: (Option<Timestamp>, Option<Timestamp>),
+    /// The `now` of the feed the machine acts on.
+    now: Timestamp,
 }
 
 enum State {
@@ -240,6 +250,13 @@ impl StepDelivery {
             state: State::ReadRun,
             step_state: None,
             optimistic_start: None,
+            resume: crate::resume::Tracking::from_message(
+                message.hook_resume_timing.as_ref(),
+                crate::resume::StepExecution::Dispatched,
+                None,
+            ),
+            claim: (None, None),
+            now: start.now,
             start,
             message,
         };
@@ -264,6 +281,7 @@ impl StepDelivery {
         now: Timestamp,
         results: Vec<Result<WorldResult, WorldError>>,
     ) -> Action {
+        self.now = self.now.max(now);
         let mut results = results;
         if std::mem::take(&mut self.key_in_flight)
             && let Err(action) = self.take_key(results.pop())
@@ -338,6 +356,7 @@ impl StepDelivery {
                 run,
             } => match results.next() {
                 Some(Ok(WorldResult::Event(result))) => {
+                    self.claim.1 = Some(now);
                     let started_at = first_started_at.unwrap_or(result.appended().created_at);
                     let then = AfterKey::Run {
                         attempt,
@@ -801,6 +820,7 @@ impl StepDelivery {
                 ..Default::default()
             },
         );
+        self.claim = (Some(now), None);
         // As the SDK's opt-in optimistic background start, a first delivery
         // that read no log starts the body of a step that allows retries
         // while its start is written; the outcome waits for the start.
@@ -939,6 +959,7 @@ impl StepDelivery {
             started_at,
             inline: false,
             latency: None,
+            resume_attributes: self.resume_attributes(attempt),
         };
         if let Some(call) = self.optimistic_start.take() {
             self.state = State::OptimisticStart {
@@ -955,6 +976,23 @@ impl StepDelivery {
             start: vec![invocation],
             until: None,
         }
+    }
+
+    /// The `workflow.resume.*` attributes the attempt reports, once: as the
+    /// step's code is about to start, from its start's write.
+    fn resume_attributes(&mut self, attempt: u32) -> BTreeMap<String, JsonValue> {
+        let Some(tracking) = self.resume.take() else {
+            return BTreeMap::new();
+        };
+        let (started, completed) = self.claim;
+        tracking
+            .attributes(&crate::resume::Claim {
+                attempt,
+                started,
+                completed,
+                code_started: self.now,
+            })
+            .unwrap_or_default()
     }
 
     /// Writes the step's output with the context its input was read with.

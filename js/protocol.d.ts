@@ -2658,7 +2658,10 @@ export type HookResumeInput = {
 
 /**
  * When a resume of a hook started and queued its run's wake, as the
- * Workflow SDK's `resumeHook` reports them.
+ * Workflow SDK's `resumeHook` reports them, and, on the first step message
+ * of the delivery the wake resumed, when that delivery started, replayed
+ * and reached the step, as the SDK's `resumeTimingForMessage` forwards
+ * them to the step's delivery.
  */
 export type HookResumeTiming = {
   /**
@@ -2674,6 +2677,23 @@ export type HookResumeTiming = {
    * before the wake is sent.
    */
   strategy?: string;
+  /**
+   * When the delivery the wake resumed started.
+   */
+  consumerStartedAtMs?: UnixMillis | null;
+  /**
+   * When that delivery first began to replay the workflow.
+   */
+  replayStartedAtMs?: UnixMillis | null;
+  /**
+   * When its replay first reached a step to run.
+   */
+  nextStepEncounteredAtMs?: UnixMillis | null;
+  /**
+   * How that delivery had the run in hand: `run_started` when it wrote
+   * the run's start, `event_load` when it read the run's log.
+   */
+  setupSource?: string;
 };
 
 /**
@@ -5714,6 +5734,13 @@ export type StepInvocation = {
    * before the step's code runs.
    */
   latency?: StepTelemetry | null;
+  /**
+   * The time to resume of the hook resume this attempt follows, as the
+   * Workflow SDK's `computeResumeTtrAttributes` computes it: the
+   * `workflow.resume.*` attributes the host sets on the attempt's span
+   * before the step's code runs. Empty when the attempt reports none.
+   */
+  resumeAttributes?: { [key: string]: Value };
 };
 
 /**
