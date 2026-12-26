@@ -197,6 +197,21 @@ pub enum EnvelopeError {
     UnexpectedPrefix([u8; 4]),
     /// The payload is encrypted and no run keys were given.
     NoKey,
+    /// The payload is sealed and no run keys were given.
+    NoSealKey,
+    /// An encrypted (`sealed` false) or sealed layer is shorter than its
+    /// nonce and tag, and a sealed one's ephemeral key: at least `min`
+    /// bytes, and it holds `len`.
+    DecryptShort {
+        /// Whether the layer is sealed.
+        sealed: bool,
+        /// The fewest bytes it can hold.
+        min: usize,
+        /// The bytes it holds.
+        len: usize,
+    },
+    /// The X25519 key agreement of a sealed layer failed.
+    KeyAgreement,
     /// Decryption failed: another key, or altered bytes.
     Decrypt,
     /// A compressed layer is not valid.
@@ -216,8 +231,25 @@ impl fmt::Display for EnvelopeError {
                     String::from_utf8_lossy(prefix)
                 )
             }
-            EnvelopeError::NoKey => f.write_str("payload is encrypted and no run key is available"),
-            EnvelopeError::Decrypt => f.write_str("payload could not be decrypted"),
+            // The texts of the SDK's `RuntimeDecryptionError`s.
+            EnvelopeError::NoKey => f.write_str(
+                "Encrypted data encountered but no encryption key is available. Encryption is not configured or no key was provided for this run.",
+            ),
+            EnvelopeError::NoSealKey => f.write_str(
+                "Sealed data encountered but no run keypair is available. Opening a sealed payload requires the run's own encryption key material; a symmetric key or a seal-only target cannot decrypt it.",
+            ),
+            EnvelopeError::DecryptShort { sealed, min, len } => write!(
+                f,
+                "{} too short: expected at least {min} bytes, got {len}",
+                if *sealed { "Sealed payload" } else { "Encrypted data" }
+            ),
+            EnvelopeError::KeyAgreement => {
+                f.write_str("X25519 key agreement failed while opening a sealed payload")
+            }
+            // WebCrypto's message for a tag that does not verify.
+            EnvelopeError::Decrypt => f.write_str(
+                "AES-256-GCM decryption failed: The operation failed for an operation-specific reason",
+            ),
             EnvelopeError::Decompress => f.write_str("payload could not be decompressed"),
             EnvelopeError::TooLarge => {
                 write!(
@@ -293,7 +325,7 @@ pub fn open_value(payload: &[u8], keys: Option<&RunKeys>) -> Result<Vec<u8>, Env
             data = &decrypted;
         }
         PREFIX_SEALED => {
-            let keys = keys.ok_or(EnvelopeError::NoKey)?;
+            let keys = keys.ok_or(EnvelopeError::NoSealKey)?;
             decrypted = unseal(keys, rest)?;
             data = &decrypted;
         }
@@ -421,7 +453,11 @@ fn aes_encrypt(key: &[u8; KEY_LENGTH], nonce: &[u8; NONCE_LENGTH], data: &[u8]) 
 
 fn aes_decrypt(key: &[u8; KEY_LENGTH], data: &[u8]) -> Result<Vec<u8>, EnvelopeError> {
     if data.len() < NONCE_LENGTH + TAG_LENGTH {
-        return Err(EnvelopeError::Decrypt);
+        return Err(EnvelopeError::DecryptShort {
+            sealed: false,
+            min: NONCE_LENGTH + TAG_LENGTH,
+            len: data.len(),
+        });
     }
     let (nonce, sealed) = data.split_at(NONCE_LENGTH);
     Aes256Gcm::new(key.into())
@@ -431,6 +467,14 @@ fn aes_decrypt(key: &[u8; KEY_LENGTH], data: &[u8]) -> Result<Vec<u8>, EnvelopeE
 
 /// Opens `[ephemeral public key][nonce][ciphertext and tag]`.
 fn unseal(keys: &RunKeys, data: &[u8]) -> Result<Vec<u8>, EnvelopeError> {
+    let min = KEY_LENGTH + NONCE_LENGTH + TAG_LENGTH;
+    if data.len() < min {
+        return Err(EnvelopeError::DecryptShort {
+            sealed: true,
+            min,
+            len: data.len(),
+        });
+    }
     let (ephemeral, rest) = data
         .split_first_chunk::<KEY_LENGTH>()
         .ok_or(EnvelopeError::Decrypt)?;
@@ -438,7 +482,7 @@ fn unseal(keys: &RunKeys, data: &[u8]) -> Result<Vec<u8>, EnvelopeError> {
     let shared = keys.secret.diffie_hellman(&ephemeral);
     // WebCrypto refuses a low-order point's all-zero secret, so the core does too.
     if !shared.was_contributory() {
-        return Err(EnvelopeError::Decrypt);
+        return Err(EnvelopeError::KeyAgreement);
     }
     let key = content_key(shared.as_bytes(), &ephemeral, &keys.public);
     aes_decrypt(&key, rest)
@@ -519,6 +563,6 @@ mod tests {
         let keys = RunKeys::new(&[7; 32]);
         let mut sealed = vec![0u8; KEY_LENGTH + NONCE_LENGTH + TAG_LENGTH];
         sealed[..KEY_LENGTH].fill(0);
-        assert_eq!(unseal(&keys, &sealed), Err(EnvelopeError::Decrypt));
+        assert_eq!(unseal(&keys, &sealed), Err(EnvelopeError::KeyAgreement));
     }
 }
