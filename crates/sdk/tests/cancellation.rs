@@ -137,14 +137,37 @@ async fn times_out() -> Result<(String, String, String), workflow::Error> {
 /// aborts the loser once the race settles.
 #[workflow]
 async fn races() -> Result<String, workflow::Error> {
-    let winner = workflow::abort_scope(|signal| async move {
-        let slow = Box::pin(async move { wait_for_abort(signal).await });
-        let fast = Box::pin(async { quick(7).await.map(|value| value.to_string()) });
-        let futures: [std::pin::Pin<Box<dyn std::future::Future<Output = _>>>; 2] = [slow, fast];
-        workflow::future::race(futures).await
-    })
-    .await?;
-    Ok(winner)
+    let controller = AbortController::new();
+    let _abort = controller.abort_on_drop();
+    let signal = controller.signal();
+    let slow = Box::pin(async move { wait_for_abort(signal).await });
+    let fast = Box::pin(async { quick(7).await.map(|value| value.to_string()) });
+    let futures: [std::pin::Pin<Box<dyn std::future::Future<Output = _>>>; 2] = [slow, fast];
+    workflow::future::race(futures).await
+}
+
+/// Drops a guard, which aborts a step that holds its signal, and disarms
+/// another, whose step keeps running to its end; a child of the first
+/// controller aborts with it.
+#[workflow]
+async fn guards() -> Result<(String, String, String), workflow::Error> {
+    let dropped = AbortController::new();
+    let child = dropped.child();
+    let stopped = wait_for_abort(dropped.signal());
+    let child_stopped = wait_for_abort(child.signal());
+    let guard = dropped.abort_on_drop();
+    workflow::sleep(Duration::from_millis(50)).await;
+    drop(guard);
+    let kept = AbortController::new();
+    let finished = quick(3);
+    kept.abort_on_drop().disarm();
+    let stopped = stopped.await.unwrap_err();
+    let child_stopped = child_stopped.await.unwrap_err();
+    Ok((
+        format!("{}:{}", stopped.name(), stopped.message()),
+        format!("{}:{}", child_stopped.name(), child_stopped.message()),
+        format!("{}:{}", finished.await?, kept.signal().is_aborted()),
+    ))
 }
 
 /// How many times [`count`] ran.
@@ -278,6 +301,22 @@ async fn races_abort_their_losers() {
         .unwrap();
     assert_eq!(winner, "7");
     assert_eq!(abort_receipts(&world, run.run_id()).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dropped_guards_abort_their_steps() {
+    let (world, client) = worker();
+    let run = client.start(guards, ()).await.unwrap();
+    let (stopped, child, kept) = tokio::time::timeout(Duration::from_secs(30), run.return_value())
+        .await
+        .expect("the guarded steps stopped")
+        .unwrap();
+    // A step that returns its AbortError fails for good.
+    assert_eq!(stopped, "FatalError:Aborted: The operation was aborted.");
+    assert_eq!(child, "FatalError:Aborted: The operation was aborted.");
+    assert_eq!(kept, "3:false");
+    // The dropped guard's abort and its child's, once each.
+    assert_eq!(abort_receipts(&world, run.run_id()).await, 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

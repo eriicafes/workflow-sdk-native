@@ -112,15 +112,16 @@ async fn race_any_timeout(
         }
     };
     trace.push(format!("timeout:{timed}"));
-    // `abort_scope` racing a step with a sleep, then awaiting the step.
+    // A guarded race of a step with a sleep, then an await of the step.
     let mut work = counted(format!("{key}:scope"), step_ms);
-    let scoped = workflow::abort_scope(|_signal| async {
+    let scoped = {
+        let controller = workflow::AbortController::new();
+        let _abort = controller.abort_on_drop();
         match select(&mut work, workflow::sleep(Duration::from_millis(sleep_ms))).await {
             Either::Left(value) => value.map(|_| "step"),
             Either::Right(()) => work.await.map(|_| "sleep"),
         }
-    })
-    .await?;
+    }?;
     trace.push(format!("scope:{scoped}"));
     workflow::sleep(Duration::from_millis(1)).await;
     Ok(trace)

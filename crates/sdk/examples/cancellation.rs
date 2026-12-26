@@ -1,4 +1,4 @@
-//! Races two steps and stops the loser: the scope aborts the signal both
+//! Races two steps and stops the loser: a guard aborts the signal both
 //! steps took once the race settles, and a step gives up on a durable
 //! timeout.
 //!
@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use workflow::{AbortSignal, Registry, step, workflow};
+use workflow::{AbortController, AbortSignal, Registry, step, workflow};
 
 /// Answers after `delay`, or gives up for good once its signal aborts.
 #[step]
@@ -31,13 +31,16 @@ async fn lookup(
 
 #[workflow]
 async fn fastest() -> Result<String, workflow::Error> {
-    let winner = workflow::abort_scope(|signal| {
+    let winner = {
+        let controller = AbortController::new();
+        // Aborts the controller at the end of the block, stopping the loser.
+        let _abort = controller.abort_on_drop();
         workflow::future::race([
-            lookup("cache".into(), 50, signal.clone()),
-            lookup("database".into(), 60_000, signal),
+            lookup("cache".into(), 50, controller.signal()),
+            lookup("database".into(), 60_000, controller.signal()),
         ])
-    })
-    .await?;
+        .await?
+    };
     // A durable timeout: every replay times out at the same point.
     let late = lookup(
         "archive".into(),

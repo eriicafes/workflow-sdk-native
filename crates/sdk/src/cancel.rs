@@ -12,6 +12,13 @@
 //! Workflow code waits on a signal with [`AbortSignal::aborted`], or runs a
 //! future until the signal aborts with [`AbortSignal::run`].
 //!
+//! The controller and its signal keep the Workflow SDK's shape, with the
+//! helpers Rust's cancellation tokens have on top:
+//! [`AbortController::abort_on_drop`] returns a guard that aborts the
+//! controller when it is dropped, such as when a race settles or a panic
+//! unwinds, and [`AbortController::child`] a controller that aborts with
+//! its parent.
+//!
 //! A step's signal argument follows the abort as the step runs, and step
 //! code aborts a controller argument, which records the abort, with the
 //! payload and stream the core gives it, for the workflow before the
@@ -25,7 +32,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
@@ -71,6 +78,21 @@ use crate::worlds::{HooksGetByTokenInput, StreamRef, StreamsGetChunksInput, Worl
 ///     answer
 /// }
 /// ```
+///
+/// [`abort_on_drop`](Self::abort_on_drop) aborts it however the code that
+/// holds the guard ends, early returns and `?` included:
+///
+/// ```ignore
+/// let answer = {
+///     let controller = workflow::AbortController::new();
+///     let _abort = controller.abort_on_drop();
+///     workflow::future::race([
+///         search_engine_a(query.clone(), controller.signal()),
+///         search_engine_b(query, controller.signal()),
+///     ])
+///     .await?
+/// };
+/// ```
 #[derive(Clone)]
 pub struct AbortController {
     signal: AbortSignal,
@@ -100,6 +122,83 @@ impl AbortController {
     /// Aborts the signal with a reason. Aborting it again does nothing.
     pub fn abort_with(&self, reason: Error) {
         abort(&self.signal.inner, Some(reason), true);
+    }
+
+    /// Returns a guard that aborts the controller when it is dropped, as
+    /// tokio-util's `AbortOnDropHandle` aborts its task: at the end of its
+    /// scope, on an early return or `?`, and when a panic unwinds through
+    /// it. [`AbortOnDrop::disarm`] drops it without aborting, such as once
+    /// the work it guards succeeded.
+    ///
+    /// Bind the guard to a name, such as `_abort` or `guard`:
+    /// `let _ = controller.abort_on_drop();` drops it, and aborts the
+    /// controller, at once.
+    ///
+    /// In workflow code the guard does nothing while the replay is being
+    /// torn down, at the end of a delivery or when the run is cancelled, so
+    /// dropping the workflow records no abort.
+    pub fn abort_on_drop(&self) -> AbortOnDrop {
+        AbortOnDrop {
+            controller: Some(self.clone()),
+        }
+    }
+
+    /// Returns a controller whose signal aborts when this one aborts, with
+    /// its reason, as tokio-util's `CancellationToken::child_token` does;
+    /// aborting the child leaves this one as it is. A child of a controller
+    /// that already aborted is aborted.
+    ///
+    /// In workflow code the child is durable as any controller is, and its
+    /// abort is recorded when its parent's is, so a step that holds the
+    /// child's signal stops too.
+    pub fn child(&self) -> AbortController {
+        let child = AbortController::new();
+        let mut state = self.signal.inner.lock();
+        if state.aborted {
+            let reason = state.reason.clone();
+            drop(state);
+            abort(&child.signal.inner, reason, true);
+        } else {
+            state.linked.push(child.signal.inner.clone());
+        }
+        child
+    }
+}
+
+/// Aborts its [`AbortController`] when it is dropped: see
+/// [`AbortController::abort_on_drop`].
+#[must_use = "the guard aborts its controller when it is dropped: bind it to a name such as `_abort`"]
+pub struct AbortOnDrop {
+    controller: Option<AbortController>,
+}
+
+impl AbortOnDrop {
+    /// Drops the guard without aborting, and returns its controller.
+    pub fn disarm(mut self) -> AbortController {
+        self.controller
+            .take()
+            .expect("a guard holds its controller until it is dropped")
+    }
+}
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        let Some(controller) = self.controller.take() else {
+            return;
+        };
+        // A replay being torn down has stopped where it was.
+        if with_replay(|replay| replay.closing.get()).unwrap_or(false) {
+            return;
+        }
+        controller.abort();
+    }
+}
+
+impl std::fmt::Debug for AbortOnDrop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AbortOnDrop")
+            .field("controller", &self.controller)
+            .finish()
     }
 }
 
@@ -138,7 +237,12 @@ impl AbortSignal {
 
     /// Returns a signal that aborts once any of `signals` aborts, with its
     /// reason, as the Workflow SDK's `AbortSignal.any(signals)` does. A
-    /// step that takes it follows each of them.
+    /// step that takes it follows each of them whose abort is recorded: the
+    /// signals of controllers made in workflow code, and the composites of
+    /// them. A signal aborted only in this process, such as one made outside
+    /// workflow code, is followed by workflow code but not by steps: an
+    /// abort of it before the step is scheduled reaches the step, a later
+    /// one does not.
     pub fn any(signals: impl IntoIterator<Item = AbortSignal>) -> AbortSignal {
         let signals: Vec<AbortSignal> = signals.into_iter().collect();
         let mut sources = Vec::new();
@@ -154,6 +258,7 @@ impl AbortSignal {
             stream: String::new(),
             sources,
             state: Mutex::default(),
+            timer: OnceLock::new(),
         });
         for signal in &signals {
             let mut state = signal.inner.lock();
@@ -172,7 +277,13 @@ impl AbortSignal {
     /// has passed. In workflow code it is durable: a controller's signal
     /// aborted by a durable timer, which every replay fires at the same
     /// point, whereas the Workflow SDK refuses `AbortSignal.timeout()`
-    /// there. Elsewhere it is a timer of the process.
+    /// there; each call records a wait, which wakes the run once when it
+    /// fires, so a timeout made in a loop leaves one per iteration.
+    ///
+    /// Elsewhere it is a timer of the process: a Tokio timer on the current
+    /// runtime, stopped once every clone of the signal is dropped, and
+    /// outside a runtime one of the SDK's timer thread, which serves every
+    /// such timeout.
     pub fn timeout(duration: Duration) -> AbortSignal {
         if let Some(signal) = with_replay(|replay| {
             let inner = durable(replay)?;
@@ -195,24 +306,17 @@ impl AbortSignal {
         }
         let inner = Inner::local();
         let weak = Arc::downgrade(&inner);
-        let fire = move || {
-            if let Some(inner) = weak.upgrade() {
-                abort(&inner, Some(timeout_error()), false);
-            }
-        };
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
-                runtime.spawn(async move {
+                let task = runtime.spawn(async move {
                     tokio::time::sleep(duration).await;
-                    fire();
+                    if let Some(inner) = weak.upgrade() {
+                        abort(&inner, Some(timeout_error()), false);
+                    }
                 });
+                let _ = inner.timer.set(task.abort_handle());
             }
-            Err(_) => {
-                std::thread::spawn(move || {
-                    std::thread::sleep(duration);
-                    fire();
-                });
-            }
+            Err(_) => timer_thread::add(std::time::Instant::now() + duration, weak),
         }
         AbortSignal { inner }
     }
@@ -243,6 +347,7 @@ impl AbortSignal {
     pub fn aborted(&self) -> Aborted {
         Aborted {
             inner: self.inner.clone(),
+            id: WAITER_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
 
@@ -271,10 +376,15 @@ impl std::fmt::Debug for AbortSignal {
 }
 
 /// The future of [`AbortSignal::aborted`]: the signal's reason once it
-/// aborts.
+/// aborts. Dropping it removes its waker from the signal.
 pub struct Aborted {
     inner: Arc<Inner>,
+    /// The waiter's ID, which its waker is registered under.
+    id: u64,
 }
+
+/// The IDs of [`Aborted`] waiters.
+static WAITER_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Future for Aborted {
     type Output = Error;
@@ -284,36 +394,19 @@ impl Future for Aborted {
         if state.aborted {
             return Poll::Ready(reason_of(&state));
         }
-        if !state.wakers.iter().any(|waker| waker.will_wake(cx.waker())) {
-            state.wakers.push(cx.waker().clone());
+        match state.wakers.iter_mut().find(|(id, _)| *id == self.id) {
+            Some((_, waker)) if waker.will_wake(cx.waker()) => {}
+            Some((_, waker)) => *waker = cx.waker().clone(),
+            None => state.wakers.push((self.id, cx.waker().clone())),
         }
         Poll::Pending
     }
 }
 
-/// Runs `body` with a fresh signal, and aborts the signal once `body`
-/// returns, so the steps it handed the signal and still runs stop, as
-/// go-workflow's `ErrGroupWithContext` cancels its members. Racing steps
-/// with it cancels the race's losers:
-///
-/// ```ignore
-/// let fastest = workflow::abort_scope(|signal| {
-///     workflow::future::race([
-///         fetch_from(Region::Us, signal.clone()),
-///         fetch_from(Region::Eu, signal),
-///     ])
-/// })
-/// .await;
-/// ```
-pub async fn abort_scope<F, Fut>(body: F) -> Fut::Output
-where
-    F: FnOnce(AbortSignal) -> Fut,
-    Fut: Future,
-{
-    let controller = AbortController::new();
-    let output = body(controller.signal()).await;
-    controller.abort();
-    output
+impl Drop for Aborted {
+    fn drop(&mut self) {
+        self.inner.lock().wakers.retain(|(id, _)| *id != self.id);
+    }
 }
 
 /// A signal's state, which its clones share.
@@ -327,15 +420,22 @@ struct Inner {
     /// The recorded signals a composite follows.
     sources: Vec<Arc<Inner>>,
     state: Mutex<State>,
+    /// The Tokio timer of a timeout made outside workflow code, stopped
+    /// when the signal is dropped.
+    timer: OnceLock<tokio::task::AbortHandle>,
 }
 
 #[derive(Default)]
 struct State {
     aborted: bool,
     reason: Option<Error>,
-    wakers: Vec<Waker>,
+    /// The wakers of the [`Aborted`] futures that wait, by their ID.
+    wakers: Vec<(u64, Waker)>,
     /// The composites that follow the signal.
     children: Vec<Weak<Inner>>,
+    /// The signals of the controller's children, whose aborts are recorded
+    /// with its own.
+    linked: Vec<Arc<Inner>>,
 }
 
 impl Inner {
@@ -345,6 +445,7 @@ impl Inner {
             stream: String::new(),
             sources: Vec::new(),
             state: Mutex::default(),
+            timer: OnceLock::new(),
         })
     }
 
@@ -354,6 +455,7 @@ impl Inner {
             stream,
             sources: Vec::new(),
             state: Mutex::default(),
+            timer: OnceLock::new(),
         })
     }
 
@@ -372,6 +474,14 @@ impl Inner {
             .iter()
             .map(|source| (source.token.clone(), source.stream.clone()))
             .collect()
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer.get() {
+            timer.abort();
+        }
     }
 }
 
@@ -400,7 +510,7 @@ fn durable(replay: &Replay) -> Option<Arc<Inner>> {
 /// workflow code is recorded by the core, and one made in step code is
 /// recorded for the workflow before the step's result.
 fn abort(inner: &Arc<Inner>, reason: Option<Error>, record: bool) {
-    let (wakers, children) = {
+    let (wakers, children, linked) = {
         let mut state = inner.lock();
         if state.aborted {
             return;
@@ -410,15 +520,20 @@ fn abort(inner: &Arc<Inner>, reason: Option<Error>, record: bool) {
         (
             std::mem::take(&mut state.wakers),
             std::mem::take(&mut state.children),
+            std::mem::take(&mut state.linked),
         )
     };
-    for waker in wakers {
+    for (_, waker) in wakers {
         waker.wake();
     }
     for child in children {
         if let Some(child) = child.upgrade() {
             abort(&child, reason.clone(), false);
         }
+    }
+    // A child controller's abort is recorded as its own.
+    for child in linked {
+        abort(&child, reason.clone(), true);
     }
     if !record || inner.token.is_empty() {
         return;
@@ -694,6 +809,7 @@ impl AbortSignal {
             stream: wire.stream_name,
             sources,
             state: Mutex::default(),
+            timer: OnceLock::new(),
         });
         if wire.aborted {
             let reason = wire.reason.map(|Raw(text)| Error::from_devalue(&text));
@@ -899,6 +1015,89 @@ fn read_frames(bytes: &[u8], keys: Option<&RunKeys>) -> Option<Option<Error>> {
     None
 }
 
+/// The thread that fires the timeouts made outside a Tokio runtime: one
+/// for every such timeout, started with the first.
+mod timer_thread {
+    use std::collections::BinaryHeap;
+    use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+    use std::sync::{Mutex, OnceLock, Weak};
+    use std::time::Instant;
+
+    use super::{Inner, abort, timeout_error};
+
+    /// A timeout due at its instant.
+    struct Due(Instant, Weak<Inner>);
+
+    impl PartialEq for Due {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+
+    impl Eq for Due {}
+
+    impl PartialOrd for Due {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    impl Ord for Due {
+        /// The earliest first, in a max-heap.
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            other.0.cmp(&self.0)
+        }
+    }
+
+    static TIMERS: OnceLock<Mutex<Sender<Due>>> = OnceLock::new();
+
+    /// Aborts `signal` with a `TimeoutError` at `at`, unless it is dropped
+    /// first.
+    pub(super) fn add(at: Instant, signal: Weak<Inner>) {
+        let sender = TIMERS.get_or_init(|| {
+            let (sender, receiver) = mpsc::channel::<Due>();
+            std::thread::Builder::new()
+                .name("workflow-timeouts".to_owned())
+                .spawn(move || run(receiver))
+                .expect("the system cannot start a thread");
+            Mutex::new(sender)
+        });
+        let _ = sender
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .send(Due(at, signal));
+    }
+
+    fn run(receiver: mpsc::Receiver<Due>) {
+        let mut due = BinaryHeap::new();
+        loop {
+            let next = due.peek().map(|Due(at, _)| *at);
+            let received = match next {
+                Some(at) => receiver.recv_timeout(at.saturating_duration_since(Instant::now())),
+                None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match received {
+                Ok(timer) => {
+                    // Timeouts whose signals are gone are dropped.
+                    due.retain(|Due(_, signal)| signal.strong_count() > 0);
+                    due.push(timer);
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            let now = Instant::now();
+            while due.peek().is_some_and(|Due(at, _)| *at <= now) {
+                let Some(Due(_, signal)) = due.pop() else {
+                    break;
+                };
+                if let Some(inner) = signal.upgrade() {
+                    abort(&inner, Some(timeout_error()), false);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -956,6 +1155,76 @@ mod tests {
             crate::devalue::from_str(&crate::devalue::to_string(&AbortController::new()).unwrap())
                 .unwrap();
         assert!(!fresh.signal().is_aborted());
+    }
+
+    #[test]
+    fn guards_abort_unless_disarmed() {
+        let controller = AbortController::new();
+        let guard = controller.abort_on_drop();
+        assert!(!controller.signal().is_aborted());
+        drop(guard);
+        assert!(controller.signal().is_aborted());
+
+        let controller = AbortController::new();
+        let kept = controller.abort_on_drop().disarm();
+        assert!(!kept.signal().is_aborted());
+
+        let controller = AbortController::new();
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _abort = controller.abort_on_drop();
+            panic!("the work failed");
+        }));
+        assert!(unwound.is_err());
+        assert!(controller.signal().is_aborted());
+    }
+
+    #[test]
+    fn children_abort_with_their_parent() {
+        let parent = AbortController::new();
+        let child = parent.child();
+        let grandchild = child.child();
+        child.abort_with(Error::new("child"));
+        assert!(!parent.signal().is_aborted());
+        assert_eq!(grandchild.signal().reason().unwrap().message(), "child");
+
+        let other = parent.child();
+        parent.abort_with(Error::new("parent"));
+        assert_eq!(other.signal().reason().unwrap().message(), "parent");
+        assert_eq!(child.signal().reason().unwrap().message(), "child");
+        let late = parent.child();
+        assert_eq!(late.signal().reason().unwrap().message(), "parent");
+    }
+
+    #[test]
+    fn dropped_waiters_leave_no_waker() {
+        let controller = AbortController::new();
+        let signal = controller.signal();
+        let mut cx = Context::from_waker(Waker::noop());
+        for _ in 0..10 {
+            let mut waiting = Box::pin(signal.aborted());
+            assert!(waiting.as_mut().poll(&mut cx).is_pending());
+            assert!(waiting.as_mut().poll(&mut cx).is_pending());
+        }
+        assert!(signal.inner.lock().wakers.is_empty());
+    }
+
+    #[test]
+    fn timeouts_abort_outside_a_runtime() {
+        let signal = AbortSignal::timeout(Duration::from_millis(10));
+        let dropped = Arc::downgrade(&AbortSignal::timeout(Duration::from_millis(10)).inner);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(signal.reason().unwrap().name(), "TimeoutError");
+        assert!(dropped.upgrade().is_none());
+    }
+
+    #[tokio::test]
+    async fn timeouts_stop_their_timer_when_dropped() {
+        let signal = AbortSignal::timeout(Duration::from_secs(3600));
+        let timer = signal.inner.timer.get().unwrap().clone();
+        assert!(!timer.is_finished());
+        drop(signal);
+        tokio::task::yield_now().await;
+        assert!(timer.is_finished());
     }
 
     #[tokio::test]

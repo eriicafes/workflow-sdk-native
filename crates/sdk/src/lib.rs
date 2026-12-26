@@ -190,7 +190,7 @@ pub use api::{
     create_hook, create_hook_with, get_workflow_metadata, now, random, random_bytes,
     set_attributes, set_attributes_with, sleep, sleep_until, uuid,
 };
-pub use cancel::{AbortController, AbortSignal, Aborted, abort_scope};
+pub use cancel::{AbortController, AbortOnDrop, AbortSignal, Aborted};
 #[cfg(feature = "handlers")]
 pub use client::resume_webhook;
 pub use client::{Client, Run, WorkflowRunStatus, get_run, resume_hook, set_world};

@@ -434,16 +434,24 @@ async fn search(engine: String, query: String, signal: workflow::AbortSignal) ->
 
 #[workflow]
 async fn fastest(query: String) -> Result<String, workflow::Error> {
-    // The first answer wins; the scope aborts its signal, stopping the other search.
-    workflow::abort_scope(|signal| {
-        workflow::future::race([
-            search("a".into(), query.clone(), signal.clone()),
-            search("b".into(), query, signal),
-        ])
-    })
+    // The first answer wins; dropping the guard aborts the signal, stopping
+    // the other search.
+    let controller = workflow::AbortController::new();
+    let _abort = controller.abort_on_drop();
+    workflow::future::race([
+        search("a".into(), query.clone(), controller.signal()),
+        search("b".into(), query, controller.signal()),
+    ])
     .await
 }
 ```
+
+`controller.abort_on_drop()` returns a guard that aborts the controller when
+it is dropped, at the end of its scope, on `?` or when a panic unwinds; bind
+it to a name such as `_abort`, since `let _ = controller.abort_on_drop();`
+aborts at once, and call `guard.disarm()` to keep the steps running after a
+success. `controller.child()` returns a controller that aborts with its
+parent.
 
 `signal.aborted()` waits for the abort and returns its reason,
 `signal.run(future)` runs a future until the signal aborts, and
