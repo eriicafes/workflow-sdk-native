@@ -163,6 +163,9 @@ const IN_BAND_FENCE_MISSING: &str = "Spec version 9 runs require the in-band wri
 /// [`BATCH_EVENT_ALLOWANCE`] for each event besides its payload.
 const MAX_BATCH_BYTES: usize = 512 * 1024;
 const BATCH_EVENT_ALLOWANCE: usize = 1024;
+/// The most events a speculative creation batch holds, as the SDK's
+/// `MAX_BATCH_EVENTS`.
+const SPECULATIVE_BATCH_EVENTS: usize = 16;
 /// The most values one `Random` command draws.
 const MAX_RANDOM_DRAWS: u32 = 1 << 16;
 /// The most step messages one `queue.queueBatch` carries.
@@ -1567,6 +1570,28 @@ impl OrchestratorDelivery {
                 .zip(&inline)
                 .filter(|(_, inline)| **inline)
                 .all(|(step, _)| self.max_retries(&step.name) > 0);
+        // Run-ahead's speculative creation: the outcomes the workflow took
+        // ahead go in the batch creating its next inline steps, whose bodies
+        // start while it is written, as the SDK's `writeCreationAhead`, when
+        // each step allows retries, the batch is one write, and the steps
+        // after the first stay within the run-ahead depth beside the
+        // outcomes it carries.
+        let speculative = !self.ahead.is_empty()
+            && !self.start.optimizations.optimistic_inline_start_disabled()
+            && self.create_batch
+            && failed.is_empty()
+            && pass.waits.is_empty()
+            && pass.attributes.is_empty()
+            && !steps.is_empty()
+            && steps.len() <= SPECULATIVE_BATCH_EVENTS
+            && inline.iter().all(|inline| *inline)
+            && steps
+                .iter()
+                .map(|step| BATCH_EVENT_ALLOWANCE + step.input.0.len())
+                .sum::<usize>()
+                <= MAX_BATCH_BYTES
+            && self.ahead.len() + steps.len() - 1 <= self.run_ahead_depth() as usize
+            && steps.iter().all(|step| self.max_retries(&step.name) > 0);
         let first_inline = self.inline_queue.len();
         let mut events = Vec::new();
         self.wrote_attributes = !pass.attributes.is_empty() || !failed.is_empty();
@@ -1672,8 +1697,8 @@ impl OrchestratorDelivery {
         let chunk = chunks.remove(0);
         let call = self.create_batch(chunk);
         self.state = State::Declare { rest: chunks };
-        let start = if optimistic {
-            self.start_optimistically(now, first_inline)
+        let start = if optimistic || speculative {
+            self.start_optimistically(now, first_inline, speculative)
         } else {
             Vec::new()
         };
@@ -1691,8 +1716,15 @@ impl OrchestratorDelivery {
     /// SDK's turbo starts a body whose creation-bearing start is in flight.
     /// Their outcomes are written once the batch commits them, and dropped
     /// when it does not. A step whose input the state context cannot read
-    /// waits for the batch, as without turbo.
-    fn start_optimistically(&mut self, now: Timestamp, first_inline: usize) -> Vec<StepInvocation> {
+    /// waits for the batch, as without turbo. Run-ahead's `speculative`
+    /// creation starts the bodies with the starts the batch carries, as the
+    /// SDK's preclaimed starts, where turbo's start optimistically.
+    fn start_optimistically(
+        &mut self,
+        now: Timestamp,
+        first_inline: usize,
+        speculative: bool,
+    ) -> Vec<StepInvocation> {
         let queued: Vec<InlineRun> = self.inline_queue.drain(first_inline..).collect();
         let mut start = Vec::new();
         for mut run in queued {
@@ -1705,8 +1737,8 @@ impl OrchestratorDelivery {
                 self.inline_queue.push_back(run);
                 continue;
             }
-            run.preclaimed = false;
-            run.optimistic = true;
+            run.preclaimed = speculative;
+            run.optimistic = !speculative;
             run.code_started = Some(now);
             let mut invocation = self.invocation(&run);
             invocation.started_at = now;

@@ -1,6 +1,6 @@
 {
   "name": "a batch that refuses the outcome the workflow ran ahead of refuses the start it decided from it, and the delivery ends as a refused outcome write ends it",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); @workflow/core 5.13.0 runtime/spec9/delivery.js > runEndedUnderReplay",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); @workflow/core 5.13.0 runtime/spec9/delivery.js > runEndedUnderReplay; runtime/spec9/step-executor.js > BatchStartReports",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
@@ -366,6 +366,37 @@
       "turn": {
         "actions": [
           {
+            "type": "startStep",
+            "run": {
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "workflowName": "order",
+              "deploymentId": "",
+              "startedAt": 1742984105126,
+              "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "url": "",
+              "encryption": false,
+              "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user",
+              "specVersion": 9
+            },
+            "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+            "stepName": "charge",
+            "input": "ZGV2bFtbN11d",
+            "attempt": 1,
+            "maxAttempts": 3,
+            "startedAt": 1742984115076,
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 1,
+              "eventCount": 4,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
+          },
+          {
             "type": "worldCall",
             "id": 6,
             "call": {
@@ -483,12 +514,33 @@
         ]
       },
       "turn": {
+        "actions": []
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "stepDone",
+            "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+            "outcome": {
+              "type": "completed",
+              "output": "ZGV2bFsyXQ=="
+            }
+          }
+        ]
+      },
+      "turn": {
         "actions": [
           {
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "errors": [
+              "Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log: step step_01JQ8Z5K3M6G4WXDR51YHYTE1D (charge) of run wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+            ]
           }
         ]
       }

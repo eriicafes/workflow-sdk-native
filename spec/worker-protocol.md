@@ -543,7 +543,20 @@ SDK's replay does:
 - Another orchestrator wrote first (`in_band_superseded`): `Redeliver{after:
   1000}`, without retrying the write.
 - A transient failure (`throttled`, or the codes `resource_exhausted`,
-  `internal`, `deadline_exceeded` and `cancelled`): `Retry`.
+  `internal`, `deadline_exceeded` and `cancelled`): `Retry`. A write that
+  failed without an answer (code `internal` or `deadline_exceeded`, with no
+  sentinel and none of the SDK's refusal classes as its `name`) may have
+  committed, and goes out again first with the same fence, as the SDK's
+  in-band writer resends it: after a timer whose delay doubles from 250 ms
+  up to 4 seconds, or the World's `retryAfter` when longer, while the next
+  attempt goes out within a minute of its first failure, each logged as
+  the SDK's warning `In-band write failed; sending it again` (with
+  `attempt`, `delayMs`, `errorName` when the error names a class, and
+  `errorMessage`; the SDK's `status` isn't in `WorldError`), and a later
+  success as its info `In-band write committed after sending it again`. A
+  resend whose first attempt did commit is refused as superseded. The core
+  knows no invocation deadline, so it doesn't stop resending at the SDK's
+  `getRuntimeDeadline` less the inline margin.
 - A refusal that may mean the run ended under the delivery
   (`entity_conflict` or `run_expired`): the orchestrator reads the run again
   (`runs.get`). A run that ended, or a read the World refuses with
@@ -792,11 +805,19 @@ again, `run_expired` acknowledges it).
 
 #### Running ahead
 
+The SDK pipelines its run-ahead writes: it keeps several in flight,
+coalesces outcomes into one batch behind a write in flight, observes which
+hooks the workflow awaits, and records `workflow.run_ahead.*` span
+attributes. The core makes one write at a time and reports no run-ahead
+span attributes, so where the SDK has several writes in flight the core's
+log holds the same events in fewer, later batches.
+
 On a World whose batches stop at a refused outcome, with `createBatch` (one
 that declares `batchOutcomeBarrier`, and every Store World, whose writes the
-core decides), the core hands a completed inline attempt's result to
-the workflow before its `step_completed` is written, as the SDK's
-run-ahead does, and writes the outcome first in the delivery's next write:
+core decides), the core hands an inline attempt's result to the workflow before its
+`step_completed` (or, for an attempt that failed for good, `step_failed`)
+is written, as the SDK's run-ahead does, and writes the outcome first in
+the delivery's next write:
 in one batch with the declarations the workflow then makes, such as the
 next step's `step_started`, or with the run's `run_completed` or
 `run_failed`. A sequence of inline steps then costs one write per step
@@ -808,16 +829,20 @@ default, at most 16, `0` for never), as the SDK's `WORKFLOW_RUN_AHEAD_DEPTH`
 bounds its unconfirmed outcomes, and not again in a delivery whose replay
 diverged, as the SDK stops running ahead once a delivery restarts. The core
 makes one write at a time, so on a World without the barrier running ahead
-would save no write, and the core doesn't. It runs ahead only when every
-attempt that returned completed, the workflow the SDK holds is in step with
+would save no write, and the core doesn't. It runs ahead only when no
+attempt that returned is to be retried, the workflow the SDK holds is in step with
 the log (no write reported another
 writer's events since, none was reported incompletely), the replay budget
 and the event ceiling allow the pass, the inline window has not ended (past
 it the next pass hands off, so the outcomes are written first), and the
 boundary is inert: every step
 the log leaves open runs in this delivery, and the run has no open hook
-(its start hook included, until disposed), wait, rate limit call or lock
-call. No other writer can then commit an event that gives the workflow a
+(its start hook included, until disposed), rate limit call or lock call,
+and no open wait due by the end of run-ahead's wait window: the earlier of
+now and the inline window's end, plus `Limits.openWaitClockSkew`
+(`WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS`, 30 seconds by default, at least 1
+second), as the SDK's `getRunAheadWaitWindowEndMs`; a wait due later can't
+fire before the write. No other writer can then commit an event that gives the workflow a
 job, so an event that lands before the batch, such as an attribute write or
 the run's cancellation, changes nothing the workflow took, and a replay of
 the log in slot order takes the same jobs in the same order. Elsewhere the
@@ -862,7 +887,16 @@ reports from the slots it skipped are merged as for any write.
 
 Nothing the workflow does becomes visible before the outcome commits: the
 steps it starts run, their messages and the delivery's end go out, only
-after the batch's answer. The timer of a wait the workflow creates goes
+after the batch's answer, except the inline steps it creates
+speculatively. A pass that declares only inline steps that allow retries,
+at most 16 of them and 512 KiB with their allowances, within the depth,
+while outcomes are written ahead and optimistic inline starts are on,
+starts their bodies while the batch that writes the outcomes and creates
+them goes out, as the SDK's speculative creation does
+(`writeCreationAhead`), with the `preclaimedStart` latency. When the World
+refuses the batch or another writer's event displaces it, the core drops
+their outcomes, logs the SDK's `START_REFUSED_WARNING` in `errors` for a
+start the log doesn't hold, and runs them again from the fresh load. The timer of a wait the workflow creates goes
 before it, as a new wait's timer always does, and a timer that finds no
 wait does nothing. A delivery that stops before the batch commits leaves
 the step started inline without a result, which the next orchestrator runs

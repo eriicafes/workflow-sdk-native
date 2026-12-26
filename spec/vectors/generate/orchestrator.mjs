@@ -19,6 +19,7 @@ const { stepDispatchIdempotencyKey } = await import(`${SDK}/@workflow/core/dist/
 const { computeStepLatencyTracking, computeStepLatencyEventData } = await import(`${SDK}/@workflow/core/dist/runtime/step-latency.js`);
 const { reportedDivergenceEventIds } = await import(`${SDK}/@workflow/core/dist/runtime/replay-recovery-reporter.js`);
 const { isTurboFirstDeliveryAgeAdmitted } = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
+const constants = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
 const { formatErrorCauseChain } = await import(`${SDK}/@workflow/core/dist/types.js`);
 
 mkdirSync(OUT, { recursive: true });
@@ -1967,6 +1968,24 @@ async function failWith(v, error, eventCount, seqInBand, errorCode = 'USER_ERROR
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' });
 }
+// The in-band writer sends a write that failed with a retryable World error
+// again with the same count, after a backoff doubling up to its cap, until
+// the next attempt would go out past the window after its first failure; each
+// attempt fails with `error`, logged as the writer logs it.
+function resendUntilWindowEnds(v, write, error) {
+  const first = v.now;
+  for (let attempt = 1; ; attempt++) {
+    const delayMs = Math.min(constants.IN_BAND_WRITE_RESEND_BASE_DELAY_MS * 2 ** (attempt - 1), constants.IN_BAND_WRITE_RESEND_MAX_DELAY_MS);
+    if (v.now + delayMs > first + constants.IN_BAND_WRITE_RESEND_WINDOW_MS) return;
+    v.log({ level: 'warn', message: 'In-band write failed; sending it again', attributes: { workflowRunId: RUN_ID, attempt, delayMs, errorMessage: error.err.message } });
+    const timer = { id: ++v.id, at: v.now + delayMs };
+    v.turn.actions.push({ type: 'timer', ...timer });
+    v.now = timer.at;
+    v.feed({ type: 'fired', id: timer.id });
+    const [again] = v.calls(write);
+    v.answer(again, error);
+  }
+}
 const worldErr = (code, message, sentinel) => ({ err: { code, message, ...(sentinel ? { sentinel } : {}) } });
 const worldError = (message, status) => new errs.WorkflowWorldError(message, { status });
 const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.cause = noStack(cause); return e; };
@@ -2070,9 +2089,11 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.replay(activation());
   v.command(schedule(), scheduled(ids[0]));
   v.replayed({ type: 'suspended' });
-  const [b] = v.calls(call.batch([newEvent('step_created', stepCreatedData(STEP, true), ids[0])], 2, 2));
+  const batch = call.batch([newEvent('step_created', stepCreatedData(STEP, true), ids[0])], 2, 2);
+  const [b] = v.calls(batch);
   v.answer(b, worldErr('internal', 'server down'));
-  v.done({ type: 'retry', message: 'events.createBatch failed: server down' }).write(`${SPEC9} > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError`);
+  resendUntilWindowEnds(v, batch, worldErr('internal', 'server down'));
+  v.done({ type: 'retry', message: 'events.createBatch failed: server down' }).write(`${SPEC9} > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError; in-band-writer.js > InBandWriter (resend)`);
 }
 {
   const v = new Vector('orchestrator-world-refused', 'a World refusal during the replay that no retry fixes fails the run with it', deliveryStart());
@@ -3387,10 +3408,13 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   const ahead1 = { eventType: 'step_completed', correlationId: s1, createdAt: NOW, occurredAt: NOW };
   const telemetry2 = latency({ events: [...log, createdEvents[s1], ahead1], retained: true });
   const start2 = newEvent('step_started', inlineStartedData(), s2);
+  // The next step's body starts while the batch carrying its start is
+  // written, as the SDK's speculative creation, and returns before the
+  // batch's answer: its outcome waits for it.
+  startAhead(v, runStep(s2, 1, NOW));
   const [b] = v.calls(call.batch([done1, start2], 3, 3));
-  v.answer(b, batchResult([event('step_completed', done1.data, NOW, s1), inlineStarted(s2)]));
-  v.steps(runStep(s2, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[2]') });
+  v.answer(b, batchResult([event('step_completed', done1.data, NOW, s1), inlineStarted(s2)]));
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
   v.replayed({ type: 'completed', output: val('[1]') });
   const done2 = newEvent('step_completed', { ...completedData('[2]'), ...telemetry2 }, s2);
@@ -3416,11 +3440,18 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
+  // The next step's body starts while the batch is written: the delivery
+  // waits for it and drops its outcome, as the SDK reports a start the
+  // World's answer refused.
+  const ahead1 = { eventType: 'step_completed', correlationId: s1, createdAt: NOW, occurredAt: NOW };
+  startAhead(v, spanLatency(runStep(s2, 1, NOW), latency({ events: [...log, createdEvents[s1], ahead1], retained: true })));
   const [b] = v.calls(call.batch([newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1), newEvent('step_started', inlineStartedData(), s2)], 3, 3));
   v.answer(b, ok({ eventBatch: { results: [err('run_expired', 'run is cancelled'), err('batch-earlier-position-failed', 'An earlier outcome in this batch was refused')] } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run({ status: 'cancelled' }) }));
-  v.done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; ${SPEC9} > runEndedUnderReplay`);
+  v.steps();
+  stepOutcome(v, { type: 'completed', output: val('[2]') });
+  v.done({ type: 'ack' }, { errors: [`Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log: step ${s2} (${STEP}) of run ${RUN_ID}`] }).write(`${RUN_AHEAD_SOURCE}; ${SPEC9} > runEndedUnderReplay; runtime/spec9/step-executor.js > BatchStartReports`);
 }
 
 // A write that cannot carry the outcome goes once the outcome is written
@@ -4432,7 +4463,12 @@ const setupFailed = (message) => `Fatal runtime error during workflow setup: ${m
   v.replayed({ type: 'suspended' });
   const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
   const start2 = newEvent('step_started', inlineStartedData(), s2);
+  // The next step's body starts while the batch is written; with no
+  // outcome, its span carries the latency it measures.
+  const ahead1 = { eventType: 'step_completed', correlationId: s1, createdAt: NOW, occurredAt: NOW };
+  startAhead(v, spanLatency(runStep(s2, 1, NOW), latency({ events: [...log, createdEvents[s1], ahead1], retained: true })));
   const [b] = v.calls(call.batch([done1, start2], 3, 3));
+  stepOutcome(v, { type: 'completed', output: val('[2]') });
   // The World records the outcome at its own time.
   const written1 = event('step_completed', done1.data, NOW + 1, s1);
   const started2 = inlineStarted(s2);
@@ -4440,8 +4476,10 @@ const setupFailed = (message) => `Fatal runtime error during workflow setup: ${m
   const reason = 'the World does not record an in-band write at its occurredAt';
   v.log({ level: 'info', message: 'Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load', attributes: { workflowRunId: RUN_ID, reason, runAheadRestarts: 1 } });
   read(v, {}, [...log, createdEvents[s1], written1, started2], 5, false);
-  // The fresh pass replays from cold, and runs the step whose start the
-  // stopped write committed, as one a delivery left open.
+  // The SDK's check rejects the write's commit, so the body that ran ahead
+  // of it has no outcome. The fresh pass replays from cold, and runs the
+  // step whose start the stopped write committed, as one a delivery left
+  // open.
   v.replay(activation({ type: 'stepCompleted', at: NOW + 1, correlationId: s1, output: val('[1]') }));
   v.command(schedule(), scheduled(s1));
   v.command(schedule(), scheduled(s2));
@@ -4480,4 +4518,38 @@ const setupFailed = (message) => `Fatal runtime error during workflow setup: ${m
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
   completeRun(v, 6, 6);
   v.write(`${AWAIT_SOURCE}; ${INLINE_SOURCE} (runnableInline)`);
+}
+
+// A wait due past run-ahead's wait window leaves the boundary inert: the
+// workflow runs ahead of the outcome beside it.
+{
+  const [w, s1, s2] = idsOf('wait', 'step', 'step');
+  const resumeAt = NOW + 30 * 24 * HOUR;
+  const v = new Vector('orchestrator-run-ahead-far-wait', "a wait due past run-ahead's wait window, the earlier of now and the inline window's end plus the clock skew allowed an open wait, leaves the workflow running ahead of an inline step's outcome", aheadStart());
+  const log = [runCreated(), runStarted(), waitCreated(w, resumeAt, 'msg_0')];
+  read(v, {}, log, 3);
+  v.replay(activation());
+  v.command(sleep(resumeAt), waitScheduled(w));
+  v.command(schedule(), scheduled(s1));
+  v.replayed({ type: 'suspended' });
+  declareInline(v, [[s1, true]], 3, 3);
+  v.steps(runStep(s1, 1, NOW), resumeAt);
+  stepOutcome(v, { type: 'completed', output: val('[1]') });
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
+  v.command(schedule(), scheduled(s2));
+  v.replayed({ type: 'suspended' });
+  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log, waits: true }) }, s1);
+  const ahead1 = { eventType: 'step_completed', correlationId: s1, createdAt: NOW, occurredAt: NOW };
+  const telemetry2 = latency({ events: [...log, createdEvents[s1], ahead1], retained: true, waits: true });
+  const start2 = newEvent('step_started', inlineStartedData(), s2);
+  startAhead(v, runStep(s2, 1, NOW));
+  const [b] = v.calls(call.batch([done1, start2], 4, 4));
+  stepOutcome(v, { type: 'completed', output: val('[2]') });
+  v.answer(b, batchResult([event('step_completed', done1.data, NOW, s1), inlineStarted(s2)]));
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
+  v.replayed({ type: 'suspended' });
+  const done2 = newEvent('step_completed', { ...completedData('[2]'), ...telemetry2 }, s2);
+  const [c] = v.calls(call.batch([done2], 6, 6));
+  v.answer(c, batchResult([event('step_completed', done2.data, NOW, s2)]));
+  v.done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; runtime/out-of-band-observation.js (waitDue); runtime/constants.js > getRunAheadWaitWindowEndMs`);
 }

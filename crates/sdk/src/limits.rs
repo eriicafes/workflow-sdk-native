@@ -103,6 +103,9 @@ fn codec_from(var: impl Fn(&str) -> Option<String>) -> Codec {
 /// - `WORKFLOW_RUN_AHEAD_DEPTH`: how many inline step outcomes an
 ///   orchestrator hands its workflow before they are written, an integer
 ///   the core caps at 16; 0 turns running ahead off.
+/// - `WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS`: the clock skew allowed an open
+///   wait, a nonnegative number of milliseconds; a wait due within it keeps
+///   an orchestrator from running ahead.
 /// - `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS`: `1` or `true` allows
 ///   speculative decisions for runs whose start stamped no setting, `0` or
 ///   `false` forbids them for every run.
@@ -208,6 +211,9 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
     limits.run_ahead_depth = limits
         .run_ahead_depth
         .or_else(|| var("WORKFLOW_RUN_AHEAD_DEPTH").and_then(|raw| count(&raw)));
+    limits.open_wait_clock_skew = limits
+        .open_wait_clock_skew
+        .or_else(|| var("WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS").and_then(|raw| millis(&raw)));
     limits.orchestrator_read_timeout = limits
         .orchestrator_read_timeout
         .or_else(|| var("WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS").and_then(|raw| millis(&raw)));

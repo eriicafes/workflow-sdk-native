@@ -380,10 +380,24 @@ impl OrchestratorDelivery {
             // a body whose optimistic start did not commit, and the next
             // delivery decides from the log.
             if self.unconfirmed.contains(&run.id.0) {
-                self.errors.push(format!(
-                    "{START_REFUSED_WARNING}: step {} ({}) of run {}",
-                    run.id.0, run.name, self.message.run_id.0
-                ));
+                // As the SDK's `BatchStartReports`, a start the World's
+                // answer holds goes unreported.
+                let answered = self
+                    .step_events(&run.id.0)
+                    .any(|event| matches!(event.kind, EventKind::StepStarted(_)));
+                if !answered {
+                    self.errors.push(format!(
+                        "{START_REFUSED_WARNING}: step {} ({}) of run {}",
+                        run.id.0, run.name, self.message.run_id.0
+                    ));
+                }
+                // A delivery that continues in place from a fresh load runs
+                // the step again, as the SDK's restarted pass, which starts
+                // over the steps it ran.
+                if self.reload_log {
+                    self.unconfirmed.remove(&run.id.0);
+                    self.ran_inline.remove(&run.id.0);
+                }
                 continue;
             }
             self.outcomes.push_back((run, completion.outcome));
@@ -393,8 +407,10 @@ impl OrchestratorDelivery {
 
     /// Takes the starts of the attempts running ahead of them that the
     /// batch just written committed.
+    /// A write whose answer stopped the delivery's run-ahead
+    /// (`drop_starting`) confirms none: the SDK's check rejects its commit.
     pub(super) fn confirm_starts(&mut self) {
-        if self.unconfirmed.is_empty() {
+        if self.unconfirmed.is_empty() || self.drop_starting {
             return;
         }
         let started: Vec<String> = self
@@ -433,6 +449,11 @@ impl OrchestratorDelivery {
                 return Action::Done(outcome);
             }
             return self.drain_wait();
+        }
+        // A delivery whose run-ahead stopped continues from a fresh load.
+        if std::mem::take(&mut self.reload_log) {
+            self.restart = true;
+            return self.read_run();
         }
         self.begin_pass(now)
     }

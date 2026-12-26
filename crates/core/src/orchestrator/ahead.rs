@@ -19,7 +19,7 @@
 //! nothing it does becomes visible before the outcome commits:
 //!
 //! - The boundary is inert: every step the log leaves open runs in this
-//!   delivery, and the run has no open hook, wait, rate limit call or lock
+//!   delivery, and the run has no open hook, wait due soon, rate limit call or lock
 //!   call. No other writer can then add an event the workflow would take as
 //!   a job, so a replay of the log in slot order takes the same jobs in the
 //!   same order, whatever another writer commits before the batch.
@@ -39,7 +39,7 @@
 
 use std::collections::HashSet;
 
-use super::inline::{log_steps, step_telemetry};
+use super::inline::{InlineRun, log_steps, step_telemetry};
 use super::{
     BATCH_EVENT_ALLOWANCE, MAX_BATCH_BYTES, MAX_BATCH_EVENTS, OrchestratorDelivery, payload_size,
 };
@@ -50,6 +50,7 @@ use crate::protocol::time::Timestamp;
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::StepOutcome;
 use crate::protocol::world::{EventBatchResult, WorldCall, WorldError, WorldResult};
+use crate::step::{AttemptResult, attempt_result};
 
 /// The execution context key of the engine a run records, as the SDK's
 /// `workflowVm`.
@@ -58,6 +59,12 @@ const WORKFLOW_VM: &str = "workflowVm";
 /// decisions, as the SDK's `SPECULATIVE_DECISIONS_CONTEXT_KEY`.
 pub(crate) const SPECULATIVE_DECISIONS: &str = "allowSpeculativeDecisions";
 
+/// The clock skew allowed an open wait when the limits leave it unset, as
+/// the SDK's `OPEN_WAIT_CLOCK_SKEW_MS`.
+const OPEN_WAIT_CLOCK_SKEW_MS: i64 = 30_000;
+/// The least allowance run-ahead's wait check uses, as the SDK's
+/// `MIN_RUN_AHEAD_WAIT_ALLOWANCE_MS`.
+const MIN_RUN_AHEAD_WAIT_ALLOWANCE_MS: i64 = 1_000;
 /// How many outcomes a delivery runs ahead of when the limits leave it
 /// unset, as the SDK's `RUN_AHEAD_DEPTH`.
 const RUN_AHEAD_DEPTH: u32 = 10;
@@ -94,12 +101,7 @@ impl OrchestratorDelivery {
     pub(super) fn runs_ahead(&self, now: Timestamp) -> bool {
         let start = &self.start;
         let barrier = start.capabilities().batch_outcome_barrier || start.store.is_some();
-        let depth = self
-            .start
-            .limits
-            .run_ahead_depth
-            .unwrap_or(RUN_AHEAD_DEPTH)
-            .min(MAX_RUN_AHEAD_DEPTH);
+        let depth = self.run_ahead_depth();
         if !barrier
             || self.outcomes.len() > depth as usize
             || !self.divergences.is_empty()
@@ -118,14 +120,40 @@ impl OrchestratorDelivery {
         {
             return false;
         }
-        let completed = self
-            .outcomes
-            .iter()
-            .all(|(_, outcome)| matches!(outcome, StepOutcome::Completed { .. }));
+        // As the SDK writes a `step_completed` or a `step_failed` ahead: an
+        // attempt left to retry hands the step to its own message instead.
+        let completed = self.outcomes.iter().all(|(run, outcome)| {
+            !matches!(
+                self.attempt_result(now, run, outcome.clone()),
+                AttemptResult::Retrying { .. }
+            )
+        });
         let fits = self
             .event_limit()
             .is_none_or(|limit| self.workflow_events() + self.outcomes.len() < limit as usize);
-        completed && fits && self.inert()
+        completed && fits && self.inert(now)
+    }
+
+    /// What an inline attempt's outcome makes of its step, as its write
+    /// records it.
+    fn attempt_result(
+        &self,
+        now: Timestamp,
+        run: &InlineRun,
+        outcome: StepOutcome,
+    ) -> AttemptResult {
+        let max_retries = self.max_retries(&run.name);
+        attempt_result(&run.name, run.attempt, max_retries, now, Some(now), outcome)
+    }
+
+    /// The most outcomes a delivery runs ahead of: the limits' depth, or
+    /// the SDK's default, at most its ceiling.
+    pub(super) fn run_ahead_depth(&self) -> u32 {
+        self.start
+            .limits
+            .run_ahead_depth
+            .unwrap_or(RUN_AHEAD_DEPTH)
+            .min(MAX_RUN_AHEAD_DEPTH)
     }
 
     /// Hands the results of the attempts that returned to the workflow
@@ -133,18 +161,30 @@ impl OrchestratorDelivery {
     /// provisional ID until the delivery's next write carries it.
     pub(super) fn run_ahead(&mut self, now: Timestamp) -> Action {
         while let Some((run, outcome)) = self.outcomes.pop_front() {
-            let StepOutcome::Completed { output } = outcome else {
-                unreachable!("a delivery runs ahead of completed attempts only");
+            let kind = match self.attempt_result(now, &run, outcome) {
+                AttemptResult::Completed(output) => {
+                    let output = self.write_inline_output(&run, output);
+                    let result = self.wrap(devalue_text(&output));
+                    EventKind::StepCompleted(StepResultData {
+                        step_name: run.name.clone(),
+                        workflow_name: self.run().workflow_name.clone(),
+                        result: Some(result),
+                        telemetry: step_telemetry(&run),
+                        ..Default::default()
+                    })
+                }
+                AttemptResult::Failed(error) => EventKind::StepFailed(StepResultData {
+                    step_name: run.name.clone(),
+                    workflow_name: self.run().workflow_name.clone(),
+                    attempt: run.attempt,
+                    error: Some(self.wrap(devalue_text(&error))),
+                    telemetry: step_telemetry(&run),
+                    ..Default::default()
+                }),
+                AttemptResult::Retrying { .. } => {
+                    unreachable!("a delivery runs ahead of an attempt that retries")
+                }
             };
-            let output = self.write_inline_output(&run, output);
-            let result = self.wrap(devalue_text(&output));
-            let kind = EventKind::StepCompleted(StepResultData {
-                step_name: run.name.clone(),
-                workflow_name: self.run().workflow_name.clone(),
-                result: Some(result),
-                telemetry: step_telemetry(&run),
-                ..Default::default()
-            });
             let mut event = self.new_event(kind, run.id.0.clone(), now);
             event.consumed_through = self.consumed_through_now();
             let provisional = EventId(format!("ahead_{}", run.id.0));
@@ -269,12 +309,24 @@ impl OrchestratorDelivery {
 
     /// Reports whether no other writer can add an event the workflow takes
     /// as a job: every step the log leaves open runs in this delivery, and
-    /// the run has no open hook, wait, rate limit call or lock call. With
+    /// the run has no open hook, wait due soon, rate limit call or lock call. With
     /// speculative decisions, open steps, hooks and waits don't count: a
     /// replay consumes another writer's event where this delivery did, by
     /// the marks of its writes.
-    fn inert(&self) -> bool {
+    fn inert(&self, now: Timestamp) -> bool {
         let speculative = self.speculative_decisions();
+        // A wait counts only when it is due within the window: the earlier
+        // of now and the inline window's end, plus the clock skew allowed
+        // an open wait, as the SDK's `getRunAheadWaitWindowEndMs`. One due
+        // later is completed by this orchestrator at the top of a later
+        // pass, or by its timer's delivery, which the fence orders.
+        let skew = self
+            .start
+            .limits
+            .open_wait_clock_skew
+            .map_or(OPEN_WAIT_CLOCK_SKEW_MS, |skew| skew.0 as i64);
+        let window_end =
+            now.0.min(self.inline_deadline()) + skew.max(MIN_RUN_AHEAD_WAIT_ALLOWANCE_MS);
         let own: HashSet<&str> = self
             .running
             .iter()
@@ -295,7 +347,10 @@ impl OrchestratorDelivery {
         for event in &self.log.events {
             let id = event.correlation_id.clone();
             match &event.kind {
-                EventKind::HookCreated(_) | EventKind::WaitCreated(_) if !speculative => {
+                EventKind::HookCreated(_) if !speculative => {
+                    open.insert(id);
+                }
+                EventKind::WaitCreated(data) if !speculative && data.resume_at.0 <= window_end => {
                     open.insert(id);
                 }
                 EventKind::RateCreated(_) | EventKind::LockCreated(_) => {

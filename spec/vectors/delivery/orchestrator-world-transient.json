@@ -1,6 +1,6 @@
 {
   "name": "a transient World failure during the replay is retried",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError; in-band-writer.js > InBandWriter (resend)",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
@@ -253,11 +253,1417 @@
       "turn": {
         "actions": [
           {
+            "type": "timer",
+            "id": 5,
+            "at": 1742984115326
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115326,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 5
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 6,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115326,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 6,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 7,
+            "at": 1742984115826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 7
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 8,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 8,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 9,
+            "at": 1742984116826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984116826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 9
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 10,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984116826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 10,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 11,
+            "at": 1742984118826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984118826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 11
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 12,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984118826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 12,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 13,
+            "at": 1742984122826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984122826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 13
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 14,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984122826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 14,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 15,
+            "at": 1742984126826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984126826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 15
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 16,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984126826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 16,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 17,
+            "at": 1742984130826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984130826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 17
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 18,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984130826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 18,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 19,
+            "at": 1742984134826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984134826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 19
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 20,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984134826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 20,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 21,
+            "at": 1742984138826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984138826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 21
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 22,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984138826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 22,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 23,
+            "at": 1742984142826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984142826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 23
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 24,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984142826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 24,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 25,
+            "at": 1742984146826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984146826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 25
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 26,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984146826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 26,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 27,
+            "at": 1742984150826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984150826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 27
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 28,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984150826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 28,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 29,
+            "at": 1742984154826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984154826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 29
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 30,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984154826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 30,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 31,
+            "at": 1742984158826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984158826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 31
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 32,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984158826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 32,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 33,
+            "at": 1742984162826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984162826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 33
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 34,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984162826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 34,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 35,
+            "at": 1742984166826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984166826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 35
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 36,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984166826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 36,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 37,
+            "at": 1742984170826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984170826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 37
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 38,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984170826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 38,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "timer",
+            "id": 39,
+            "at": 1742984174826
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984174826,
+        "answers": [
+          {
+            "type": "fired",
+            "id": 39
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 40,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984174826,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 40,
+            "result": {
+              "err": {
+                "code": "internal",
+                "message": "server down"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
             "type": "done",
             "outcome": {
               "type": "retry",
               "message": "events.createBatch failed: server down"
-            }
+            },
+            "logs": [
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 1,
+                  "delayMs": 250,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 2,
+                  "delayMs": 500,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 3,
+                  "delayMs": 1000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 4,
+                  "delayMs": 2000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 5,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 6,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 7,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 8,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 9,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 10,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 11,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 12,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 13,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 14,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 15,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 16,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 17,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "In-band write failed; sending it again",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "attempt": 18,
+                  "delayMs": 4000,
+                  "errorMessage": "server down"
+                }
+              }
+            ]
           }
         ]
       }

@@ -133,6 +133,8 @@ export function limits(env = process.env) {
   if (exhausted !== undefined) out.retryExhaustionWarningThreshold = exhausted;
   const runAhead = envNumber(env, "WORKFLOW_RUN_AHEAD_DEPTH", 10, { integer: true, min: 0 });
   if (runAhead !== undefined) out.runAheadDepth = runAhead;
+  const skew = envNumber(env, "WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS", 30_000, { integer: true });
+  if (skew !== undefined) out.openWaitClockSkew = skew;
   const speculative = env.WORKFLOW_ALLOW_SPECULATIVE_DECISIONS;
   if (speculative === "1" || speculative === "true") out.allowSpeculativeDecisions = true;
   else if (speculative === "0" || speculative === "false") out.allowSpeculativeDecisions = false;

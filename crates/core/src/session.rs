@@ -194,6 +194,12 @@ impl Session {
             self.delivery.deadline_passed(now);
             return Ok(());
         }
+        if let Answer::Fired { id } = &answer
+            && self.delivery.owns_resend(*id)
+        {
+            self.delivery.resend_fired(now);
+            return Ok(());
+        }
         let delivery = &mut self.delivery;
         let mut new_id = || delivery.new_id();
         match answer {
