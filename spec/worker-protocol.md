@@ -1398,7 +1398,8 @@ instead, answered with `SandboxReplayed{result}`:
   whose events the run records before it ends; a failure's `error` and
   `errorCode` are as the SDK's QuickJS orchestrator records them
   (`classifyRunError`). `Diverged{message, eventId}` reports a replay
-  divergence the engine found.
+  divergence the engine found, its message without the docs link the core
+  adds when it records the divergence.
 
 The core records what the workflow holds open as it records the commands of
 a replay on `node`: each operation the log does not declare yet
