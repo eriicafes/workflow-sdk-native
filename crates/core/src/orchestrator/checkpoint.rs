@@ -993,6 +993,9 @@ impl OrchestratorDelivery {
         now: Timestamp,
         outcome: &crate::protocol::worker::DeliveryOutcome,
     ) -> Option<Action> {
+        // The outcomes the workflow took ahead of their write hold the
+        // positions the World gave them.
+        self.rename_ahead();
         if self.checkpoint.fed_final || !self.start.optimizations.retains_workflow() {
             return None;
         }
@@ -1131,6 +1134,7 @@ impl OrchestratorDelivery {
             done.below_threshold =
                 Some(restored != Some(CheckpointSource::Storage) && total < threshold);
         }
+        self.rename_ahead();
         if let Some((persist, park)) = self.capture_plan()
             && let Some(cursor) = self.log.cursor.clone()
         {
