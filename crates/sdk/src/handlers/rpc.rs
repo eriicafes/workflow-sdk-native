@@ -739,14 +739,21 @@ fn event_write(mut event: Value) -> Value {
 fn event_options(mut options: Value) -> Value {
     drop_empty(
         &mut options,
-        &[
-            "resumeId",
-            "resumePayloadDigest",
-            "sinceCursor",
-            "resolveData",
-        ],
+        &["resumeId", "resumePayloadDigest", "sinceCursor"],
     );
+    read_resolve_data(&mut options);
     options
+}
+
+/// Leaves only a `resolveData` of `none`. The Workflow SDK's Worlds read any
+/// other value as `all`, such as a replay's `skip-step-inputs`, which lets
+/// a World leave out step inputs.
+fn read_resolve_data(input: &mut Value) {
+    if let Some(value) = take(input, "resolveData")
+        && value.as_text() == Some("none")
+    {
+        set(input, "resolveData", value);
+    }
 }
 
 /// Reads `streams.getChunks`'s input: an empty cursor is none, and `limit`
@@ -818,12 +825,12 @@ impl IntoError for WorldErrorCode {
     }
 }
 
-/// Drops a list call's empty pagination fields and `resolveData`.
+/// Drops a list call's empty pagination fields and reads its `resolveData`.
 fn list_input(mut input: Value) -> Value {
     if let Some(mut pagination) = take(&mut input, "pagination") {
         drop_empty(&mut pagination, &["cursor", "limit", "sortOrder"]);
         set(&mut input, "pagination", pagination);
     }
-    drop_empty(&mut input, &["resolveData"]);
+    read_resolve_data(&mut input);
     input
 }

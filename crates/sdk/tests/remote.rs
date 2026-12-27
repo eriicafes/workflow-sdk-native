@@ -544,6 +544,23 @@ async fn webhooks_resume_their_hook_without_the_token() {
     assert!(matches(&expected, &events, &mut vars), "{events:?}");
 }
 
+/// A replay reads its log with `skip-step-inputs`, which is `all` to a World
+/// that keeps the inputs, as any value but `none` is.
+#[tokio::test]
+async fn an_event_read_takes_any_resolve_data() {
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
+    let run = create_run(&base, "w").await;
+    let mut answers = Vec::new();
+    for resolve_data in ["all", "skip-step-inputs", "later"] {
+        let input = Value::Map(vec![text("runId", &run), text("resolveData", resolve_data)]);
+        let events = rpc(&base, Some(TOKEN), &call("events.list", input)).await;
+        let output = field(&events, "output").unwrap_or_else(|| panic!("{events:?}"));
+        answers.push(field(output, "data").unwrap().clone());
+    }
+    assert_eq!(answers[1], answers[0]);
+    assert_eq!(answers[2], answers[0]);
+}
+
 #[tokio::test]
 async fn the_client_handshakes_and_calls() {
     let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;

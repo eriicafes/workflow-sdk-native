@@ -289,7 +289,10 @@ those of the records under Records.
 `runs.waitForTerminalStatus` holds the request until the run ends or
 `timeout` passes, then answers the run as it is. A server caps `timeout` at
 30 seconds; a client that waits longer calls again. `resolveData` is `"all"`
-or `"none"`, which leaves out payloads; empty is `"all"`.
+or `"none"`, which leaves out payloads; empty is `"all"`. An event read may
+also ask for `"skip-step-inputs"`, `"all"` with which a World may leave out
+the step inputs of `step_created` and `step_started` events, as a replay
+doesn't read them. A server reads any other value as `"all"`.
 
 `runs.getMany` answers one entry per ID, in their order, null for an ID
 of no run. `runs.cancelMany` writes `run_cancelled` for up to 500 distinct
