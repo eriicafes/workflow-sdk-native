@@ -270,7 +270,7 @@
             "stepId",
             "attributes"
           ],
-          "description": "The span attributes of a step attempt whose [`Answer::StepDone`] the\nfeed brought: the `workflow.resume.*` attributes of the hook resume\nthe attempt reports, as the Workflow SDK's\n`computeResumeTtrAttributes` computes them from when the attempt's\ncode started. The host keeps the attempt's span open until the turn\nthat answers its `StepDone`, sets these on it, and ends it."
+          "description": "The span attributes of a step attempt whose [`Answer::StepDone`] the\nfeed brought: the `workflow.resume.*` attributes of the hook resume\nthe attempt reports, as the Workflow SDK's\n`computeResumeTtrAttributes` computes them from when the attempt's\ncode started, and `workflow.step.start_committed` or\n`workflow.step.start_outcome_unknown` of a background attempt that\nran ahead of a start that failed before it returned. The host keeps the attempt's span open until the turn\nthat answers its `StepDone`, sets these on it, and ends it."
         },
         {
           "type": "object",
