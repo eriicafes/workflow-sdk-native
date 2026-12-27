@@ -7269,9 +7269,20 @@ export type WorldError = {
    */
   sentinel?: string;
   /**
-   * The run holding a hook token, for `hook_conflict`.
+   * The run holding a hook token, for `hook_conflict` and
+   * `hook_force_claimed`.
    */
   conflictingRunId?: RunId | null;
+  /**
+   * The hook token another run holds, for `hook_conflict` and
+   * `hook_force_claimed`.
+   */
+  token?: string | null;
+  /**
+   * The hook of `conflicting_run_id` the token now belongs to, for
+   * `hook_force_claimed`.
+   */
+  claimedByHookId?: HookId | null;
   /**
    * How long a throttled or too-early call asks the caller to wait.
    */

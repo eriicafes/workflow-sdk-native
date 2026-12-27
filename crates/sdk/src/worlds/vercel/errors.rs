@@ -182,7 +182,7 @@ fn classify(
     match (status, code) {
         (409, Some("hook-force-claimed")) => error(
             Conflict,
-            "hook-force-claimed",
+            "hook_force_claimed",
             "HookForceClaimedError",
             message,
         ),
@@ -232,7 +232,22 @@ fn classify(
 /// Reads the fields of an error's body the SDK reads.
 fn details(status: u16, code: Option<&str>, record: &Value, error: &mut WorldError) {
     match (status, code) {
+        (409, Some("hook-force-claimed")) => {
+            let claimed = field(record, "claimedBy");
+            let text = |name| {
+                claimed
+                    .and_then(|claimed| field(claimed, name))
+                    .and_then(Value::as_text)
+                    .map(str::to_owned)
+            };
+            let run_id = text("runId").unwrap_or_else(|| "unknown".to_owned());
+            error.conflicting_run_id = Some(run_id.into());
+            error.claimed_by_hook_id = text("hookId").map(|hook| Box::new(hook.into()));
+        }
         (409, Some("start-hook-conflict")) => {
+            error.token = field(record, "token")
+                .and_then(Value::as_text)
+                .map(Into::into);
             if let Some(run) = field(record, "conflictingRunId").and_then(Value::as_text) {
                 error.conflicting_run_id = Some(run.to_owned().into());
             }
@@ -249,7 +264,8 @@ fn details(status: u16, code: Option<&str>, record: &Value, error: &mut WorldErr
             error.lock_handoffs = lock_handoffs(field(record, "lockHandoffs"));
             error.lock_tick = lock_tick(
                 field(record, "lockTick").or_else(|| details.and_then(|d| field(d, "lockTick"))),
-            );
+            )
+            .map(Box::new);
         }
         _ => {}
     }
@@ -324,6 +340,8 @@ fn error(code: WorldErrorCode, sentinel: &str, name: &str, message: String) -> W
         message,
         sentinel: sentinel.to_owned(),
         conflicting_run_id: None,
+        token: None,
+        claimed_by_hook_id: None,
         retry_after: None,
         step_id: None,
         name: (!name.is_empty()).then(|| name.to_owned()),

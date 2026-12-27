@@ -629,9 +629,14 @@ pub(crate) fn world_failure(error: WorldError) -> Error {
     };
     let run = error.conflicting_run_id.map(|run| run.0);
     match failure.kind_mut() {
-        Some(crate::ErrorKind::HookConflict(conflict)) => conflict.conflicting_run_id = run,
+        Some(crate::ErrorKind::HookConflict(conflict)) => {
+            conflict.token = error.token.unwrap_or_default().into();
+            conflict.conflicting_run_id = run;
+        }
         Some(crate::ErrorKind::HookForceClaimed(claimed)) => {
+            claimed.token = error.token.unwrap_or_default().into();
             claimed.claimed_by_run_id = run.unwrap_or_default();
+            claimed.claimed_by_hook_id = error.claimed_by_hook_id.map(|hook| hook.0);
         }
         _ => {}
     }

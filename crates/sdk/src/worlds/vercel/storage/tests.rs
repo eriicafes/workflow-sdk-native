@@ -407,6 +407,29 @@ async fn hook_not_found() {
     assert_eq!(error.sentinel, "hook_not_found");
 }
 
+/// A delivery to a hook another run took the token of names the token and
+/// the run and hook that took it.
+#[tokio::test]
+async fn hook_force_claimed() {
+    let api = Api::start().await;
+    api.reply(json_response(
+        409,
+        json!({"code": "hook-force-claimed", "claimedBy": {"runId": "wrun_b", "hookId": "hook_b"}}),
+    ));
+    let error = api
+        .call(json!({"method": "events.create", "input": {
+            "runId": RUN,
+            "event": {"eventType": "hook_received", "specVersion": 11, "correlationId": "hook_1",
+                      "data": {"token": "tok_1", "payload": "AQID"}},
+        }}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.sentinel, "hook_force_claimed");
+    assert_eq!(error.token.as_deref(), Some("tok_1"));
+    assert_eq!(error.conflicting_run_id, Some("wrun_b".into()));
+    assert_eq!(error.claimed_by_hook_id, Some(Box::new("hook_b".into())));
+}
+
 #[tokio::test]
 async fn batch() {
     let api = Api::start().await;

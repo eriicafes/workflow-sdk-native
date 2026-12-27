@@ -406,7 +406,7 @@ impl StoreCall {
         let mut answer = match (result, error) {
             (_, Some(mut error)) => {
                 match error.sentinel.as_str() {
-                    "too_early" => error.lock_tick = error.lock_tick.or(tick),
+                    "too_early" => error.lock_tick = error.lock_tick.or(tick.map(Box::new)),
                     "in_band_superseded" => {
                         if let Some(record) =
                             call_run(call).and_then(|run_id| run_of(records, run_id))

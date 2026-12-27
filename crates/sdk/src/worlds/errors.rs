@@ -34,6 +34,8 @@ pub fn world_error(code: WorldErrorCode, message: impl Into<String>) -> WorldErr
         message: message.into(),
         sentinel: String::new(),
         conflicting_run_id: None,
+        token: None,
+        claimed_by_hook_id: None,
         retry_after: None,
         step_id: None,
         name: None,

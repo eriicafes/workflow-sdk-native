@@ -2,7 +2,7 @@
 //! and `@workflow/native`'s World adapter reports them: the SDK's error
 //! classes by sentinel, and a `WorkflowWorldError` by its status and code.
 
-use crate::protocol::ids::RunId;
+use crate::protocol::ids::{HookId, RunId};
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::world::{LockHandoff, WorldError, WorldErrorCode};
@@ -52,6 +52,7 @@ pub fn hook_not_found() -> WorldError {
 pub fn hook_conflict(token: &str, conflicting_run_id: &str) -> WorldError {
     WorldError {
         conflicting_run_id: Some(RunId(conflicting_run_id.into())),
+        token: Some(token.into()),
         ..error(
             WorldErrorCode::Conflict,
             "hook_conflict",
@@ -63,10 +64,13 @@ pub fn hook_conflict(token: &str, conflicting_run_id: &str) -> WorldError {
     }
 }
 
-/// `HookForceClaimedError`: the hook's token went to another run.
-pub fn hook_force_claimed(token: &str, run_id: &str) -> WorldError {
+/// `HookForceClaimedError`: the hook's token went to the hook `hook_id` of
+/// another run.
+pub fn hook_force_claimed(token: &str, run_id: &str, hook_id: &str) -> WorldError {
     WorldError {
         conflicting_run_id: Some(RunId(run_id.into())),
+        token: Some(token.into()),
+        claimed_by_hook_id: Some(Box::new(HookId(hook_id.into()))),
         ..error(
             WorldErrorCode::Conflict,
             "hook_force_claimed",
@@ -246,6 +250,8 @@ fn error(code: WorldErrorCode, sentinel: &str, name: Option<&str>, message: Stri
         message,
         sentinel: sentinel.into(),
         conflicting_run_id: None,
+        token: None,
+        claimed_by_hook_id: None,
         retry_after: None,
         step_id: None,
         name: name.map(Into::into),

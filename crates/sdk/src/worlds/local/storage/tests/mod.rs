@@ -288,6 +288,29 @@ fn a_forced_hook_takes_the_token_from_its_holder() {
         ),
     ));
     assert_eq!(redirected.sentinel, "hook_force_claimed");
+    assert_eq!(redirected.token.as_deref(), Some("tok_1"));
+    assert_eq!(redirected.conflicting_run_id, Some(b.clone().into()));
+    assert_eq!(
+        redirected.claimed_by_hook_id,
+        Some(Box::new("hook_b".into()))
+    );
+
+    // One without the token is redirected by the token the log names.
+    let redirected = err(world.call(
+        Timestamp(T0 + 6),
+        create(
+            &a,
+            json!({"eventType": "hook_received", "correlationId": "hook_a", "specVersion": 11,
+                   "data": {"payload": "ZGV2bFszXQ=="}}),
+            None,
+        ),
+    ));
+    assert_eq!(redirected.token.as_deref(), Some("tok_1"));
+    assert_eq!(
+        redirected.claimed_by_hook_id,
+        Some(Box::new("hook_b".into()))
+    );
+
     let holder = world.hook_by_token("tok_1").unwrap().unwrap();
     assert_eq!(holder.hook_id.0, "hook_b");
     assert_eq!(holder.resume_context.workflow_name, "order");

@@ -14,7 +14,7 @@ use base64::engine::general_purpose::STANDARD;
 use ciborium::value::{Integer, Value};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::ids::{HookId, RunId};
 use workflow_sdk_rs_core::protocol::time::Millis;
 use workflow_sdk_rs_core::protocol::world::{WorldError, WorldErrorCode};
 
@@ -582,6 +582,28 @@ pub(crate) fn rpc_error(failure: &Failure) -> Value {
     if !error.lock_handoffs.is_empty() {
         detail("lockHandoffs", to_wire(&error.lock_handoffs));
     }
+    // A refused hook names its token and what holds it.
+    if hook_refusal(&error.sentinel) {
+        let holder = [
+            ("token", error.token.as_deref()),
+            (
+                "runId",
+                error.conflicting_run_id.as_ref().map(|run| run.0.as_str()),
+            ),
+            (
+                "hookId",
+                error
+                    .claimed_by_hook_id
+                    .as_ref()
+                    .map(|hook| hook.0.as_str()),
+            ),
+        ];
+        for (key, value) in holder {
+            if let Some(value) = value {
+                detail(key, Value::Text(value.to_owned()));
+            }
+        }
+    }
     // An in-band refusal says where the run's log is.
     if let Some(seq) = error.seq {
         detail("seq", Value::Integer(Integer::from(seq)));
@@ -651,13 +673,22 @@ pub(crate) fn world_error_from(value: &Value) -> WorldError {
     });
     let details = get(value, "details");
     let detail = |key: &str| details.and_then(|details| get(details, key));
+    let detail_text = |key: &str| {
+        details
+            .filter(|_| hook_refusal(&sentinel))
+            .and_then(|details| text(details, key))
+            .filter(|value| !value.is_empty())
+    };
     WorldError {
         code,
         message,
         sentinel: rust_sentinel(&sentinel).to_owned(),
         conflicting_run_id: text(value, "conflictingRunId")
             .filter(|run| !run.is_empty())
+            .or_else(|| detail_text("runId"))
             .map(|run| RunId(run.to_owned())),
+        token: detail_text("token").map(Into::into),
+        claimed_by_hook_id: detail_text("hookId").map(|hook| Box::new(HookId(hook.to_owned()))),
         retry_after,
         step_id: text(value, "stepId").map(|step| step.to_owned().into()),
         name,
@@ -671,6 +702,12 @@ pub(crate) fn world_error_from(value: &Value) -> WorldError {
         seq: detail("seq").and_then(|seq| from_wire(seq.clone()).ok()),
         seq_in_band: detail("seqInBand").and_then(|seq| from_wire(seq.clone()).ok()),
     }
+}
+
+/// Reports whether a World error refuses a hook for a token another run
+/// holds.
+fn hook_refusal(sentinel: &str) -> bool {
+    matches!(sentinel, "hook_conflict" | "hook_force_claimed")
 }
 
 /// Reports whether a client reports an RPC sentinel as an SDK error: one

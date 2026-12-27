@@ -207,13 +207,14 @@ fn gone(error: &WorldError) -> bool {
 async fn refused(client: &Client, hook: &Hook, token: &str, error: WorldError) -> Refusal {
     match error.sentinel.as_str() {
         "hook_force_claimed" => {
+            let hook_id = error.claimed_by_hook_id.map(|hook| hook.0);
             let run = error
                 .conflicting_run_id
                 .map(|run| run.0)
                 .unwrap_or_default();
             Refusal::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                Error::hook_force_claimed(token, &run, None),
+                Error::hook_force_claimed(token, &run, hook_id.as_deref()),
             )
         }
         "run_expired" | "hook_not_found" | "hook_not_active" => match lookup(client, token).await {

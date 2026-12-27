@@ -5414,7 +5414,11 @@ type WorldError struct {
 	Code WorldErrorCode `cbor:"code"`
 	// A description for people.
 	Message string `cbor:"message"`
-	// The run holding a hook token, for `hook_conflict`.
+	// The hook of `conflicting_run_id` the token now belongs to, for
+	// `hook_force_claimed`.
+	ClaimedByHookID *HookID `cbor:"claimedByHookId,omitempty"`
+	// The run holding a hook token, for `hook_conflict` and
+	// `hook_force_claimed`.
 	ConflictingRunID *RunID `cbor:"conflictingRunId,omitempty"`
 	// With `too_early` on a lock claim: slots the refused write handed to
 	// waiting calls all the same.
@@ -5439,6 +5443,9 @@ type WorldError struct {
 	SeqInBand *uint64 `cbor:"seqInBand,omitempty"`
 	// The step a step error names.
 	StepID *StepID `cbor:"stepId,omitempty"`
+	// The hook token another run holds, for `hook_conflict` and
+	// `hook_force_claimed`.
+	Token *string `cbor:"token,omitempty"`
 }
 
 // WorldErrorCode is the class of a failed World call.
@@ -32352,6 +32359,12 @@ func (v *WorldError) fieldCount() int {
 	if v.ConflictingRunID != nil {
 		n++
 	}
+	if v.Token != nil {
+		n++
+	}
+	if v.ClaimedByHookID != nil {
+		n++
+	}
 	if v.RetryAfter != nil {
 		n++
 	}
@@ -32391,6 +32404,14 @@ func (v *WorldError) encodeFields(e *encoder) {
 	if v.ConflictingRunID != nil {
 		e.text("conflictingRunId")
 		e.text(string((*v.ConflictingRunID)))
+	}
+	if v.Token != nil {
+		e.text("token")
+		e.text((*v.Token))
+	}
+	if v.ClaimedByHookID != nil {
+		e.text("claimedByHookId")
+		e.text(string((*v.ClaimedByHookID)))
 	}
 	if v.RetryAfter != nil {
 		e.text("retryAfter")
@@ -32455,6 +32476,22 @@ func (v *WorldError) decodeCBOR(d *decoder) {
 				p0 := new(RunID)
 				(*p0) = RunID(d.text())
 				v.ConflictingRunID = p0
+			}
+		case "token":
+			if d.null() {
+				v.Token = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Token = p0
+			}
+		case "claimedByHookId":
+			if d.null() {
+				v.ClaimedByHookID = nil
+			} else {
+				p0 := new(HookID)
+				(*p0) = HookID(d.text())
+				v.ClaimedByHookID = p0
 			}
 		case "retryAfter":
 			if d.null() {

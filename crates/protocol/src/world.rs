@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::client::{HooksGetByTokenInput, StreamRef};
 use crate::entities::{Hook, Run, Step, Wait};
 use crate::event::{Event, NewEvent};
-use crate::ids::{EventId, RunId, StepId};
+use crate::ids::{EventId, HookId, RunId, StepId};
 use crate::queue::{QueueBatchInput, QueueInput, QueueResult};
 use crate::time::Timestamp;
 
@@ -438,9 +438,18 @@ pub struct WorldError {
     /// `hook_conflict` or `step_not_startable`, which the core branches on.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sentinel: String,
-    /// The run holding a hook token, for `hook_conflict`.
+    /// The run holding a hook token, for `hook_conflict` and
+    /// `hook_force_claimed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflicting_run_id: Option<RunId>,
+    /// The hook token another run holds, for `hook_conflict` and
+    /// `hook_force_claimed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<Box<str>>,
+    /// The hook of `conflicting_run_id` the token now belongs to, for
+    /// `hook_force_claimed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed_by_hook_id: Option<Box<HookId>>,
     /// How long a throttled or too-early call asks the caller to wait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<crate::time::Millis>,
@@ -456,7 +465,7 @@ pub struct WorldError {
     pub retry_at: Option<Timestamp>,
     /// With `too_early` on a lock claim: the tick that wakes the call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lock_tick: Option<LockTickRef>,
+    pub lock_tick: Option<Box<LockTickRef>>,
     /// With `too_early` on a lock claim: slots the refused write handed to
     /// waiting calls all the same.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

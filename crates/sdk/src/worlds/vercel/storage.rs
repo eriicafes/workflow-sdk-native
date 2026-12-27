@@ -13,7 +13,7 @@ use ciborium::value::Value;
 use serde::de::DeserializeOwned;
 use workflow_sdk_rs_protocol::client::ResolveData;
 use workflow_sdk_rs_protocol::entities::{Hook, Run};
-use workflow_sdk_rs_protocol::event::{Event, EventType};
+use workflow_sdk_rs_protocol::event::{Event, EventKind, EventType};
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::payload::Payload;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
@@ -825,6 +825,13 @@ impl Operation {
                         ) =>
                 {
                     error = errors::hook_not_found(&input.event.correlation_id)
+                }
+                // The backend's refusal names no token: it is the one the
+                // delivery carried.
+                Call::Create(input) if error.sentinel == "hook_force_claimed" => {
+                    if let EventKind::HookReceived(data) = &input.event.kind {
+                        error.token = Some(data.token.as_str().into());
+                    }
                 }
                 _ => {}
             }

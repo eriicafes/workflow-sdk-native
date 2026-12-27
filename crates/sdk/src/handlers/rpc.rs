@@ -444,10 +444,6 @@ impl Server {
                     ),
                 )])
             }),
-            "hook_conflict" => error
-                .conflicting_run_id
-                .as_ref()
-                .map(|run| map(vec![("runId", Value::Text(run.0.clone()))])),
             _ => None,
         };
         Failure {

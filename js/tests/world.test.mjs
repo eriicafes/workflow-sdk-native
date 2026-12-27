@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { decode, encode, Instance } from "@workflow/native";
-import { callWorld, describeWorld, limits, methods, optimizations } from "@workflow/native/world";
+import { callWorld, describeWorld, limits, methods, optimizations, worldError } from "@workflow/native/world";
 import { CreateEventSchema, QueuePayloadSchema } from "@workflow/world";
 
 const vectorDir = new URL("../../spec/vectors/delivery/", import.meta.url);
@@ -366,6 +366,24 @@ test("a run_started of a running run passes to the core as the World answers it"
   };
   const { err } = await callWorld(refusing, { method: "events.create", input: { runId, event } });
   assert.equal(err.sentinel, "run_already_started");
+});
+
+test("a force-claimed hook's refusal names the token and the run and hook that took it", async () => {
+  const thrown = Object.assign(new Error("taken"), {
+    name: "HookForceClaimedError",
+    token: "tok_1",
+    claimedByRunId: "wrun_b",
+    claimedByHookId: "hook_b",
+  });
+  assert.deepEqual(worldError(thrown), {
+    code: "conflict",
+    message: "taken",
+    sentinel: "hook_force_claimed",
+    name: "HookForceClaimedError",
+    conflictingRunId: "wrun_b",
+    claimedByHookId: "hook_b",
+    token: "tok_1",
+  });
 });
 
 test("runs.get reads the run with the payloads the core asks for", async () => {

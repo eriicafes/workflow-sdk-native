@@ -482,7 +482,7 @@ impl OrchestratorDelivery {
         now: Timestamp,
     ) -> Option<Timestamp> {
         self.take_handoffs(&error.lock_handoffs);
-        self.take_tick(error.lock_tick.as_ref());
+        self.take_tick(error.lock_tick.as_deref());
         if error.retry_at.is_none() && error.lock_tick.is_some() {
             self.lock_not_before.insert(id.to_owned(), None);
             return None;

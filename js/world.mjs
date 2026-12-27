@@ -319,15 +319,22 @@ export function worldError(error) {
   if (error?.lockTick) out.lockTick = error.lockTick;
   if (Array.isArray(error?.lockHandoffs) && error.lockHandoffs.length > 0) out.lockHandoffs = error.lockHandoffs;
   if (typeof error?.conflictingRunId === "string") out.conflictingRunId = error.conflictingRunId;
+  if (typeof error?.claimedByRunId === "string") out.conflictingRunId = error.claimedByRunId;
+  if (typeof error?.claimedByHookId === "string") out.claimedByHookId = error.claimedByHookId;
+  if (typeof error?.token === "string" && HOOK_REFUSALS.has(error.name)) out.token = error.token;
   if (typeof error?.stepId === "string") out.stepId = error.stepId;
   return out;
 }
+
+// The errors that refuse a hook for a token another run holds.
+const HOOK_REFUSALS = new Set(["HookConflictError", "HookForceClaimedError"]);
 
 const KNOWN_ERRORS = {
   EntityConflictError: { code: "conflict", sentinel: "entity_conflict" },
   RunExpiredError: { code: "conflict", sentinel: "run_expired" },
   InBandSupersededError: { code: "conflict", sentinel: "in_band_superseded" },
   HookConflictError: { code: "conflict", sentinel: "hook_conflict" },
+  HookForceClaimedError: { code: "conflict", sentinel: "hook_force_claimed" },
   HookNotFoundError: { code: "not_found", sentinel: "hook_not_found" },
   WorkflowRunNotFoundError: { code: "not_found", sentinel: "run_not_found" },
   TooEarlyError: { code: "too_early", sentinel: "too_early" },

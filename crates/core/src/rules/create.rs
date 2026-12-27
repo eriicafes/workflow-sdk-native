@@ -1177,22 +1177,32 @@ fn committed_resume(
 }
 
 /// Refuses a `hook_received` to a disposed hook: not found, or, when
-/// another run took its token, a redirect to the token's owner.
+/// another run took its token, a redirect to the token's owner. A delivery
+/// without a token is redirected by the token its `hook_disposed` names.
 fn refuse_disposed_hook_delivery(tx: &Tx<'_>, hook_id: &str, token: &str) -> Result<()> {
     let Some(disposal) = tx.get_disposal(hook_id)? else {
         return Ok(());
     };
     if let Some(claimed) = disposal.force_claimed_by {
+        let disposed = if token.is_empty() {
+            tx.find_event(&disposal.run_id.0, hook_id, EventType::HookDisposed)?
+        } else {
+            None
+        };
+        let token = match disposed.map(|event| event.kind) {
+            Some(EventKind::HookDisposed(Some(data))) => data.token,
+            _ => token.to_owned(),
+        };
         let successor = if token.is_empty() {
             None
         } else {
-            tx.get_token_owner(token)?
+            tx.get_token_owner(&token)?
         };
-        let run_id = match successor {
-            Some(owner) => owner.run_id.0,
-            None => claimed.run_id.0,
+        let (run_id, hook_id) = match successor {
+            Some(owner) => (owner.run_id, owner.hook_id),
+            None => (claimed.run_id, claimed.hook_id),
         };
-        return Err(errors::hook_force_claimed(token, &run_id).into());
+        return Err(errors::hook_force_claimed(&token, &run_id.0, &hook_id.0).into());
     }
     Err(errors::hook_not_found().into())
 }

@@ -904,6 +904,8 @@ mod tests {
             message: "the token is taken".to_owned(),
             sentinel: "hook_conflict".to_owned(),
             conflicting_run_id: Some(RunId::from("wrun_other")),
+            token: Some("tok".into()),
+            claimed_by_hook_id: None,
             retry_after: None,
             step_id: None,
             name: None,
@@ -920,6 +922,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(failed.message(), "the token is taken");
         let conflict = failed.downcast_ref::<crate::HookConflictError>().unwrap();
+        assert_eq!(conflict.token, "tok");
         assert_eq!(conflict.conflicting_run_id.as_deref(), Some("wrun_other"));
 
         let failed = handler_result(DeliveryOutcome::Retry {

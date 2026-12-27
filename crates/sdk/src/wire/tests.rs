@@ -378,10 +378,10 @@ fn lock_claim_refusals_carry_their_wake_ups_in_details() {
     let mut error = crate::worlds::world_error(WorldErrorCode::TooEarly, "waiting");
     error.sentinel = "too_early".into();
     error.retry_at = Some(Timestamp(1_700_000_000_000));
-    error.lock_tick = Some(LockTickRef {
+    error.lock_tick = Some(Box::new(LockTickRef {
         id: "lt:1".into(),
         at: Timestamp(1_700_000_005_000),
-    });
+    }));
     error.lock_handoffs = vec![LockHandoff {
         run_id: RunId("wrun_waiter".into()),
         correlation_id: "lock_01".into(),
@@ -406,6 +406,31 @@ fn lock_claim_refusals_carry_their_wake_ups_in_details() {
     assert_eq!(read.retry_at, error.retry_at);
     assert_eq!(read.lock_tick, error.lock_tick);
     assert_eq!(read.lock_handoffs, error.lock_handoffs);
+}
+
+#[test]
+fn hook_refusals_name_the_token_and_its_holder_in_details() {
+    let mut error = crate::worlds::world_error(WorldErrorCode::Conflict, "taken");
+    error.sentinel = "hook_force_claimed".into();
+    error.conflicting_run_id = Some("wrun_new".into());
+    error.token = Some("tok".into());
+    error.claimed_by_hook_id = Some(Box::new("hook_new".into()));
+    let value = super::rpc_error(&error.clone().into());
+    let details = super::get(&value, "details").expect("the refusal has details");
+    for (key, expected) in [
+        ("token", "tok"),
+        ("runId", "wrun_new"),
+        ("hookId", "hook_new"),
+    ] {
+        assert_eq!(
+            super::get(details, key).and_then(Value::as_text),
+            Some(expected)
+        );
+    }
+    let read = super::world_error_from(&value);
+    assert_eq!(read.conflicting_run_id, error.conflicting_run_id);
+    assert_eq!(read.token, error.token);
+    assert_eq!(read.claimed_by_hook_id, error.claimed_by_hook_id);
 }
 
 /// Reports whether an actual value matches a vector's value: every key of

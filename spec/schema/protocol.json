@@ -14259,7 +14259,25 @@
               "type": "null"
             }
           ],
-          "description": "The run holding a hook token, for `hook_conflict`."
+          "description": "The run holding a hook token, for `hook_conflict` and\n`hook_force_claimed`."
+        },
+        "token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The hook token another run holds, for `hook_conflict` and\n`hook_force_claimed`."
+        },
+        "claimedByHookId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hook of `conflicting_run_id` the token now belongs to, for\n`hook_force_claimed`."
         },
         "retryAfter": {
           "anyOf": [
