@@ -138,3 +138,65 @@ jobs:
           test "$crates" = "$js" || { echo "the crates are at $crates, the JavaScript package at $js"; exit 1; }
           remote=$(node -p 'require("./js/world-remote/package.json").version')
           test "$remote" = "$js" || { echo "world-remote is at $remote, the JavaScript package at $js"; exit 1; }
+
+  # Installs the published crates and world-remote package, as an app does, so
+  # it fails while the versions e2e/ asks for aren't published.
+  sdk-e2e:
+    name: SDK E2E (${{ matrix.world }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        world: [local, postgres]
+    services:
+      postgres:
+        image: postgres:17.10
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    # The Workflow SDK is checked out beside this repository, not inside it, so
+    # its packages never resolve to the published ones in e2e/node_modules.
+    defaults:
+      run:
+        working-directory: workflow-sdk-native
+    env:
+      HARNESS_WORLD: ${{ matrix.world }}
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      SDK_DIR: ${{ github.workspace }}/sdk
+      # The vercel/workflow commit whose e2e suite and workbench app run.
+      SDK_COMMIT: 5740909a21b991433bc29f2f4af927a1d36e07cd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: workflow-sdk-native
+      - uses: actions/checkout@v4
+        with:
+          repository: vercel/workflow
+          ref: ${{ env.SDK_COMMIT }}
+          path: sdk
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: workflow-sdk-native/e2e
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: sdk/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the Workflow SDK's workbench app
+        run: e2e/e2e-suite.sh prepare
+      - name: Run the e2e suite on the workbench app
+        run: e2e/e2e-suite.sh run
+      - name: Run the e2e suite on the Rust fixtures
+        if: ${{ !cancelled() }}
+        run: e2e/e2e-suite.sh run
+        env:
+          SDK_APP: rust
