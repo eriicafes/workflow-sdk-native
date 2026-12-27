@@ -76,6 +76,22 @@ What they show:
   milliseconds over the network, the core's cost stays small, but it grows
   with the log on every delivery.
 
+## Reading messages
+
+Taken on 2026-12-27, replaying in Node 24 the messages the JavaScript SDK
+exchanged with the core for two workflows on a local World: 20 steps at once,
+and 10 steps in turn. Times are what one run spends in the module.
+
+| | 20 at once | 10 in turn |
+|---|---|---|
+| Before | 1.68 ms | 0.77 ms |
+| After | 1.05 ms | 0.53 ms |
+
+Between the two, a host describes its World and registry once instead of in
+every `DeliveryStart`, the core reads CBOR in one pass without buffering
+tagged enums and events, and the module keeps lists of free small blocks in
+front of its allocator. The module is 3.9 MB, from 3.8 MB. In go-workflow a
+run of 10 steps in turn takes 11% less time and one of 20 at once 8% less.
 
 ## World rules
 
