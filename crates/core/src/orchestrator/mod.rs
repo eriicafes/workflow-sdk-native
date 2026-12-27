@@ -2724,8 +2724,11 @@ impl OrchestratorDelivery {
             let record = LogRecord::new(LogLevel::Error, "QuickJS runtime: workflow failed")
                 .with("workflowRunId", self.message.run_id.0.clone())
                 .with("errorName", "WorkflowNotRegisteredError")
-                .with("errorMessage", error.message.clone())
-                .with("errorStack", error.stack())
+                // The VM's own error, which the run's error replaces.
+                .with(
+                    "errorMessage",
+                    format!("Workflow \"{workflow}\" is not registered in the current deployment."),
+                )
                 .with("errorCode", "WORKFLOW_NOT_REGISTERED");
             self.log(record);
             self.ending = Some(Ending {
