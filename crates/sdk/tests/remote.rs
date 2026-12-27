@@ -561,6 +561,69 @@ async fn an_event_read_takes_any_resolve_data() {
     assert_eq!(answers[2], answers[0]);
 }
 
+/// The Local World has no batches: the server writes an in-band batch's
+/// events one at a time, each one of the run's in-band events.
+#[tokio::test]
+async fn an_in_band_batch_takes_a_slot_for_each_event() {
+    let int = |key: &str, number: i64| (Value::Text(key.into()), Value::Integer(number.into()));
+    let event = |event_type: &str, id: &str, data: &str| {
+        Value::Map(vec![
+            text("eventType", event_type),
+            text("correlationId", id),
+            (
+                Value::Text("data".into()),
+                Value::Bytes(data.as_bytes().to_vec()),
+            ),
+        ])
+    };
+    let batch = |run: &str, expected: i64, events: Vec<Value>| {
+        call(
+            "events.createBatch",
+            Value::Map(vec![
+                text("runId", run),
+                (Value::Text("inBand".into()), Value::Bool(true)),
+                int("expectedSeqInBand", expected),
+                int("eventCount", expected),
+                (Value::Text("events".into()), Value::Array(events)),
+            ]),
+        )
+    };
+    let step = r#"{"stepName":"s"}"#;
+    let steps = |ids: [&str; 2]| ids.map(|id| event("step_created", id, step)).to_vec();
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
+    let run = create_run(&base, "w").await;
+
+    let first = rpc(
+        &base,
+        Some(TOKEN),
+        &batch(&run, 1, steps(["step_a", "step_b"])),
+    )
+    .await;
+    let output = field(&first, "output").unwrap_or_else(|| panic!("{first:?}"));
+    assert_eq!(field(output, "allocated"), Some(&Value::Integer(2.into())));
+    let second = rpc(
+        &base,
+        Some(TOKEN),
+        &batch(&run, 3, steps(["step_c", "step_d"])),
+    )
+    .await;
+    let output = field(&second, "output").unwrap_or_else(|| panic!("{second:?}"));
+    assert_eq!(field(output, "allocated"), Some(&Value::Integer(2.into())));
+    assert!(field(output, "events").is_none(), "{second:?}");
+
+    let stale = rpc(
+        &base,
+        Some(TOKEN),
+        &batch(&run, 3, steps(["step_e", "step_f"])),
+    )
+    .await;
+    let error = field(&stale, "error").unwrap_or_else(|| panic!("{stale:?}"));
+    assert_eq!(
+        field(error, "sentinel"),
+        Some(&Value::Text("in_band_superseded".into()))
+    );
+}
+
 #[tokio::test]
 async fn the_client_handshakes_and_calls() {
     let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;

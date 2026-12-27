@@ -482,38 +482,53 @@ impl Server {
             }
             return Ok(value);
         }
-        // One write at a time: the batch's fence goes with its first write.
+        // One write at a time. Each write of an in-band batch is in band, and
+        // expects the slots the writes before it took. Each reports what it
+        // skipped since the one before it.
         let mut results = Vec::new();
+        let mut skipped = Vec::new();
+        let mut has_more = false;
         let mut allocated = 0;
-        for (index, event) in input.events.into_iter().enumerate() {
-            let options = if index == 0 {
-                EventsCreateOptions {
-                    event_count: input.event_count,
-                    in_band: input.in_band,
-                    expected_seq_in_band: input.expected_seq_in_band,
-                    ..EventsCreateOptions::default()
-                }
-            } else {
-                EventsCreateOptions::default()
-            };
+        let mut event_count = input.event_count;
+        for event in input.events {
             let create = EventsCreateInput {
                 run_id: run_id.clone(),
                 event,
-                options,
+                options: EventsCreateOptions {
+                    event_count,
+                    in_band: input.in_band,
+                    expected_seq_in_band: input
+                        .expected_seq_in_band
+                        .map(|expected| expected + allocated),
+                    skip_preload: true,
+                    ..EventsCreateOptions::default()
+                },
             };
             match self.world.events().create(create).await {
                 Ok(result) => {
                     allocated += result.allocated.unwrap_or(1);
+                    let slot = result
+                        .event
+                        .as_ref()
+                        .and_then(|event| event.event_id.slot());
+                    event_count = event_count.max(slot.filter(|_| event_count.is_some()));
                     results.push(batch_item(&result));
+                    has_more |= result.has_more;
+                    skipped.extend(result.events);
                 }
                 Err(error) if error.sentinel == "in_band_superseded" => return Err(error.into()),
                 Err(error) => results.push(batch_failure(Failure::from(error))),
             }
         }
-        Ok(map(vec![
+        let mut value = map(vec![
             ("results", Value::Array(results)),
             ("allocated", int(allocated as i64)),
-        ]))
+        ]);
+        if !skipped.is_empty() {
+            set(&mut value, "events", to_wire(&skipped));
+            set(&mut value, "hasMore", Value::Bool(has_more));
+        }
+        Ok(value)
     }
 
     /// `queue.queueBatch`: the World's batch, or one message at a time on a
