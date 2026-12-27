@@ -273,7 +273,9 @@ fn schedule(
 }
 
 fn serialization_error(message: &str, cause: DevalueError) -> Error {
-    Error::named("SerializationError", message).with_cause(Error::new(cause.to_string()))
+    Error::named("SerializationError", message)
+        .into_fatal()
+        .with_cause(Error::new(cause.to_string()))
 }
 
 /// Converts a returned error to a recorded one, whatever its type: the

@@ -584,7 +584,7 @@ marked_error!(FatalError, RetryableError);
 
 impl From<crate::devalue::Error> for Error {
     fn from(error: crate::devalue::Error) -> Self {
-        Error::named("SerializationError", error.to_string())
+        Error::named("SerializationError", error.to_string()).into_fatal()
     }
 }
 

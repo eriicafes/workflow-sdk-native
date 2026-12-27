@@ -483,6 +483,40 @@ async fn failed_attempts_retry() {
     assert!(error.message().contains("attempt 2"), "{error:?}");
 }
 
+/// A value that can't be serialized.
+#[derive(Deserialize)]
+struct Unserializable;
+
+impl Serialize for Unserializable {
+    fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+        Err(serde::ser::Error::custom("no serialized form"))
+    }
+}
+
+#[step]
+async fn unserializable() -> Result<Unserializable, workflow::Error> {
+    Ok(Unserializable)
+}
+
+#[workflow]
+async fn catches_unserializable() -> (String, String) {
+    match unserializable().await {
+        Ok(_) => Default::default(),
+        Err(error) => (error.name().to_owned(), error.message().to_owned()),
+    }
+}
+
+/// A step whose return value can't be serialized fails without a retry, as
+/// the Workflow SDK's `SerializationError` is fatal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_serialization_error_is_not_retried() {
+    let (_world, client) = worker();
+    let run = client.start(catches_unserializable, ()).await.unwrap();
+    let (name, message) = run.return_value().await.unwrap();
+    assert_eq!(name, "SerializationError");
+    assert_eq!(message, "Failed to serialize step return value");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn fatal_errors_reach_the_workflow_as_its_error_type() {
     let (_world, client) = worker();
