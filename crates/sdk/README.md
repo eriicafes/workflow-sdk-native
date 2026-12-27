@@ -255,7 +255,9 @@ progress.piped().await?; // the source closed its stream
 
 Steps stay regular functions: called outside a workflow they run their
 body. Workflows and steps are found at link time, and named
-`workflow//<module>//<function>` and `step//<module>//<function>`.
+`workflow//<module>//<function>` and `step//<module>//<function>`, with a `/`
+for each `::` of the module: `app::orders::place` is
+`workflow//app/orders//place`.
 `workflow::rate_limit`, `workflow::lock` and `workflow::with_lock` are the
 SDK's `experimental_rateLimit()` and `experimental_lock()`; a lock slot is
 released when dropped. See [`examples/`](examples/): `order` and `locks` on

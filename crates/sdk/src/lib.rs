@@ -37,7 +37,8 @@
 //! [`Workflow`]. Start it with its `start` method, which takes the
 //! function's arguments, or with [`start`] or [`Client::start`], which take
 //! them as one value: the argument itself for one, `()` for none and a
-//! tuple for more. Its name is `workflow//<module path>//<function>`.
+//! tuple for more. Its name is `workflow//<module path>//<function>`, such
+//! as `workflow//app/orders//place` for `app::orders::place`.
 //!
 //! Outside workflow and step code, [`start`], [`resume_hook`] and
 //! [`get_run`] use the World [`set_world`] set, which an app sets once in

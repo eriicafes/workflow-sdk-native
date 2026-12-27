@@ -221,7 +221,7 @@ impl Manifest {
         manifest
     }
 
-    /// Adds a workflow by its name, such as `workflow//app::orders//place`.
+    /// Adds a workflow by its name, such as `workflow//app/orders//place`.
     pub fn workflow(mut self, name: &str) -> Self {
         let (file, short) = split_name(name);
         self.workflows
@@ -231,7 +231,7 @@ impl Manifest {
         self
     }
 
-    /// Adds a step by its name, such as `step//app::orders//charge`.
+    /// Adds a step by its name, such as `step//app/orders//charge`.
     pub fn step(mut self, name: &str) -> Self {
         let (file, short) = split_name(name);
         self.steps

@@ -19,7 +19,7 @@ use crate::{Error, executor, step};
 /// [`WorkflowLifecycleHooks::on_run_completed`].
 #[derive(Clone)]
 pub struct RunCompletedHookParams {
-    /// The run's workflow, such as `workflow//app::flows//order`.
+    /// The run's workflow, such as `workflow//app/flows//order`.
     pub workflow_name: String,
     /// The run. Its methods read the World only when called, so
     /// `run.return_value()` reads its return value.

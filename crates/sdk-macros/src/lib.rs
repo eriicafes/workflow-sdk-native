@@ -220,6 +220,7 @@ fn expand_workflow(item: ItemFn) -> syn::Result<TokenStream2> {
     } else {
         format_ident!("client")
     };
+    let registered_name = registered_name("workflow", name);
     Ok(quote! {
         #(#attrs)*
         #[allow(non_camel_case_types)]
@@ -229,7 +230,7 @@ fn expand_workflow(item: ItemFn) -> syn::Result<TokenStream2> {
         impl ::workflow::Workflow for #name {
             type Args = #args_type;
             type Output = #output_type;
-            const NAME: &'static str = ::std::concat!("workflow//", ::std::module_path!(), "//", ::std::stringify!(#name));
+            const NAME: &'static str = #registered_name;
 
             #[allow(unused_variables)]
             fn encode_args(args: &Self::Args) -> ::std::result::Result<::std::string::String, ::workflow::__private::DevalueError> {
@@ -329,6 +330,7 @@ fn expand_step(options: StepOptions, item: ItemFn) -> syn::Result<TokenStream2> 
         Some(retries) => quote!(::std::option::Option::Some(#retries)),
         None => quote!(::std::option::Option::None),
     };
+    let registered_name = registered_name("step", name);
     let schedule = if is_result {
         quote!(::workflow::__private::schedule_result::<#output>)
     } else {
@@ -387,7 +389,7 @@ fn expand_step(options: StepOptions, item: ItemFn) -> syn::Result<TokenStream2> 
         #[::workflow::__private::linkme::distributed_slice(::workflow::__private::STEPS)]
         #[linkme(crate = ::workflow::__private::linkme)]
         #vis static #entry: ::workflow::__private::StepEntry = ::workflow::__private::StepEntry {
-            name: ::std::concat!("step//", ::std::module_path!(), "//", ::std::stringify!(#name)),
+            name: #registered_name,
             max_retries: #max_retries,
             run: #run_ident,
         };
@@ -521,6 +523,17 @@ impl Parse for Branches {
             otherwise,
         })
     }
+}
+
+/// The name a function is registered under,
+/// `<kind>//<module path>//<function>`. The module path's `::` become `/`,
+/// since the Workflow SDK starts only workflows whose names have no colon.
+fn registered_name(kind: &str, name: &Ident) -> TokenStream2 {
+    quote! {{
+        const PATH: &str = ::std::concat!(#kind, "//", ::std::module_path!(), "//", ::std::stringify!(#name));
+        const NAME: [u8; ::workflow::__private::name_len(PATH)] = ::workflow::__private::name_bytes(PATH);
+        ::workflow::__private::name_str(&NAME)
+    }}
 }
 
 /// Parses a branch's handler. One that starts with a block ends with it, as

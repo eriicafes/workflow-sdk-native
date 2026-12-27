@@ -35,7 +35,7 @@
 use std::collections::BTreeMap;
 
 /// Returns the short name spans give a workflow or step: the function after
-/// the last `//` and `/`, so `workflow//app::flows//order` displays as
+/// the last `//` and `/`, so `workflow//app/flows//order` displays as
 /// `order`.
 #[cfg(any(feature = "opentelemetry", test))]
 pub(crate) fn display_name(name: &str) -> &str {
@@ -1037,7 +1037,7 @@ mod tests {
 
     #[test]
     fn display_names_are_the_function() {
-        assert_eq!(display_name("workflow//app::flows//order"), "order");
+        assert_eq!(display_name("workflow//app/flows//order"), "order");
         assert_eq!(display_name("step//./src/jobs//charge/inner"), "inner");
         assert_eq!(display_name("plain"), "plain");
     }

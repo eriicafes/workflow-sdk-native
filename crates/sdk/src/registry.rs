@@ -24,7 +24,8 @@ pub trait Workflow: Copy + Send + Sync + 'static {
     type Args: Send + 'static;
     /// What the workflow returns when it succeeds.
     type Output: DeserializeOwned + Send + 'static;
-    /// The workflow's name, `workflow//<module path>//<function>`.
+    /// The workflow's name, `workflow//<module path>//<function>`,
+    /// with a `/` for each `::` of the module path.
     const NAME: &'static str;
 
     /// Returns the argument list as devalue text.

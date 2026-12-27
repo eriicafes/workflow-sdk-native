@@ -16,6 +16,51 @@ pub use crate::registry::{STEPS, StepEntry, StepReturn, WORKFLOWS, WorkflowEntry
 pub use crate::worlds::BoxFuture;
 pub use linkme;
 
+/// Returns the length of [`name_bytes`]' name.
+pub const fn name_len(path: &str) -> usize {
+    let path = path.as_bytes();
+    let (mut len, mut at) = (0, 0);
+    while at < path.len() {
+        at += separator_len(path, at);
+        len += 1;
+    }
+    len
+}
+
+/// Returns a function's registered name from its path, with a `/` for each
+/// `::` of its module.
+pub const fn name_bytes<const LEN: usize>(path: &str) -> [u8; LEN] {
+    let path = path.as_bytes();
+    let mut name = [b'/'; LEN];
+    let (mut len, mut at) = (0, 0);
+    while at < path.len() {
+        let read = separator_len(path, at);
+        if read == 1 {
+            name[len] = path[at];
+        }
+        at += read;
+        len += 1;
+    }
+    name
+}
+
+/// Returns 2 where a `::` starts and 1 elsewhere.
+const fn separator_len(path: &[u8], at: usize) -> usize {
+    if path[at] == b':' && at + 1 < path.len() && path[at + 1] == b':' {
+        2
+    } else {
+        1
+    }
+}
+
+/// Returns [`name_bytes`]' name as text.
+pub const fn name_str(name: &[u8]) -> &str {
+    match std::str::from_utf8(name) {
+        Ok(name) => name,
+        Err(_) => panic!("a path is UTF-8"),
+    }
+}
+
 /// Reports whether the current thread runs workflow code.
 pub fn in_workflow() -> bool {
     executor::in_workflow()

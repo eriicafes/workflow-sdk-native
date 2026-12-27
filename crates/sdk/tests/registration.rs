@@ -6,14 +6,19 @@
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::{Client, Registry, StepEntry, step, step_entry, workflow};
+use workflow::{Client, Registry, StepEntry, Workflow, step, step_entry, workflow};
 
 mod math {
-    use workflow::step;
+    use workflow::{step, workflow};
 
     #[step]
     pub async fn times_two(value: u32) -> u32 {
         value * 2
+    }
+
+    #[workflow]
+    pub async fn four() -> u32 {
+        times_two(2).await
     }
 }
 
@@ -43,8 +48,9 @@ async fn explicit_runners_run_what_they_list() {
 fn step_entries_are_named_after_their_module() {
     assert_eq!(
         step_entry!(math::times_two).name,
-        "step//registration::math//times_two"
+        "step//registration/math//times_two"
     );
+    assert_eq!(math::four::NAME, "workflow//registration/math//four");
     assert_eq!(step_entry!(plus_one).max_retries, None);
 }
 
