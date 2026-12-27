@@ -485,7 +485,7 @@ impl Parse for Branches {
                 if otherwise.is_some() {
                     return Err(Error::new(token.span, "select! takes one else branch"));
                 }
-                handler = input.parse::<Expr>()?;
+                handler = parse_handler(input)?;
                 otherwise = Some(handler.clone());
             } else {
                 let pattern = Pat::parse_multi_with_leading_vert(input)?;
@@ -499,7 +499,7 @@ impl Parse for Branches {
                     None
                 };
                 input.parse::<Token![=>]>()?;
-                handler = input.parse::<Expr>()?;
+                handler = parse_handler(input)?;
                 branches.push(Branch {
                     pattern,
                     future,
@@ -521,6 +521,16 @@ impl Parse for Branches {
             otherwise,
         })
     }
+}
+
+/// Parses a branch's handler. One that starts with a block ends with it, as
+/// `tokio::select!`'s do, so a branch whose pattern is `()` may follow it
+/// without a comma.
+fn parse_handler(input: ParseStream) -> syn::Result<Expr> {
+    if input.peek(syn::token::Brace) {
+        return Ok(Expr::Block(input.parse::<syn::ExprBlock>()?));
+    }
+    input.parse()
 }
 
 /// Expands `join!`, or `try_join!` with `fallible`: pins each future and
@@ -1240,6 +1250,18 @@ mod tests {
         for body in accepted {
             check(body.clone()).unwrap_or_else(|error| panic!("{body}: {error}"));
         }
+    }
+
+    #[test]
+    fn ends_a_block_handler_with_its_block() {
+        let branches: Branches = syn::parse2(quote! {
+            _ = one => {}
+            () = two => { three() }
+            else => {}
+        })
+        .unwrap();
+        assert_eq!(branches.branches.len(), 2);
+        assert!(branches.otherwise.is_some());
     }
 
     #[test]
