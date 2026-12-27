@@ -447,7 +447,7 @@ export class RemoteWorld implements World {
 					items: messages.map(({ message, opts }) => queueItem(message, opts)),
 				})) ?? [];
 			if (results.length !== messages.length) {
-				throw new RemoteWorldError("invalid_response", `world-remote: queued ${messages.length} messages and got ${results.length} results`);
+				throw new RemoteWorldError("invalid_response", `world-remote: queueBatch answered ${results.length} results for ${messages.length} messages`);
 			}
 			return results.map((result) =>
 				result.error !== undefined && result.error !== ""
