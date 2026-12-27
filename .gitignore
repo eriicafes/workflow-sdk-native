@@ -9,4 +9,5 @@ Cargo.lock.bak
 /js/world-remote/dist
 /js/*.tgz
 /js/LICENSE
+/js/world-remote/LICENSE
 /spec/vectors/generate/node_modules

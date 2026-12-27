@@ -2,7 +2,7 @@
 // the package's module: each turn holds the expected actions, and the
 // delivery ends with the expected outcome. Throws on the first mismatch.
 // It uses nothing but the package, so every runtime's test runs it.
-import { decode, encode } from "@workflow/native";
+import { decode, encode } from "@eriicafes/workflow-native";
 
 export function play(instance, vector) {
   const [session, first] = instance.start(encode(vector.start));

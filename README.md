@@ -9,7 +9,7 @@ read in the SDK's web UI, because every language records it the same way.
 
 | Language | SDK |
 | --- | --- |
-| JavaScript | The Workflow SDK, with the core as `@workflow/native` ([`js/`](js/)) |
+| JavaScript | The Workflow SDK, with the core as `@eriicafes/workflow-native` ([`js/`](js/)) |
 | Go | [go-workflow](https://github.com/eriicafes/go-workflow) |
 | Rust | [`workflow-sdk-rs`](crates/sdk/) |
 
@@ -30,7 +30,7 @@ client ── starts a run ──▶ World ── queues a delivery ──▶ ex
 Usually all three run in one process. They can also be split: World Remote
 serves a World over HTTP, so a client or executor in another process, or in
 another language, uses it as its own. The SDK's web UI and CLI read any
-World this way, through `@workflow/world-remote`. See
+World this way, through `@eriicafes/workflow-world-remote`. See
 [`spec/world-remote.md`](spec/world-remote.md).
 
 ## The World interface

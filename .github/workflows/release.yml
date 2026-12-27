@@ -1,15 +1,16 @@
 name: Release
 
-# A tag vX.Y.Z, at a commit whose crates and JavaScript package have version
+# A tag vX.Y.Z, at a commit whose crates and JavaScript packages have version
 # X.Y.Z, releases the core:
 # - the Go module, tagged go/vX.Y.Z on a commit that adds the wasm module it
 #   embeds;
-# - the JavaScript package with the wasm module, published to npm when the
-#   NPM_TOKEN secret is set;
+# - the JavaScript packages, @eriicafes/workflow-native with the wasm module
+#   and @eriicafes/workflow-world-remote, published to npm when the NPM_TOKEN
+#   secret is set;
 # - the Rust crates, the Rust SDK among them, published to crates.io when
 #   the CARGO_REGISTRY_TOKEN secret is set (the C ABI and wasm crates stay
 #   unpublished);
-# - a GitHub release of the wasm module, the JavaScript package's tarball,
+# - a GitHub release of the wasm module, the JavaScript packages' tarballs,
 #   the C header and the protocol's schema.
 
 on:
@@ -49,6 +50,8 @@ jobs:
           js=$(node -p 'require("./js/package.json").version')
           test "v$crates" = "$GITHUB_REF_NAME" || { echo "the crates are at $crates, the tag is $GITHUB_REF_NAME"; exit 1; }
           test "v$js" = "$GITHUB_REF_NAME" || { echo "the JavaScript package is at $js, the tag is $GITHUB_REF_NAME"; exit 1; }
+          remote=$(node -p 'require("./js/world-remote/package.json").version')
+          test "v$remote" = "$GITHUB_REF_NAME" || { echo "world-remote is at $remote, the tag is $GITHUB_REF_NAME"; exit 1; }
           # The crates name each other at the release's version.
           stale=$(grep -E '^workflow-(native|sdk)-[a-z-]+ = \{ path = .*version = ' Cargo.toml | grep -v "version = \"${GITHUB_REF_NAME#v}\"" || true)
           test -z "$stale" || { echo "Cargo.toml names other versions: $stale"; exit 1; }
@@ -58,14 +61,19 @@ jobs:
         run: |
           go vet ./...
           go test ./...
-      - name: Test and pack the JavaScript package
+      - name: Test and pack the JavaScript packages
         working-directory: js
         run: |
           pnpm install --frozen-lockfile
           pnpm check
           pnpm test
+          pnpm -r build
+          pnpm -r check
+          pnpm -r test
           cp ../LICENSE .
+          cp ../LICENSE world-remote/
           pnpm pack
+          pnpm --dir world-remote pack --pack-destination "$PWD"
       - name: Tag the Go module
         run: |
           git config user.name "github-actions[bot]"
@@ -74,16 +82,18 @@ jobs:
           git commit -m "Release go/$GITHUB_REF_NAME"
           git tag "go/$GITHUB_REF_NAME"
           git push origin "go/$GITHUB_REF_NAME"
-      - name: Publish the JavaScript package
+      - name: Publish the JavaScript packages
         working-directory: js
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "NPM_TOKEN is not set: the package is only attached to the release"
+            echo "NPM_TOKEN is not set: the packages are only attached to the release"
             exit 0
           fi
-          pnpm publish ./*.tgz --access public --no-git-checks
+          for package in ./*.tgz; do
+            pnpm publish "$package" --access public --no-git-checks
+          done
       - name: Publish the crates
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

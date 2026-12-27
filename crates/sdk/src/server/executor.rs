@@ -45,7 +45,7 @@ where
 /// Executes each delivery by posting it to an app's flow route, as the
 /// Workflow SDK's local queue does, and settles it with the route's
 /// answer. It lets a World back an app whose World is a remote World, such
-/// as a JavaScript app with `@workflow/world-remote` or a
+/// as a JavaScript app with `@eriicafes/workflow-world-remote` or a
 /// [`RemoteWorld`](crate::worlds::remote::RemoteWorld).
 ///
 /// Each delivery goes to the flow route its [`FlowUrl`] returns for the

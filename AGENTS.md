@@ -70,17 +70,17 @@ run of the Workflow SDK's e2e suite check the core from Go.
   (`protocol_gen.go`), generated from the schema by `go/internal/protogen`
   over the CBOR reader and writer in `cbor.go`, without reflection.
 - `js/`: the JavaScript package JavaScript SDKs build on
-  (`@workflow/native`): the wasm module (`js/core.wasm`), its
+  (`@eriicafes/workflow-native`): the wasm module (`js/core.wasm`), its
   loader for each runtime (`module/`, chosen by the `#module` import
   conditions), the protocol's CBOR codec, the protocol types
   (`protocol.d.ts`), generated from the schema by `js/scripts/typegen.mjs`,
   and the World adapter (`world.mjs`), which answers World calls with a
   Workflow SDK World, walking the shapes `js/scripts/shapes.mjs` generates.
   Its tests are in `js/tests/`.
-- `js/world-remote/`: `@workflow/world-remote`, the Workflow SDK World that
+- `js/world-remote/`: `@eriicafes/workflow-world-remote`, the Workflow SDK World that
   calls a World Remote server.
 - `js/vercel/`: the Vercel build steps of the native SDKs, exported from
-  `@workflow/native` by language: `./vercel/go` holds `withWorkflow` for
+  `@eriicafes/workflow-native` by language: `./vercel/go` holds `withWorkflow` for
   `vercel.ts`, which appends go-workflow's `workflow vercel` build to the
   build command and adds the webhook's rewrite, and `./vercel/rust` the
   same for the Rust SDK, whose build itself is in JavaScript
@@ -125,14 +125,14 @@ tests in `js/tests/` also run the package in Bun and workerd, and skip a
 runtime that isn't installed. `PERFORMANCE.md` has the core's measured
 costs.
 
-The crates and the JavaScript package share one version. A tag `vX.Y.Z` at
-a commit where both have version `X.Y.Z` releases the core
+The crates and the JavaScript packages share one version. A tag `vX.Y.Z` at
+a commit where all have version `X.Y.Z` releases the core
 (`.github/workflows/release.yml`): it tags the Go module `go/vX.Y.Z` on a
-commit that adds its wasm module, publishes the JavaScript package to npm
+commit that adds its wasm module, publishes the JavaScript packages to npm
 (when the `NPM_TOKEN` secret is set), publishes the crates to crates.io
 (when the `CARGO_REGISTRY_TOKEN` secret is set; ffi and wasm aren't
 published), and publishes a GitHub release of the
-module, the JavaScript package's tarball, the C header and the schema. SDKs
+module, the JavaScript packages' tarballs, the C header and the schema. SDKs
 consume these, never build the core.
 
 ## Rules

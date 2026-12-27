@@ -3,17 +3,17 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/eriicafes/workflow-sdk-native"
 
 [workspace.dependencies]
-workflow-sdk-rs-protocol = { path = "crates/protocol", version = "0.0.0" }
-workflow-sdk-rs-core = { path = "crates/core", version = "0.0.0" }
+workflow-sdk-rs-protocol = { path = "crates/protocol", version = "0.1.0" }
+workflow-sdk-rs-core = { path = "crates/core", version = "0.1.0" }
 workflow-sdk-rs-ffi = { path = "crates/ffi", default-features = false }
-workflow-sdk-rs-macros = { path = "crates/sdk-macros", version = "0.0.0" }
+workflow-sdk-rs-macros = { path = "crates/sdk-macros", version = "0.1.0" }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22"
 cbor4ii = { version = "1", features = ["serde1", "use_std"] }

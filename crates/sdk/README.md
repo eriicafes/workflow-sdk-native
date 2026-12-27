@@ -1004,13 +1004,13 @@ let flow = workflow::worlds::vercel::queue(world.clone(), workflow::Registry::re
 let response = flow.handle(request).await;
 ```
 
-Or let `@workflow/native/vercel/rust` build the flow route and the webhook
+Or let `@eriicafes/workflow-native/vercel/rust` build the flow route and the webhook
 route as Vercel functions after the app's build, with the trigger, from the
 workflows and steps of library crates:
 
 ```ts
 // vercel.ts
-import { withWorkflow } from "@workflow/native/vercel/rust";
+import { withWorkflow } from "@eriicafes/workflow-native/vercel/rust";
 
 export const config = withWorkflow({}, { packages: ["orders"] });
 ```

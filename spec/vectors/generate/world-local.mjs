@@ -2,7 +2,7 @@
 // locks, and what the Workflow SDK's Local World answers them with. world-sim,
 // the reference World of spec/vectors/world, keeps no rate limits or locks;
 // `@workflow/world-local`'s storage does. It is driven through
-// @workflow/native's World adapter (js/world.mjs), as world.mjs drives
+// @eriicafes/workflow-native's World adapter (js/world.mjs), as world.mjs drives
 // world-sim, and its answers are written in the protocol's form, as the core
 // reads them (protocol-form.mjs). world-local
 // reads its clock from `Date`, so the generator replaces `Date` with one that

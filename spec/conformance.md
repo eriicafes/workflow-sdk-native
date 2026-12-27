@@ -381,7 +381,7 @@ base64}`, `{"$json": value}` for bytes holding JSON text and `{"$time": RFC
   core's World rules, and answers every World Local vector exactly.
 - **Bindings**: each runs the wire, seed, payload and error vectors against
   its own code, and the delivery vectors through its C ABI or wasm build.
-- **World Remote**: `@workflow/world-remote` runs the wire, error, stream
+- **World Remote**: `@eriicafes/workflow-world-remote` runs the wire, error, stream
   read and delivery vectors. A server runs the scripts and the wire vectors:
   go-workflow's `worlds` package does, reading them from the checkout of
   this repository beside it or from `WORLD_REMOTE_VECTORS`. The Rust SDK's
@@ -403,7 +403,7 @@ pinned in its `package.json`. `pnpm generate` writes them again:
 - `orchestrator.mjs`: the `orchestrator-*` and `lock-tick*` delivery
   vectors, and `bench/orchestrator-replay.json`.
 - `world.mjs`: the World vectors, by playing World calls through
-  `@workflow/native`'s World adapter against world-sim's store with a
+  `@eriicafes/workflow-native`'s World adapter against world-sim's store with a
   fixed clock. Each call reaches the World as the CBOR the core sends it
   in, and each answer is written in the protocol's form as the core reads
   it, both through the protocol crate's types

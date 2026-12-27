@@ -3655,7 +3655,7 @@ checksum = "f17a85883d4e6d00e8a97c586de764dabcc06133f7f1d55dce5cdc070ad7fe59"
 
 [[package]]
 name = "workflow-sdk-rs"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -3691,7 +3691,7 @@ dependencies = [
 
 [[package]]
 name = "workflow-sdk-rs-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3712,7 +3712,7 @@ dependencies = [
 
 [[package]]
 name = "workflow-sdk-rs-ffi"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "cbor4ii",
@@ -3726,7 +3726,7 @@ dependencies = [
 
 [[package]]
 name = "workflow-sdk-rs-macros"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3735,7 +3735,7 @@ dependencies = [
 
 [[package]]
 name = "workflow-sdk-rs-protocol"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "cbor4ii",
@@ -3747,7 +3747,7 @@ dependencies = [
 
 [[package]]
 name = "workflow-sdk-rs-wasm"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "workflow-sdk-rs-ffi",
 ]

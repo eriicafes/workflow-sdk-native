@@ -1,11 +1,11 @@
-# @workflow/native
+# @eriicafes/workflow-native
 
 The Workflow SDK native core as a WebAssembly module, for JavaScript
 runtimes: the module, a loader for Node, Bun, Deno, workerd, edge runtimes
 and browsers, the worker protocol's CBOR codec, and its TypeScript types.
 
 ```js
-import { decode, encode, Instance } from "@workflow/native";
+import { decode, encode, Instance } from "@eriicafes/workflow-native";
 
 const instance = await Instance.create();
 const [session, first] = instance.start(encode(deliveryStart));
@@ -23,7 +23,7 @@ SDK does there, and opens zstd payloads with its own decoder. The protocol
 is described in
 [spec/worker-protocol.md](https://github.com/eriicafes/workflow-sdk-native/blob/main/spec/worker-protocol.md).
 
-`@workflow/native/world` answers the core's World calls with a Workflow SDK
+`@eriicafes/workflow-native/world` answers the core's World calls with a Workflow SDK
 World, handing the core the World's values as they are. `describeWorld(world)`
 gives the `capabilities`, `specVersion`, `methods` and `environment` of the
 `DeliveryStart`, and no `maxQueueDelayMs`, as the SDK's Worlds declare no
@@ -35,13 +35,13 @@ running.
 
 ## Vercel build steps
 
-`@workflow/native/vercel/go` and `@workflow/native/vercel/rust` build a
+`@eriicafes/workflow-native/vercel/go` and `@eriicafes/workflow-native/vercel/rust` build a
 native SDK app's Vercel functions. `withWorkflow` appends the build to the
 build command of a `vercel.ts` config, keeping the rest of the config:
 
 ```ts
 // vercel.ts
-import { withWorkflow } from "@workflow/native/vercel/go";
+import { withWorkflow } from "@eriicafes/workflow-native/vercel/go";
 
 export const config = withWorkflow(
   { framework: "nextjs", buildCommand: "pnpm build" },
@@ -84,7 +84,7 @@ marked `//use:workflow` and `//use:step`.
 
 ```ts
 // vercel.ts
-import { withWorkflow } from "@workflow/native/vercel/rust";
+import { withWorkflow } from "@eriicafes/workflow-native/vercel/rust";
 
 export const config = withWorkflow({}, { packages: ["orders", "shipping"] });
 ```

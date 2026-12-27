@@ -5,8 +5,8 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { decode, encode, Instance } from "@workflow/native";
-import { callWorld, describeWorld, limits, methods, optimizations, worldError } from "@workflow/native/world";
+import { decode, encode, Instance } from "@eriicafes/workflow-native";
+import { callWorld, describeWorld, limits, methods, optimizations, worldError } from "@eriicafes/workflow-native/world";
 import { CreateEventSchema, QueuePayloadSchema } from "@workflow/world";
 
 const vectorDir = new URL("../../spec/vectors/delivery/", import.meta.url);

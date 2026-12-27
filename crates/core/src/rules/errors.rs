@@ -1,5 +1,5 @@
 //! The errors a World answers with, as `@workflow/world-local` throws them
-//! and `@workflow/native`'s World adapter reports them: the SDK's error
+//! and `@eriicafes/workflow-native`'s World adapter reports them: the SDK's error
 //! classes by sentinel, and a `WorkflowWorldError` by its status and code.
 
 use crate::protocol::ids::{HookId, RunId};

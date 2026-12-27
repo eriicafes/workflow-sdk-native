@@ -1,7 +1,7 @@
 //! The handlers every World serves, on `http` types so any framework
 //! serves them: [`RpcHandler`] answers the World Remote RPC
 //! (`spec/world-remote.md`), which the Workflow SDK's web UI and CLI, a
-//! JavaScript app with `@workflow/world-remote` and a
+//! JavaScript app with `@eriicafes/workflow-world-remote` and a
 //! [`RemoteWorld`](crate::worlds::remote::RemoteWorld) call, and [`WebhookHandler`]
 //! answers webhook requests at the Workflow SDK's app route, and
 //! [`StreamReadHandler`] answers stream reads. Each World returns them from

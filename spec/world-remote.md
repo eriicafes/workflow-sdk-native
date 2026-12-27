@@ -21,7 +21,7 @@ instead, with a token, other authentication, or a private network.
 
 The process that holds the World is the server: a Go app with go-workflow's
 `worlds.HTTPHandler`, a Rust app with the SDK's `server` feature, or any app
-that implements this document. The clients are `@workflow/world-remote`
+that implements this document. The clients are `@eriicafes/workflow-world-remote`
 (`js/world-remote`), a Workflow SDK World, so the Workflow SDK's web UI, CLI
 and JavaScript runtime use the server's World as their own; go-workflow's
 `worlds/remote`; and the Rust SDK's `remote` feature. A client written in
@@ -30,7 +30,7 @@ another language follows the same rules.
 A JavaScript app selects the client with:
 
 ```
-WORKFLOW_TARGET_WORLD=@workflow/world-remote
+WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote
 WORKFLOW_REMOTE_URL=https://app.example.com/v1/workflow
 WORKFLOW_REMOTE_TOKEN=...
 WORKFLOW_REMOTE_DEPLOYMENT_ID=...

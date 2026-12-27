@@ -1,6 +1,6 @@
 //! The Vercel World's errors as the protocol's: `errorForResponse` and
 //! `errorFromV4Response` of `@workflow/world-vercel`, reported as
-//! `@workflow/native`'s World adapter reports the SDK's error classes.
+//! `@eriicafes/workflow-native`'s World adapter reports the SDK's error classes.
 
 use ciborium::value::Value;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};

@@ -5,7 +5,7 @@
 //! `/v1/workflow` and executes its deliveries by posting them to the app's
 //! flow route. The app is the client and the executor: it uses the World
 //! through a [`RemoteWorld`] and runs the deliveries its flow route
-//! receives. A Workflow SDK app would use `@workflow/world-remote` with the
+//! receives. A Workflow SDK app would use `@eriicafes/workflow-world-remote` with the
 //! same URL and token.
 //!
 //! ```sh

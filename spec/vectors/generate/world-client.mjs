@@ -2,7 +2,7 @@
 // protocol's `ClientCall`s) and what the Workflow SDK's reference World
 // answers them with. The World is `@workflow/world-sim`'s in-memory store
 // and streamer (world-sim/store.ts and world-sim/streams.ts, copied from
-// vercel/workflow). World calls set the World up through @workflow/native's
+// vercel/workflow). World calls set the World up through @eriicafes/workflow-native's
 // World adapter (js/world.mjs); client calls go to the store's own `runs`,
 // `steps`, `events`, `hooks` and `streams` methods, converted to the
 // protocol's form as the adapter converts its answers.

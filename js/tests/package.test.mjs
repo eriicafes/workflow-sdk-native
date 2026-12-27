@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import zlib from "node:zlib";
-import { decode, encode, Instance, loadModule, PROTOCOL_VERSION } from "@workflow/native";
-import { describeWorld } from "@workflow/native/world";
+import { decode, encode, Instance, loadModule, PROTOCOL_VERSION } from "@eriicafes/workflow-native";
+import { describeWorld } from "@eriicafes/workflow-native/world";
 import { completeStep, play } from "./play.mjs";
 
 const dir = new URL("../../spec/vectors/delivery/", import.meta.url);

@@ -1,18 +1,18 @@
-# `@workflow/world-remote`
+# `@eriicafes/workflow-world-remote`
 
 A [Workflow SDK](https://workflow-sdk.dev) World that calls a World another
 process serves over the World Remote protocol, such as a Go app serving
-go-workflow's `worlds.HTTPHandler`. The SDK's runtime, CLI and web UI use
+go-workflow's `rpc.Handler`. The SDK's runtime, CLI and web UI use
 the server's World as their own.
 
 ```sh
-npm install @workflow/world-remote
+npm install @eriicafes/workflow-world-remote
 ```
 
 Select it with:
 
 ```sh
-export WORKFLOW_TARGET_WORLD=@workflow/world-remote
+export WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote
 export WORKFLOW_REMOTE_URL=https://app.example.com/v1/workflow
 export WORKFLOW_REMOTE_TOKEN=...
 ```
@@ -23,7 +23,7 @@ every request to the server and is required on the deliveries the server
 sends to the app. Both can be passed to `createWorld` instead:
 
 ```js
-import { createWorld } from "@workflow/world-remote";
+import { createWorld } from "@eriicafes/workflow-world-remote";
 
 const world = await createWorld({
   url: "https://app.example.com/v1/workflow",

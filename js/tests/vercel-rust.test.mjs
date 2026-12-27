@@ -22,11 +22,11 @@ test("withWorkflow appends the build step and keeps the config", () => {
 test("the build step runs build from the project's install of the package", () => {
   assert.equal(
     buildStep(),
-    `node --input-type=module -e 'const { build } = await import("@workflow/native/vercel/rust"); await build();'`,
+    `node --input-type=module -e 'const { build } = await import("@eriicafes/workflow-native/vercel/rust"); await build();'`,
   );
   assert.equal(
     buildStep({ dir: "it's" }),
-    `node --input-type=module -e 'const { build } = await import("@workflow/native/vercel/rust"); await build({"dir":"it'\\''s"});'`,
+    `node --input-type=module -e 'const { build } = await import("@eriicafes/workflow-native/vercel/rust"); await build({"dir":"it'\\''s"});'`,
   );
 });
 
@@ -88,8 +88,8 @@ const cargo = spawnSync("cargo", ["--version"], { stdio: "ignore" }).status === 
 test("the build step builds the functions of the packages' library crates", { skip: !cargo && "cargo is not installed", timeout: 1_200_000 }, () => {
   const project = mkdtempSync(join(tmpdir(), "workflow-vercel-rust-"));
   mkdirSync(join(project, "src"));
-  mkdirSync(join(project, "node_modules", "@workflow"), { recursive: true });
-  symlinkSync(join(repo, "js"), join(project, "node_modules", "@workflow", "native"));
+  mkdirSync(join(project, "node_modules", "@eriicafes"), { recursive: true });
+  symlinkSync(join(repo, "js"), join(project, "node_modules", "@eriicafes", "workflow-native"));
   writeFileSync(
     join(project, "Cargo.toml"),
     `[package]\nname = "orders"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nworkflow = { package = "workflow-sdk-rs", path = ${JSON.stringify(join(repo, "crates", "sdk"))} }\nshipping = { path = "shipping" }\n`,

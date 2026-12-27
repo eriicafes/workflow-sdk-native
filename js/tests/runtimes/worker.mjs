@@ -1,7 +1,7 @@
 // Plays the delivery vectors through the package in workerd, which loads
 // the module with the package's `workerd` loader. Answers how many played
 // and the codec a round trip of a compressed payload compressed with.
-import { Instance } from "@workflow/native";
+import { Instance } from "@eriicafes/workflow-native";
 import vectors from "./vectors.json";
 import { play, roundTrip } from "../play.mjs";
 
