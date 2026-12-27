@@ -1,10 +1,15 @@
 // The package in Node: its module, codec and World adapter.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
-import { decode, encode, Host, Instance, InstancePool, loadModule, PROTOCOL_VERSION } from "@eriicafes/workflow-native";
+import { decode, encode, Host, Instance, InstancePool, PROTOCOL_VERSION } from "@eriicafes/workflow-native";
+import { loadModule } from "@eriicafes/workflow-native/module";
+import { CORE_DIGEST } from "@eriicafes/workflow-native/digest";
 import { describeWorld } from "@eriicafes/workflow-native/world";
+import { build } from "esbuild";
 import { completeStep, play, playSteps } from "./play.mjs";
 
 const dir = new URL("../../spec/vectors/delivery/", import.meta.url);
@@ -13,7 +18,7 @@ const vectors = readdirSync(dir)
   .map((name) => JSON.parse(readFileSync(new URL(name, dir), "utf8")));
 
 test("the packaged module speaks the package's protocol version", async () => {
-  const instance = await Instance.create();
+  const instance = await Instance.create(await loadModule());
   assert.equal(instance.protocolVersion(), PROTOCOL_VERSION);
 });
 
@@ -24,13 +29,13 @@ test("a World's environment is what its getEnvironment returns", () => {
 });
 
 test("the delivery vectors play through the package", async () => {
-  const instance = await Instance.create();
+  const instance = await Instance.create(await loadModule());
   for (const vector of vectors) play(instance, vector);
 });
 
 test("the delivery vectors play side by side on one instance", async () => {
   const pool = new InstancePool();
-  const [instance, again] = await Promise.all([pool.acquire(), pool.acquire()]);
+  const [instance, again] = await Promise.all([pool.acquire(loadModule), pool.acquire(loadModule)]);
   assert.equal(instance, again);
   // Every vector advances one step in turn, all of their sessions open.
   let playing = vectors.map((vector) => playSteps(instance, vector));
@@ -38,7 +43,7 @@ test("the delivery vectors play side by side on one instance", async () => {
 });
 
 test("an instance describes a host once, and keeps the hosts used last", async () => {
-  const instance = await Instance.create();
+  const instance = await Instance.create(await loadModule());
   const described = [];
   const describe = instance.exports.wdk_host_describe;
   instance.exports = { ...instance.exports, wdk_host_describe: (...args) => (described.push(args[0]), describe(...args)) };
@@ -61,7 +66,7 @@ test("an instance describes a host once, and keeps the hosts used last", async (
 });
 
 test("a released session takes no calls", async () => {
-  const instance = await Instance.create();
+  const instance = await Instance.create(await loadModule());
   const [session] = instance.start(new Host(vectors[0].host), encode(vectors[0].start));
   session.free();
   session.free();
@@ -70,16 +75,16 @@ test("a released session takes no calls", async () => {
 
 test("a pool opens an instance past 64 sessions, and keeps one when idle", async () => {
   const pool = new InstancePool();
-  const taken = await Promise.all(Array.from({ length: 65 }, () => pool.acquire()));
+  const taken = await Promise.all(Array.from({ length: 65 }, () => pool.acquire(loadModule)));
   assert.equal(new Set(taken).size, 2);
   for (const instance of taken) pool.release(instance);
-  assert.ok(taken.includes(await pool.acquire()));
+  assert.ok(taken.includes(await pool.acquire(loadModule)));
   assert.equal(pool.held.size, 1);
 });
 
 // An instance whose feeds trap, with a panic's message or without one.
 async function trapping(pool, message) {
-  const instance = await pool.acquire();
+  const instance = await pool.acquire(loadModule);
   const { exports } = instance;
   instance.exports = {
     ...exports,
@@ -100,7 +105,7 @@ for (const [name, message] of [["panic", "workflow runtime panicked: boom"], ["t
   test(`after a ${name}, new sessions take another instance`, async () => {
     const pool = new InstancePool();
     const instance = await trapping(pool, message);
-    assert.equal(await pool.acquire(), instance);
+    assert.equal(await pool.acquire(loadModule), instance);
     const host = new Host(vectors[0].host);
     const start = encode(vectors[0].start);
     const [failing] = instance.start(host, start);
@@ -111,14 +116,14 @@ for (const [name, message] of [["panic", "workflow runtime panicked: boom"], ["t
     if (message) other.free();
     else assert.throws(() => other.command(encode({})), /another session's call trapped the core/);
     pool.release(instance);
-    assert.notEqual(await pool.acquire(), instance);
+    assert.notEqual(await pool.acquire(loadModule), instance);
     pool.release(instance);
     assert.equal(pool.held.has(instance), false);
   });
 }
 
 test("a run_created is decided through a call session", async () => {
-  const instance = await Instance.create();
+  const instance = await Instance.create(await loadModule());
   const runId = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
   const event = {
     eventType: "run_created",
@@ -149,7 +154,7 @@ test("a run_created is decided through a call session", async () => {
 });
 
 test("fields left undefined are left out", async () => {
-  const instance = await Instance.create();
+  const instance = await Instance.create(await loadModule());
   const start = { ...vectors[0].start, limits: undefined, deploymentId: undefined };
   const host = new Host({ ...vectors[0].host, store: undefined, capabilities: { lockTicks: undefined } });
   const [session] = instance.start(host, encode(start));
@@ -171,7 +176,7 @@ const zstdLevel3 = { params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 } };
 const zstdInput = Buffer.concat([Buffer.from("zstd"), zlib.zstdCompressSync(devl(text), zstdLevel3)]);
 
 test("payloads are compressed with node:zlib's zstd at the Workflow SDK's level", async () => {
-  const instance = await Instance.create();
+  const instance = await Instance.create(await loadModule());
   const { stepInput, result } = completeStep(instance, stepVector, zstdInput, devl(text));
   assert.deepEqual(Buffer.from(stepInput), devl(text));
   assert.deepEqual(Buffer.from(result), zstdInput);
@@ -188,7 +193,7 @@ test("without the host's zstd, payloads are compressed with gzip and zstd opens 
 });
 
 test("the pure vectors answer through the package as through every host's core", async () => {
-  const instance = await Instance.create();
+  const instance = await Instance.create(await loadModule());
   const dir = new URL("../../spec/vectors/pure/", import.meta.url);
   const names = readdirSync(dir).sort();
   assert.ok(names.length > 0, "no pure vectors");
@@ -213,4 +218,30 @@ test("the pure vectors answer through the package as through every host's core",
     }
     assert.deepEqual(reply, vector.reply, vector.name);
   }
+});
+
+test("the digest is the packaged module's", () => {
+  const module = readFileSync(new URL("../core.wasm", import.meta.url));
+  assert.equal(CORE_DIGEST, createHash("sha256").update(module).digest("hex"));
+});
+
+test("a bundle for Node holds the module only when it imports the loader", async () => {
+  const bundle = async (code) => {
+    const { metafile } = await build({
+      stdin: { contents: code, resolveDir: fileURLToPath(new URL(".", import.meta.url)) },
+      bundle: true,
+      write: false,
+      metafile: true,
+      platform: "node",
+      format: "esm",
+      external: ["cbor-x"],
+    });
+    return Object.keys(metafile.inputs).some((name) => /module\/(node|import|fetch|precompiled)\.mjs$|core\.wasm$/.test(name));
+  };
+  const name = "@eriicafes/workflow-native";
+  assert.equal(
+    await bundle(`export * from "${name}"; export * from "${name}/world"; export * from "${name}/digest"; export * from "${name}/precompiled";`),
+    false,
+  );
+  assert.equal(await bundle(`export * from "${name}/module";`), true);
 });

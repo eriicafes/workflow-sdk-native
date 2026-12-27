@@ -70,7 +70,7 @@ run of the Workflow SDK's e2e suite check the core from Go.
   (`protocol_gen.go`), generated from the schema by `go/internal/protogen`
   over the CBOR reader and writer in `cbor.go`, without reflection.
 - `js/`: the JavaScript package JavaScript SDKs build on
-  (`@eriicafes/workflow-native`): the wasm module (`js/core.wasm`), its
+  (`@eriicafes/workflow-native`): the wasm module (`js/core.wasm`) and its digest, its
   loader for each runtime (`module/`, chosen by the `#module` import
   conditions), the protocol's CBOR codec, the protocol types
   (`protocol.d.ts`), generated from the schema by `js/scripts/typegen.mjs`,

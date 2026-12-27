@@ -1,35 +1,11 @@
-// The Workflow SDK native core for JavaScript: its WebAssembly module, a
-// loader for any runtime, and the worker protocol's CBOR codec. See
-// spec/worker-protocol.md for the messages.
+// The Workflow SDK native core for JavaScript: instances of its WebAssembly
+// module, and the worker protocol's CBOR codec. See spec/worker-protocol.md
+// for the messages. The module is the caller's to load, so a bundler that
+// follows this file emits no copy of it.
 import { Decoder, Encoder } from "cbor-x";
-import { readModule } from "#module";
 
 /** The worker protocol version the packaged module and these types speak. */
 export const PROTOCOL_VERSION = 0;
-
-/** The package holds no module: a checkout that has not built it. */
-export class ModuleNotPackagedError extends Error {
-  constructor() {
-    super("the native core module is not built");
-    this.name = "ModuleNotPackagedError";
-  }
-}
-
-let compiled;
-
-/** Compiles the packaged module, once. A failed load is tried again. */
-export function loadModule() {
-  if (!compiled) {
-    compiled = readModule().then((module) => {
-      if (!module) throw new ModuleNotPackagedError();
-      return module;
-    });
-    compiled.catch(() => {
-      compiled = undefined;
-    });
-  }
-  return compiled;
-}
 
 const encoder = new Encoder({ useRecords: false, tagUint8Array: false });
 const decoder = new Decoder({ useRecords: false, mapsAsObjects: true, int64AsNumber: true });
@@ -84,12 +60,12 @@ export class CoreError extends Error {
  */
 export class Instance {
   /**
-   * Instantiates `module`, or the packaged module, with `node:zlib`'s zstd
-   * as its zstd where the runtime has it.
+   * Instantiates `module` with `node:zlib`'s zstd as its zstd where the
+   * runtime has it.
    */
   static async create(module) {
     let exports;
-    const instance = await WebAssembly.instantiate(module ?? (await loadModule()), {
+    const instance = await WebAssembly.instantiate(module, {
       wfn: zstdImports(() => exports),
     });
     exports = instance.exports;
@@ -223,7 +199,7 @@ export class InstancePool {
 
   /**
    * An instance for a new session. `load` returns the module of a new
-   * instance, the packaged one when it is left out.
+   * instance.
    */
   async acquire(load) {
     let entry = this.open.find((entry) => entry.sessions < MAX_SESSIONS);
@@ -260,7 +236,7 @@ export class InstancePool {
 }
 
 async function create(load) {
-  return Instance.create(await load?.());
+  return Instance.create(await load());
 }
 
 /** One delivery's session. */

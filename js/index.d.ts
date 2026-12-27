@@ -6,12 +6,6 @@ export type { HostDescription };
 /** The worker protocol version the packaged module and these types speak. */
 export declare const PROTOCOL_VERSION: number;
 
-/** The package holds no module: a checkout that has not built it. */
-export declare class ModuleNotPackagedError extends Error {}
-
-/** Compiles the packaged module, once. */
-export declare function loadModule(): Promise<WebAssembly.Module>;
-
 /**
  * Encodes a protocol message in CBOR, as the core reads it. Fields left
  * undefined are left out, and undefined array items written as null, as
@@ -47,10 +41,10 @@ export declare class Host {
  */
 export declare class Instance {
   /**
-   * Instantiates `module`, or the packaged module, with `node:zlib`'s zstd
-   * as its zstd where the runtime has it.
+   * Instantiates `module` with `node:zlib`'s zstd as its zstd where the
+   * runtime has it.
    */
-  static create(module?: WebAssembly.Module): Promise<Instance>;
+  static create(module: WebAssembly.Module): Promise<Instance>;
   /** The worker protocol version the module speaks. */
   protocolVersion(): number;
   /** The size of the instance's memory in bytes, which grows and never shrinks. */
@@ -81,9 +75,9 @@ export declare class Instance {
 export declare class InstancePool {
   /**
    * An instance for a new session. `load` returns the module of a new
-   * instance, the packaged one when it is left out.
+   * instance.
    */
-  acquire(load?: () => Promise<WebAssembly.Module>): Promise<Instance>;
+  acquire(load: () => Promise<WebAssembly.Module>): Promise<Instance>;
   /** Gives back an instance `acquire` returned, once for each session. */
   release(instance: Instance): void;
 }

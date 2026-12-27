@@ -6,9 +6,10 @@ and browsers, the worker protocol's CBOR codec, and its TypeScript types.
 
 ```js
 import { decode, encode, Host, Instance } from "@eriicafes/workflow-native";
+import { loadModule } from "@eriicafes/workflow-native/module";
 import { describeWorld } from "@eriicafes/workflow-native/world";
 
-const instance = await Instance.create();
+const instance = await Instance.create(await loadModule());
 const host = new Host({ ...describeWorld(world), registry });
 const [session, first] = instance.start(host, encode(deliveryStart));
 let turn = decode(first);
@@ -16,6 +17,14 @@ let turn = decode(first);
 // describes (turn = decode(session.feed(encode(feed)))), then:
 session.free();
 ```
+
+`@eriicafes/workflow-native/module` loads the packaged module, and a bundler that
+follows it emits a copy of `core.wasm`. A program that ships the file itself
+passes its own compiled module instead: `@eriicafes/workflow-native/core.wasm` is the
+file, `CORE_DIGEST` of `@eriicafes/workflow-native/digest` its SHA-256 digest, and
+`precompiledModule` of `@eriicafes/workflow-native/precompiled` the module in workerd
+and edge runtimes, which can't compile one from bytes, and undefined
+elsewhere.
 
 An instance runs any number of deliveries, each on a session of its own.
 `InstancePool` shares instances between a process's sessions. The module
