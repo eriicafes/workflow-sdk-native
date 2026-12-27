@@ -98,8 +98,8 @@ run of the Workflow SDK's e2e suite check the core from Go.
   or with `SDK_APP=rust` on the Rust ports of its fixtures in `src/fixtures/`.
   `e2e-conformance.json` lists the fixtures ported and the tests the Rust SDK
   can't express, each with its reason.
-- `scripts/build-wasm.sh` builds the wasm module into `go/core/wasm/` and
-  `js/`, where git ignores it; releases add it. JavaScript packages use
+- `scripts/build-wasm.sh` builds the wasm module into `go/core/wasm/`, for
+  size, and `js/`, for speed, where git ignores it; releases add it. JavaScript packages use
   pnpm.
 - `spec/`: the written protocol. `data-model.md` (the World data),
   `worker-protocol.md` (how a delivery executes), `world-rules.md` (how a

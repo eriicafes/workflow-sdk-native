@@ -126,7 +126,15 @@ The common writes each take one round of reads
 An in-band batch of `step_created` costs the machine 4.2 µs for one event,
 25 µs for 8 and 202 µs for 64: about 3.2 µs an event.
 
-Compiling the module for wazero takes 820 ms. `go/core` caches the
+`scripts/build-wasm.sh` builds Go's module for size (`opt-level` "z",
+2.1 MB) and JavaScript's for speed (2.9 MB). wazero compiles the whole module
+when it loads, so without a cached one a process's first delivery finishes
+after 0.66 s with Go's build and 1.07 s with the other, and a delivery takes
+about 0.5 ms longer. JavaScript engines compile what they call, so the
+smaller build starts no sooner there and makes a run take 11% longer. Taken
+on 2026-12-27.
+
+Compiling an earlier, 3.8 MB module for wazero takes 820 ms. `go/core` caches the
 compiled module on disk, so a process's first delivery (compiling,
 instantiating and deciding a run's first two writes) takes 27.5 ms when
 another process compiled it before, against 820 ms without the cache

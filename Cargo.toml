@@ -44,3 +44,9 @@ all = { level = "warn", priority = -1 }
 lto = true
 codegen-units = 1
 strip = true
+
+# The module Go embeds: wazero compiles all of it when a process starts, so
+# it is built for size.
+[profile.release-small]
+inherits = "release"
+opt-level = "z"

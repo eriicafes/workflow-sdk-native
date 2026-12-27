@@ -115,7 +115,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
-          cp go/core/wasm/core.wasm dist/workflow_sdk_rs.wasm
+          cp js/core.wasm dist/workflow_sdk_rs.wasm
           cp js/*.tgz dist/
           cp crates/ffi/include/workflow_sdk_rs.h dist/
           cp spec/schema/protocol.json dist/
