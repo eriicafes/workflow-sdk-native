@@ -255,6 +255,8 @@ struct Inner {
     keys: Mutex<RunKeys>,
     /// When the backend last declined a stream socket.
     declined: Declined,
+    /// When the backend last refused to leave step inputs out of a log.
+    keeps_step_inputs: Declined,
 }
 
 impl VercelWorld {
@@ -289,6 +291,7 @@ impl VercelWorld {
                 run_ids: Mutex::new(RunIds::new()),
                 keys: Mutex::default(),
                 declined: Default::default(),
+                keeps_step_inputs: Default::default(),
             }),
         }
     }
@@ -904,7 +907,9 @@ impl VercelWorld {
                 url,
                 headers: config.headers,
                 fallback,
-                on_decline: Some(Box::new(move || world.inner.declined.note())),
+                on_decline: Some(Box::new(move || {
+                    world.inner.declined.note(STREAM_SOCKET_PAUSE)
+                })),
             },
         ))
     }
@@ -1130,16 +1135,16 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// When the World may try a declined stream socket again.
+/// How long the World writes streams without a socket after a server declines
+/// one.
+const STREAM_SOCKET_PAUSE: Duration = Duration::from_secs(5 * 60);
+
+/// When the World may ask again for what a server declined.
 #[derive(Default)]
 struct Declined(Mutex<Option<std::time::Instant>>);
 
 impl Declined {
-    /// How long the World writes without a socket after a server declines
-    /// one.
-    const PAUSE: Duration = Duration::from_secs(5 * 60);
-
-    /// Reports whether a socket was declined less than five minutes ago.
+    /// Reports whether the World is not to ask yet.
     fn active(&self) -> bool {
         self.0
             .lock()
@@ -1147,13 +1152,13 @@ impl Declined {
             .is_some_and(|until| std::time::Instant::now() < until)
     }
 
-    /// Notes that a server declined a socket.
-    fn note(&self) {
+    /// Notes that a server declined, for `pause`.
+    fn note(&self, pause: Duration) {
         *self
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            Some(std::time::Instant::now() + Self::PAUSE);
+            Some(std::time::Instant::now() + pause);
     }
 }
 
@@ -1175,7 +1180,7 @@ mod tests {
         };
         let world = VercelWorld::new(options.clone());
         assert!(world.write_session(input.clone()).is_some());
-        world.inner.declined.note();
+        world.inner.declined.note(STREAM_SOCKET_PAUSE);
         assert!(world.write_session(input.clone()).is_none());
         let over_http = VercelWorld::new(Options {
             streams_over_http: true,

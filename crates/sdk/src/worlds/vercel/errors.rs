@@ -322,7 +322,19 @@ fn body(response: &Response) -> Option<Value> {
         Some(_) => serde_json::from_slice(&response.body).ok().map(from_json),
         None => decode(&response.body).ok(),
     }?;
-    value.is_map().then(|| normalize(value))
+    if !value.is_map() {
+        return None;
+    }
+    // The body's `error` names the refusal, where an entity's is a payload
+    // that `normalize` drops as text.
+    let named = field(&value, "error")
+        .filter(|error| error.is_text())
+        .cloned();
+    let mut value = normalize(value);
+    if let (Some(named), Value::Map(entries)) = (named, &mut value) {
+        entries.push((Value::Text("error".into()), named));
+    }
+    Some(value)
 }
 
 fn code_of_status(status: u16) -> WorldErrorCode {

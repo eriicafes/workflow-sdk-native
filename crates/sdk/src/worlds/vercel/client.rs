@@ -1226,6 +1226,8 @@ impl Query {
     }
 }
 
+/// How the backend returns the payloads a read asks for, step inputs
+/// included.
 pub(crate) fn ref_behavior(resolve: ResolveData) -> String {
     if resolve.is_none() { "lazy" } else { "resolve" }.to_owned()
 }

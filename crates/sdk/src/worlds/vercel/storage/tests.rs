@@ -216,6 +216,39 @@ async fn full_log_resumes_a_cut_stream() {
 }
 
 #[tokio::test]
+async fn replay_reads_leave_step_inputs_out() {
+    let api = Api::start().await;
+    let list = json!({"method": "events.list", "input": {"runId": RUN, "resolveData": "skip-step-inputs"}});
+    let page = || {
+        frames_response(
+            &[(step_created_meta("evnt_1"), b"devl".to_vec())],
+            &end(false, Some("eid:evnt_1"), Some((1, 1))),
+        )
+    };
+    api.reply(page());
+    // A backend that doesn't know the value refuses it, and is asked for the
+    // inputs until it may have been upgraded.
+    api.reply(json_response(
+        400,
+        json!({"error": "validation-error", "message": "Invalid query"}),
+    ));
+    api.reply(page());
+    api.reply(page());
+    for _ in 0..3 {
+        api.call(list.clone()).await.unwrap();
+    }
+    let asked: Vec<String> = api
+        .requests()
+        .iter()
+        .map(|request| request.url.rsplit('=').next().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        asked,
+        ["skip-step-inputs", "skip-step-inputs", "resolve", "resolve"]
+    );
+}
+
+#[tokio::test]
 async fn events_list_pages_in_its_order_without_data() {
     let api = Api::start().await;
     api.reply(frames_response(

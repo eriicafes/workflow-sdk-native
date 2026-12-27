@@ -82,6 +82,10 @@ pub fn features() -> Features {
     }
 }
 
+/// How long a backend's refusal to leave step inputs out of a log is
+/// remembered.
+const SKIP_STEP_INPUTS_REPROBE: Duration = Duration::from_secs(10 * 60);
+
 /// The spec version an entity has when the World names none.
 const SPEC_VERSION_LEGACY: u32 = 1;
 
@@ -216,14 +220,34 @@ impl VercelWorld {
         if matches!(&operation.call, Call::Stream { chunks, .. } if chunks.is_empty()) {
             return Ok(WorldResult::Done);
         }
+        let skips = matches!(
+            &operation.call,
+            Call::List { input, .. } if input.resolve_data == ResolveData::SkipStepInputs
+        );
+        operation.skips_step_inputs = skips && !self.inner.keeps_step_inputs.active();
         loop {
             let handled = match self.send(&operation.request(now())).await {
                 Ok(response) => operation.handle(now(), &response),
                 Err(failure) => Handled::Fault(Fault::failed(failure)),
             };
             match handled {
-                Handled::Done(result) => return result,
+                Handled::Done(result) => {
+                    if operation.refused_skip && result.is_ok() {
+                        self.inner.keeps_step_inputs.note(SKIP_STEP_INPUTS_REPROBE);
+                    }
+                    return result;
+                }
                 Handled::Resend => {}
+                // A backend that doesn't know `skip-step-inputs` refuses the
+                // read, which then asks for the inputs too.
+                Handled::Fault(fault)
+                    if operation.skips_step_inputs
+                        && fault.status == Some(400)
+                        && fault.code.as_deref() == Some("validation-error") =>
+                {
+                    operation.skips_step_inputs = false;
+                    operation.refused_skip = true;
+                }
                 Handled::Fault(fault) => match operation.decide(now(), &fault) {
                     Some(wait) => tokio::time::sleep(Duration::from_millis(wait)).await,
                     None => return Err(fault.error),
@@ -273,6 +297,10 @@ struct Operation {
     throttled: u64,
     /// When the call started.
     started: Timestamp,
+    /// The read of a log asks for it without step inputs.
+    skips_step_inputs: bool,
+    /// The backend refused to leave step inputs out.
+    refused_skip: bool,
 }
 
 enum Call {
@@ -373,6 +401,8 @@ impl Operation {
             read_retries: 0,
             throttled: 0,
             started: now,
+            skips_step_inputs: false,
+            refused_skip: false,
         }
     }
 
@@ -462,10 +492,12 @@ impl Operation {
                     .sort_order
                     .unwrap_or(workflow_sdk_rs_protocol::client::SortOrder::Asc);
                 query.push(("sortOrder", client::name_of(&order)));
-                query.push((
-                    "remoteRefBehavior",
-                    client::ref_behavior(input.resolve_data),
-                ));
+                let refs = if self.skips_step_inputs {
+                    "skip-step-inputs".to_owned()
+                } else {
+                    client::ref_behavior(input.resolve_data)
+                };
+                query.push(("remoteRefBehavior", refs));
                 let query: Vec<String> = query
                     .iter()
                     .map(|(k, v)| format!("{k}={}", form(v)))
