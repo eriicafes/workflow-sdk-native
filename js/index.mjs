@@ -61,7 +61,10 @@ export class CoreError extends Error {
   }
 }
 
-/** An instance of the module, running one delivery at a time. */
+/**
+ * An instance of the module. Its sessions are independent, so one instance
+ * runs any number of them, their calls one at a time.
+ */
 export class Instance {
   /**
    * Instantiates `module`, or the packaged module, with `node:zlib`'s zstd
@@ -80,6 +83,15 @@ export class Instance {
     this.exports = exports;
     this.input = 0;
     this.inputCap = 0;
+    // The trap that left the instance's memory in doubt.
+    this.trap = undefined;
+    // Whether a call into the instance trapped.
+    this.trapped = false;
+  }
+
+  /** The size of the instance's memory in bytes, which grows and never shrinks. */
+  memorySize() {
+    return this.exports.memory.buffer.byteLength;
   }
 
   /** The worker protocol version the module speaks. */
@@ -144,6 +156,66 @@ export class Instance {
   }
 }
 
+// The most sessions an instance of a pool runs at once: a trap that is not a
+// panic fails them all.
+const MAX_SESSIONS = 64;
+
+// The largest memory an instance takes new sessions at.
+const LARGE_INSTANCE_BYTES = 16 << 20;
+
+/**
+ * Instances shared by the sessions a process runs at once. A session takes
+ * one with `acquire` and gives it back with `release`. An instance that
+ * trapped, or whose memory grew large, takes no new sessions, and goes once
+ * its last session gives it back.
+ */
+export class InstancePool {
+  // The instances that take new sessions, each with how many it runs.
+  open = [];
+  held = new Map();
+
+  /**
+   * An instance for a new session. `load` returns the module of a new
+   * instance, the packaged one when it is left out.
+   */
+  async acquire(load) {
+    let entry = this.open.find((entry) => entry.sessions < MAX_SESSIONS);
+    if (!entry) {
+      entry = { sessions: 0, instance: create(load) };
+      this.open.push(entry);
+    }
+    entry.sessions++;
+    try {
+      const instance = await entry.instance;
+      this.held.set(instance, entry);
+      return instance;
+    } catch (error) {
+      this.close(entry);
+      throw error;
+    }
+  }
+
+  /** Gives back an instance `acquire` returned, once for each session. */
+  release(instance) {
+    const entry = this.held.get(instance);
+    if (!entry) return;
+    entry.sessions--;
+    if (instance.trapped || instance.memorySize() > LARGE_INSTANCE_BYTES) this.close(entry);
+    // One instance is enough for a process with nothing to run.
+    else if (entry.sessions === 0 && this.open.length > 1) this.close(entry);
+    if (entry.sessions === 0 && !this.open.includes(entry)) this.held.delete(instance);
+  }
+
+  close(entry) {
+    const index = this.open.indexOf(entry);
+    if (index >= 0) this.open.splice(index, 1);
+  }
+}
+
+async function create(load) {
+  return Instance.create(await load?.());
+}
+
 /** One delivery's session. */
 export class Session {
   constructor(instance, handle) {
@@ -166,9 +238,10 @@ export class Session {
     return this.call(this.instance.exports.wdk_delivery_step_command, bytes);
   }
 
-  /** Releases the session. */
+  /** Releases the session. One whose call trapped stays in the instance. */
   free() {
-    this.instance.exports.wdk_delivery_free(this.handle);
+    if (this.handle !== 0 && !this.trapped) this.instance.exports.wdk_delivery_free(this.handle);
+    this.handle = 0;
   }
 
   call(fn, bytes) {
@@ -188,9 +261,10 @@ export class CallSession {
     return this.call(this.instance.exports.wdk_call_send, bytes);
   }
 
-  /** Releases the session. */
+  /** Releases the session. One whose call trapped stays in the instance. */
   free() {
-    this.instance.exports.wdk_call_free(this.handle);
+    if (this.handle !== 0 && !this.trapped) this.instance.exports.wdk_call_free(this.handle);
+    this.handle = 0;
   }
 
   call(fn, bytes) {
@@ -261,13 +335,21 @@ function zstdImports(exports) {
 // reply. fn returns where its output is, the address in the low 32 bits and
 // the length in the high 32: a status byte, then the reply or the error.
 function call(session, fn, bytes) {
-  const pointer = session.instance.write(bytes);
+  const { instance } = session;
+  // Its memory may be another session's by now.
+  if (session.handle === 0) throw new CoreError(STATUS_MISUSE, "the session was released");
+  if (instance.trap) throw new Error("internal error: another session's call trapped the core", { cause: instance.trap });
   let output;
   try {
-    output = fn(session.handle, pointer, bytes.length);
+    output = fn(session.handle, instance.write(bytes), bytes.length);
   } catch (error) {
-    const message = panicMessage(session.instance.exports);
+    session.trapped = true;
+    instance.trapped = true;
+    const message = panicMessage(instance.exports);
+    // A panic leaves the other sessions as they were. After any other trap,
+    // such as a stack that ran out, none is trusted.
     if (message) throw new CoreError(STATUS_PANIC, message, { cause: error });
+    instance.trap = error;
     throw error;
   }
   const memory = new Uint8Array(session.instance.exports.memory.buffer);
@@ -278,6 +360,9 @@ function call(session, fn, bytes) {
   if (status !== 0) throw new CoreError(status, new TextDecoder().decode(reply));
   return reply;
 }
+
+// The status of a call made out of order.
+const STATUS_MISUSE = 3;
 
 // The status of a call the core panicked in.
 const STATUS_PANIC = 4;

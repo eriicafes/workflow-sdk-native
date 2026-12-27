@@ -5,6 +5,11 @@
 import { decode, encode } from "@eriicafes/workflow-native";
 
 export function play(instance, vector) {
+  for (const _ of playSteps(instance, vector));
+}
+
+// Plays a vector as play does, yielding after each step.
+export function* playSteps(instance, vector) {
   const [session, first] = instance.start(encode(vector.start));
   let turn = decode(first);
   try {
@@ -23,6 +28,7 @@ export function play(instance, vector) {
       } else {
         expect(decode(session.command(encode(step.command))).type, step.reply.type, at);
       }
+      yield;
     }
   } finally {
     session.free();

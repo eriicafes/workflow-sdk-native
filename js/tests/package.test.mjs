@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import zlib from "node:zlib";
-import { decode, encode, Instance, loadModule, PROTOCOL_VERSION } from "@eriicafes/workflow-native";
+import { decode, encode, Instance, InstancePool, loadModule, PROTOCOL_VERSION } from "@eriicafes/workflow-native";
 import { describeWorld } from "@eriicafes/workflow-native/world";
-import { completeStep, play } from "./play.mjs";
+import { completeStep, play, playSteps } from "./play.mjs";
 
 const dir = new URL("../../spec/vectors/delivery/", import.meta.url);
 const vectors = readdirSync(dir)
@@ -27,6 +27,71 @@ test("the delivery vectors play through the package", async () => {
   const instance = await Instance.create();
   for (const vector of vectors) play(instance, vector);
 });
+
+test("the delivery vectors play side by side on one instance", async () => {
+  const pool = new InstancePool();
+  const [instance, again] = await Promise.all([pool.acquire(), pool.acquire()]);
+  assert.equal(instance, again);
+  // Every vector advances one step in turn, all of their sessions open.
+  let playing = vectors.map((vector) => playSteps(instance, vector));
+  while (playing.length > 0) playing = playing.filter((steps) => !steps.next().done);
+});
+
+test("a released session takes no calls", async () => {
+  const instance = await Instance.create();
+  const [session] = instance.start(encode(vectors[0].start));
+  session.free();
+  session.free();
+  assert.throws(() => session.feed(encode({ now: 0, answers: [] })), { status: 3 });
+});
+
+test("a pool opens an instance past 64 sessions, and keeps one when idle", async () => {
+  const pool = new InstancePool();
+  const taken = await Promise.all(Array.from({ length: 65 }, () => pool.acquire()));
+  assert.equal(new Set(taken).size, 2);
+  for (const instance of taken) pool.release(instance);
+  assert.ok(taken.includes(await pool.acquire()));
+  assert.equal(pool.held.size, 1);
+});
+
+// An instance whose feeds trap, with a panic's message or without one.
+async function trapping(pool, message) {
+  const instance = await pool.acquire();
+  const { exports } = instance;
+  instance.exports = {
+    ...exports,
+    wdk_delivery_feed() {
+      throw new WebAssembly.RuntimeError("unreachable");
+    },
+    wdk_panic_message() {
+      const bytes = new TextEncoder().encode(message);
+      const pointer = exports.wdk_alloc(bytes.length) >>> 0;
+      new Uint8Array(exports.memory.buffer, pointer, bytes.length).set(bytes);
+      return (BigInt(bytes.length) << 32n) | BigInt(pointer);
+    },
+  };
+  return instance;
+}
+
+for (const [name, message] of [["panic", "workflow runtime panicked: boom"], ["trap", ""]]) {
+  test(`after a ${name}, new sessions take another instance`, async () => {
+    const pool = new InstancePool();
+    const instance = await trapping(pool, message);
+    assert.equal(await pool.acquire(), instance);
+    const start = encode(vectors[0].start);
+    const [failing] = instance.start(start);
+    const [other] = instance.start(start);
+    assert.throws(() => failing.feed(encode({ now: 0, answers: [] })), message ? { status: 4, message } : /unreachable/);
+    failing.free();
+    // A panic leaves the other session going; a trap fails it.
+    if (message) other.free();
+    else assert.throws(() => other.command(encode({})), /another session's call trapped the core/);
+    pool.release(instance);
+    assert.notEqual(await pool.acquire(), instance);
+    pool.release(instance);
+    assert.equal(pool.held.has(instance), false);
+  });
+}
 
 test("a run_created is decided through a call session", async () => {
   const instance = await Instance.create();

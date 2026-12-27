@@ -15,8 +15,9 @@ let turn = decode(first);
 session.free();
 ```
 
-An instance runs one delivery at a time. It compresses and decompresses
-payloads with `node:zlib`'s zstd at level 3, as the Workflow SDK does, where
+An instance runs any number of deliveries, each on a session of its own.
+`InstancePool` shares instances between a process's sessions. The module
+compresses and decompresses payloads with `node:zlib`'s zstd at level 3, as the Workflow SDK does, where
 the runtime has it (Node from 22.15, Bun, Deno). In runtimes without it,
 such as workerd and browsers, the module writes payloads with gzip, as the
 SDK does there, and opens zstd payloads with its own decoder. The protocol

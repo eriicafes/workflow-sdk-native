@@ -28,7 +28,10 @@ export declare class CoreError extends Error {
   readonly status: number;
 }
 
-/** An instance of the module, running one delivery at a time. */
+/**
+ * An instance of the module. Its sessions are independent, so one instance
+ * runs any number of them, their calls one at a time.
+ */
 export declare class Instance {
   /**
    * Instantiates `module`, or the packaged module, with `node:zlib`'s zstd
@@ -37,6 +40,8 @@ export declare class Instance {
   static create(module?: WebAssembly.Module): Promise<Instance>;
   /** The worker protocol version the module speaks. */
   protocolVersion(): number;
+  /** The size of the instance's memory in bytes, which grows and never shrinks. */
+  memorySize(): number;
   /**
    * Starts a delivery from an encoded DeliveryStart; returns its session and
    * the encoded first Turn.
@@ -53,6 +58,21 @@ export declare class Instance {
    * envelope); returns the encoded PureReply.
    */
   pure(call: Uint8Array): Uint8Array;
+}
+
+/**
+ * Instances shared by the sessions a process runs at once. An instance that
+ * trapped, or whose memory grew large, takes no new sessions, and goes once
+ * its last session gives it back.
+ */
+export declare class InstancePool {
+  /**
+   * An instance for a new session. `load` returns the module of a new
+   * instance, the packaged one when it is left out.
+   */
+  acquire(load?: () => Promise<WebAssembly.Module>): Promise<Instance>;
+  /** Gives back an instance `acquire` returned, once for each session. */
+  release(instance: Instance): void;
 }
 
 /** One delivery's session. */
