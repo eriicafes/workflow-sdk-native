@@ -265,7 +265,7 @@ impl VercelWorld {
         name: &str,
         chunks: &[Payload],
         headers: &[(&str, String)],
-    ) -> Result<Response, Fault> {
+    ) -> Result<Response, Box<Fault>> {
         let mut config = self.config();
         for (name, value) in headers {
             config = config.header(name, value);
@@ -286,7 +286,7 @@ impl VercelWorld {
             };
             match operation.decide(now(), &fault) {
                 Some(wait) => tokio::time::sleep(Duration::from_millis(wait)).await,
-                None => return Err(fault),
+                None => return Err(Box::new(fault)),
             }
         }
     }

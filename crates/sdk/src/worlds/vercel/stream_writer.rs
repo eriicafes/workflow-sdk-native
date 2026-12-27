@@ -58,7 +58,7 @@ impl StreamWriter {
         chunk_seq: usize,
         chunks: &[Payload],
         resend: bool,
-    ) -> Result<Option<String>, Fault> {
+    ) -> Result<Option<String>, Box<Fault>> {
         let mut headers = vec![
             ("X-Stream-Writer-Id", self.input.writer_id.clone()),
             ("X-Stream-Chunk-Seq", chunk_seq.to_string()),
