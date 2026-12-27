@@ -313,7 +313,7 @@ impl OrchestratorDelivery {
 }
 
 /// The short name the SDK's `stepDisplayName` gives a step: the function
-/// after the last `//` and `/`, so `step//app::flows//charge` displays as
+/// after the last `//` and `/`, so `step//app/flows//charge` displays as
 /// `charge`.
 fn display_name(name: &str) -> &str {
     let name = name.rsplit_once("//").map_or(name, |(_, after)| after);
