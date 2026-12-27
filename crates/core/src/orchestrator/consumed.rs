@@ -6,7 +6,8 @@
 //! orchestrator often consumes the event before the wake is delivered. That
 //! delivery has nothing to do: it reads the log's tail, one small read, and
 //! ends when the tail is at the position recorded here and no recorded timer
-//! is due. A miss costs only the normal replay.
+//! is due, nor about to be when the queue may have coalesced it into the
+//! delivery. A miss costs only the normal replay.
 //!
 //! A position is recorded only once a delivery suspended cleanly: its writes
 //! committed, and it sent every message and timer it owes. A run's end is
@@ -136,7 +137,10 @@ impl OrchestratorDelivery {
     }
 
     /// Takes the last event of the log: at the recorded position with no
-    /// timer due, the delivery has nothing to do.
+    /// timer due, the delivery has nothing to do. One that may hold a
+    /// coalesced timer replays while the earliest open wait is within
+    /// [`Self::coalesced_timer_horizon`], as its acknowledgment would cover
+    /// the only message the wait has.
     pub(super) fn tail_checked(
         &mut self,
         now: Timestamp,
@@ -148,8 +152,9 @@ impl OrchestratorDelivery {
             _ => return retry("events.list returned no events"),
         };
         let slot = page.data.first().and_then(|event| event.event_id.slot());
+        let covered = now.0.saturating_add(self.coalesced_timer_horizon());
         let unchanged = self.remembered.consumed.as_ref().is_some_and(|recorded| {
-            slot == Some(recorded.slot) && recorded.next_timer_at.is_none_or(|at| at.0 > now.0)
+            slot == Some(recorded.slot) && recorded.next_timer_at.is_none_or(|at| at.0 > covered)
         });
         if !unchanged {
             return self.begin(now);

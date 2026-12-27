@@ -1,0 +1,305 @@
+{
+  "name": "an unstamped message carrying work that the fence refuses is retried as itself",
+  "source": "@workflow/core (9c2af435) runtime/spec9/delivery.ts > deliversUnstampedBesideHolder",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "completeWaits": [
+        "wait_01JQ8Z5K3M00000000000000AA"
+      ]
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "limits": {
+      "maxInlineSteps": 0
+    },
+    "capabilities": {
+      "inBandFence": true,
+      "maxConcurrency": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
+  "script": [
+    {
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "ok": {
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 9,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 2,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
+              }
+            }
+          },
+          {
+            "type": "worldCall",
+            "id": 3,
+            "call": {
+              "method": "runs.getEncryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 2,
+            "result": {
+              "ok": {
+                "events": {
+                  "data": [
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000001",
+                      "eventType": "run_created",
+                      "data": {
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbMV0sMTAwXQ=="
+                      },
+                      "createdAt": 1742984105076,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000002",
+                      "eventType": "run_started",
+                      "createdAt": 1742984105126,
+                      "specVersion": 9
+                    }
+                  ],
+                  "hasMore": false,
+                  "snapshot": {
+                    "seq": 2,
+                    "seqInBand": 2
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "worldResult",
+            "id": 3,
+            "result": {
+              "ok": {
+                "encryptionKey": null
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "replay",
+            "jobs": [
+              {
+                "type": "startWorkflow",
+                "at": 1742984105076,
+                "input": "ZGV2bFtbMV0sMTAwXQ==",
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "deploymentId": "",
+                  "startedAt": 1742984105126,
+                  "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "url": "",
+                  "encryption": false,
+                  "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user",
+                  "specVersion": 9
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "step",
+        "stepName": "charge",
+        "input": "ZGV2bFtbN11d"
+      },
+      "reply": {
+        "type": "stepScheduled",
+        "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "replayed",
+            "result": {
+              "type": "suspended"
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 4,
+            "call": {
+              "method": "events.create",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "event": {
+                  "eventType": "step_created",
+                  "data": {
+                    "stepName": "charge",
+                    "workflowName": "order",
+                    "input": "ZGV2bFtbN11d",
+                    "creatorMessageId": "msg_1"
+                  },
+                  "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "specVersion": 9
+                },
+                "options": {
+                  "eventCount": 2,
+                  "inBand": true,
+                  "expectedSeqInBand": 2
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 4,
+            "result": {
+              "err": {
+                "code": "conflict",
+                "sentinel": "in_band_superseded",
+                "message": "in-band count 2 is behind 3"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "retry",
+              "message": "events.create failed (in_band_superseded): in-band count 2 is behind 3",
+              "error": {
+                "code": "conflict",
+                "sentinel": "in_band_superseded",
+                "message": "in-band count 2 is behind 3"
+              }
+            },
+            "memory": {
+              "fenceRefusals": 1
+            },
+            "attributes": {
+              "workflow.superseded": true
+            },
+            "exitReason": "superseded:in-band count 2 is behind 3",
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
+                }
+              },
+              {
+                "level": "info",
+                "message": "Orchestrator write refused by the in-band fence; sending the messages its own writes owe and redelivering the message",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "unsentStepMessages": 0,
+                  "expectedSeqInBand": 2
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

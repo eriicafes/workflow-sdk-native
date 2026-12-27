@@ -32,6 +32,7 @@ mod rates;
 mod replay;
 mod sandbox;
 mod timers;
+mod wakes;
 pub(crate) mod warnings;
 
 use crate::affinity::{self, Guard};
@@ -299,7 +300,7 @@ pub(crate) struct OrchestratorDelivery {
     /// The step creations the World refused with a conflict.
     conflicts: conflicts::Conflicts,
     /// The waits whose timers the delivery queued.
-    armed: HashSet<String>,
+    armed: HashSet<(String, Option<u64>)>,
     /// The chains whose waits the delivery completed, by creator message.
     completed_chains: HashSet<String>,
     /// The waits the message asks to complete before they are due, until
@@ -632,6 +633,8 @@ enum State {
     /// Waiting for the message handed to the orchestrator of the run's
     /// spec version.
     HandOn,
+    /// Queuing an unstamped wake again with its run's spec version.
+    ForwardWake,
     /// Waiting for the message re-routed to the run's deployment.
     Reroute,
     /// Waiting for a page of the `remaining` events the restored checkpoint
@@ -995,18 +998,11 @@ impl OrchestratorDelivery {
         // times than the limit fails the run.
         let max = crate::step::max_deliveries(&machine.start.limits);
         if machine.start.meta.attempt > max {
-            let attempt = machine.start.meta.attempt;
-            let record = machine.run_log(
-                LogLevel::Error,
-                &format!("Workflow handler exceeded max deliveries ({attempt}/{max})"),
-                vec![
-                    ("attempt", attempt.into()),
-                    ("errorCode", MAX_DELIVERIES_EXCEEDED.into()),
-                    ("errorAttribution", "sdk".into()),
-                ],
-            );
-            machine.log(record);
             machine.past_max_deliveries = Some(max);
+            // Forwarding a wake is no attempt at the run.
+            if !machine.forwards_wake() {
+                machine.log_max_deliveries(max);
+            }
             // The spec the message is stamped with, as the SDK's
             // `resolveRunSpec` takes it; unstamped, the run's.
             let message = &machine.message;
@@ -1030,6 +1026,22 @@ impl OrchestratorDelivery {
             None => machine.begin(now),
         };
         Ok((machine, action))
+    }
+
+    /// Logs that the message was delivered more than `max` times, as the SDK
+    /// does before it fails the run.
+    fn log_max_deliveries(&mut self, max: u32) {
+        let attempt = self.start.meta.attempt;
+        let record = self.run_log(
+            LogLevel::Error,
+            &format!("Workflow handler exceeded max deliveries ({attempt}/{max})"),
+            vec![
+                ("attempt", attempt.into()),
+                ("errorCode", MAX_DELIVERIES_EXCEEDED.into()),
+                ("errorAttribution", "sdk".into()),
+            ],
+        );
+        self.log(record);
     }
 
     /// Begins the delivery's work: starts the run on the turbo path, or
@@ -1129,6 +1141,11 @@ impl OrchestratorDelivery {
         let message: String = error.message.chars().take(200).collect();
         self.exit = Some(format!("superseded:{message}"));
         self.handoff = false;
+        // The World retries the same message, its count intact: a delayed
+        // redelivery of an unkeyed one could go out as a new message.
+        if self.unstamped() && self.delivers_unstamped_beside_holder() {
+            return crate::delivery::retry_call("events.create", error);
+        }
         Action::Done(DeliveryOutcome::Redeliver {
             after: FENCE_REFUSAL_REDELIVERY,
         })
@@ -1584,6 +1601,7 @@ impl OrchestratorDelivery {
                 Some(Err(error)) => crate::delivery::retry_call("queue.queue", &error),
                 None => retry("queue.queue returned no result"),
             },
+            State::ForwardWake => self.wake_forwarded(results.next()),
             State::ReadInput => match results.next() {
                 Some(Ok(WorldResult::Run(run))) => match run.input {
                     Some(input) => {
@@ -3294,6 +3312,14 @@ impl OrchestratorDelivery {
                 ],
             );
             return Action::Done(DeliveryOutcome::Ack);
+        }
+        if self.forwards_wake() {
+            if let Some(action) = self.forward_wake(&run) {
+                return action;
+            }
+            if let Some(max) = self.past_max_deliveries {
+                self.log_max_deliveries(max);
+            }
         }
         // Past the most deliveries, a run of an earlier spec fails as its
         // own orchestrator fails it.

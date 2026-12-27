@@ -5954,3 +5954,97 @@ for (const [file, title, answersRun] of [
     v.done({ type: 'ack' }, { attributes }).write(QJS_LOOP);
   }
 }
+
+// A coalesced re-run may hold the timer of the run's earliest open wait, so it
+// has nothing to do only while that wait is far enough out.
+{
+  const SOURCE = '@workflow/core (040acc41) runtime/spec9/consumed-position.ts > isNoopDelivery; runtime/spec9/wait-timer.ts > coalescedTimerHorizonMs';
+  const [r] = idsOf('rate');
+  const rerun = (acquireAt) => deliveryStart({
+    memory: { consumed: { slot: 3, nextTimerAt: acquireAt }, invocation: { messageId: 'msg_2', startedAt: NOW - 5 } },
+    meta: { messageId: 'msg_2', deliveryCount: 2, invocationStartedAt: NOW - 5 },
+  });
+  const tail = (v, last) => {
+    const [list] = v.calls({ method: 'events.list', input: { runId: RUN_ID, pagination: { limit: 1, sortOrder: 'desc' }, resolveData: 'none' } });
+    v.answer(list, ok({ events: eventsPage({ data: [last], hasMore: true, cursor: 'c1' }) }));
+  };
+  const log = (acquireAt) => slotted([runCreated(), runStarted(), event('rate_created', { ...rateData, acquireAt }, T0 + 60, r)]);
+  {
+    const acquireAt = NOW + 10_000;
+    const v = new Vector('orchestrator-noop-coalesced-timer', "a coalesced re-run that may hold the timer of the run's open wait replays and arms the wait again under a fresh key", rerun(acquireAt));
+    tail(v, log(acquireAt).at(-1));
+    read(v, R11, log(acquireAt), 3);
+    v.replay(activation());
+    v.command(rateCall, { type: 'rateScheduled', rateId: r });
+    v.replayed({ type: 'suspended' });
+    v.parkRead();
+    queued(v, v.calls(timer(r, acquireAt, { notBefore: acquireAt - 5_000, key: `wait:${r}:${acquireAt}:s${Math.floor(NOW / 1000)}` })));
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const acquireAt = NOW + 10_001;
+    const v = new Vector('orchestrator-noop-coalesced-timer-far', "a coalesced re-run has nothing to do when the run's open wait is too far out for its timer to have come", rerun(acquireAt));
+    tail(v, log(acquireAt).at(-1));
+    Object.assign(v.attributes, { 'workflow.noop_delivery': true, 'workflow.noop_delivery.reason': 'tail' });
+    v.log({ level: 'debug', message: 'Nothing new since the last consumed position; acknowledging without a replay', attributes: { workflowRunId: RUN_ID, tailSlot: 3 } });
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+}
+
+// A rate limit call the World reserved again waits for a slot of its own.
+{
+  const [r] = idsOf('rate');
+  const acquireAt = NOW + 2_000;
+  const at = acquireAt + 15;
+  const again = NOW + 60_000;
+  const v = new Vector('orchestrator-rate-reserved-again', 'a rate limit call the World reserves again gets a timer for its new slot', deliveryStart());
+  read(v, R11, slotted([runCreated(), runStarted()]));
+  v.replay(activation());
+  v.command(rateCall, { type: 'rateScheduled', rateId: r });
+  v.replayed({ type: 'suspended' });
+  const [c] = v.calls(call.create(callEvent('rate_created', rateData, r, 10), 2, 2));
+  v.answer(c, eventResult({ ...event('rate_created', { ...rateData, acquireAt }, NOW, r), eventId: slotOf(3) }));
+  v.parkRead();
+  queued(v, v.calls(timer(r, acquireAt)));
+  v.slotWait(acquireAt + 15 - NOW).wait(at);
+  v.woke(at);
+  const [claim] = v.calls(call.create(callEvent('rate_acquired', { createdSlot: 3 }, r, 10, at), 3, 3));
+  v.answer(claim, eventResult({ ...event('rate_created', { ...rateData, acquireAt: again }, at, r), eventId: slotOf(4) }));
+  v.pass();
+  v.parkRead();
+  queued(v, v.calls(timer(r, again, { notBefore: again - 5_000, now: at })));
+  v.done({ type: 'ack' }).write('@workflow/core (040acc41) runtime/spec9/delivery.ts > noteCommitted');
+}
+
+// Unstamped messages, in a World that serializes a run's by their stamp.
+{
+  const SOURCE = '@workflow/core (9c2af435) runtime.ts; runtime/run-spec-routing.ts > isUnkeyedWake';
+  const wake = (fields = {}) => deliveryStart({ capabilities: { maxConcurrency: true }, message: { wakeEventId: slotOf(3) }, ...fields });
+  const forward = (v) => {
+    const [get] = v.calls(call.runsGet());
+    v.answer(get, ok({ run: run({ deploymentId: 'dpl_a' }) }));
+    return v.calls(queueCall({ runId: RUN_ID, runSpecVersion: 9, wakeEventId: slotOf(3) }, { deploymentId: 'dpl_a', specVersion: 9 }))[0];
+  };
+  {
+    const v = new Vector('orchestrator-unstamped-wake', "an unstamped wake is queued again with its run's spec version before anything replays", wake());
+    v.answer(forward(v), ok({ queued: {} }));
+    v.info('Forwarded an unstamped wake from an older SDK to the serialized queue', { workflowRunId: RUN_ID, specVersion: 9 });
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const v = new Vector('orchestrator-unstamped-wake-dropped', 'an unstamped wake that cannot be queued again within the delivery limit leaves its run as it is', wake({ meta: { attempt: 49, deliveryCount: 49 } }));
+    v.answer(forward(v), { err: { code: 'invalid_argument', message: 'no such topic' } });
+    v.log({ level: 'error', message: 'Could not route an unstamped wake within the delivery limit. The run is unchanged. Check the queue and re-enqueue the run if it is waiting for this wake.', attributes: { workflowRunId: RUN_ID, attempt: 49, phase: 'forward' } });
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const v = new Vector('orchestrator-unstamped-superseded', 'an unstamped message carrying work that the fence refuses is retried as itself', wake({ message: { completeWaits: ['wait_01JQ8Z5K3M00000000000000AA'] } }));
+    read(v, {}, slotted([runCreated(), runStarted()]));
+    v.replay(activation());
+    v.command(schedule(), scheduled(ids[0]));
+    v.replayed({ type: 'suspended' });
+    const [b] = v.calls(call.batch([newEvent('step_created', { ...stepCreatedData(), creatorMessageId: MSG }, ids[0])], 2, 2));
+    v.answer(b, err('in_band_superseded', 'in-band count 2 is behind 3'));
+    v.done({ type: 'retry', message: 'events.create failed (in_band_superseded): in-band count 2 is behind 3', error: { code: 'conflict', sentinel: 'in_band_superseded', message: 'in-band count 2 is behind 3' } }, { exitReason: 'superseded:in-band count 2 is behind 3' }).write('@workflow/core (9c2af435) runtime/spec9/delivery.ts > deliversUnstampedBesideHolder');
+  }
+}

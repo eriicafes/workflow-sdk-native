@@ -275,7 +275,7 @@ impl OrchestratorDelivery {
         let Some(timer_at) = timer_at else {
             return self.complete_waits(now, rest);
         };
-        self.armed.insert(wait.id.clone());
+        self.claim_timer(&wait);
         let timer = self.wait_timer(&wait.id, timer_at, 0, None, now);
         self.state = State::RearmClaim { rest };
         Action::Effects(vec![WorldCall::Queue(Box::new(timer))])
@@ -558,7 +558,7 @@ impl OrchestratorDelivery {
             .map_or(1000, |after| after.0 as i64)
             .max(1000);
         let at = Timestamp(wait.resume_at.0.max(now.0 + after));
-        self.armed.insert(wait.id.clone());
+        self.claim_timer(wait);
         WorldCall::Queue(Box::new(self.wait_timer(&wait.id, at, 0, None, now)))
     }
 
@@ -769,7 +769,7 @@ impl OrchestratorDelivery {
         now: Timestamp,
     ) -> Option<WorldCall> {
         let (id, resume_at) = (wait.id.clone(), wait.resume_at);
-        if !self.armed.insert(id.clone()) {
+        if !self.claim_timer(wait) {
             return None;
         }
         // A waiting lock call without a retry time has no timer, and a timed
@@ -956,6 +956,26 @@ impl OrchestratorDelivery {
             }
         }
         open
+    }
+
+    /// How long before its wait is due a timer the queue coalesced into the
+    /// delivery can have come due: a rate limit call's comes a window early,
+    /// and any timer a little early by clock skew, which the near-due window
+    /// allows for. Zero for a delivery that holds none.
+    pub(super) fn coalesced_timer_horizon(&self) -> i64 {
+        if !self.may_hold_coalesced_timer() {
+            return 0;
+        }
+        self.rate_wait_window()
+            .saturating_add(self.near_due_window())
+    }
+
+    /// Claims the timer of `wait` for the delivery, and reports whether it
+    /// had not. A rate limit call the World reserved again waits for a slot
+    /// of its own, which a timer sent for the slot before doesn't cover.
+    fn claim_timer(&mut self, wait: &OpenWait) -> bool {
+        let slot = wait.slot.filter(|_| wait.kind == WaitKind::Rate);
+        self.armed.insert((wait.id.clone(), slot))
     }
 
     /// Reports whether the queue may have coalesced a timer into the

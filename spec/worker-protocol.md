@@ -199,7 +199,11 @@ loop:
     seen to end is acknowledged without a call. A first delivery of a wake
     of a run with a position reads the log's last event alone
     (`events.list`, descending, `limit` 1, `resolveData: none`), and is
-    acknowledged when it is still the recorded one.
+    acknowledged when it is still the recorded one and no recorded timer is
+    due. A redelivered message may hold a timer the queue coalesced into it,
+    so its delivery replays while the earliest open wait is within `rateWait`
+    and the near-due window of 5 seconds (or the near-elapsed threshold when
+    larger).
   - `fenceRefusals`, how many of the run's deliveries in a row the fence
     refused, as the SDK's `noteFenceRefusal` counts them: a warning at 3 and
     at each power of two above it.
@@ -483,7 +487,14 @@ writer.
    before 9 belongs to the Workflow SDK's earlier orchestrator: the
    orchestrator queues its message again unchanged, with the run's spec
    version as `runSpecVersion` and addressed to the run's deployment, and
-   acknowledges. On a World without the `inBandFence` capability, the
+   acknowledges. A World with `maxConcurrency` and without `invoke`
+   serializes a run's messages by the spec version they are stamped with, so
+   an unstamped wake can be delivered beside the delivery that holds the run.
+   One that carries no work, for a run of version 9 or later on its own
+   deployment, is queued again stamped with the run's version and
+   acknowledged before anything replays. Past the delivery limit a send that
+   can't succeed is logged and acknowledged, and the run left as it is.
+   On a World without the `inBandFence` capability, the
    orchestrator of a later run writes nothing: the delivery ends with
    `Retry` and the SDK's message, as the SDK's in-band writer refuses such
    a World (`assertWorldSupportsInBandFence`). When the run can't be read
@@ -673,7 +684,9 @@ SDK's replay does:
 
 - Another orchestrator wrote first (`in_band_superseded`): `Redeliver{after:
   1000}`, without retrying the write, once the delivery sent the messages of
-  the background steps its own writes created.
+  the background steps its own writes created. An unstamped message in a
+  World that may deliver it beside its run's holder ends with `Retry`
+  instead, so the World retries the same message with its count intact.
 - A transient failure (`throttled`, or the codes `resource_exhausted`,
   `internal`, `deadline_exceeded` and `cancelled`) that outlived the resends:
   `Retry`.
@@ -1235,12 +1248,14 @@ wait's, so a chain has one timer out at a time:
   near-elapsed threshold when larger, whatever its chain, and keys those
   and any last hop it arms
   `wait:<waitId>:<resumeAtMs>:s<second>` by the second of its `now`.
+- A rate limit call the World reserves again waits for a new slot, which gets
+  a timer of its own.
 
 A delivery of a hop of a run on spec version 9 or later reads the run and
 queues the next hop only while the run goes on: one that ended ends the
 chain with `Ack`.
 
-A delivery arms each wait once. The core keeps nothing between deliveries,
+A delivery arms each wait, or each slot of a rate limit call, once. The core keeps nothing between deliveries,
 so the re-runs of a busy run's deliveries each send their near-due timers.
 The SDK skips a near-due timer its process already sent under the same key,
 remembering the 10,000 newest keys and forgetting a key whose send failed.
