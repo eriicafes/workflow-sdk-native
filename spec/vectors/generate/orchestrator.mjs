@@ -5496,3 +5496,35 @@ for (const [file, title, answersRun] of [
     end(v, 8, 7);
   }
 }
+
+// The key comes before the answer to a turbo delivery's run_started, so the
+// workflow runs beside it. The host then feeds what the workflow asked for
+// and that answer together: the run has started when the step does, whose
+// attempt waits for nothing, while the turn still says that it started.
+{
+  const [s1] = idsOf('step');
+  const input = runInput();
+  const v = new Vector('orchestrator-turbo-start-answered-with-replay', "a step a turbo delivery's workflow asks for in the feed that answers its run_started does not await the start", inlineStart({ message: { runInput: input } }));
+  const [s, k] = v.startCalls(input);
+  const created = slotEvent(1, 'run_created', creationData(input), T0);
+  const started = slotEvent(2, 'run_started', undefined, T0 + 50);
+  v.answer(k, ok({ encryptionKey: null }));
+  // The workflow's clock starts at the host's until the World answers.
+  const [start] = activation();
+  v.replay([{ ...start, run: { ...start.run, startedAt: NOW } }]);
+  v.command(schedule(), scheduled(s1));
+  v.replayed({ type: 'suspended' });
+  const answer = { type: 'worldResult', id: s, result: ok({ event: { event: started, events: [], run: run(), allocated: 1 } }) };
+  v.script.at(-1).feed.answers.push(answer);
+  v.know(answer);
+  const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1)], 2, 2));
+  v.turn.actions.push({ type: 'runStarted' });
+  const telemetry = latency({ events: [created, started], runStartedAt: NOW, turbo: true });
+  v.steps(spanLatency(runStep(s1, 1, NOW), telemetry));
+  v.answer(b1, batchResult([inlineStarted(s1)]));
+  stepOutcome(v, { type: 'completed', output: val('[1]') });
+  writeOutcome(v, newEvent('step_completed', { ...completedData('[1]'), ...telemetry }, s1), 3, 3);
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
+  completeRun(v, 4, 4);
+  v.write(`${INLINE_SOURCE} (turbo, runReadyBarrier)`);
+}

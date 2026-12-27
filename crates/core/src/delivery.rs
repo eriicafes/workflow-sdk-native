@@ -291,6 +291,16 @@ impl Delivery {
         if let Machine::Orchestrator(orchestrator) = &mut self.machine
             && orchestrator.take_run_started()
         {
+            // The steps asked for with it start after it, and await nothing:
+            // the host has already let go of the ones that did.
+            for invocation in &mut self.running {
+                invocation.awaits_run_start = false;
+            }
+            for asked in &mut self.asked {
+                if let Asked::Step(invocation) = asked {
+                    invocation.awaits_run_start = false;
+                }
+            }
             self.asked.insert(0, Asked::RunStarted);
         }
         self.send_beside();

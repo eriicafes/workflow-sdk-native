@@ -85,10 +85,11 @@ loop:
   once the World answered the `run_started` of a turbo delivery: the World
   takes nothing else for the run before it, so an attempt with
   `awaitsRunStart` holds what its step's code writes to the run until then,
-  as the SDK's `runReadyBarrier`. `CancelCall` names a read the core gave up
-  on: the host may cancel it. `Log` carries the records a delivery makes
-  before it goes on for long (it starts over in place, or waits to send a
-  write again), and `Done.logs` those after them.
+  as the SDK's `runReadyBarrier`. A `StartStep` never awaits a `RunStarted`
+  that came before it, in the same turn or an earlier one. `CancelCall`
+  names a read the core gave up on: the host may cancel it. `Log` carries the
+  records a delivery makes before it goes on for long (it starts over in
+  place, or waits to send a write again), and `Done.logs` those after them.
 - A World's error carries the HTTP `status` it answered with, when it has
   one, which the core's messages name as the SDK's do. An answer that breaks
   the World's contract, such as one the host can't decode, is an error with

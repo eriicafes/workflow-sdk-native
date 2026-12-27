@@ -140,10 +140,12 @@ impl OrchestratorDelivery {
             Some((pass, late))
         });
         self.repaired(now, pass.is_some());
+        // The SDK's turbo log takes the `run_started` in once it is answered.
+        let events = self.log.events.len() - usize::from(self.channel.starts_run());
         let record = LogRecord::new(LogLevel::Debug, "Starting workflow execution")
             .with("workflowRunId", self.message.run_id.0.clone())
             .with("loopIteration", self.passes)
-            .with("eventCount", self.log.events.len() as u64)
+            .with("eventCount", events as u64)
             .with(
                 "executionMode",
                 if pass.is_some() { "retained" } else { "replay" },
