@@ -284,7 +284,6 @@
                     "isWebhook": false
                   },
                   "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
@@ -342,7 +341,6 @@
                     "token": "order-1"
                   },
                   "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
@@ -403,8 +401,8 @@
                     "inline": true
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1E",
-                  "occurredAt": 1742984115076,
-                  "specVersion": 9
+                  "specVersion": 9,
+                  "occurredAt": 1742984115076
                 },
                 "options": {
                   "eventCount": 6,
@@ -526,8 +524,8 @@
                     ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1E",
-                  "occurredAt": 1742984115076,
-                  "specVersion": 9
+                  "specVersion": 9,
+                  "occurredAt": 1742984115076
                 },
                 "options": {
                   "eventCount": 7,
@@ -624,7 +622,6 @@
                   "data": {
                     "output": "ZGV2bFsxXQ=="
                   },
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {

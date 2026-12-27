@@ -86,6 +86,9 @@ impl OrchestratorDelivery {
     /// Starts a pass over the log: fails a run of an unregistered workflow,
     /// completes the waits that are due, and replays.
     pub(super) fn begin_pass(&mut self, now: Timestamp) -> Action {
+        if self.read_is_out() {
+            return self.read_on();
+        }
         self.passes += 1;
         self.wrote_attributes = false;
         self.read_before_park = false;
@@ -165,7 +168,7 @@ impl OrchestratorDelivery {
             .count();
         if beside > 1 && self.batches_rates() {
             let rest = due.split_off(beside);
-            return self.claim_rates(now, due, rest);
+            return self.claim_rates(due, rest);
         }
         let wait = due.remove(0);
         self.wake_up.remove(&wait.id);
@@ -175,11 +178,11 @@ impl OrchestratorDelivery {
                 let kind = EventKind::WaitCompleted(Some(WaitCompletedData {
                     resume_at: Some(wait.resume_at),
                 }));
-                let event = self.new_event(kind, wait.id.clone(), now);
+                let event = self.new_event(kind, wait.id.clone());
                 self.create_event(event)
             }
-            (WaitKind::Rate, Some(slot)) => self.claim_rate(&wait.id, slot, now),
-            (WaitKind::Lock, Some(slot)) => self.claim_lock(&wait.id, slot, now),
+            (WaitKind::Rate, Some(slot)) => self.claim_rate(&wait.id, slot),
+            (WaitKind::Lock, Some(slot)) => self.claim_lock(&wait.id, slot),
             // A call whose event has no slot ID cannot be claimed.
             (_, None) => return self.complete_waits(now, due),
         };
@@ -204,7 +207,7 @@ impl OrchestratorDelivery {
         let error = match result {
             Some(Err(error)) if wait.kind != WaitKind::Wait => error,
             result => {
-                return match self.written(now, result) {
+                return match self.written(result) {
                     // The answer left out an event that landed before the
                     // write: the workflow takes the write once the whole log
                     // is read again, as the SDK's `consumeOwnResolvingWrite`.
@@ -226,9 +229,9 @@ impl OrchestratorDelivery {
                     "experimental_lock() claim was refused by the World: {}",
                     error.message
                 );
-                return self.fail_run(Some(now), locks::fatal(message, &error), USER_ERROR);
+                return self.fail_run(locks::fatal(message, &error), USER_ERROR);
             }
-            return self.refused(now, "events.create", &error);
+            return self.refused("events.create", &error);
         }
         // A World whose clock is a little behind this one: the claim is
         // made again in a moment rather than a whole-second timer later.
@@ -428,14 +431,14 @@ impl OrchestratorDelivery {
             }
             State::RateRetry { wait, rest } => {
                 let slot = wait.slot.expect("a claimed rate limit call has a slot");
-                let call = self.claim_rate(&wait.id, slot, now);
+                let call = self.claim_rate(&wait.id, slot);
                 self.state = State::CompleteWaits {
                     current: wait,
                     rest,
                 };
                 Action::Effects(vec![call])
             }
-            State::RetryClaims(claims) => self.send_claims(now, *claims),
+            State::RetryClaims(claims) => self.send_claims(*claims),
             State::AwaitingInline { until } => self.woke_inline(now, until, log_grew),
             State::Lingering(linger) => self.lingered(now, linger, log_grew),
             _ => unreachable!("only a waiting orchestrator is woken"),
@@ -995,7 +998,6 @@ impl OrchestratorDelivery {
     /// (`queue_delay_unsupported`): no retry changes that, so the run fails.
     pub(super) fn queued(
         &mut self,
-        now: Timestamp,
         results: impl Iterator<Item = Result<WorldResult, WorldError>>,
     ) -> Result<(), Action> {
         let mut refusal = None;
@@ -1023,7 +1025,7 @@ impl OrchestratorDelivery {
             return Ok(());
         };
         if error.sentinel == QUEUE_DELAY_UNSUPPORTED {
-            return Err(self.fail_run(Some(now), fatal_validation(call, &error), USER_ERROR));
+            return Err(self.fail_run(fatal_validation(call, &error), USER_ERROR));
         }
         Err(retry_queue(call, &error))
     }

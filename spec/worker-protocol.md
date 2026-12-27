@@ -632,10 +632,12 @@ writer.
    waking the runs the write handed lock slots to.
 
 Every in-band write carries `inBand`, the fence (`expectedSeqInBand`) and
-the log's length, and each event its `occurredAt`: the host's `now`, or,
-for the outcome of an inline attempt that returned while another call of the
-delivery held its write, when the attempt returned. An
-accepted write advances the fence by the slots it allocated: the World's
+the log's length. An event the workflow takes before the World answers (see
+Running ahead) carries its `occurredAt`, the time the workflow reads from it:
+the host's `now`, or, for the outcome of an inline attempt that returned while
+the delivery was busy, when the attempt returned. So does a resume the message
+carries, at the time of its `resumeId`. Any other event carries none, and the
+World stamps it. An accepted write advances the fence by the slots it allocated: the World's
 `allocated`, or, when it reports none, one for each written event the log did
 not hold before the write, as the SDK's in-band writer infers it. A
 written event the World answers without a payload the write sent takes the
@@ -978,7 +980,18 @@ refused outcome, with `createBatch` (one that declares
 `batchOutcomeBarrier`, and every Store World, whose writes the core
 decides), the writes that wait behind it join one batch, of at most 64
 events and 512 KiB; elsewhere each goes out alone. Every other write of the
-delivery, a read of its log, and its end wait until none is left.
+delivery, a full read of its log, and its end wait until none is left.
+
+A read of the log's tail (`events.list` after a cursor) goes out beside those
+writes, as the SDK's `loadAfter` does, and the outcome of an attempt that
+returns while the read is out is written at once, above the events the feed
+named. The host answers the two in any order. An event the read brings at a
+slot the log holds a write ahead at stays out of the log, with all above it:
+the answer brings the delivery's own, and another writer's has the delivery
+wait for its writes and take the slots the World gave, as below. The next
+read then starts after the same cursor. An answer to a write that leaves out
+events before its own (`hasMore`) has the tail read before the next pass, not
+at once.
 
 It runs ahead of at most `Limits.runAheadDepth` outcomes at once (10 by
 default, at most 16, `0` for never), as the SDK's `WORKFLOW_RUN_AHEAD_DEPTH`
@@ -1021,8 +1034,8 @@ still make it eventful. Every event of a write that carries outcomes taken
 ahead, the declarations the workflow made after taking them included,
 then carries `consumedThrough`: the highest slot the log held a committed
 event at, never lower than the delivery's last mark (the SDK's
-`consumedThroughNow`). The outcome of an attempt that returned while a read
-or another write held it takes the mark of when it returned, or the last
+`consumedThroughNow`). The outcome of an attempt that returned while a full
+read or another write held it takes the mark of when it returned, or the last
 mark written when that is higher, and goes ahead before the next replay, so
 the workflow takes it before the events that call then reports. A replay consumes another writer's event that
 lands below them after them, where this delivery did (see Replay). The

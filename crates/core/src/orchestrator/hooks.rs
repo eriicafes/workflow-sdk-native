@@ -360,11 +360,8 @@ impl OrchestratorDelivery {
             if !writes.disposing {
                 writes.disposing = true;
                 if let Some(data) = &hook.create {
-                    let event = self.new_event(
-                        EventKind::HookCreated(data.clone()),
-                        hook.id.0.clone(),
-                        now,
-                    );
+                    let event =
+                        self.new_event(EventKind::HookCreated(data.clone()), hook.id.0.clone());
                     let mut call = self.create_event(event);
                     let creates = writes.pass.hooks.iter();
                     if creates.filter(|hook| hook.create.is_some()).count() == 1
@@ -389,13 +386,13 @@ impl OrchestratorDelivery {
                     token: hook.token.clone(),
                     force_claimed_by: None,
                 }));
-                let event = self.new_event(kind, hook.id.0.clone(), now);
+                let event = self.new_event(kind, hook.id.0.clone());
                 let call = self.create_event(event);
                 self.state = State::WriteHooks(Box::new(writes));
                 return Action::Effects(vec![call]);
             }
         }
-        if let Some(call) = self.write_abort(now, &mut writes) {
+        if let Some(call) = self.write_abort(&mut writes) {
             self.state = State::WriteAborts(Box::new(writes));
             return Action::Effects(vec![call]);
         }
@@ -408,7 +405,7 @@ impl OrchestratorDelivery {
             ..
         } = writes;
         if let Some(end) = end {
-            return self.record_unawaited(now, *pass, *end);
+            return self.record_unawaited(*pass, *end);
         }
         // The hooks' writes are made; the pass's other declarations wait.
         for hook in &mut pass.hooks {
@@ -552,17 +549,13 @@ impl OrchestratorDelivery {
                 writes.skipped.insert(id);
             }
             Some(Err(error)) if creating && validation_failure(&error) => {
-                return self.fail_run(
-                    Some(now),
-                    fatal_validation("createHook", &error),
-                    USER_ERROR,
-                );
+                return self.fail_run(fatal_validation("createHook", &error), USER_ERROR);
             }
             Some(Err(error))
                 if !creating
                     && (run_ended(&error)
                         || error.code == crate::protocol::world::WorldErrorCode::NotFound) => {}
-            Some(Err(error)) => return self.refused(now, "events.create", &error),
+            Some(Err(error)) => return self.refused("events.create", &error),
             _ => return retry("events.create returned no event"),
         }
         self.write_hooks(now, writes)

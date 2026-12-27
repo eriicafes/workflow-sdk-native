@@ -170,7 +170,6 @@
                     "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJXb3JrZmxvdyBleGNlZWRlZCBtYXhpbXVtIHF1ZXVlIGRlbGl2ZXJpZXMgKDMvMikiLCJGYXRhbEVycm9yOiBXb3JrZmxvdyBleGNlZWRlZCBtYXhpbXVtIHF1ZXVlIGRlbGl2ZXJpZXMgKDMvMikiXQ==",
                     "errorCode": "MAX_DELIVERIES_EXCEEDED"
                   },
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {

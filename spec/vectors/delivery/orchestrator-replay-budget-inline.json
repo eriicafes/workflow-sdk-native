@@ -223,8 +223,8 @@
                     "inline": true
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984135076,
-                  "specVersion": 9
+                  "specVersion": 9,
+                  "occurredAt": 1742984135076
                 },
                 "options": {
                   "eventCount": 2,
@@ -342,8 +342,8 @@
                     ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984435076,
-                  "specVersion": 9
+                  "specVersion": 9,
+                  "occurredAt": 1742984435076
                 },
                 "options": {
                   "eventCount": 3,
@@ -433,7 +433,6 @@
                   "data": {
                     "output": "ZGV2bFsxXQ=="
                   },
-                  "occurredAt": 1742984435076,
                   "specVersion": 9
                 },
                 "options": {

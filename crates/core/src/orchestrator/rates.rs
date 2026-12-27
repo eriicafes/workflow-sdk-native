@@ -74,12 +74,7 @@ impl OrchestratorDelivery {
     }
 
     /// Claims the slots of `waits` in one batch, then completes `rest`.
-    pub(super) fn claim_rates(
-        &mut self,
-        now: Timestamp,
-        waits: Vec<OpenWait>,
-        rest: Vec<OpenWait>,
-    ) -> Action {
+    pub(super) fn claim_rates(&mut self, waits: Vec<OpenWait>, rest: Vec<OpenWait>) -> Action {
         let sending = waits
             .into_iter()
             .map(|wait| {
@@ -91,21 +86,18 @@ impl OrchestratorDelivery {
                 }
             })
             .collect();
-        self.send_claims(
-            now,
-            Claims {
-                sending,
-                early: Vec::new(),
-                timers: Vec::new(),
-                rest,
-                reload: false,
-            },
-        )
+        self.send_claims(Claims {
+            sending,
+            early: Vec::new(),
+            timers: Vec::new(),
+            rest,
+            reload: false,
+        })
     }
 
     /// Writes the claims to send, once those the World found too early have
     /// waited.
-    pub(super) fn send_claims(&mut self, now: Timestamp, mut claims: Claims) -> Action {
+    pub(super) fn send_claims(&mut self, mut claims: Claims) -> Action {
         if claims.sending.is_empty() {
             claims.sending = std::mem::take(&mut claims.early);
         }
@@ -114,7 +106,7 @@ impl OrchestratorDelivery {
             .iter()
             .map(|claim| {
                 let slot = claim.wait.slot.expect("a batched claim names its slot");
-                self.rate_claim(&claim.wait.id, slot, now)
+                self.rate_claim(&claim.wait.id, slot)
             })
             .collect();
         let call = self.create_batch(events);
@@ -131,7 +123,7 @@ impl OrchestratorDelivery {
         mut claims: Claims,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
-        let results = match self.take_batch(now, result) {
+        let results = match self.take_batch(result) {
             Ok(results) => results,
             Err(action) => return action,
         };
@@ -166,11 +158,11 @@ impl OrchestratorDelivery {
             } else if error.sentinel == ENTITY_CONFLICT {
                 claims.reload = true;
             } else {
-                return self.refused(now, "events.create", &error);
+                return self.refused("events.create", &error);
             }
         }
         if !claims.sending.is_empty() {
-            return self.send_claims(now, claims);
+            return self.send_claims(claims);
         }
         let backoff = claims
             .early

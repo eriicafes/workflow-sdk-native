@@ -150,6 +150,9 @@ class Vector {
     // The steps the delivery started ahead of their own start's write, whose
     // outcomes the workflow takes ahead of theirs.
     this.ahead = new Set();
+    // Those among them whose code started before their start's write went
+    // out, with when it did.
+    this.early = new Map();
     // What the delivery's span gains.
     this.attributes = {};
     // What the delivery logs, in order; a first message too old for the
@@ -270,6 +273,7 @@ class Vector {
   sends(...calls) {
     return calls.map((call) => {
       const id = ++this.id;
+      writtenEvents({ type: 'worldCall', call }).filter((e) => e.eventType === 'step_started' && this.early.has(e.correlationId)).forEach((e) => writtenAhead(e, this.early.get(e.correlationId)));
       // A delivery whose first call writes run_started takes the turbo
       // path, unless the run's creation carries a start hook.
       if (id <= 2 && call.method === 'events.create' && call.input.event.eventType === 'run_started') {
@@ -439,6 +443,7 @@ class Vector {
     if (jobs.at(-1)?.correlationId) this.taken.add(jobs.at(-1).correlationId);
     const outcome = (e) => (e?.eventType === 'step_completed' || e?.eventType === 'step_failed') && e.correlationId === jobs.at(-1)?.correlationId && this.ahead.has(e.correlationId);
     const beside = this.script.map((entry) => entry.turn).findLast((turn) => turn?.actions.some(({ type, call }) => type === 'worldCall' && [call.input.event, ...(call.input.events ?? [])].some(outcome)));
+    if (beside) beside.actions.flatMap(writtenEvents).filter(outcome).forEach((e) => writtenAhead(e, this.feedTime(beside)));
     (beside ?? this.turn).actions.push({ type: 'replay', jobs });
     return inPass ? this : this.pass(jobs[0]?.type === 'startWorkflow' ? 'replay' : 'retained');
   }
@@ -451,9 +456,10 @@ class Vector {
     const written = this.turn;
     const beside = this.besideWrite(start);
     if (beside) start.forEach((step) => this.ahead.add(step.stepId));
+    if (beside) beside.actions.flatMap(writtenEvents).forEach((e) => writtenAhead(e, this.feedTime(beside)));
     const now = this.now;
     this.turn = beside ?? written;
-    if (beside) this.now = this.script.find((entry) => entry.turn === beside)?.feed?.now ?? now;
+    if (beside) this.now = this.feedTime(beside);
     this.turn.actions.push(...start);
     this.watch();
     this.waitUntil(until);
@@ -461,12 +467,14 @@ class Vector {
     this.now = now;
     return this;
   }
+  // The time of the feed that led to `turn`.
+  feedTime(turn) { return this.script.find((entry) => entry.turn === turn)?.feed?.now ?? this.now; }
   // Steps of a boundary that start before the write of their creation,
   // which waits for the writer.
   startEarly(...steps) {
     this.boundary();
     this.turn.actions.push(...steps);
-    steps.forEach((step) => this.ahead.add(step.stepId));
+    steps.forEach((step) => { this.ahead.add(step.stepId); this.early.set(step.stepId, this.now); });
     this.contexts = 2;
     return this;
   }
@@ -483,6 +491,7 @@ class Vector {
       this.speculative = false;
       this.boundaries = this.runAhead = this.contexts = undefined;
       this.ahead.clear();
+      this.early.clear();
     }
     return this;
   }
@@ -539,10 +548,9 @@ class Vector {
   besideWrite(start) {
     const limits = this.start.limits ?? {};
     if (start.length === 0 || limits.runAheadDepth === 0 || limits.maxInlineSteps === 0 || this.stopped) return undefined;
-    const written = ({ type, call }) => (type === 'worldCall' ? [call.input.event ?? [], call.input.events ?? []].flat() : []);
     const starting = (e) => e.eventType === 'step_started' && e.data.attempt === 1;
-    const turn = this.script.map((entry) => entry.turn).findLast((turn) => turn?.actions.some((action) => written(action).some((e) => starting(e) && e.correlationId === start[0].stepId)));
-    if (!turn?.actions.flatMap(written).every(starting)) return undefined;
+    const turn = this.script.map((entry) => entry.turn).findLast((turn) => turn?.actions.some((action) => writtenEvents(action).some((e) => starting(e) && e.correlationId === start[0].stepId)));
+    if (!turn?.actions.flatMap(writtenEvents).every(starting)) return undefined;
     const events = [...this.events.values()];
     const disposed = new Set(events.filter((e) => e.eventType === 'hook_disposed').map((e) => e.correlationId));
     const open = events.some((e) => e.eventType === 'hook_created' && !disposed.has(e.correlationId));
@@ -713,10 +721,14 @@ const loneAnswer = ({ results, events, hasMore }) => {
   if (item.err) return item;
   return ok({ event: { ...item.ok, ...(events?.length ? { events } : {}), ...(hasMore ? { hasMore } : {}) } });
 };
-const newEvent = (eventType, data, correlationId, occurredAt = NOW) => {
+const newEvent = (eventType, data, correlationId) => {
   measured(eventType, data, correlationId);
-  return { eventType, ...(data === undefined ? {} : { data }), ...(correlationId ? { correlationId } : {}), occurredAt, specVersion: 9 };
+  return { eventType, ...(data === undefined ? {} : { data }), ...(correlationId ? { correlationId } : {}), specVersion: 9 };
 };
+// The SDK sends an event it writes ahead of its commit with the time the
+// workflow reads from it (`occurredAt`), and an awaited write with none.
+const writtenAhead = (event, occurredAt = NOW) => { event.occurredAt ??= occurredAt; return event; };
+const writtenEvents = ({ type, call }) => (type === 'worldCall' ? [call.input.event ?? [], call.input.events ?? []].flat() : []);
 // Sets the latency telemetry of a start whose outcome records none, as the
 // SDK sets it on the span of any attempt that measures it.
 const spanLatency = (start, telemetry) => { start[0].latency = telemetry; return start; };
@@ -1118,7 +1130,7 @@ const earlierSpecFailure = async (v, attempt, max) => {
 {
   const v = new Vector('orchestrator-not-registered', 'a workflow the deployment does not register fails the run', deliveryStart({ registry: { workflows: [], steps: [] } }));
   read(v, {}, [runCreated(), runStarted()]);
-  const end = newEvent('run_failed', { error: await runError(new errs.WorkflowNotRegisteredError(WORKFLOW)), errorCode: 'WORKFLOW_NOT_REGISTERED' }, undefined, NOW);
+  const end = newEvent('run_failed', { error: await runError(new errs.WorkflowNotRegisteredError(WORKFLOW)), errorCode: 'WORKFLOW_NOT_REGISTERED' });
   const [c] = v.calls(call.create(end, 2, 2));
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} > WorkflowNotRegisteredError; ${GW} runtime_test.go TestRuntimeMarksRunsWithUnknownWorkflowsAsFailed`);
@@ -1944,16 +1956,16 @@ const suspensionHooks = (items) => new WorkflowSuspension(new Map(items.map((ite
   v.answer(b, batchResult([inlineStarted(s), event('wait_created', events[1].data, NOW, w)]));
   v.steps(runStep(s, 1, NOW), resumeAt);
   v.woke(resumeAt);
-  const [c] = v.calls(call.create(newEvent('wait_completed', { resumeAt }, w, resumeAt), 4, 4));
+  const [c] = v.calls(call.create(newEvent('wait_completed', { resumeAt }, w), 4, 4));
   v.answer(c, eventResult(waitCompleted(w, resumeAt, resumeAt)));
   v.replay(resumed({ type: 'waitCompleted', at: resumeAt, correlationId: w }));
   v.replayed({ type: 'completed', output: val('[1]') });
-  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, resumeAt);
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [e] = v.calls(call.create(end, 5, 5));
   v.answer(e, eventResult(event('run_completed', end.data, resumeAt)));
   v.steps();
   stepOutcome(v, { type: 'completed', output: val('[2]') });
-  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s, resumeAt), 6, 6);
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s), 6, 6);
   v.done({ type: 'ack' });
   v.write(`${INLINE_SOURCE} (awaitInlineProgress: armTimers, then wake for a settled body, a due timer or another writer's event)`);
 }
@@ -1977,12 +1989,12 @@ const suspensionHooks = (items) => new WorkflowSuspension(new Map(items.map((ite
   readAfter(v, grown.slice(before.length));
   v.replay(resumed({ type: 'hookReceived', at: NOW + 5, hookId: h, payload: val('[5]') }));
   v.replayed({ type: 'completed', output: val('[1]') });
-  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, NOW + 10);
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [e] = v.calls(call.create(end, 5, 4));
   v.answer(e, eventResult(event('run_completed', end.data, NOW + 10)));
   v.steps();
   stepOutcome(v, { type: 'completed', output: val('[2]') });
-  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s, NOW + 10), 6, 5);
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s), 6, 5);
   v.done({ type: 'ack' });
   v.write(`${INLINE_SOURCE} (awaitInlineProgress); inline-step-abort.runtime.test.ts (a hook wins a race against a running inline step)`);
 }
@@ -2099,7 +2111,7 @@ const mismatchError = (attempts, cause) => runError(new errs.WorkflowDeploymentM
 {
   const v = new Vector('orchestrator-deployment-mismatch', 'an orchestrator still delivered to the wrong deployment after its re-routes fails the run in-band', pinned({ message: { deploymentMismatchRetryCount: 3 } }));
   read(v, { deploymentId: 'dpl_a' }, [runCreated(), runStarted()]);
-  const end = newEvent('run_failed', { error: await mismatchError(3), errorCode: 'DEPLOYMENT_MISMATCH' }, undefined, NOW);
+  const end = newEvent('run_failed', { error: await mismatchError(3), errorCode: 'DEPLOYMENT_MISMATCH' });
   const [c] = v.calls(call.create(end, 2, 2));
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${GUARD}; ${GW} runtime_test.go TestDeploymentAffinityFailsRunAfterRerouteBudget`);
@@ -2111,7 +2123,7 @@ const mismatchError = (attempts, cause) => runError(new errs.WorkflowDeploymentM
   read(v, { deploymentId: 'dpl_a' }, [runCreated(), runStarted()]);
   const [q] = v.calls(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 1 }, { deploymentId: 'dpl_a', delaySeconds: 1, specVersion: 9 }));
   v.answer(q, { err: { code: 'not_found', message: 'deployment dpl_a not found', sentinel: 'deployment_unavailable' } });
-  const end = newEvent('run_failed', { error: await mismatchError(0, noStack(new Error('deployment dpl_a not found'))), errorCode: 'DEPLOYMENT_MISMATCH' }, undefined, NOW);
+  const end = newEvent('run_failed', { error: await mismatchError(0, noStack(new Error('deployment dpl_a not found'))), errorCode: 'DEPLOYMENT_MISMATCH' });
   const [c] = v.calls(call.create(end, 2, 2));
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${GUARD} (isDeploymentUnavailableError); ${GW} runtime_test.go TestDeploymentAffinityFailsRunWhenDeploymentIsUnavailable`);
@@ -2135,7 +2147,7 @@ const readPages = (v, runFields, pages) => {
 };
 const maxEventsFailure = async (v, count, limit, lowerBound, eventCount) => {
   const error = await runError(new errs.MaxEventsExceededError(count, limit, { eventCountIsLowerBound: lowerBound }));
-  const end = newEvent('run_failed', { error, errorCode: 'MAX_EVENTS_EXCEEDED' }, undefined, NOW);
+  const end = newEvent('run_failed', { error, errorCode: 'MAX_EVENTS_EXCEEDED' });
   const [c] = v.calls(call.create(end, eventCount, 2));
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' });
@@ -2168,7 +2180,7 @@ const maxEventsFailure = async (v, count, limit, lowerBound, eventCount) => {
 {
   const v = new Vector('orchestrator-max-events-started', 'the ceiling a run_started write reports applies to the replay that follows', deliveryStart());
   readPages(v, { status: 'pending' }, [{ data: [runCreated()], seqInBand: 1 }]);
-  const started = newEvent('run_started', undefined, undefined, NOW);
+  const started = newEvent('run_started', undefined);
   const [c] = v.calls(call.create(started, 1, 1));
   v.answer(c, ok({ event: { event: event('run_started', undefined, NOW), allocated: 1, maxEvents: 2 } }));
   await maxEventsFailure(v, 2, 2, false, 2);
@@ -2195,7 +2207,7 @@ const readLate = (v, at, events) => {
   const v = new Vector('orchestrator-replay-timeout-fails', 'a delivery that spends its replay budget after its retries fails the run', deliveryStart({ meta: { messageId: MSG, attempt: 4, deliveryCount: 4 } }));
   readLate(v, NOW + 240_000, [runCreated(), runStarted()]);
   const error = await runError(new errs.FatalError(errs.formatErrorMessageWithDetails('Workflow replay exceeded maximum duration (240s) after 4 attempts', { hint: `Replay time grows with the size of the event log. ${errs.QUICKJS_SNAPSHOT_REMEDIATION}`, slug: 'replay-timeout' })));
-  const end = newEvent('run_failed', { error, errorCode: 'REPLAY_TIMEOUT' }, undefined, v.now);
+  const end = newEvent('run_failed', { error, errorCode: 'REPLAY_TIMEOUT' });
   const [c] = v.calls(call.create(end, 2, 2));
   v.answer(c, eventResult(event('run_failed', end.data, v.now)));
   v.done({ type: 'ack' }).write(`${BUDGET_SOURCE}; ${GW} runtime_test.go TestFlowThatReplaysPastItsBudgetIsRetriedAndThenFailsItsRun`);
@@ -2209,18 +2221,18 @@ const readLate = (v, at, events) => {
   v.command(schedule(), scheduled(s));
   v.replayed({ type: 'suspended' });
   const telemetry = latency({ events: log, replayed: [v.now, v.now], startSentAt: v.now, codeStartedAt: v.now });
-  const started = newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s, v.now);
+  const started = newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s);
   const [b] = v.calls(call.batch([started], 2, 2));
   v.answer(b, batchResult([inlineStarted(s, v.now)]));
   v.steps(runStep(s, 1, v.now));
   v.now = NOW + 320_000;
   stepOutcome(v, { type: 'completed', output: val('[9]') });
-  const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...telemetry }, s, v.now);
+  const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...telemetry }, s);
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
   v.answer(c, eventResult(event('step_completed', done.data, v.now, s)));
   v.replay(resumed({ type: 'stepCompleted', at: v.now, correlationId: s, output: val('[9]') }));
   v.replayed({ type: 'completed', output: val('[1]') });
-  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, v.now);
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [e] = v.calls(call.create(end, 4, 4));
   v.answer(e, eventResult(event('run_completed', end.data, v.now)));
   v.done({ type: 'ack' }).write(`${BUDGET_SOURCE} (pause, resume); runtime/constants.js > getReplayTimeoutMs; ${GW} budget_test.go TestReplayBudgetLeavesOutTheTimeItIsPaused`);
@@ -2237,14 +2249,14 @@ const readLate = (v, at, events) => {
   v.command(schedule(), scheduled(s));
   v.replayed({ type: 'suspended' });
   const telemetry = latency({ events: log, replayed: [v.now, v.now], startSentAt: v.now, codeStartedAt: v.now });
-  const started = newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s, v.now);
+  const started = newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s);
   const [b] = v.calls(call.batch([started], 2, 2));
   v.answer(b, batchResult([inlineStarted(s, v.now)]));
   v.steps(runStep(s, 1, v.now));
   // The step returns after the SDK's two-minute window.
   v.now = NOW + 130_000;
   stepOutcome(v, { type: 'completed', output: val('[9]') });
-  const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...telemetry }, s, v.now);
+  const done = writtenAhead(newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...telemetry }, s), v.now);
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
   v.answer(c, eventResult(event('step_completed', done.data, v.now, s)));
   // The second pass begins past the window: the SDK's info log, and its
@@ -2687,7 +2699,7 @@ const { decodeTime } = await import(`${SDK}/ulid/dist/node/index.js`).catch(() =
 const HOOK_INPUT_SOURCE = `${SPEC9} > orchestrate (legacy lazy hook resume); @workflow/world 5.13.0 queue.js (HookResumeInputSchema)`;
 const RESUME_ID = '01JQ8Z5K9M4N5P6Q7R8S9T0RES';
 const resumeInput = (h, t) => ({ resumeId: RESUME_ID, hookId: h, token: t, payload: b64('devl[5]'), payloadDigest: 'd5' });
-const resumeEvent = (h, t) => newEvent('hook_received', { payload: b64('devl[5]'), token: t }, h, decodeTime(RESUME_ID));
+const resumeEvent = (h, t) => writtenAhead(newEvent('hook_received', { payload: b64('devl[5]'), token: t }, h), decodeTime(RESUME_ID));
 const resumeCall = (h, t, eventCount, seqInBand) => {
   const c = call.create(resumeEvent(h, t), eventCount, seqInBand);
   Object.assign(c.input.options, { resumeId: RESUME_ID, resumePayloadDigest: 'd5' });
@@ -3059,7 +3071,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
 
 // Rate limit and lock calls (spec 10 and 11).
 const LOCK_SOURCE = '@workflow/core 5.13.0 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js';
-const callEvent = (eventType, data, correlationId, specVersion, at = NOW) => ({ ...newEvent(eventType, data, correlationId, at), specVersion });
+const callEvent = (eventType, data, correlationId, specVersion) => ({ ...newEvent(eventType, data, correlationId), specVersion });
 const rateCall = { type: 'rateLimit', key: 'api', limit: 5, periodMs: 60_000, expiresAt: NOW + HOUR };
 const rateData = { key: 'api', limit: 5, periodMs: 60_000, expiresAt: NOW + HOUR, creatorMessageId: MSG };
 const lockCall = { type: 'lock', key: 'db', concurrency: 1, leaseTtlMs: HOUR };
@@ -3349,7 +3361,7 @@ const tickDelivery = (fields = {}) => ({
 const RATE_WAIT_SOURCE = `${SPEC9} > waitForNearRateSlot; runtime/spec9/live-feed.js (DEFAULT_ORCHESTRATOR_RATE_WAIT_MS, RATE_SLOT_MARGIN_MS)`;
 const endRun = (v, eventCount, seqInBand, at) => {
   v.replayed({ type: 'completed', output: val('[1]') });
-  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, at);
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [c] = v.calls(call.create(end, eventCount, seqInBand));
   v.answer(c, eventResult(event('run_completed', end.data, at)));
   v.done({ type: 'ack' });
@@ -3427,7 +3439,7 @@ const claimed = (v, r, at, eventCount, held = true) => {
   queued(v, v.calls(timer(w, resumeAt), timer(r, acquireAt)));
   v.slotWait(3_015).wait(resumeAt);
   v.woke(resumeAt).slotWaitEnded(1_000);
-  const [c] = v.calls(call.create(newEvent('wait_completed', { resumeAt }, w, resumeAt), 4, 4));
+  const [c] = v.calls(call.create(newEvent('wait_completed', { resumeAt }, w), 4, 4));
   v.answer(c, eventResult({ ...waitCompleted(w, resumeAt, resumeAt), eventId: slotOf(5) }));
   v.replay(resumed({ type: 'waitCompleted', at: resumeAt, correlationId: w }));
   endRun(v, 5, 5, resumeAt);
@@ -3818,12 +3830,12 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
   v.command(createHook(), hookCreated(h, t));
   v.command(schedule(), scheduled(s));
   v.replayed({ type: 'completed', output: val('[1]') });
-  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, NOW + 10);
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [e] = v.calls(call.create(end, 5, 5));
   v.answer(e, eventResult(event('run_completed', end.data, NOW + 10)));
   v.steps();
   stepOutcome(v, { type: 'completed', output: val('[2]') });
-  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s, NOW + 10), 6, 6);
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s), 6, 6);
   v.done({ type: 'ack' });
   v.write(INCREMENTAL_SOURCE);
 }
@@ -3968,7 +3980,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.answer(b, batchResult([inlineStarted(s2)]));
   const done2 = newEvent('step_completed', { ...completedData('[2]'), ...telemetry2 }, s2);
   v.replayed({ type: 'completed', output: val('[1]') });
-  const [c] = v.calls(call.batch([done2], 5, 5));
+  const [c] = v.calls(call.batch([writtenAhead(done2)], 5, 5));
   v.answer(c, batchResult([event('step_completed', done2.data, NOW, s2)]));
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [d] = v.calls(call.create(end, 6, 6));
@@ -4163,7 +4175,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
     v.replayed({ type: 'suspended' });
     const stepReached = v.now;
     if (inline) {
-      const [b] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s, v.now)], 4, 4));
+      const [b] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s)], 4, 4));
       v.now = NOW + 20;
       v.answer(b, batchResult([inlineStarted(s, NOW + 12)]));
       const codeStartedAt = NOW + 21;
@@ -4177,11 +4189,11 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
       v.now = NOW + 30;
       v.stepDone(s, { type: 'completed', output: val('[9]') }, codeStartedAt);
       v.stepAttributes(s, resumeAttributes);
-      writeOutcome(v, newEvent('step_completed', completedData('[9]'), s, v.now), 5, 5);
+      writeOutcome(v, newEvent('step_completed', completedData('[9]'), s), 5, 5);
       v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
       v.replayed({ type: 'suspended' });
     } else {
-      const [b] = v.calls(call.batch([newEvent('step_created', stepCreatedData(STEP, true), s, v.now)], 4, 4));
+      const [b] = v.calls(call.batch([newEvent('step_created', stepCreatedData(STEP, true), s)], 4, 4));
       v.now = NOW + 20;
       v.answer(b, batchResult([stepCreated(s, NOW + 12, STEP, true)]));
       const forwarded = resumeTimingForMessage(tracking(replayStarted, stepReached));
@@ -4401,7 +4413,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.replayed({ type: 'suspended' });
   const first = latency({ events: [created, started], runStartedAt: NOW, replayed: [runStartedAt, v.now], startSentAt: v.now, codeStartedAt: v.now, turbo: true });
   startAhead(v, runStep(s1, 1, v.now));
-  const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1, v.now)], 2, 2));
+  const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1)], 2, 2));
   // The step returns before the batch's answer: the workflow takes its
   // result, whose write waits for the start's.
   v.now = NOW + 15;
@@ -4413,7 +4425,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.command(schedule(), scheduled(s2));
   v.now = NOW + 23;
   v.replayed({ type: 'suspended' });
-  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...first }, s1, NOW + 15);
+  const done1 = writtenAhead(newEvent('step_completed', { ...completedData('[1]'), ...first }, s1), NOW + 15);
   const [c1] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done1, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
   const completed1 = event('step_completed', done1.data, NOW + 15, s1);
   // The next step runs while its start waits for the writer.
@@ -4421,17 +4433,17 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.startEarly(...runStep(s2, 1, v.now));
   v.now = NOW + 60;
   v.answer(c1, eventResult(completed1));
-  const [b2] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s2, NOW + 23)], 4, 4));
+  const [b2] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s2)], 4, 4));
   v.now = NOW + 70;
   v.answer(b2, batchResult([inlineStarted(s2, NOW + 23)]));
   v.now = NOW + 90;
   stepOutcome(v, { type: 'completed', output: val('[2]') });
-  const done2 = newEvent('step_completed', { ...completedData('[2]'), ...second }, s2, v.now);
+  const done2 = newEvent('step_completed', { ...completedData('[2]'), ...second }, s2);
   const [c2] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done2, options: { eventCount: 5, inBand: true, expectedSeqInBand: 5 } } });
   v.answer(c2, eventResult(event('step_completed', done2.data, v.now, s2)));
   v.replay(resumed({ type: 'stepCompleted', at: NOW + 90, correlationId: s2, output: val('[2]') }));
   v.replayed({ type: 'completed', output: val('[1]') });
-  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, v.now);
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [e] = v.calls(call.create(end, 6, 6));
   v.answer(e, eventResult(event('run_completed', end.data, v.now)));
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (turbo, optimisticCreation, reconcileOptimisticStart); runtime/step-latency.js > computeStepLatencyTracking, computeStepLatencyEventData`);
@@ -4636,18 +4648,18 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.now = NOW + 5;
   v.replayed({ type: 'suspended' });
   const telemetry = latency({ events: [...log, attr], replayed: [resumedAt, v.now], retained: true, startSentAt: v.now, codeStartedAt: NOW + 10 });
-  const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1, v.now)], 3, 3));
+  const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1)], 3, 3));
   v.now = NOW + 10;
   v.answer(b1, batchResult([inlineStarted(s1, NOW + 5)]));
   v.steps(runStep(s1, 1, NOW + 5));
   v.now = NOW + 30;
   stepOutcome(v, { type: 'completed', output: val('[1]') });
-  const done = newEvent('step_completed', { ...completedData('[1]'), ...telemetry }, s1, v.now);
+  const done = newEvent('step_completed', { ...completedData('[1]'), ...telemetry }, s1);
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 4, inBand: true, expectedSeqInBand: 4 } } });
   v.answer(c, eventResult(event('step_completed', done.data, v.now, s1)));
   v.replay(resumed({ type: 'stepCompleted', at: v.now, correlationId: s1, output: val('[1]') }));
   v.replayed({ type: 'completed', output: val('[1]') });
-  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, v.now);
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [e] = v.calls(call.create(end, 5, 5));
   v.answer(e, eventResult(event('run_completed', end.data, v.now)));
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE}; runtime/step-latency.js > computeStepLatencyTracking (preStepAttrStartMs)`);
@@ -4757,7 +4769,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     // The workflow the SDK holds takes the outcome.
     v.replay(resumed({ type: 'stepCompleted', at: NOW + 300, correlationId: s, output: val('[9]') }));
     v.replayed({ type: 'completed', output: val('[1]') });
-    const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, NOW + 300);
+    const end = newEvent('run_completed', { output: b64('devl[1]') });
     const [c] = v.calls(call.create(end, 4, 3));
     v.answer(c, eventResult(event('run_completed', end.data, NOW + 300)));
     v.done({ type: 'ack' }, { lingered: { wait: 0, step: 300, hook: 0 } }).write(LINGER_SOURCE);
@@ -4812,7 +4824,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     v.answer(list, ok({ events: eventsPage({ data: [completed], cursor: 'c1+', hasMore: false }) }));
     v.replay(resumed({ type: 'stepCompleted', at: NOW + 300, correlationId: s, output: val('[9]') }));
     v.replayed({ type: 'completed', output: val('[1]') });
-    const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, v.now);
+    const end = newEvent('run_completed', { output: b64('devl[1]') });
     const [c] = v.calls(call.create(end, 4, 3));
     v.answer(c, eventResult(event('run_completed', end.data, v.now)));
     v.done({ type: 'ack' }, { lingered: { wait: 0, step: 300, hook: 0 } }).write(LOAD_AFTER);
@@ -4864,13 +4876,13 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     // The delivery wakes when the wait falls due, within the linger.
     v.wait(Math.min(resumeAt, linger.untilMs));
     v.woke(resumeAt);
-    const done = newEvent('wait_completed', { resumeAt }, w, resumeAt);
+    const done = newEvent('wait_completed', { resumeAt }, w);
     const [c] = v.calls(call.create(done, 3, 3));
     v.answer(c, eventResult(waitCompleted(w, resumeAt, resumeAt)));
     // The workflow the SDK holds takes the completion.
     v.replay(resumed({ type: 'waitCompleted', at: resumeAt, correlationId: w }));
     v.replayed({ type: 'completed', output: val('[1]') });
-    const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, resumeAt);
+    const end = newEvent('run_completed', { output: b64('devl[1]') });
     const [e] = v.calls(call.create(end, 4, 4));
     v.answer(e, eventResult(event('run_completed', end.data, resumeAt)));
     v.done({ type: 'ack' }, { lingered: { wait: 3_000, step: 0, hook: 0 } }).write(`${LINGER_SOURCE} (forWait)`);
@@ -5365,4 +5377,122 @@ for (const [file, title, answersRun] of [
   const [e] = v.calls(call.create(end, 7, 7));
   v.answer(e, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; runtime/spec9/delivery.js > awaitedWritesInFlight`);
+}
+
+// Another writer's event has the delivery read the log's tail while its
+// inline steps run. The read goes out beside its writes, and an attempt that
+// returns while it is out is written at once, as the SDK's bodies write
+// their own outcomes, rather than once the read answered.
+{
+  const source = `${RUN_AHEAD_SOURCE}; runtime/spec9/delivery.js > loadAfter, foldReadIntoLog; runtime/spec9/speculative-placement.js > foldReadEvents`;
+  const executionContext = { workflowVm: 'node', allowSpeculativeDecisions: true };
+  const at = NOW + 10;
+  const placed = (slot, e) => ({ ...e, eventId: slotOf(slot) });
+  const payload = (h, t, value, slot) => placed(slot, hookReceived(h, t, value, NOW + 5));
+  // The steps start at slots 4 on, and the hook's payload lands above them.
+  const reading = (name, description, steps, [h, t]) => {
+    const v = new Vector(name, description, aheadStart({ methods: PUSHED, capabilities: { batchOutcomeBarrier: true, consumedThrough: true } }));
+    v.speculative = true;
+    const before = slotted([runCreated(), runStarted(), hookCreatedEvent(h, { token: t })]);
+    readHeld(v, { executionContext }, before, 3);
+    v.replay(activation(createdJob(h)));
+    v.command(createHook(), hookCreated(h, t));
+    steps.forEach((s) => v.command(schedule(), scheduled(s)));
+    v.replayed({ type: 'suspended' });
+    const starts = steps.map((s) => ({ ...newEvent('step_started', inlineStartedData(), s), consumedThrough: 3 }));
+    const [b] = v.calls(call.batch(starts, 3, 3));
+    const started = steps.map((s, i) => ({ ...placed(4 + i, inlineStarted(s)), consumedThrough: 3 }));
+    v.steps(steps.flatMap((s) => runStep(s, 1, NOW)));
+    v.answer(b, batchResult(started));
+    const landed = payload(h, t, '[5]', 4 + steps.length);
+    v.pushed(at, [...started, landed]);
+    const [list] = v.calls(call.listAfter('c1'));
+    v.turn.actions.push({ type: 'timer', id: ++v.id, at: at + READ_TIMEOUT });
+    return { v, list, started, landed };
+  };
+  const tail = (v, list, events) => v.answer(list, ok({ events: eventsPage({ data: events, cursor: 'c2', hasMore: false }) }));
+  // The workflow goes on with the jobs, `ahead` naming the steps whose
+  // outcomes it took before they were written.
+  const takes = (v, ahead, ...jobs) => {
+    ahead.forEach((s) => v.taken.add(s));
+    v.turn.actions.push({ type: 'replay', jobs: resumed(...jobs) });
+    v.pass('retained');
+  };
+  const outcome = (s, value, mark) => ({ ...newEvent('step_completed', completedData(value), s), ...(mark ? { consumedThrough: mark } : {}) });
+  const completed = (s, value, time = at) => ({ type: 'stepCompleted', at: time, correlationId: s, output: val(value) });
+  const received = (h, value) => ({ type: 'hookReceived', at: NOW + 5, hookId: h, payload: val(value) });
+  const end = (v, eventCount, seqInBand) => {
+    const done = newEvent('run_completed', { output: b64('devl[1]') });
+    const [c] = v.calls(call.create(done, eventCount, seqInBand));
+    v.answer(c, eventResult(placed(eventCount + 1, event('run_completed', done.data, at))));
+    v.done({ type: 'ack' }).write(source);
+  };
+  {
+    const [hook, s] = drawsOf('hook', 'step');
+    const { v, list, started, landed } = reading('orchestrator-outcome-ahead-beside-read', "an outcome made while the log's tail is read is written ahead at once, above the event the World pushed, and the workflow takes it before that event", [s], hook);
+    v.stepDone(s, { type: 'completed', output: val('[9]') });
+    const done = writtenAhead(outcome(s, '[9]', 4), at);
+    const [c] = v.calls(call.batch([done], 4, 4));
+    tail(v, list, [...started, landed]);
+    takes(v, [s], completed(s, '[9]'), received(hook[0], '[5]'));
+    v.replayed({ type: 'completed', output: val('[1]') });
+    v.answer(c, ok({ event: { event: { ...placed(6, event('step_completed', done.data, at, s)), occurredAt: at, consumedThrough: 4 }, events: [landed], allocated: 1 } }));
+    end(v, 6, 5);
+  }
+  {
+    const [hook, s] = drawsOf('hook', 'step');
+    const { v, list, started, landed } = reading('orchestrator-outcome-awaited-beside-read', "an awaited outcome made while the log's tail is read is written at once, and the workflow goes on once both are answered", [s], hook);
+    v.feed({ type: 'stepDone', stepId: s, outcome: { type: 'completed', output: val('[9]') }, wroteToRun: true });
+    const done = outcome(s, '[9]');
+    const [c] = v.calls(call.create(done, 4, 4));
+    tail(v, list, [...started, landed]);
+    v.answer(c, ok({ event: { event: placed(6, event('step_completed', done.data, at, s)), events: [landed], allocated: 1 } }));
+    takes(v, [], received(hook[0], '[5]'), completed(s, '[9]'));
+    v.replayed({ type: 'completed', output: val('[1]') });
+    end(v, 6, 5);
+  }
+  {
+    const [hook, s] = drawsOf('hook', 'step');
+    const { v, list, started, landed } = reading('orchestrator-read-displaces-outcome', "a read that finds another writer's event where an outcome was written ahead has the workflow wait for that write, and take the log its answer leaves", [s], hook);
+    v.stepDone(s, { type: 'completed', output: val('[9]') });
+    const done = writtenAhead(outcome(s, '[9]', 4), at);
+    const [c] = v.calls(call.batch([done], 4, 4));
+    const other = payload(...hook, '[6]', 6);
+    tail(v, list, [...started, landed, other]);
+    v.answer(c, ok({ event: { event: { ...placed(7, event('step_completed', done.data, at, s)), occurredAt: at, consumedThrough: 4 }, events: [landed, other], allocated: 1 } }));
+    v.runAhead = { 'workflow.run_ahead.repairs': 1, 'workflow.run_ahead.repairs.read': 1, 'workflow.run_ahead.repairs_retained': 1 };
+    v.log({ level: 'debug', message: 'Run-ahead repaired', attributes: { workflowRunId: RUN_ID, rebased: true, writes: 1, readLog: false } });
+    takes(v, [s], completed(s, '[9]'), received(hook[0], '[5]'), received(hook[0], '[6]'));
+    v.replayed({ type: 'completed', output: val('[1]') });
+    end(v, 7, 5);
+  }
+  {
+    const [hook, s1, s2] = drawsOf('hook', 'step', 'step');
+    const { v, list, started, landed } = reading('orchestrator-read-leaves-own-write', "a read that brings an outcome before its write is answered leaves it to the answer, and the next read starts where that one did", [s1, s2], hook);
+    v.stepDone(s1, { type: 'completed', output: val('[8]') });
+    const first = writtenAhead(outcome(s1, '[8]', 5), at);
+    const [c] = v.calls(call.batch([first], 5, 5));
+    const written1 = { ...placed(7, event('step_completed', first.data, at, s1)), occurredAt: at, consumedThrough: 5 };
+    tail(v, list, [...started, landed, written1]);
+    takes(v, [s1], completed(s1, '[8]'), received(hook[0], '[5]'));
+    v.replayed({ type: 'suspended' });
+    // The answer leaves the payload out, so the log is read before the next
+    // pass, once there is something to act on.
+    v.answer(c, ok({ event: { event: written1, hasMore: true, allocated: 1 } }));
+    v.stepDone(s2, { type: 'completed', output: val('[9]') });
+    const second = writtenAhead(outcome(s2, '[9]', 7), at);
+    // The read is asked for first and sent behind the write.
+    const id = v.id;
+    v.id += 2;
+    const [d] = v.calls(call.batch([second], 7, 6));
+    v.id = id;
+    const [again] = v.calls(call.listAfter('c1'));
+    v.turn.actions.push({ type: 'timer', id: ++v.id, at: at + READ_TIMEOUT });
+    v.id++;
+    tail(v, again, [...started, landed, written1]);
+    takes(v, [s1, s2], completed(s2, '[9]'));
+    v.replayed({ type: 'completed', output: val('[1]') });
+    v.answer(d, ok({ event: { event: { ...placed(8, event('step_completed', second.data, at, s2)), occurredAt: at, consumedThrough: 7 }, allocated: 1 } }));
+    end(v, 8, 7);
+  }
 }

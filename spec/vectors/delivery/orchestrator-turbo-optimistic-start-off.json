@@ -62,7 +62,6 @@
                     "deploymentId": "",
                     "workflowName": "order"
                   },
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
@@ -201,7 +200,6 @@
                     "inline": true
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
@@ -325,8 +323,8 @@
                     ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984115076,
-                  "specVersion": 9
+                  "specVersion": 9,
+                  "occurredAt": 1742984115076
                 },
                 "options": {
                   "eventCount": 3,
@@ -418,7 +416,6 @@
                   "data": {
                     "output": "ZGV2bFsxXQ=="
                   },
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {

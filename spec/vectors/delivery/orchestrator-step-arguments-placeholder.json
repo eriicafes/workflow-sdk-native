@@ -234,7 +234,6 @@
                     "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6LTF9LCJTZXJpYWxpemF0aW9uRXJyb3IiLCJGYWlsZWQgdG8gc2VyaWFsaXplIHN0ZXAgYXJndW1lbnRzXG7ilbDilrYgaGludDogRW5zdXJlIHlvdSdyZSBwYXNzaW5nIHdvcmtmbG93IHNlcmlhbGl6YWJsZSB0eXBlcy4gQ2hlY2sgdGhlIHNlcmlhbGl6YXRpb24gZG9jcyB0byBzZWUgd2hhdCdzIHNlcmlhbGl6YWJsZTogaHR0cHM6Ly93b3JrZmxvdy1zZGsuZGV2L2RvY3MvZm91bmRhdGlvbnMvc2VyaWFsaXphdGlvbiIsIlNlcmlhbGl6YXRpb25FcnJvcjogRmFpbGVkIHRvIHNlcmlhbGl6ZSBzdGVwIGFyZ3VtZW50c1xu4pWw4pa2IGhpbnQ6IEVuc3VyZSB5b3UncmUgcGFzc2luZyB3b3JrZmxvdyBzZXJpYWxpemFibGUgdHlwZXMuIENoZWNrIHRoZSBzZXJpYWxpemF0aW9uIGRvY3MgdG8gc2VlIHdoYXQncyBzZXJpYWxpemFibGU6IGh0dHBzOi8vd29ya2Zsb3ctc2RrLmRldi9kb2NzL2ZvdW5kYXRpb25zL3NlcmlhbGl6YXRpb24iXQ=="
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
@@ -322,7 +321,6 @@
                   "data": {
                     "output": "ZGV2bFsxXQ=="
                   },
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {

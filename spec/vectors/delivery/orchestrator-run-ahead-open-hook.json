@@ -250,7 +250,6 @@
                     "inline": true
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
@@ -358,7 +357,6 @@
                     "result": "ZGV2bFs5XQ=="
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
@@ -445,7 +443,6 @@
                   "data": {
                     "output": "ZGV2bFsxXQ=="
                   },
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {

@@ -524,7 +524,6 @@
                     "createdSlot": 3
                   },
                   "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984118091,
                   "specVersion": 10
                 },
                 "options": {
@@ -608,7 +607,6 @@
                   "data": {
                     "output": "ZGV2bFsxXQ=="
                   },
-                  "occurredAt": 1742984118091,
                   "specVersion": 9
                 },
                 "options": {

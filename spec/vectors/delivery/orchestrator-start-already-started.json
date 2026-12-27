@@ -158,7 +158,6 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "event": {
                   "eventType": "run_started",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {

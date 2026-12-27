@@ -164,13 +164,10 @@ impl OrchestratorDelivery {
                     .map(EventId)
                     .or_else(|| self.log.events.last().map(|event| event.event_id.clone()))
                     .unwrap_or_default();
-                return Ok(self.recover(
-                    now,
-                    Divergence {
-                        event_id,
-                        message: message.clone(),
-                    },
-                ));
+                return Ok(self.recover(Divergence {
+                    event_id,
+                    message: message.clone(),
+                }));
             }
             SandboxResult::Suspended { operations, .. }
             | SandboxResult::Completed { operations, .. }

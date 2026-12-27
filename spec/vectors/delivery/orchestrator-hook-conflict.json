@@ -232,7 +232,6 @@
                     "isWebhook": false
                   },
                   "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
@@ -322,7 +321,6 @@
                     "creatorMessageId": "msg_1"
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {

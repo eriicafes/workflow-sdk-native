@@ -189,8 +189,8 @@
                     "token": "tZFlNPIzXC_cbWxOGKCYQ"
                   },
                   "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984105268,
-                  "specVersion": 9
+                  "specVersion": 9,
+                  "occurredAt": 1742984105268
                 },
                 "options": {
                   "eventCount": 3,

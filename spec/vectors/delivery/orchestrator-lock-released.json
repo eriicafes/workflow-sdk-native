@@ -222,7 +222,6 @@
                     "creatorMessageId": "msg_1"
                   },
                   "correlationId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984115076,
                   "specVersion": 11
                 },
                 "options": {
@@ -320,7 +319,6 @@
                     "acquiredSlot": 3
                   },
                   "correlationId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984115076,
                   "specVersion": 11
                 },
                 "options": {
@@ -417,7 +415,6 @@
                   "data": {
                     "output": "ZGV2bFsxXQ=="
                   },
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {

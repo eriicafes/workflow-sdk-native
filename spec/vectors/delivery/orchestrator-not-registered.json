@@ -162,7 +162,6 @@
                     "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6LTF9LCJXb3JrZmxvd05vdFJlZ2lzdGVyZWRFcnJvciIsIldvcmtmbG93IFwib3JkZXJcIiBpcyBub3QgcmVnaXN0ZXJlZCBpbiB0aGUgY3VycmVudCBkZXBsb3ltZW50LiBUaGlzIHVzdWFsbHkgbWVhbnMgYSBydW4gd2FzIHN0YXJ0ZWQgYWdhaW5zdCBhIGRlcGxveW1lbnQgdGhhdCBkb2VzIG5vdCBoYXZlIHRoaXMgd29ya2Zsb3csIG9yIHRoZXJlIHdhcyBhIGJ1aWxkL2J1bmRsaW5nIGlzc3VlLlxu4pWw4pa2IGRvY3M6IGh0dHBzOi8vd29ya2Zsb3ctc2RrLmRldi9lcnIvd29ya2Zsb3ctbm90LXJlZ2lzdGVyZWQiLCJXb3JrZmxvd05vdFJlZ2lzdGVyZWRFcnJvcjogV29ya2Zsb3cgXCJvcmRlclwiIGlzIG5vdCByZWdpc3RlcmVkIGluIHRoZSBjdXJyZW50IGRlcGxveW1lbnQuIFRoaXMgdXN1YWxseSBtZWFucyBhIHJ1biB3YXMgc3RhcnRlZCBhZ2FpbnN0IGEgZGVwbG95bWVudCB0aGF0IGRvZXMgbm90IGhhdmUgdGhpcyB3b3JrZmxvdywgb3IgdGhlcmUgd2FzIGEgYnVpbGQvYnVuZGxpbmcgaXNzdWUuXG7ilbDilrYgZG9jczogaHR0cHM6Ly93b3JrZmxvdy1zZGsuZGV2L2Vyci93b3JrZmxvdy1ub3QtcmVnaXN0ZXJlZCJd",
                     "errorCode": "WORKFLOW_NOT_REGISTERED"
                   },
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {

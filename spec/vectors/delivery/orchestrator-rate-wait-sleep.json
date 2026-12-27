@@ -470,7 +470,6 @@
                     "resumeAt": 1742984116076
                   },
                   "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984116076,
                   "specVersion": 9
                 },
                 "options": {
@@ -554,7 +553,6 @@
                   "data": {
                     "output": "ZGV2bFsxXQ=="
                   },
-                  "occurredAt": 1742984116076,
                   "specVersion": 9
                 },
                 "options": {

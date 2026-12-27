@@ -13,8 +13,15 @@
 //! a World whose batches stop at a refused outcome (one that declares
 //! `batchOutcomeBarrier`, and every Store World, whose writes the core
 //! decides), those waiting behind the one on the wire join one batch. Every
-//! other in-band write of the delivery, a read of its log and its end wait
-//! until the channel is empty.
+//! other in-band write of the delivery, a full read of its log and its end
+//! wait until the channel is empty.
+//!
+//! A read of the log's tail goes out beside the channel's writes, as the SDK's
+//! `loadAfter`, and an attempt that returns while it is out is written at
+//! once. The page may then hold an event at a slot the log has a write ahead
+//! at. That write's own commit is left to its answer, and another writer's
+//! event has the channel empty before the log is taken up again. Either way
+//! the next read starts where this one did.
 //!
 //! The workflow runs ahead only at a boundary where no other writer can
 //! change what it does next ([`Observation::inert`]): every open step runs
@@ -104,6 +111,8 @@ pub(super) struct Channel {
     queued: VecDeque<Vec<Write>>,
     /// The group on the wire.
     sending: Option<Vec<Write>>,
+    /// Which of its events the World named before it answered.
+    echoed: HashSet<usize>,
     /// The World's answer to it, until the workflow the host runs yields.
     answered: Option<Result<WorldResult, WorldError>>,
     /// Why the channel stopped.
@@ -154,7 +163,7 @@ impl Channel {
     }
 
     /// How many of the log's last events the World has not confirmed.
-    fn pending(&self) -> usize {
+    pub(super) fn pending(&self) -> usize {
         self.writes().map(|write| write.events.len()).sum()
     }
 }
@@ -211,6 +220,7 @@ pub(super) struct Stats {
     pub(super) repairs: u32,
     pub(super) repairs_outcome: u32,
     pub(super) repairs_creation: u32,
+    pub(super) repairs_read: u32,
     /// The repairs the workflow the host holds went on from.
     pub(super) repairs_retained: u32,
     /// The repairs that read the log.
@@ -463,7 +473,7 @@ impl OrchestratorDelivery {
                 ("run_ahead.repairs.outcome", stats.repairs_outcome.into()),
                 ("run_ahead.repairs.creation", stats.repairs_creation.into()),
                 ("run_ahead.repairs.response", 0u32.into()),
-                ("run_ahead.repairs.read", 0u32.into()),
+                ("run_ahead.repairs.read", stats.repairs_read.into()),
                 ("run_ahead.repair_ms", stats.repair_ms.into()),
                 ("run_ahead.repairs_retained", stats.repairs_retained.into()),
                 ("run_ahead.repair_reads", stats.repair_reads.into()),
@@ -538,7 +548,7 @@ impl OrchestratorDelivery {
         &'a self,
         steps: impl IntoIterator<Item = &'a str>,
     ) -> bool {
-        if self.channel.failure.is_some() || self.displaced || self.reload_log {
+        if self.channel.failure.is_some() || self.displaced {
             return false;
         }
         let ahead: HashSet<&str> = self
@@ -620,7 +630,7 @@ impl OrchestratorDelivery {
                 unreachable!("a delivery runs ahead of an attempt that ended its step")
             }
         };
-        let event = self.new_event(kind, run.id.0.clone(), now);
+        let event = self.new_event(kind, run.id.0.clone());
         let context = run.ahead.unwrap_or_default();
         let mark = decided.and_then(|(_, mark)| mark);
         self.write_ahead(now, vec![event], false, *context, mark);
@@ -652,6 +662,9 @@ impl OrchestratorDelivery {
         }
         for event in &mut events {
             event.consumed_through = mark;
+            // The workflow reads this time from the event before the World
+            // answers.
+            event.occurred_at = Some(now);
         }
         let slots = self.place(now, &events);
         let write = Write {
@@ -691,8 +704,7 @@ impl OrchestratorDelivery {
     /// returns the slots.
     fn place(&mut self, now: Timestamp, events: &[NewEvent]) -> Vec<u64> {
         let mut slots = Vec::with_capacity(events.len());
-        for event in events {
-            let slot = self.log.next_slot();
+        for (event, slot) in events.iter().zip(self.next_slot()..) {
             let event_id = EventId::for_slot(slot);
             slots.push(slot);
             self.own.insert(event_id.clone());
@@ -903,7 +915,7 @@ impl OrchestratorDelivery {
     /// Fences and counts the in-band writes of `calls`, decided while the
     /// channel ran, from the log its writes left.
     pub(crate) fn refresh_calls(&mut self, calls: &mut [WorldCall]) {
-        let count = Some(self.committed_events() as u64);
+        let count = Some(self.committed_through());
         for call in calls {
             match call {
                 WorldCall::EventsCreate(input) if input.options.in_band => {
@@ -931,6 +943,7 @@ impl OrchestratorDelivery {
             .sending
             .take()
             .expect("the channel has a write on the wire");
+        self.channel.echoed.clear();
         let sent = group.iter().map(|write| write.events.len()).sum::<usize>();
         let start = group[0].start;
         let (mut results, mut reported, mut has_more, allocated) = match result {
@@ -986,7 +999,11 @@ impl OrchestratorDelivery {
         for (event, placed) in landed {
             let next = self.log.positions() + 1;
             if event.event_id.slot().is_some_and(|slot| slot > next) {
-                self.reload_log = true;
+                // A read that is out may bring what is missing.
+                match self.reads_tail() || self.read_is_out() {
+                    true => self.gap_beside_read = true,
+                    false => self.reload_log = true,
+                }
             }
             match placed {
                 Some(placed) => {
@@ -1003,7 +1020,7 @@ impl OrchestratorDelivery {
                     self.unseen_events |= !matches!(event.kind, EventKind::Noop);
                 }
             }
-            self.log.push(event);
+            self.log.insert(event);
         }
         if let Some(failure) = failure {
             let message = failure.message().to_owned();
@@ -1031,7 +1048,7 @@ impl OrchestratorDelivery {
             if !kept.contains(&event.event_id) {
                 continue;
             }
-            let slot = self.log.next_slot();
+            let slot = self.log.highest_slot(0).max(self.log.named) + 1;
             let id = EventId::for_slot(slot);
             renamed.push((std::mem::replace(&mut event.event_id, id.clone()), id));
             slots.push(slot);
@@ -1198,11 +1215,6 @@ impl OrchestratorDelivery {
             }
         }
         // A sandboxed engine can't take back an event it consumed.
-        // An answer without all the events before its own leaves them to a
-        // read of the log.
-        if has_more && !sandboxed {
-            self.displaced = true;
-        }
         displaced.map(|reason| {
             if has_more {
                 Failure::Stopped(
@@ -1362,6 +1374,7 @@ impl OrchestratorDelivery {
         if self.draining.is_some() || self.channel.failure.is_none() {
             return None;
         }
+        self.read_beside = None;
         self.starting.clear();
         self.inline_queue.clear();
         self.pass = None;
@@ -1377,7 +1390,7 @@ impl OrchestratorDelivery {
             Failure::Stopped(_) | Failure::Refused(_) | Failure::Start(_)
         );
         Some(match failure {
-            Failure::Refused(error) => self.refused(now, "events.create", &error),
+            Failure::Refused(error) => self.refused("events.create", &error),
             Failure::Start(error) => self.first_refused(now, &error),
             Failure::Stopped(reason) | Failure::Hazard(reason) | Failure::Displaced(reason) => {
                 self.continue_from_load(now, reason)
@@ -1550,7 +1563,7 @@ impl OrchestratorDelivery {
             .unwrap_or(0);
         Some(
             self.consumed_through
-                .max(self.committed_events() as u64)
+                .max(self.committed_through())
                 .max(start),
         )
     }
@@ -1566,10 +1579,55 @@ impl OrchestratorDelivery {
         self.run_ahead_disabled
     }
 
-    /// The events of the log the World committed: all but those written
-    /// ahead, which end it.
-    pub(super) fn committed_events(&self) -> usize {
-        self.log.positions() as usize - self.channel.pending()
+    /// The highest slot up to which the log holds every committed event. An
+    /// answer that left some below its own to a read is not counted until
+    /// the read brings them.
+    pub(super) fn committed_through(&self) -> u64 {
+        let ahead = self.channel.pending();
+        let highest = self.log.highest_slot(ahead);
+        let held = self.log.positions() - ahead as u64;
+        if highest <= held {
+            return highest;
+        }
+        self.log.restored + self.log.dense(ahead) as u64
+    }
+
+    /// Notes the slot of an event the World pushed or a read brought, as the
+    /// SDK's `observeEvent`: a write made ahead next lands above it. One of
+    /// the write on the wire is not counted again with that write's.
+    pub(crate) fn observe_event(&mut self, id: &EventId, event_type: &str, correlation_id: &str) {
+        let Some(slot) = id.slot() else {
+            return;
+        };
+        if slot <= self.log.named.max(self.committed_through()) {
+            return;
+        }
+        self.log.named = slot;
+        let sent = self.channel.sending.iter().flatten();
+        let own = sent.flat_map(|write| &write.events).position(|event| {
+            event.correlation_id == correlation_id && event_type_name(&event.kind) == event_type
+        });
+        if let Some(own) = own {
+            self.channel.echoed.insert(own);
+        }
+    }
+
+    /// The slot of the next event placed ahead of its commit: past every
+    /// slot the World named and those the writes on their way take, as the
+    /// SDK's writer predicts it, and past every event of the log.
+    fn next_slot(&self) -> u64 {
+        let unnamed = self.channel.pending() - self.channel.echoed.len();
+        let named = self.log.named.max(self.committed_through());
+        (named + unnamed as u64).max(self.log.highest_slot(0)) + 1
+    }
+
+    /// Notes that a read of the log found another writer's event at the
+    /// slot of one written ahead, as the SDK's `noteDisplacedSpeculation`.
+    pub(super) fn displaced_by_read(&mut self) {
+        if !std::mem::replace(&mut self.displaced, true) {
+            self.run_ahead_stats.repairs += 1;
+            self.run_ahead_stats.repairs_read += 1;
+        }
     }
 
     /// Gives the events the workflow took ahead of their commit the IDs the
@@ -1629,6 +1687,9 @@ impl OrchestratorDelivery {
 
     /// Goes on from the log once the channel emptied.
     pub(super) fn after_drain(&mut self, now: Timestamp) -> Action {
+        if self.displaced && self.channel.speculates() {
+            return self.drain_channel(State::DrainRead);
+        }
         if self.reload_log {
             self.run_ahead_stats.repair_read = self.displaced;
             self.run_ahead_stats.repair_began = self.displaced.then_some(now);
@@ -1649,6 +1710,7 @@ impl OrchestratorDelivery {
             State::DrainBoundary(pass) => self.drained_boundary(now, *pass),
             State::DrainAfterPass => self.after_pass(now),
             State::DrainOutcomes | State::DrainFanOut => self.write_next_outcome(now),
+            State::DrainRead => self.after_drain(now),
             State::DrainDiverged => self.replay_afresh(),
             State::DrainStopped => self
                 .run_ahead_failed(now)
@@ -1669,7 +1731,10 @@ impl OrchestratorDelivery {
         }
         let idle = self.running.is_empty() && !self.channel.busy();
         let blocked = !self.outcomes.is_empty();
-        if !blocked && !self.unseen_events && !self.reload_log && !idle {
+        // An answer without all the events before its own leaves them to the
+        // read before the next pass, which waits for something to act on.
+        let displaced = self.displaced && self.reload_log;
+        if !blocked && !self.unseen_events && !displaced && !idle {
             return None;
         }
         self.resume_budget(now);

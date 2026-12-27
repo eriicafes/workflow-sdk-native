@@ -337,7 +337,7 @@ impl OrchestratorDelivery {
             let events = calls
                 .into_iter()
                 .map(|(id, data)| {
-                    let mut event = self.new_event(EventKind::RateCreated(data), id, now);
+                    let mut event = self.new_event(EventKind::RateCreated(data), id);
                     event.spec_version = SPEC_VERSION_RATE_LIMITS;
                     event
                 })
@@ -376,7 +376,7 @@ impl OrchestratorDelivery {
                 Some(SPEC_VERSION_LOCKS),
             ),
         };
-        let mut event = self.new_event(kind, id, now);
+        let mut event = self.new_event(kind, id);
         if let Some(version) = spec_version {
             event.spec_version = version;
         }
@@ -394,7 +394,7 @@ impl OrchestratorDelivery {
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
         if writes.sent == 1 {
-            return match self.call_written(now, &mut writes, result) {
+            return match self.call_written(&mut writes, result) {
                 Ok(()) => self.write_calls(now, writes),
                 Err(Refused::Ends(action)) => *action,
                 Err(Refused::Release(error)) => {
@@ -409,7 +409,7 @@ impl OrchestratorDelivery {
                 }
             };
         }
-        let results = match self.take_batch(now, result) {
+        let results = match self.take_batch(result) {
             Ok(results) => results,
             Err(action) => return action,
         };
@@ -425,7 +425,7 @@ impl OrchestratorDelivery {
                 continue;
             }
             let result = result.map(|result| WorldResult::Event(Box::new(result)));
-            match self.call_written(now, &mut writes, Some(result)) {
+            match self.call_written(&mut writes, Some(result)) {
                 Ok(()) => {}
                 Err(Refused::Ends(action)) => return *action,
                 Err(Refused::Release(_)) => unreachable!("a batch writes rate limit calls"),
@@ -439,7 +439,6 @@ impl OrchestratorDelivery {
     /// Takes the result of the next of `writes`.
     fn call_written(
         &mut self,
-        now: Timestamp,
         writes: &mut CallWrites,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Result<(), Refused> {
@@ -501,12 +500,12 @@ impl OrchestratorDelivery {
                     {
                         Some(self.lock_refused("release", &error))
                     }
-                    _ => return ends(self.refused(now, "events.create", &error)),
+                    _ => return ends(self.refused("events.create", &error)),
                 };
                 match refusal {
                     // Another delivery recorded it.
                     None => Ok(()),
-                    Some(error) => ends(self.fail_run(Some(now), error, USER_ERROR)),
+                    Some(error) => ends(self.fail_run(error, USER_ERROR)),
                 }
             }
         }
@@ -546,7 +545,7 @@ impl OrchestratorDelivery {
     ) -> Action {
         let page = match result {
             Some(Ok(WorldResult::Events(page))) => page,
-            Some(Err(error)) => return self.refused(now, "events.list", &error),
+            Some(Err(error)) => return self.refused("events.list", &error),
             _ => return retry("events.list returned no events"),
         };
         let left = remaining.saturating_sub(page.data.len());
@@ -592,7 +591,7 @@ impl OrchestratorDelivery {
             return self.write_calls(now, writes);
         }
         let error = self.lock_refused("release", &error);
-        self.fail_run(Some(now), error, USER_ERROR)
+        self.fail_run(error, USER_ERROR)
     }
 
     /// The attributes of the log line of a release of `id` the World refused
@@ -629,36 +628,31 @@ impl OrchestratorDelivery {
     }
 
     /// Claims the slot of a waiting rate limit call whose slot came.
-    pub(super) fn claim_rate(&mut self, id: &str, created_slot: u64, now: Timestamp) -> WorldCall {
-        let event = self.rate_claim(id, created_slot, now);
+    pub(super) fn claim_rate(&mut self, id: &str, created_slot: u64) -> WorldCall {
+        let event = self.rate_claim(id, created_slot);
         self.create_event(event)
     }
 
     /// The event that claims the slot of a waiting rate limit call.
-    pub(super) fn rate_claim(
-        &mut self,
-        id: &str,
-        created_slot: u64,
-        now: Timestamp,
-    ) -> super::NewEvent {
+    pub(super) fn rate_claim(&mut self, id: &str, created_slot: u64) -> super::NewEvent {
         let kind = EventKind::RateAcquired(RateAcquiredData {
             created_slot: Some(created_slot),
             ..Default::default()
         });
-        let mut event = self.new_event(kind, id.to_owned(), now);
+        let mut event = self.new_event(kind, id.to_owned());
         event.spec_version = SPEC_VERSION_RATE_LIMITS;
         event
     }
 
     /// Asks the World again for a waiting lock call's slot.
-    pub(super) fn claim_lock(&mut self, id: &str, created_slot: u64, now: Timestamp) -> WorldCall {
+    pub(super) fn claim_lock(&mut self, id: &str, created_slot: u64) -> WorldCall {
         self.own_handoffs.remove(id);
         let kind = EventKind::LockAcquired(LockAcquiredData {
             created_slot: Some(created_slot),
             lock_ticks: self.start.capabilities().lock_ticks,
             ..Default::default()
         });
-        let mut event = self.new_event(kind, id.to_owned(), now);
+        let mut event = self.new_event(kind, id.to_owned());
         event.spec_version = SPEC_VERSION_LOCKS;
         self.create_event(event)
     }

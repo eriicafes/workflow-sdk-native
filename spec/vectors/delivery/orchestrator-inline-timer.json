@@ -277,7 +277,6 @@
                       "inline": true
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                    "occurredAt": 1742984115076,
                     "specVersion": 9
                   },
                   {
@@ -287,7 +286,6 @@
                       "creatorMessageId": "msg_1"
                     },
                     "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                    "occurredAt": 1742984115076,
                     "specVersion": 9
                   }
                 ]
@@ -413,7 +411,6 @@
                     "resumeAt": 1742984120076
                   },
                   "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "occurredAt": 1742984120076,
                   "specVersion": 9
                 },
                 "options": {
@@ -497,7 +494,6 @@
                   "data": {
                     "output": "ZGV2bFsxXQ=="
                   },
-                  "occurredAt": 1742984120076,
                   "specVersion": 9
                 },
                 "options": {
@@ -573,7 +569,6 @@
                     "result": "ZGV2bFsyXQ=="
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984120076,
                   "specVersion": 9
                 },
                 "options": {

@@ -199,6 +199,9 @@ impl Session {
         {
             return self.delivery.resend(now, *id);
         }
+        if let Answer::Events { events } = &answer {
+            self.delivery.pushed(events);
+        }
         let delivery = &mut self.delivery;
         let mut new_id = || delivery.new_id();
         match answer {
@@ -590,6 +593,12 @@ impl Session {
     /// Ends the machine's wait when it is over. Returns true when it ended
     /// one, which moved the delivery on.
     fn wait(&mut self, actions: &mut Vec<Action>) -> bool {
+        if !self.returned.is_empty() && self.delivery.writes_beside_read() {
+            let returned = std::mem::take(&mut self.returned);
+            self.delivery.steps_returned(0);
+            self.delivery.steps_done(self.now, returned);
+            return true;
+        }
         let (until, steps, linger) = match self.delivery.action() {
             delivery::Action::AwaitSteps { until, .. } => (*until, true, false),
             delivery::Action::Wait(until) => (Some(*until), false, false),

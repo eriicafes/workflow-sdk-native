@@ -115,7 +115,7 @@ impl OrchestratorDelivery {
         let run = self.synthesized_run(now, input);
         self.in_band = IN_BAND_COUNT_AT_RUN_CREATION;
         self.log = Log::default();
-        let started = self.run_started(now);
+        let started = self.run_started();
         self.state = State::FirstStart;
         if !turbo {
             let call = self.start_call(started);

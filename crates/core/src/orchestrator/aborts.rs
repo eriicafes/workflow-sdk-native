@@ -117,11 +117,7 @@ impl OrchestratorDelivery {
 
     /// Writes the next abort the pass recorded, after its hooks' creations
     /// and disposals: its `hook_received`. `None` once none is left.
-    pub(super) fn write_abort(
-        &mut self,
-        now: Timestamp,
-        writes: &mut HookWrites,
-    ) -> Option<WorldCall> {
+    pub(super) fn write_abort(&mut self, writes: &mut HookWrites) -> Option<WorldCall> {
         while let Some(hook) = writes.pass.hooks.get_mut(writes.aborting) {
             writes.aborting += 1;
             let Some(payload) = hook.abort.take() else {
@@ -144,7 +140,7 @@ impl OrchestratorDelivery {
                 token,
                 ..Default::default()
             });
-            let event = self.new_event(kind, id, now);
+            let event = self.new_event(kind, id);
             return Some(self.create_event(event));
         }
         None
@@ -184,7 +180,7 @@ impl OrchestratorDelivery {
                 return self.superseded(&error);
             }
             (Some(AbortStage::Event { .. }), Some(Err(error))) => {
-                return self.refused(now, "events.create", &error);
+                return self.refused("events.create", &error);
             }
             (Some(AbortStage::Event { .. }), _) => {
                 return crate::delivery::retry("events.create returned no event");

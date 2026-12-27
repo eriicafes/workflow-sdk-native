@@ -99,7 +99,7 @@ impl OrchestratorDelivery {
     ) {
         let before = self.swap_batch(batch);
         self.fan_out.lost |= result.is_err();
-        let written = self.keeping_state(|this| this.written_batch(now, Some(result), false));
+        let written = self.keeping_state(|this| this.written_batch(Some(result), false));
         self.swap_batch(before);
         match written {
             Ok(()) => self.send_beside(now),
@@ -125,7 +125,6 @@ impl OrchestratorDelivery {
     /// steps. Those that failed are owed again.
     pub(crate) fn sent_beside(
         &mut self,
-        now: Timestamp,
         steps: Vec<Option<StepId>>,
         result: Result<WorldResult, WorldError>,
     ) {
@@ -139,7 +138,7 @@ impl OrchestratorDelivery {
                 self.queued.remove(&step.0);
             }
         }
-        let sent = self.keeping_state(|this| this.queued(now, std::iter::once(result)));
+        let sent = self.keeping_state(|this| this.queued(std::iter::once(result)));
         if let Err(failure) = sent {
             self.fan_out.failure.get_or_insert(failure);
         }

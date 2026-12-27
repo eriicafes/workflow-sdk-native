@@ -59,7 +59,6 @@
                     "deploymentId": "",
                     "workflowName": "order"
                   },
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
@@ -198,8 +197,8 @@
                     "inline": true
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984115088,
-                  "specVersion": 9
+                  "specVersion": 9,
+                  "occurredAt": 1742984115088
                 },
                 "options": {
                   "eventCount": 2,
@@ -360,8 +359,8 @@
                     ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984115091,
-                  "specVersion": 9
+                  "specVersion": 9,
+                  "occurredAt": 1742984115091
                 },
                 "options": {
                   "eventCount": 3,
@@ -462,8 +461,8 @@
                     "inline": true
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "occurredAt": 1742984115099,
-                  "specVersion": 9
+                  "specVersion": 9,
+                  "occurredAt": 1742984115099
                 },
                 "options": {
                   "eventCount": 4,
@@ -552,8 +551,8 @@
                     ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "occurredAt": 1742984115166,
-                  "specVersion": 9
+                  "specVersion": 9,
+                  "occurredAt": 1742984115166
                 },
                 "options": {
                   "eventCount": 5,
@@ -647,7 +646,6 @@
                   "data": {
                     "output": "ZGV2bFsxXQ=="
                   },
-                  "occurredAt": 1742984115166,
                   "specVersion": 9
                 },
                 "options": {

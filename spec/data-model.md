@@ -17,11 +17,11 @@ Every event has a `runId`, an `eventId`, an `eventType` with its `data`, a
 a `createdAt` and the writer's `specVersion`. `occurredAt` and `resumeId` are
 set when the writer gave them, and `consumedThrough` on a write the SDK's
 orchestrator made running ahead (see the worker protocol's Replay). An
-in-band write's `createdAt` is its `occurredAt`, and the run's lifecycle
-times follow it, except that a run never starts before its `createdAt`: a
-`run_started` the writer decided before the run existed, as a resilient
-start's can be, starts the run at its creation. A run is created at the
-World's clock, whether by its `run_created` or by a resilient start's
+in-band write's `createdAt` is its `occurredAt` when it has one, and the run's
+lifecycle times follow it, except that a run never starts before its
+`createdAt`: a `run_started` the writer decided before the run existed, as a
+resilient start's can be, starts the run at its creation. A run is created at
+the World's clock, whether by its `run_created` or by a resilient start's
 `run_started`.
 
 | Event | Correlation | Data | Payload field |

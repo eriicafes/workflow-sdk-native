@@ -165,7 +165,6 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "event": {
                   "eventType": "run_started",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
@@ -219,8 +218,8 @@
                     "token": "tZFlNPIzXC_cbWxOGKCYQ"
                   },
                   "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984105268,
-                  "specVersion": 9
+                  "specVersion": 9,
+                  "occurredAt": 1742984105268
                 },
                 "options": {
                   "eventCount": 2,

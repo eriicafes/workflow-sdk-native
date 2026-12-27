@@ -246,21 +246,11 @@ impl OrchestratorDelivery {
                 .any(|step| step.name == run.name)
             {
                 let error = not_registered(&run.name);
-                return self.write_inline_failure(
-                    now,
-                    &run,
-                    error.to_devalue().into_bytes(),
-                    false,
-                );
+                return self.write_inline_failure(&run, error.to_devalue().into_bytes(), false);
             }
             if is_unserializable_step_input(&run.input) {
                 let error = unserializable_arguments();
-                return self.write_inline_failure(
-                    now,
-                    &run,
-                    error.to_devalue().into_bytes(),
-                    false,
-                );
+                return self.write_inline_failure(&run, error.to_devalue().into_bytes(), false);
             }
             if run.attempt > 1 {
                 if self.lacks_retry_locks() {
@@ -271,7 +261,7 @@ impl OrchestratorDelivery {
                 let lost = super::locks::lost_lock_at_retry(events, &run.id.0, now);
                 if let Some(lost) = lost {
                     let error = lost.error().to_devalue().into_bytes();
-                    return self.write_inline_failure(now, &run, error, false);
+                    return self.write_inline_failure(&run, error, false);
                 }
             }
             if run.attempt > max_retries + 1 {
@@ -281,12 +271,7 @@ impl OrchestratorDelivery {
                     .map(|event| event.created_at)
                     .last();
                 let error = exceeded_retries(&run.name, max_retries, run.attempt, last_started_at);
-                return self.write_inline_failure(
-                    now,
-                    &run,
-                    error.to_devalue().into_bytes(),
-                    false,
-                );
+                return self.write_inline_failure(&run, error.to_devalue().into_bytes(), false);
             }
             if run.started {
                 let mut run = run;
@@ -304,7 +289,7 @@ impl OrchestratorDelivery {
                 attempt: run.attempt,
                 ..Default::default()
             });
-            let event = self.new_event(kind, run.id.0.clone(), now);
+            let event = self.new_event(kind, run.id.0.clone());
             let call = self.create_event(event);
             let mut run = run;
             run.start_sent = Some(now);
@@ -358,7 +343,7 @@ impl OrchestratorDelivery {
         {
             return self.next_inline(now);
         }
-        match self.written(now, result) {
+        match self.written(result) {
             Ok(()) => {
                 let mut run = run;
                 if let Err(outcome) = self.read_inline_input(&mut run) {
@@ -396,6 +381,10 @@ impl OrchestratorDelivery {
         if !self.outcomes.is_empty() && !self.channel_busy() {
             self.resume_budget(now);
             return self.write_next_outcome(now);
+        }
+        if self.read_is_out() {
+            self.resume_budget(now);
+            return self.read_on();
         }
         let mut starting = std::mem::take(&mut self.starting);
         for run in &mut starting {
@@ -450,6 +439,7 @@ impl OrchestratorDelivery {
     /// SDK's `drainInline` lets every running body write its own.
     pub(crate) fn drain_inline(&mut self, then: Then) -> Action {
         debug_assert!(!self.running.is_empty());
+        self.read_beside = None;
         self.draining = Some(then);
         self.drain_wait()
     }
@@ -707,10 +697,10 @@ impl OrchestratorDelivery {
                     telemetry: step_telemetry(&run),
                     ..Default::default()
                 });
-                self.write_inline_outcome(now, &run, kind, false, None)
+                self.write_inline_outcome(&run, kind, false, None)
             }
             AttemptResult::Failed(error) => {
-                self.write_inline_failure(now, &run, devalue_text(&error).to_vec(), true)
+                self.write_inline_failure(&run, devalue_text(&error).to_vec(), true)
             }
             AttemptResult::Retrying { .. } if self.channel_busy() => {
                 // The step's next message names its creation, so the
@@ -752,7 +742,7 @@ impl OrchestratorDelivery {
                         spec_version: Some(crate::protocol::SPEC_VERSION),
                     },
                 );
-                self.write_inline_outcome(now, &run, kind, false, Some(handoff))
+                self.write_inline_outcome(&run, kind, false, Some(handoff))
             }
         }
     }
@@ -773,7 +763,7 @@ impl OrchestratorDelivery {
             }
             return self.write_next_outcome(now);
         }
-        if let Err(action) = self.written(now, result) {
+        if let Err(action) = self.written(result) {
             return action;
         }
         match handoff {
@@ -932,7 +922,6 @@ impl OrchestratorDelivery {
 
     fn write_inline_failure(
         &mut self,
-        now: Timestamp,
         run: &InlineRun,
         error: Vec<u8>,
         after_step_body: bool,
@@ -946,18 +935,17 @@ impl OrchestratorDelivery {
             telemetry: step_telemetry(run),
             ..Default::default()
         });
-        self.write_inline_outcome(now, run, kind, after_step_body, None)
+        self.write_inline_outcome(run, kind, after_step_body, None)
     }
 
     fn write_inline_outcome(
         &mut self,
-        now: Timestamp,
         run: &InlineRun,
         kind: EventKind,
         after_step_body: bool,
         handoff: Option<QueueInput>,
     ) -> Action {
-        let event = self.new_event(kind, run.id.0.clone(), now);
+        let event = self.new_event(kind, run.id.0.clone());
         let mut call = self.event_call(event);
         if let WorldCall::EventsCreate(input) = &mut call {
             input.options.after_step_body = after_step_body;

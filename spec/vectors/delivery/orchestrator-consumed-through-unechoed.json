@@ -255,9 +255,9 @@
                     "inline": true
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9,
-                  "consumedThrough": 3
+                  "consumedThrough": 3,
+                  "occurredAt": 1742984115076
                 },
                 "options": {
                   "eventCount": 3,
@@ -364,9 +364,9 @@
                     "result": "ZGV2bFs5XQ=="
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9,
-                  "consumedThrough": 4
+                  "consumedThrough": 4,
+                  "occurredAt": 1742984115076
                 },
                 "options": {
                   "eventCount": 4,

@@ -230,7 +230,6 @@
                     }
                   },
                   "correlationId": "attr_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
@@ -276,7 +275,6 @@
                     "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwic2V0QXR0cmlidXRlcyBmYWlsZWQgV29ybGQgdmFsaWRhdGlvbjogdG9vIG1hbnkgYXR0cmlidXRlcyIsIkZhdGFsRXJyb3I6IHNldEF0dHJpYnV0ZXMgZmFpbGVkIFdvcmxkIHZhbGlkYXRpb246IHRvbyBtYW55IGF0dHJpYnV0ZXMiLFsiRXJyb3IiLDVdLHsibmFtZSI6NiwibWVzc2FnZSI6Nywic3RhY2siOjh9LCJBdHRyaWJ1dGVWYWxpZGF0aW9uRXJyb3IiLCJ0b28gbWFueSBhdHRyaWJ1dGVzIiwiQXR0cmlidXRlVmFsaWRhdGlvbkVycm9yOiB0b28gbWFueSBhdHRyaWJ1dGVzIl0=",
                     "errorCode": "USER_ERROR"
                   },
-                  "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
