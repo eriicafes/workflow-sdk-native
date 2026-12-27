@@ -189,9 +189,15 @@ fn errors_leave_their_message_in_the_output() {
     assert_eq!(session.feed(step_done), Status::Protocol);
     assert!(text(&session).starts_with("worker protocol:"));
 
-    // The session still answers after an error.
-    let answer = br#"{"now":0,"answers":[{"type":"worldResult","id":1,"result":{"err":{"code":"internal","message":"down"}}}]}"#;
-    assert_eq!(session.feed(answer), Status::Ok, "{}", text(&session));
+    // The session still answers after an error: a run that can't be read has
+    // its log read before the delivery ends.
+    for id in 1..=2 {
+        let answer = format!(
+            r#"{{"now":0,"answers":[{{"type":"worldResult","id":{id},"result":{{"err":{{"code":"internal","message":"down"}}}}}}]}}"#
+        );
+        let status = session.feed(answer.as_bytes());
+        assert_eq!(status, Status::Ok, "{}", text(&session));
+    }
     let turn: Turn = serde_json::from_slice(session.reply()).unwrap();
     assert!(matches!(
         turn.actions.as_slice(),
