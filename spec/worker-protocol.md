@@ -979,9 +979,14 @@ The delivery has one in-band write on the wire at a time, as each carries
 the fence the one before it moved. On a World whose batches stop at a
 refused outcome, with `createBatch` (one that declares
 `batchOutcomeBarrier`, and every Store World, whose writes the core
-decides), the writes that wait behind it join one batch, of at most 64
-events and 512 KiB; elsewhere each goes out alone. Every other write of the
-delivery, a full read of its log, and its end wait until none is left.
+decides), the writes that wait behind it join one batch, of at most 16
+events and 512 KiB; elsewhere each goes out alone. There, when the World also
+decides rate events in a batch (`rateEventsInBatch`), the `rate_created` or
+`rate_acquired` of rate limit calls the workflow made from an outcome that
+still waits goes out behind it in its batch, as the SDK's `writeRate`: a
+refused outcome refuses them with it, and one the World left undecided is
+written again. Every other write of the delivery, a full read of its log, and
+its end wait until none is left.
 
 A read of the log's tail (`events.list` after a cursor) goes out beside those
 writes, as the SDK's `loadAfter` does, and the outcome of an attempt that
@@ -2068,6 +2073,7 @@ as the SDK does. Those the core reads:
 | `hookRetention`, `hookForceClaim` | Hooks may retain their token and take it from another run (see Hooks). |
 | `lockTicks` | Lock calls may wait for a tick (see Rate limits and locks). |
 | `batchOutcomeBarrier` | With `createBatch`, the writes an orchestrator sends ahead join batches (see Running ahead). |
+| `rateEventsInBatch` | With `createBatch`, rate limit calls made at once, or from an outcome that waits to be written, go out in one batch. |
 | `consumedThrough` | Runs that allow it run ahead beside other writers (see Running ahead). |
 
 `DeliveryStart.methods` lists the World's methods by their dotted names

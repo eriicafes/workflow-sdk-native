@@ -60,7 +60,9 @@ use crate::protocol::worker::{
     ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, LogLevel, LogRecord, PushedEvent,
     StepOutcome,
 };
-use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldErrorCode, WorldResult};
+use crate::protocol::world::{
+    EventBatchResult, EventResult, WorldCall, WorldError, WorldErrorCode, WorldResult,
+};
 use crate::resend::{self, Attempt};
 use crate::step::{AttemptResult, attempt_result, start_not_confirmed};
 
@@ -115,6 +117,13 @@ pub(super) struct Channel {
     echoed: HashSet<usize>,
     /// The World's answer to it, until the workflow the host runs yields.
     answered: Option<Result<WorldResult, WorldError>>,
+    /// The rate limit calls' writes that go out behind the last group in its
+    /// batch, whose answer the delivery waits for.
+    joined: Vec<NewEvent>,
+    /// How many of them the write on the wire holds.
+    joined_sending: usize,
+    /// What the World answered them.
+    joined_answer: Option<EventBatchResult>,
     /// Why the channel stopped.
     failure: Option<Failure>,
 }
@@ -682,10 +691,11 @@ impl OrchestratorDelivery {
             .collect();
         let stats = &mut self.run_ahead_stats;
         stats.contexts_max = stats.contexts_max.max(in_flight.len() as u32);
-        let barrier = self.start.capabilities().batch_outcome_barrier || self.start.store.is_some();
+        let barrier = self.outcome_barrier();
         if let Some(open) = self.channel.queued.back_mut()
             && barrier
             && self.create_batch
+            && self.channel.joined.is_empty()
             && !open.iter().any(|write| write.start)
         {
             let all = || open.iter().chain([&write]).flat_map(|write| &write.events);
@@ -698,6 +708,58 @@ impl OrchestratorDelivery {
             }
         }
         self.channel.queued.push_back(vec![write]);
+    }
+
+    /// Whether the World commits nothing of a batch behind an outcome it
+    /// refuses, so writes decided from an outcome may share its batch.
+    fn outcome_barrier(&self) -> bool {
+        self.start.capabilities().batch_outcome_barrier || self.start.store.is_some()
+    }
+
+    /// Whether a rate limit call's write may go out behind the outcome that
+    /// waits to go out, in its batch, as the SDK's `writeRate` joins it: the
+    /// workflow made the call from that outcome.
+    pub(super) fn joins_outcome(&self) -> bool {
+        self.batches_rates()
+            && self.outcome_barrier()
+            && self.channel.joined.is_empty()
+            && (self.channel.queued.back())
+                .is_some_and(|open| !open.iter().any(|write| write.start))
+    }
+
+    /// Has the write of rate limit calls `calls` go out in the batch of the
+    /// channel's last group, when it may and fits.
+    pub(crate) fn join_rates(&mut self, calls: &[WorldCall]) {
+        let events = match calls {
+            [WorldCall::EventsCreate(input)] => std::slice::from_ref(&input.event),
+            [WorldCall::EventsCreateBatch(input)] => &input.events[..],
+            _ => return,
+        };
+        let rates = events.iter().all(|event| {
+            matches!(
+                event.kind,
+                EventKind::RateCreated(_) | EventKind::RateAcquired(_)
+            )
+        });
+        if !rates || !self.joins_outcome() {
+            return;
+        }
+        let open = self.channel.queued.back().into_iter().flatten();
+        let all = || (open.clone().flat_map(|write| &write.events)).chain(events);
+        let bytes: usize = all()
+            .map(|event| BATCH_EVENT_ALLOWANCE + payload_size(&event.kind))
+            .sum();
+        if all().count() <= SPECULATIVE_BATCH_EVENTS && bytes <= MAX_BATCH_BYTES {
+            self.channel.joined = events.to_vec();
+        }
+    }
+
+    /// Takes the World's answer to the rate limit calls' writes that went
+    /// out behind an outcome.
+    pub(crate) fn take_joined(&mut self) -> Option<WorldResult> {
+        let answer = self.channel.joined_answer.take()?;
+        self.batch_single = false;
+        Some(WorldResult::EventBatch(answer))
     }
 
     /// Puts `events` in the log at the slots their write will take, and
@@ -895,6 +957,10 @@ impl OrchestratorDelivery {
             .iter()
             .flat_map(|write| write.events.iter().cloned())
             .collect();
+        if self.channel.queued.is_empty() {
+            self.channel.joined_sending = self.channel.joined.len();
+            events.append(&mut self.channel.joined);
+        }
         self.channel.sending = Some(group);
         // A lone event goes out as a single write, never as a batch of one,
         // as the SDK's `sendBatchOfOne` sends it.
@@ -944,13 +1010,30 @@ impl OrchestratorDelivery {
             .take()
             .expect("the channel has a write on the wire");
         self.channel.echoed.clear();
+        self.channel.joined_answer = None;
         let sent = group.iter().map(|write| write.events.len()).sum::<usize>();
         let start = group[0].start;
+        let joined = std::mem::take(&mut self.channel.joined_sending);
         let (mut results, mut reported, mut has_more, allocated) = match result {
             Ok(WorldResult::Event(result)) if sent == 1 => {
                 (vec![Ok(*result)], Vec::new(), false, None)
             }
-            Ok(WorldResult::EventBatch(batch)) if batch.results.len() == sent => {
+            Ok(WorldResult::EventBatch(mut batch)) if batch.results.len() == sent + joined => {
+                if joined > 0 {
+                    // The rate limit calls' part of the answer counts their
+                    // own slots; the rest is the group's.
+                    let total =
+                        (batch.allocated).unwrap_or_else(|| self.batch_allocated(&batch.results));
+                    let results = batch.results.split_off(sent);
+                    let allocated = self.batch_allocated(&results).min(total);
+                    batch.allocated = Some(total - allocated);
+                    self.channel.joined_answer = Some(EventBatchResult {
+                        results,
+                        events: Vec::new(),
+                        has_more: false,
+                        allocated: Some(allocated),
+                    });
+                }
                 (batch.results, batch.events, batch.has_more, batch.allocated)
             }
             Ok(_) => {
@@ -1299,6 +1382,7 @@ impl OrchestratorDelivery {
             self.channel.failure.get_or_insert(failure);
             return;
         }
+        self.channel.joined.clear();
         let mut dropped = Vec::new();
         let hazard = matches!(failure, Failure::Hazard(_));
         for group in std::mem::take(&mut self.channel.queued) {
@@ -1375,6 +1459,7 @@ impl OrchestratorDelivery {
             return None;
         }
         self.read_beside = None;
+        self.channel.joined_answer = None;
         self.starting.clear();
         self.inline_queue.clear();
         self.pass = None;

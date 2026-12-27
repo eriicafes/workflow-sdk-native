@@ -393,7 +393,9 @@ impl OrchestratorDelivery {
         mut writes: CallWrites,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
-        if writes.sent == 1 {
+        // A lone call that went out behind an outcome is answered in its
+        // batch.
+        if writes.sent == 1 && !matches!(result, Some(Ok(WorldResult::EventBatch(_)))) {
             return match self.call_written(&mut writes, result) {
                 Ok(()) => self.write_calls(now, writes),
                 Err(Refused::Ends(action)) => *action,
@@ -424,7 +426,11 @@ impl OrchestratorDelivery {
                 writes.again.push(write);
                 continue;
             }
-            let result = result.map(|result| WorldResult::Event(Box::new(result)));
+            // The batch's answer counted its slot.
+            let result = result.map(|mut result| {
+                result.allocated = Some(0);
+                WorldResult::Event(Box::new(result))
+            });
             match self.call_written(&mut writes, Some(result)) {
                 Ok(()) => {}
                 Err(Refused::Ends(action)) => return *action,

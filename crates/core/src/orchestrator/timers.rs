@@ -166,7 +166,7 @@ impl OrchestratorDelivery {
             .take_while(|wait| wait.kind == WaitKind::Rate && wait.slot.is_some())
             .take(super::MAX_BATCH_EVENTS)
             .count();
-        if beside > 1 && self.batches_rates() {
+        if (beside > 1 || beside == 1 && self.joins_outcome()) && self.batches_rates() {
             let rest = due.split_off(beside);
             return self.claim_rates(due, rest);
         }

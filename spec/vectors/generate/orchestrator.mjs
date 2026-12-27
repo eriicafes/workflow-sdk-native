@@ -5592,3 +5592,99 @@ for (const [file, title, answersRun] of [
     v.done({ type: 'ack' }).write('@workflow/core 5.13.0 runtime/quickjs-runtime.js > drainOperations; runtime/quickjs-pending-ops.js > processHookDisposeOp');
   }
 }
+
+// A rate limit call the workflow made from an outcome that waits behind a
+// write in flight goes out in that outcome's batch, on a World that decides
+// rate events in a batch and commits nothing behind an outcome it refuses.
+// On another World it waits for the outcome's answer.
+{
+  const RATE_SOURCE = '@workflow/core 5.13.0 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)';
+  const rateEvent = (r) => callEvent('rate_created', rateData, r, 10);
+  const acquired = (r) => event('rate_acquired', { key: 'api', limit: 5, periodMs: 60_000, expiresAt: NOW + HOUR }, NOW, r);
+  // The delivery up to the rate limit call: the first step's outcome is on
+  // the wire, and the second's start and outcome wait behind it.
+  const upToCall = (file, name, barrier) => {
+    const [s1, s2, r] = idsOf('step', 'step', 'rate');
+    const v = new Vector(file, name, aheadStart({ capabilities: { rateEventsInBatch: true, batchOutcomeBarrier: barrier } }));
+    const log = [runCreated(), runStarted()];
+    read(v, R11, log);
+    v.replay(activation());
+    v.command(schedule(), scheduled(s1));
+    v.replayed({ type: 'suspended' });
+    declareInline(v, [[s1, true]], 2, 2);
+    v.steps(runStep(s1, 1, NOW));
+    stepOutcome(v, { type: 'completed', output: val('[1]') });
+    const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
+    const [a] = v.calls(call.batch([done1], 3, 3));
+    v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
+    v.command(schedule(), scheduled(s2));
+    v.replayed({ type: 'suspended' });
+    const ahead1 = { eventType: 'step_completed', correlationId: s1, createdAt: NOW, occurredAt: NOW };
+    const telemetry2 = latency({ events: [...log, createdEvents[s1], ahead1], retained: true });
+    v.startEarly(...runStep(s2, 1, NOW));
+    stepOutcome(v, { type: 'completed', output: val('[2]') });
+    v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
+    v.command(rateCall, { type: 'rateScheduled', rateId: r });
+    v.replayed({ type: 'suspended' });
+    v.answer(a, batchResult([event('step_completed', done1.data, NOW, s1)]));
+    const start2 = writtenAhead(newEvent('step_started', inlineStartedData(), s2));
+    const done2 = writtenAhead(newEvent('step_completed', { ...completedData('[2]'), ...telemetry2 }, s2));
+    return { v, s2, r, start2, done2 };
+  };
+  const goesOn = (v, r) => {
+    v.replay(resumed({ type: 'rateAcquired', at: NOW, rateId: r }));
+    completeRun(v, 7, 7);
+    v.write(RATE_SOURCE);
+  };
+  {
+    const { v, s2, r, start2, done2 } = upToCall('orchestrator-rate-behind-outcome', "a rate limit call made from an outcome that waits to be written goes out in the outcome's batch", true);
+    const [b] = v.calls(call.batch([start2, done2, rateEvent(r)], 4, 4));
+    v.answer(b, batchResult([inlineStarted(s2), event('step_completed', done2.data, NOW, s2), acquired(r)]));
+    goesOn(v, r);
+  }
+  {
+    const { v, s2, r, start2, done2 } = upToCall('orchestrator-rate-behind-outcome-undecided', "a rate limit call the World left undecided in an outcome's batch is written again", true);
+    const [b] = v.calls(call.batch([start2, done2, rateEvent(r)], 4, 4));
+    v.answer(b, ok({ eventBatch: { results: [ok({ event: inlineStarted(s2) }), ok({ event: event('step_completed', done2.data, NOW, s2) }), err('rate-decision-failed', 'try again')], allocated: 2 } }));
+    v.log({ level: 'debug', message: 'Rate limit write refused before it was decided, sending it again', attributes: { workflowRunId: RUN_ID, eventType: 'rate_created', correlationId: r, status: 409, error: 'rate-decision-failed', resends: 0 } });
+    const [c] = v.calls(call.create(rateEvent(r), 6, 6));
+    v.answer(c, eventResult(acquired(r)));
+    goesOn(v, r);
+  }
+  {
+    const { v, s2, r, start2, done2 } = upToCall('orchestrator-rate-behind-outcome-refused', "a refused outcome refuses the rate limit call in its batch, and the delivery ends as a refused outcome write ends it", true);
+    v.stopAhead({ disabled: false });
+    const [b] = v.calls(call.batch([start2, done2, rateEvent(r)], 4, 4));
+    v.answer(b, ok({ eventBatch: { results: [ok({ event: inlineStarted(s2) }), err('run_expired', 'run is cancelled'), err('batch-earlier-position-failed', 'an earlier event was refused')] } }));
+    const [get] = v.calls(call.runsGet());
+    v.answer(get, ok({ run: run({ status: 'cancelled', ...R11 }) }));
+    v.log(runEndedLog('cancelled', 'A run-ahead step_completed was refused (410: run is cancelled)')).done({ type: 'ack' }).write(RATE_SOURCE);
+  }
+  {
+    const { v, s2, r, start2, done2 } = upToCall('orchestrator-rate-behind-outcome-no-barrier', "a World that may commit a rate limit call behind an outcome it refuses gets the call once it answered the outcome", false);
+    const [b] = v.calls(call.create(start2, 4, 4));
+    v.answer(b, eventResult(inlineStarted(s2)));
+    const [d] = v.calls(call.create(done2, 5, 5));
+    v.answer(d, eventResult(event('step_completed', done2.data, NOW, s2)));
+    const [c] = v.calls(call.create(rateEvent(r), 6, 6));
+    v.answer(c, eventResult(acquired(r)));
+    goesOn(v, r);
+  }
+}
+
+// Rate limit calls made at once go out in one batch, whose slots count once.
+{
+  const [r1, r2] = idsOf('rate', 'rate');
+  const v = new Vector('orchestrator-rates-at-once', 'rate limit calls made at once go out in one batch, and the next write follows the slots it took', deliveryStart({ capabilities: { rateEventsInBatch: true } }));
+  read(v, R11, [runCreated(), runStarted()]);
+  v.replay(activation());
+  v.command(rateCall, { type: 'rateScheduled', rateId: r1 });
+  v.command(rateCall, { type: 'rateScheduled', rateId: r2 });
+  v.replayed({ type: 'suspended' });
+  const [b] = v.calls(call.batch([r1, r2].map((r) => callEvent('rate_created', rateData, r, 10)), 2, 2));
+  const acquired = (r) => event('rate_acquired', { key: 'api', limit: 5, periodMs: 60_000, expiresAt: NOW + HOUR }, NOW, r);
+  v.answer(b, batchResult([acquired(r1), acquired(r2)]));
+  v.replay(resumed({ type: 'rateAcquired', at: NOW, rateId: r1 }, { type: 'rateAcquired', at: NOW, rateId: r2 }));
+  completeRun(v, 4, 4);
+  v.write('@workflow/core 5.13.0 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)');
+}

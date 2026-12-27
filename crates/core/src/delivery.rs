@@ -756,6 +756,10 @@ impl Delivery {
             }
             match self.held.take() {
                 Some(Held::Calls(mut calls)) => {
+                    if let Some(answer) = orchestrator.take_joined() {
+                        let action = orchestrator.on_effects(now, vec![Ok(answer)]);
+                        return self.enter(action);
+                    }
                     if let Some(action) = orchestrator.drop_held_outcome(now) {
                         return self.enter(action);
                     }
@@ -989,11 +993,12 @@ impl Delivery {
         match &action {
             Action::Effects(calls) => {
                 debug_assert!(!calls.is_empty(), "an effects action holds calls");
-                if let Machine::Orchestrator(orchestrator) = &self.machine
+                if let Machine::Orchestrator(orchestrator) = &mut self.machine
                     && orchestrator.channel_busy()
                     && !orchestrator.reads_tail()
                     && calls.iter().any(waits_for_writes)
                 {
+                    orchestrator.join_rates(calls);
                     self.held = Some(Held::Calls(calls.clone()));
                     self.action = action;
                     return;
