@@ -10,13 +10,25 @@ use ciborium::value::Value;
 use serde_json::Value as Json;
 use workflow_sdk_rs_core::protocol::entities::Run;
 use workflow_sdk_rs_core::protocol::event::{Event, EventKind};
-use workflow_sdk_rs_core::protocol::queue::QueueHandlerResult;
+use workflow_sdk_rs_core::protocol::queue::{QueueHandlerResult, QueueOptions};
 use workflow_sdk_rs_core::protocol::status::Status;
 use workflow_sdk_rs_core::protocol::world::WorldErrorCode;
 
 use super::delivery::{has_bearer, outcome_response, read_delivery};
 use super::{from_wire, incoming};
 use crate::worlds::remote::{End, FeedRead, StreamRead};
+
+/// JavaScript's CBOR encoders write a whole number as an integer.
+#[test]
+fn whole_numbers_read_as_floats() {
+    let options = Value::Map(vec![
+        (Value::Text("delaySeconds".into()), Value::Integer(5.into())),
+        (Value::Text("retentionSeconds".into()), Value::Float(1.5)),
+    ]);
+    let options: QueueOptions = from_wire(options).unwrap();
+    assert_eq!(options.delay_seconds, Some(5.0));
+    assert_eq!(options.retention_seconds, Some(1.5));
+}
 
 #[test]
 fn wire_vectors() {

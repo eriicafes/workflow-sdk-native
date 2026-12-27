@@ -83,6 +83,10 @@ pub(crate) fn incoming(value: Value, key: Option<&str>) -> Value {
             let nanos = i128::from(nanos);
             int(((nanos + NANOS_PER_MILLI - 1).div_euclid(NANOS_PER_MILLI)) as i64)
         }
+        // JavaScript's CBOR encoders write a whole number as an integer.
+        Value::Integer(number) if key.is_some_and(is_float_key) => {
+            Value::Float(i128::from(number) as f64)
+        }
         Value::Array(items) => Value::Array(items.into_iter().map(|v| incoming(v, None)).collect()),
         Value::Map(entries) => {
             let event = entries
@@ -393,6 +397,18 @@ fn is_time_key(key: &str) -> bool {
 /// The keys the protocol holds durations in.
 fn is_duration_key(key: &str) -> bool {
     matches!(key, "retention" | "timeout" | "wait")
+}
+
+/// Reports whether a field is a number that may have a fraction.
+fn is_float_key(key: &str) -> bool {
+    matches!(
+        key,
+        "currentLookbackDays"
+            | "delaySeconds"
+            | "maxLookbackDays"
+            | "retentionSeconds"
+            | "timeoutSeconds"
+    )
 }
 
 // Errors.
