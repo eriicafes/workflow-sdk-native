@@ -13,6 +13,7 @@ name: Release
 #
 # npm and crates.io trust this workflow over OIDC: each package and crate names
 # it as a trusted publisher, which takes a first version published by hand.
+# A version already published is left as it is.
 
 on:
   push:
@@ -88,6 +89,11 @@ jobs:
         working-directory: js
         run: |
           for package in ./*.tgz; do
+            id=$(tar -xOf "$package" package/package.json | jq -r '"\(.name)@\(.version)"')
+            if [ -n "$(npm view "$id" version 2>/dev/null)" ]; then
+              echo "$id is already published"
+              continue
+            fi
             npm publish "$package" --access public
           done
       - uses: rust-lang/crates-io-auth-action@v1
@@ -98,6 +104,10 @@ jobs:
         run: |
           # Each after the crates it depends on.
           for crate in workflow-sdk-rs-protocol workflow-sdk-rs-core workflow-sdk-rs-macros workflow-sdk-rs; do
+            if cargo info "$crate@${GITHUB_REF_NAME#v}" --registry crates-io >/dev/null 2>&1; then
+              echo "$crate is already published"
+              continue
+            fi
             cargo publish -p "$crate" --locked
           done
       - name: Publish the release
