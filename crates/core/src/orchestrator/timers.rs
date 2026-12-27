@@ -101,29 +101,12 @@ impl OrchestratorDelivery {
         if !self.registered {
             return self.fail_unregistered();
         }
-        if let Some(action) = self.replay_timed_out(now) {
+        // The SDK's QuickJS orchestrator checks them once the workflow blocks
+        // again.
+        if !self.sandboxed()
+            && let Some(action) = self.stops_loop(now)
+        {
             return action;
-        }
-        // Past the end of the inline window, with no inline step in flight,
-        // the next delivery continues from the log, as the SDK hands off.
-        if now.0 >= self.inline_deadline() && self.running.is_empty() {
-            let elapsed = now.0.saturating_sub(self.invocation_started_at().0);
-            let run = ("workflowRunId", self.message.run_id.0.clone().into());
-            // The SDK's QuickJS orchestrator continues the run in the next
-            // delivery (`continueInNextDelivery`) and logs what it ran.
-            let (fields, exit) = if self.sandboxed() {
-                let started = ("inlineStepsExecuted", self.inline_started.into());
-                (vec![run, started], "quickjs-continue")
-            } else {
-                let passes = ("loopIteration", self.passes.into());
-                (vec![run, passes, ("elapsedMs", elapsed.into())], "deadline")
-            };
-            self.info(
-                "Invocation deadline reached, handing the run to the next delivery",
-                fields,
-            );
-            self.exit = Some(exit.into());
-            return self.hand_off(now);
         }
         if !self.channel_busy() {
             self.drains_writes(now);
@@ -153,6 +136,37 @@ impl OrchestratorDelivery {
         }
         self.state = State::ArmChains { due };
         Action::Effects(timers)
+    }
+
+    /// Ends the delivery's loop when its replay budget is spent, or past the
+    /// end of the inline window with no inline step in flight, where the next
+    /// delivery continues from the log, as the SDK hands off. On `node` this
+    /// is checked before each replay, and for a workflow on QuickJS each time
+    /// it blocks, before what it asks for is written, and once that is.
+    pub(super) fn stops_loop(&mut self, now: Timestamp) -> Option<Action> {
+        if let Some(action) = self.replay_timed_out(now) {
+            return Some(action);
+        }
+        if now.0 < self.inline_deadline() || !self.running.is_empty() {
+            return None;
+        }
+        let elapsed = now.0.saturating_sub(self.invocation_started_at().0);
+        let run = ("workflowRunId", self.message.run_id.0.clone().into());
+        // The SDK's QuickJS orchestrator continues the run in the next
+        // delivery (`continueInNextDelivery`) and logs what it ran.
+        let (fields, exit) = if self.sandboxed() {
+            let started = ("inlineStepsExecuted", self.inline_started.into());
+            (vec![run, started], "quickjs-continue")
+        } else {
+            let passes = ("loopIteration", self.passes.into());
+            (vec![run, passes, ("elapsedMs", elapsed.into())], "deadline")
+        };
+        self.info(
+            "Invocation deadline reached, handing the run to the next delivery",
+            fields,
+        );
+        self.exit = Some(exit.into());
+        Some(self.hand_off(now))
     }
 
     /// Appends the `wait_completed` of each of `due` in turn, or claims the
@@ -289,6 +303,14 @@ impl OrchestratorDelivery {
         if self.wrote_attributes || self.unseen_events || due {
             return self.begin_pass(now);
         }
+        // The SDK's QuickJS orchestrator hands its VM what the pass wrote and
+        // starts its loop over, which checks the budget and the deadline.
+        if self.sandboxed()
+            && self.holds_unfed()
+            && let Some(action) = self.stops_loop(now)
+        {
+            return action;
+        }
         // An event that landed after the workflow decided, a hook's payload or
         // a step's outcome, is replayed now rather than by its own wake.
         if std::mem::take(&mut self.read_before_park) && !self.sandboxed() {
@@ -315,8 +337,14 @@ impl OrchestratorDelivery {
     }
 
     /// Ends the delivery after a pass with nothing left to do: arms the
-    /// timers it owns and acknowledges.
+    /// timers it owns and acknowledges, or hands off a workflow on QuickJS
+    /// whose replay budget ran out, as the SDK checks once its loop ended.
     pub(super) fn end_pass(&mut self, now: Timestamp) -> Action {
+        if self.sandboxed()
+            && let Some(action) = self.replay_timed_out(now)
+        {
+            return action;
+        }
         let timers = self.arm_timers(now);
         if timers.is_empty() {
             self.suspended_cleanly();

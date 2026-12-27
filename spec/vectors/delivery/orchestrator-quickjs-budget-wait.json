@@ -1,0 +1,338 @@
+{
+  "name": "a QuickJS run whose replay budget runs out while its wait is recorded is handed to the next delivery, with the timer already sent",
+  "source": "@workflow/core 5.13.0 runtime/quickjs-entrypoint.js > executeQuickJSWorkflow (the inline loop, budget_exhausted_requeue, deadline_handoff)",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "limits": {},
+    "workflowVms": [
+      "node",
+      "quickjs"
+    ],
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
+  "script": [
+    {
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "ok": {
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 9,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076,
+                  "executionContext": {
+                    "workflowVm": "quickjs"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 2,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
+              }
+            }
+          },
+          {
+            "type": "worldCall",
+            "id": 3,
+            "call": {
+              "method": "runs.getEncryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 2,
+            "result": {
+              "ok": {
+                "events": {
+                  "data": [
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000255",
+                      "eventType": "run_created",
+                      "data": {
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbMV0sMTAwXQ=="
+                      },
+                      "createdAt": 1742984105076,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000256",
+                      "eventType": "run_started",
+                      "createdAt": 1742984105126,
+                      "specVersion": 9
+                    }
+                  ],
+                  "hasMore": false,
+                  "snapshot": {
+                    "seq": 2,
+                    "seqInBand": 2
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "worldResult",
+            "id": 3,
+            "result": {
+              "ok": {
+                "encryptionKey": null
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "sandboxReplay",
+            "engine": "quickjs",
+            "run": {
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "workflowName": "order",
+              "status": "running",
+              "specVersion": 9,
+              "createdAt": 1742984105076,
+              "updatedAt": 1742984105076,
+              "executionContext": {
+                "workflowVm": "quickjs"
+              }
+            },
+            "events": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "eventId": "evnt_01JQ8Z5K3M00000000000000255",
+                "eventType": "run_created",
+                "data": {
+                  "workflowName": "order",
+                  "input": "ZGV2bFtbMV0sMTAwXQ=="
+                },
+                "createdAt": 1742984105076,
+                "specVersion": 9
+              },
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "eventId": "evnt_01JQ8Z5K3M00000000000000256",
+                "eventType": "run_started",
+                "createdAt": 1742984105126,
+                "specVersion": 9
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "sandboxReplayed",
+            "result": {
+              "type": "suspended",
+              "operations": [
+                {
+                  "type": "wait",
+                  "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "resumeAt": 1742987715076,
+                  "hasCreatedEvent": false
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 4,
+            "call": {
+              "method": "queue.queue",
+              "input": {
+                "queueName": "__wkf_workflow_order",
+                "message": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "runSpecVersion": 9,
+                  "waitContinuation": {
+                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "attempt": 0
+                  }
+                },
+                "opts": {
+                  "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742987715076:1742987715076",
+                  "delaySeconds": 3600,
+                  "specVersion": 9
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 4,
+            "result": {
+              "ok": {
+                "queued": {}
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 5,
+            "call": {
+              "method": "events.create",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "event": {
+                  "eventType": "wait_created",
+                  "data": {
+                    "resumeAt": 1742987715076,
+                    "creatorMessageId": "msg_1"
+                  },
+                  "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "specVersion": 9
+                },
+                "options": {
+                  "eventCount": 2,
+                  "inBand": true,
+                  "expectedSeqInBand": 2
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742985915076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 5,
+            "result": {
+              "ok": {
+                "event": {
+                  "event": {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000257",
+                    "eventType": "wait_created",
+                    "data": {
+                      "resumeAt": 1742987715076,
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "createdAt": 1742985915076,
+                    "specVersion": 9
+                  },
+                  "allocated": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "redeliver",
+              "after": 0
+            },
+            "exitReason": "quickjs-continue",
+            "handoff": true
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -209,7 +209,10 @@ impl OrchestratorDelivery {
             self.turbo_optimistic = false;
         }
         Ok(match result {
-            SandboxResult::Suspended { .. } => self.declare(now, pass),
+            SandboxResult::Suspended { .. } => match self.stops_loop(now) {
+                Some(action) => action,
+                None => self.declare(now, pass),
+            },
             SandboxResult::Completed { output, .. } => {
                 let output = self.wrap_workflow_value(devalue_text(&output));
                 let end = EventKind::RunCompleted(RunCompletedData {

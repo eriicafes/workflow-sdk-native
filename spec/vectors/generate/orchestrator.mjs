@@ -5688,3 +5688,96 @@ for (const [file, title, answersRun] of [
   completeRun(v, 4, 4);
   v.write('@workflow/core 5.13.0 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)');
 }
+
+// The replay budget or the inline window runs out while a write is on the
+// wire. The SDK's QuickJS orchestrator checks both once the write reached
+// its VM, and hands off before it decides more; its node orchestrator checks
+// them only before a replay, so a workflow that waits just suspends.
+{
+  const QJS_LOOP = '@workflow/core 5.13.0 runtime/quickjs-entrypoint.js > executeQuickJSWorkflow (the inline loop, budget_exhausted_requeue, deadline_handoff)';
+  const quickjs = { executionContext: { workflowVm: 'quickjs' } };
+  const qjsStart = () => deliveryStart({ limits: {}, workflowVms: ['node', 'quickjs'] });
+  const log = [runCreated(), runStarted()];
+  const sandboxReplay = (v, events, withRun = false) => v.turn.actions.push({ type: 'sandboxReplay', engine: 'quickjs', ...(withRun ? { run: run(quickjs) } : {}), events });
+  const suspended = (v, operations) => v.feed({ type: 'sandboxReplayed', result: { type: 'suspended', operations } });
+  const handedOff = (v, fields = {}) => v.done({ type: 'redeliver', after: 0 }, { exitReason: 'quickjs-continue', handoff: true, ...fields });
+  // The run-ahead counts the SDK's QuickJS engine records on its span.
+  const counts = { boundaries: 1, clock_drained_boundaries: 0, contexts_max: 1, depth: 10, depth_cap_steps: 0, drained_boundaries: 0, failure_stops: 0, hazard_stops: 0, repairs: 0 };
+  const attributes = Object.fromEntries(Object.entries(counts).map(([name, count]) => [`workflow.run_ahead.${name}`, count]));
+  const [w] = idsOf('wait');
+  const resumeAt = NOW + HOUR;
+  // A sleep whose creation lands `late` milliseconds after it was sent.
+  const sleeps = (v, late, vm) => {
+    read(v, vm ? quickjs : {}, log);
+    if (vm) {
+      sandboxReplay(v, log, true);
+      suspended(v, [{ type: 'wait', correlationId: w, resumeAt, hasCreatedEvent: false }]);
+    } else {
+      v.replay(activation());
+      v.command(sleep(resumeAt), waitScheduled(w));
+      v.replayed({ type: 'suspended' });
+    }
+    queued(v, v.calls(timer(w, resumeAt)));
+    const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
+    const [b] = v.calls(call.batch([created], 2, 2));
+    v.now = NOW + late;
+    v.answer(b, batchResult([event('wait_created', created.data, v.now, w)]));
+  };
+  {
+    const v = new Vector('orchestrator-quickjs-budget-wait', 'a QuickJS run whose replay budget runs out while its wait is recorded is handed to the next delivery, with the timer already sent', qjsStart());
+    sleeps(v, 1_800_000, true);
+    handedOff(v).write(QJS_LOOP);
+  }
+  {
+    const v = new Vector('orchestrator-quickjs-deadline-wait', 'a QuickJS run whose inline window ends while its wait is recorded is handed to the next delivery', qjsStart());
+    sleeps(v, 130_000, true);
+    v.info('Invocation deadline reached, handing the run to the next delivery', { workflowRunId: RUN_ID, inlineStepsExecuted: 0 });
+    handedOff(v).write(QJS_LOOP);
+  }
+  {
+    const v = new Vector('orchestrator-node-budget-wait', 'a node run whose replay budget runs out while its wait is recorded suspends: the budget is checked before a replay', deliveryStart({ limits: {} }));
+    sleeps(v, 1_800_000, false);
+    v.parkRead().done({ type: 'ack' }).write(`${SPEC9} > runSpec9Delivery (replayBudget.isExhausted); ${BUDGET_SOURCE}`);
+  }
+  // A step whose outcome the workflow takes while it is on the wire, past
+  // the replay budget.
+  const steps = (v, s1) => {
+    read(v, quickjs, log);
+    sandboxReplay(v, log, true);
+    suspended(v, [{ type: 'step', correlationId: s1, stepId: STEP, input: val(STEP_INPUT), hasCreatedEvent: false }]);
+    declareInline(v, [[s1, true]], 2, 2);
+    // The SDK's QuickJS engine hands the host its state records, and reports
+    // no optimization for the start.
+    const start = runStep(s1, 1, NOW);
+    start[0].stateRecords = true;
+    v.steps(start);
+    stepOutcome(v, { type: 'completed', output: val('[1]') });
+    const done = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log, preclaimed: false }) }, s1);
+    writtenAhead(done, NOW);
+    const [c] = v.calls(call.create(done, 3, 3));
+    // The VM takes the outcome at the slot its write will take.
+    sandboxReplay(v, [createdEvents[s1], { ...event('step_completed', done.data, NOW, s1), eventId: `evnt_${'4'.padStart(26, '0')}`, occurredAt: NOW }]);
+    return { c, done };
+  };
+  {
+    const [s1, s2] = idsOf('step', 'step');
+    const v = new Vector('orchestrator-quickjs-budget-outcome', "a QuickJS run whose replay budget runs out while a step's outcome is written starts no other step: the next delivery does", qjsStart());
+    const { c, done } = steps(v, s1);
+    v.now = NOW + 1_800_000;
+    suspended(v, [{ type: 'step', correlationId: s2, stepId: STEP, input: val(STEP_INPUT), hasCreatedEvent: false }]);
+    v.answer(c, eventResult(event('step_completed', done.data, NOW, s1)));
+    handedOff(v, { attributes }).write(QJS_LOOP);
+  }
+  {
+    const [s1] = idsOf('step');
+    const v = new Vector('orchestrator-quickjs-budget-completes', "a QuickJS run that ends on the outcome its replay budget ran out on ends in the same delivery", qjsStart());
+    const { c, done } = steps(v, s1);
+    v.now = NOW + 1_800_000;
+    v.answer(c, eventResult(event('step_completed', done.data, NOW, s1)));
+    v.feed({ type: 'sandboxReplayed', result: { type: 'completed', output: val('[1]'), operations: [] } });
+    const data = { output: b64('devl[1]') };
+    const [e] = v.calls(call.create(newEvent('run_completed', data), 4, 4));
+    v.answer(e, eventResult(event('run_completed', data, v.now)));
+    v.done({ type: 'ack' }, { attributes }).write(QJS_LOOP);
+  }
+}

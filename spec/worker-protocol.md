@@ -573,8 +573,9 @@ writer.
    each pass; its QuickJS orchestrator goes on to the write the World
    refuses. Fail a run whose workflow the SDK didn't register with
    `WorkflowNotRegisteredError` (`WORKFLOW_NOT_REGISTERED`), without
-   replaying it. Then check the replay budget (see Replay budget); this
-   step and the next run at the start of every replay of the delivery.
+   replaying it. Then, on `node`, check the replay budget (see Replay
+   budget); this step and the next run at the start of every replay of the
+   delivery.
 6. Complete the waits that are due, or that the message names in
    `completeWaits` (see Waits), and claim the slots of waiting rate limit
    and lock calls (see Rate limits and locks).
@@ -840,6 +841,14 @@ delivery that has spent it, at the start of a replay, ends with `Retry`
 with a `FatalError`
 (`REPLAY_TIMEOUT`), in-band.
 
+A run on QuickJS that spent it is handed to the next delivery instead (see
+QuickJS runs), and the check comes where the SDK's QuickJS orchestrator starts
+its loop over: each time the workflow blocks, before what it asks for is
+written, and once those writes are in the log, before the delivery ends or
+waits. So a budget that runs out while a write is on the wire hands the run
+off, and a workflow that ends in that replay still ends in the delivery. On
+`node` a run whose budget runs out during its last writes suspends as usual.
+
 ### Inline steps
 
 An orchestrator runs a new step itself instead of queueing it when the
@@ -856,7 +865,8 @@ SDK's delivery loop does ("Invocation deadline reached"): it arms the timer
 of its own chain's earliest open wait, and of each of its open rate limit
 and lock calls, that the delivery created, as the SDK's
 `armCreatedWaitTimers` does, and ends with `Redeliver{after: 0}`, a
-handoff. The next delivery of the message continues from the log.
+handoff. The next delivery of the message continues from the log. A run on
+QuickJS checks the window where it checks its replay budget.
 
 When a step returns, the host waits for the chunks its stream writers hold
 to be stored before it feeds the outcome, for at most

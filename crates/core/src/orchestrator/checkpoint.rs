@@ -1116,13 +1116,19 @@ impl OrchestratorDelivery {
         }
         self.checkpoint.fed_final = true;
         self.capture_plan()?;
-        let fed = self.sandbox_fed.as_ref()?;
-        let unfed = self.log.events.len() - self.log.hydrated > fed.len();
-        if !unfed || self.restart {
+        if !self.holds_unfed() || self.restart {
             return None;
         }
         self.checkpoint.final_feed = Some(outcome.clone());
         Some(self.sandbox_replay(now, WorkflowVm::Quickjs))
+    }
+
+    /// Whether the log holds events the workflow on the sandboxed engine
+    /// hasn't been handed.
+    pub(super) fn holds_unfed(&self) -> bool {
+        self.sandbox_fed
+            .as_ref()
+            .is_some_and(|fed| self.log.events.len() - self.log.hydrated > fed.len())
     }
 
     /// Takes where the workflow stopped once it was handed the delivery's
