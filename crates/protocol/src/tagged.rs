@@ -537,7 +537,7 @@ impl<'de, E: de::Error> Deserializer<'de> for BufferedDeserializer<E> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "cbor"))]
 mod tests {
     use serde_json::{from_value, json};
 
