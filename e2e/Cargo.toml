@@ -1,0 +1,29 @@
+[package]
+name = "workflow-e2e"
+description = "Runs the Workflow SDK's e2e suite against the Rust SDK."
+version = "0.0.0"
+edition = "2024"
+# sqlx 0.9, which the Postgres World uses, needs Rust 1.94.
+rust-version = "1.94"
+publish = false
+
+# A package of its own, outside the repository's workspace, which depends on
+# the published crates as an app does.
+[workspace]
+
+[dependencies]
+workflow-sdk-rs = { version = "0.1.0", features = ["local", "postgres", "remote", "server"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

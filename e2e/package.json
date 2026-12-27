@@ -1,0 +1,8 @@
+{
+  "name": "workflow-e2e",
+  "private": true,
+  "description": "The World client the Workflow SDK's e2e app loads",
+  "dependencies": {
+    "@eriicafes/workflow-world-remote": "^0.1.0"
+  }
+}

@@ -1,5 +1,8 @@
 /target
 Cargo.lock.bak
+/e2e/target
+/e2e/Cargo.lock
+/e2e/node_modules
 .DS_Store
 /go/core/wasm/*
 !/go/core/wasm/.gitkeep
