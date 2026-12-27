@@ -21,6 +21,10 @@ run of the Workflow SDK's e2e suite check the core from Go.
   the core, its host and the language SDK, and the World rules' and Stores' messages
   (`rules.rs`, `store.rs`). The `schema` feature derives a
   JSON Schema of the protocol, written to `spec/schema/protocol.json`.
+- `crates/protocol-macros`: the derive of the protocol's CBOR decoders
+  (`cbor::Decode`), which reads the attributes of each type's serde derive.
+  A type adds a table of its fields to one shared loop, which keeps the wasm
+  module small.
 - `crates/core`: the sans-IO replay core. It does no I/O and calls no user
   code: the host makes World calls for it and the SDK runs user code. Its
   `rules` module holds the World rules: a machine that decides what

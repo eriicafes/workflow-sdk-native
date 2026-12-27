@@ -10,6 +10,7 @@
 //! closes it. Every transaction ends with a commit, which may hold nothing.
 //! `spec/world-rules.md` describes the records, the writes and the session.
 
+use crate::cbor::Decode;
 use crate::tagged::tagged;
 use serde::{Deserialize, Serialize};
 
@@ -20,7 +21,7 @@ use crate::time::Timestamp;
 use crate::world::{LockHandoff, WorldError, WorldResult};
 
 /// How a Store World is configured.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StoreConfig {
@@ -37,7 +38,7 @@ pub struct StoreConfig {
 }
 
 /// What a session asks of a Store.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
@@ -88,7 +89,7 @@ pub enum StoreAnswer {
 /// One write's commit: the events to append, then the record writes in
 /// order, while every record the transaction read and every condition is
 /// unchanged.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StoreCommit {
@@ -116,7 +117,7 @@ pub struct StoreCommit {
 }
 
 /// When `runs.expire` first has something to do for a run.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunExpiry {
@@ -127,7 +128,7 @@ pub struct RunExpiry {
 }
 
 /// A condition a commit holds on a record it did not read.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
@@ -151,7 +152,7 @@ pub enum StoreCondition {
 /// The start of a call session: one client write decided on a Store, such
 /// as a run's creation, a cancel, a hook resume, or a run's reclaim, data
 /// deletion or expiry.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CallStart {
@@ -167,7 +168,7 @@ pub struct CallStart {
 }
 
 /// What a call session needs next.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",

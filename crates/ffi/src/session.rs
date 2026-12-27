@@ -24,6 +24,7 @@ use workflow_sdk_rs_core::protocol::worker::{
     Command, DeliveryStart, Feed, Host as Description, StepCommand, Turn,
 };
 use workflow_sdk_rs_core::session as core;
+use workflow_sdk_rs_protocol::cbor::Decode;
 
 /// How messages are encoded across the boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,7 +223,7 @@ impl Session {
         }
     }
 
-    fn decode<T: DeserializeOwned>(&self, input: &[u8]) -> Result<T, (Status, String)> {
+    fn decode<T: Decode + DeserializeOwned>(&self, input: &[u8]) -> Result<T, (Status, String)> {
         decode(self.format, input).map_err(|error| (Status::Decode, error))
     }
 }
@@ -384,7 +385,10 @@ fn fail(output: &mut Vec<u8>, status: Status, message: &str) -> Status {
     status
 }
 
-pub(crate) fn decode<T: DeserializeOwned>(format: Format, input: &[u8]) -> Result<T, String> {
+pub(crate) fn decode<T: Decode + DeserializeOwned>(
+    format: Format,
+    input: &[u8],
+) -> Result<T, String> {
     match format {
         Format::Cbor => {
             workflow_sdk_rs_protocol::cbor::from_slice(input).map_err(|error| error.to_string())

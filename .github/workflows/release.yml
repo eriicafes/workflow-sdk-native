@@ -103,7 +103,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
         run: |
           # Each after the crates it depends on.
-          for crate in workflow-sdk-rs-protocol workflow-sdk-rs-core workflow-sdk-rs-macros workflow-sdk-rs; do
+          for crate in workflow-sdk-rs-protocol-macros workflow-sdk-rs-protocol workflow-sdk-rs-core workflow-sdk-rs-macros workflow-sdk-rs; do
             if cargo info "$crate@${GITHUB_REF_NAME#v}" --registry crates-io >/dev/null 2>&1; then
               echo "$crate is already published"
               continue

@@ -38,8 +38,8 @@ macro_rules! tagged {
         $name:literal (tag = $tag:literal $(, content = $content:literal)?) [$($names:tt)*]:
         $(#[$meta:meta])* pub enum $enum:ident { $($body:tt)* }
     ) => {
+        #[derive(serde::Serialize, crate::cbor::Decode)]
         $(#[$meta])*
-        #[derive(serde::Serialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(tag = $tag $(, content = $content)?, $($names)*)]
         pub enum $enum { $($body)* }

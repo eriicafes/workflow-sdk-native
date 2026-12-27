@@ -17,8 +17,8 @@ use crate::tagged::{Entries, FIRST};
 /// The deepest a message nests.
 const MAX_DEPTH: usize = 256;
 
-const NULL: u8 = 0xf6;
-const UNDEFINED: u8 = 0xf7;
+pub(super) const NULL: u8 = 0xf6;
+pub(super) const UNDEFINED: u8 = 0xf7;
 const BREAK: u8 = 0xff;
 
 /// Why a message could not be read: it is not valid CBOR, or not the type
@@ -40,29 +40,34 @@ impl de::Error for Error {
     }
 }
 
-fn malformed(why: impl fmt::Display) -> Error {
+pub(super) fn malformed(why: impl fmt::Display) -> Error {
     Error(format!("not valid CBOR: {why}").into())
 }
 
 /// An item's head: its major type, the low five bits of its first byte, and
 /// its argument.
-struct Head {
+pub(super) struct Head {
     major: u8,
     info: u8,
-    arg: u64,
+    pub(super) arg: u64,
 }
 
 impl Head {
     /// Reports whether the item's length is indefinite.
-    fn indefinite(&self) -> bool {
+    pub(super) fn indefinite(&self) -> bool {
         self.info == 31
     }
 }
 
-pub(super) struct Reader<'de> {
+/// An entry of a map: the index of its key among those looked for, and where
+/// it starts and ends.
+type Found = (usize, (usize, usize));
+
+/// Reads CBOR items from its input.
+pub struct Reader<'de> {
     input: &'de [u8],
-    pos: usize,
-    depth: usize,
+    pub(super) pos: usize,
+    pub(super) depth: usize,
 }
 
 impl<'de> Reader<'de> {
@@ -83,11 +88,11 @@ impl<'de> Reader<'de> {
         }
     }
 
-    fn peek(&self) -> Result<u8, Error> {
+    pub(super) fn peek(&self) -> Result<u8, Error> {
         self.input.get(self.pos).copied().ok_or_else(ends_early)
     }
 
-    fn head(&mut self) -> Result<Head, Error> {
+    pub(super) fn head(&mut self) -> Result<Head, Error> {
         let initial = self.peek()?;
         self.pos += 1;
         let (major, info) = (initial >> 5, initial & 0x1f);
@@ -109,7 +114,7 @@ impl<'de> Reader<'de> {
         bytes.copied().ok_or_else(ends_early)
     }
 
-    fn take(&mut self, len: u64) -> Result<&'de [u8], Error> {
+    pub(super) fn take(&mut self, len: u64) -> Result<&'de [u8], Error> {
         let bytes = usize::try_from(len)
             .ok()
             .and_then(|len| self.input[self.pos..].get(..len))
@@ -119,7 +124,7 @@ impl<'de> Reader<'de> {
     }
 
     /// Joins the chunks of an indefinite-length string.
-    fn chunks(&mut self, major: u8) -> Result<Vec<u8>, Error> {
+    pub(super) fn chunks(&mut self, major: u8) -> Result<Vec<u8>, Error> {
         let mut bytes = Vec::new();
         loop {
             let initial = self.peek()?;
@@ -136,7 +141,7 @@ impl<'de> Reader<'de> {
     }
 
     /// Skips the tags before an item.
-    fn skip_tags(&mut self) -> Result<(), Error> {
+    pub(super) fn skip_tags(&mut self) -> Result<(), Error> {
         while self.peek()? >> 5 == 6 {
             self.head()?;
         }
@@ -169,17 +174,35 @@ impl<'de> Reader<'de> {
     }
 
     fn nested<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T, Error>) -> Result<T, Error> {
-        if self.depth == MAX_DEPTH {
-            return Err(malformed("the input nests too deep"));
-        }
-        self.depth += 1;
+        self.deepen()?;
         let value = read(self)?;
         self.depth -= 1;
         Ok(value)
     }
 
+    /// Counts a level the input nests deeper.
+    pub(super) fn deepen(&mut self) -> Result<(), Error> {
+        if self.depth == MAX_DEPTH {
+            return Err(malformed("the input nests too deep"));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
     /// Skips an item.
-    fn skip(&mut self) -> Result<(), Error> {
+    pub(crate) fn skip(&mut self) -> Result<(), Error> {
+        // Most items are short: numbers and strings whose head is a byte.
+        match self.peek()? {
+            0x00..=0x17 | 0x20..=0x37 | 0xf4..=0xf7 => {
+                self.pos += 1;
+                return Ok(());
+            }
+            initial @ (0x40..=0x57 | 0x60..=0x77) => {
+                self.pos += 1;
+                return self.take(u64::from(initial & 0x1f)).map(drop);
+            }
+            _ => {}
+        }
         let head = self.head()?;
         let items = match head.major {
             2 | 3 if head.indefinite() => return self.chunks(head.major).map(drop),
@@ -205,9 +228,9 @@ impl<'de> Reader<'de> {
     }
 
     /// Finds the entry of a map, the reader past its head, whose key comes
-    /// first in `keys` and whose value isn't `undefined`. Returns where its
-    /// key and the entry after it are, and leaves the reader where it was.
-    fn find(&mut self, head: &Head, keys: &[&str]) -> Result<Option<(usize, usize)>, Error> {
+    /// first in `keys` and whose value isn't `undefined`. Returns which it is
+    /// and where its key and the entry after it are, and leaves the reader where it was.
+    pub(super) fn find(&mut self, head: &Head, keys: &[&str]) -> Result<Option<Found>, Error> {
         let start = self.pos;
         let mut found = None;
         let mut items = Items::new(self, head);
@@ -231,7 +254,7 @@ impl<'de> Reader<'de> {
             }
         }
         self.pos = start;
-        Ok(found.map(|(_, entry)| entry))
+        Ok(found)
     }
 
     fn list<V: Visitor<'de>>(&mut self, head: Head, visitor: V) -> Result<V::Value, Error> {
@@ -253,7 +276,7 @@ impl<'de> Reader<'de> {
     }
 
     /// Skips the next entry of a map when its value is `undefined`.
-    fn skip_undefined(&mut self) -> bool {
+    pub(super) fn skip_undefined(&mut self) -> bool {
         // Any key but short text is of no JavaScript object.
         let len = match self.input.get(self.pos) {
             Some(initial @ 0x60..=0x77) => usize::from(initial & 0x1f) + 1,
@@ -275,7 +298,7 @@ fn ends_early() -> Error {
     malformed("the input ends early")
 }
 
-fn unexpected(initial: u8, reading: &str) -> Error {
+pub(super) fn unexpected(initial: u8, reading: &str) -> Error {
     malformed(format_args!(
         "unexpected initial byte {initial:#04x} (reading {reading})"
     ))
@@ -389,8 +412,8 @@ impl<'de> de::Deserializer<'de> for &mut Reader<'de> {
         let head = self.head()?;
         self.nested(|reader| {
             let (next, moved) = match reader.find(&head, fields)? {
-                Some((at, _)) if at == reader.pos => (Next::InOrder, None),
-                Some((at, end)) => (Next::Moved, Some((at, end))),
+                Some((_, (at, _))) if at == reader.pos => (Next::InOrder, None),
+                Some((_, (at, end))) => (Next::Moved, Some((at, end))),
                 None => (Next::InOrder, None),
             };
             let mut items = FirstItems {
@@ -466,14 +489,14 @@ impl<'de> de::Deserializer<'de> for &mut Reader<'de> {
 }
 
 /// The items of a list, or a map's entries.
-struct Items<'a, 'de> {
-    reader: &'a mut Reader<'de>,
+pub(super) struct Items<'a, 'de> {
+    pub(super) reader: &'a mut Reader<'de>,
     /// How many are left; `None` when a break ends them.
-    left: Option<u64>,
+    pub(super) left: Option<u64>,
 }
 
 impl<'a, 'de> Items<'a, 'de> {
-    fn new(reader: &'a mut Reader<'de>, head: &Head) -> Self {
+    pub(super) fn new(reader: &'a mut Reader<'de>, head: &Head) -> Self {
         Items {
             reader,
             left: (!head.indefinite()).then_some(head.arg),
@@ -481,7 +504,7 @@ impl<'a, 'de> Items<'a, 'de> {
     }
 
     /// Reports whether an item follows, and counts it.
-    fn advance(&mut self) -> Result<bool, Error> {
+    pub(super) fn advance(&mut self) -> Result<bool, Error> {
         match &mut self.left {
             Some(0) => Ok(false),
             Some(left) => {
@@ -506,7 +529,7 @@ impl<'a, 'de> Items<'a, 'de> {
     }
 
     /// The items left, bounded by the bytes that could hold them.
-    fn hint(&self) -> Option<usize> {
+    pub(super) fn hint(&self) -> Option<usize> {
         let bytes = self.reader.input.len() - self.reader.pos;
         self.left
             .map(|left| usize::try_from(left).unwrap_or(bytes).min(bytes))

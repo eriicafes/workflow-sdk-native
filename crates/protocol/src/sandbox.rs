@@ -3,6 +3,7 @@
 //! its workflow holds open, as the Workflow SDK's QuickJS VM does, instead
 //! of taking jobs and sending commands.
 
+use crate::cbor::Decode;
 use crate::tagged::tagged;
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +13,7 @@ use crate::time::Timestamp;
 
 /// An engine that runs workflow code, as the Workflow SDK's `WORKFLOW_VM`
 /// and a run's `executionContext.workflowVm` name it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum WorkflowVm {
@@ -118,7 +119,7 @@ pub enum SandboxResult {
 }
 
 /// A hook a workflow on a sandboxed engine holds open.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OpenHook {
@@ -353,7 +354,7 @@ impl SandboxOperation {
 /// A host's settings for the snapshots of the Workflow SDK's QuickJS VM,
 /// and the process's hints about the delivery's run, as the SDK's QuickJS
 /// orchestrator reads them.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QuickJsSettings {
@@ -398,7 +399,7 @@ pub struct QuickJsSettings {
 
 /// A heap the host holds parked in memory for a run, as the Workflow SDK's
 /// parked QuickJS cache holds it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ParkedCheckpoint {
@@ -423,7 +424,7 @@ pub struct ParkedCheckpoint {
 }
 
 /// What a delivery's span records of its run's checkpoints.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointTelemetry {
@@ -443,7 +444,7 @@ pub struct CheckpointTelemetry {
 }
 
 /// Where the checkpoint a replay restores the workflow from is held.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum CheckpointSource {
@@ -489,7 +490,7 @@ pub enum CheckpointLoad {
 
 /// What the host does with the run's checkpoints as a delivery ends, as
 /// [`Action::Done`](crate::worker::Action::Done) carries it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointDone {
@@ -525,7 +526,7 @@ pub struct CheckpointDone {
 }
 
 /// A capture of a suspended workflow's heap, to store, to park, or both.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointCapture {

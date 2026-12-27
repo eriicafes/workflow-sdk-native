@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::cbor::Decode;
 use serde::{Deserialize, Serialize};
 
 use crate::entities::{AttributeChange, AttributeWriter, HookForceClaim, StartHook};
@@ -16,7 +17,9 @@ use crate::tagged::tagged;
 use crate::time::Timestamp;
 
 /// The kind of an event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Decode,
+)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EventType {
@@ -118,7 +121,7 @@ impl EventType {
 }
 
 /// An event of a run's log.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 // serde writes a struct that flattens a field as a map of unknown length,
 // the flattened entries after the field `x-flatten` names; the schema
@@ -157,7 +160,7 @@ pub struct Event {
 
 /// An event to append: an [`Event`] before the World gives it an ID and a
 /// time.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 // serde writes a struct that flattens a field as a map of unknown length,
 // the flattened entries after the field `x-flatten` names; the schema
@@ -189,6 +192,7 @@ pub struct NewEvent {
 tagged! {
 "EventKind" (tag = "eventType", content = "data") [rename_all = "snake_case"]:
 /// An event's type with the data that type carries.
+#[decode(content_alias = "eventData")]
 #[derive(Clone, Debug, PartialEq)]
 pub enum EventKind {
     /// See [`EventType::RunCreated`].
@@ -281,7 +285,7 @@ impl EventKind {
 }
 
 /// The data of a run_created event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunCreatedData {
@@ -313,7 +317,7 @@ pub struct RunCreatedData {
 }
 
 /// The data of a run_completed event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunCompletedData {
@@ -323,7 +327,7 @@ pub struct RunCompletedData {
 }
 
 /// The data of a run_failed event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunFailedData {
@@ -337,7 +341,7 @@ pub struct RunFailedData {
 }
 
 /// The data of a run_cancelled event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunCancelledData {
@@ -347,7 +351,7 @@ pub struct RunCancelledData {
 }
 
 /// The data of an attr_set event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttrSetData {
@@ -361,7 +365,7 @@ pub struct AttrSetData {
 }
 
 /// The data of a step_created event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StepCreatedData {
@@ -384,7 +388,7 @@ pub struct StepCreatedData {
 }
 
 /// The data of a step_started event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StepStartedData {
@@ -415,7 +419,7 @@ impl StepStartedData {
 }
 
 /// The data of a step_completed, step_failed or step_retrying event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 // serde writes a struct that flattens a field as a map of unknown length,
 // the flattened entries after the field `x-flatten` names; the schema
@@ -454,7 +458,7 @@ pub struct StepResultData {
 /// outcome of the first attempt of the first step of a batch it runs inline,
 /// when the step's start was measurable. Every field is optional; tools read
 /// them, replay ignores them.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StepTelemetry {
@@ -504,7 +508,7 @@ pub struct StepTelemetry {
 }
 
 /// The data of a hook_created event.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookCreatedData {
@@ -532,7 +536,7 @@ pub struct HookCreatedData {
 }
 
 /// The data of a hook_conflict event.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookConflictData {
@@ -548,7 +552,7 @@ pub struct HookConflictData {
 }
 
 /// The data of a hook_received event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookReceivedData {
@@ -565,7 +569,7 @@ pub struct HookReceivedData {
 }
 
 /// The data of a hook_disposed event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookDisposedData {
@@ -578,7 +582,7 @@ pub struct HookDisposedData {
 }
 
 /// The data of a wait_created event.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WaitCreatedData {
@@ -591,7 +595,7 @@ pub struct WaitCreatedData {
 }
 
 /// The data of a wait_completed event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WaitCompletedData {
@@ -606,7 +610,7 @@ pub type JsonValue = crate::value::Value;
 
 /// The data of a rate_created event: the call, and on a committed one the
 /// slot it waits for.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RateCreatedData {
@@ -637,7 +641,7 @@ pub struct RateCreatedData {
 
 /// The data of a rate_acquired event. An orchestrator's claim carries only
 /// `createdSlot`; the World fills in the call.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RateAcquiredData {
@@ -665,7 +669,7 @@ pub struct RateAcquiredData {
 }
 
 /// The data of a rate_failed event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RateFailedData {
@@ -697,7 +701,7 @@ pub struct RateFailedData {
 
 /// The data of a lock_created event: the call, and on a committed one when
 /// it asks again for its slot.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockCreatedData {
@@ -724,7 +728,7 @@ pub struct LockCreatedData {
 
 /// The data of a lock_acquired event. An orchestrator's claim carries only
 /// `createdSlot` and `lockTicks`; the World fills in the slot.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockAcquiredData {
@@ -755,7 +759,7 @@ pub struct LockAcquiredData {
 }
 
 /// The data of a lock_released event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockReleasedData {
@@ -773,7 +777,7 @@ pub struct LockReleasedData {
 }
 
 /// The data of a lock_failed event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockFailedData {

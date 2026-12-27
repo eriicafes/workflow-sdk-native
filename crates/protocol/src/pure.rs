@@ -5,6 +5,7 @@
 //! answer depends only on the call: what is random in it, such as the nonce
 //! of an encrypted payload, comes from the call's `entropy`.
 
+use crate::cbor::Decode;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::RunId;
@@ -166,7 +167,7 @@ pub enum PureCall {
 }
 
 /// An HTTP response.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HttpResponse {
@@ -180,7 +181,7 @@ pub struct HttpResponse {
 }
 
 /// An HTTP header.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HttpHeader {
@@ -192,7 +193,7 @@ pub struct HttpHeader {
 
 /// What a health check reports of the deployment that answered it, the
 /// Workflow SDK's `HealthCheckResult`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HealthCheckResult {
@@ -242,7 +243,7 @@ pub struct HealthCheckResult {
 }
 
 /// The format a deployment answered a health check in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum HealthCheckFormat {
@@ -254,7 +255,7 @@ pub enum HealthCheckFormat {
 
 /// What a run's execution context records of the runtime that reads its
 /// payloads.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PayloadReader {
@@ -267,7 +268,7 @@ pub struct PayloadReader {
 }
 
 /// How a payload or frame is protected.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
@@ -293,7 +294,7 @@ pub enum Protection {
 /// The codec payloads are compressed with, as the host's environment
 /// chooses it: `zstd` unless `WORKFLOW_COMPRESSION_CODEC=gzip` chooses gzip
 /// or `WORKFLOW_DISABLE_COMPRESSION=1` turns compression off.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum Codec {
@@ -307,7 +308,7 @@ pub enum Codec {
 }
 
 /// The answer to a [`PureCall`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",

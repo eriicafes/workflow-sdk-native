@@ -6,21 +6,30 @@
 //! and tag 0 RFC 3339 times, as `cbor-x` and World Remote write them,
 //! wherever a [`Timestamp`] is read. Everything else is plain serde CBOR.
 
+#[cfg(feature = "cbor")]
 use std::io;
 
+#[cfg(feature = "cbor")]
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 
+#[cfg(feature = "cbor")]
 use crate::time;
 
+mod decode;
 mod read;
 
-pub use read::Error;
+pub use decode::Decode;
+pub(crate) use decode::{
+    ReadFields, Shape, decode_content, decode_into, decode_some, needs_content, read_map,
+};
+pub use read::{Error, Reader};
+pub(crate) use workflow_sdk_rs_protocol_macros::Decode;
 
 #[cfg(doc)]
 use crate::time::Timestamp;
 
 /// Writes `value` to `writer`, with its times as tag 1 times.
+#[cfg(feature = "cbor")]
 pub fn to_writer<W: io::Write, T: Serialize>(
     writer: W,
     value: &T,
@@ -30,17 +39,19 @@ pub fn to_writer<W: io::Write, T: Serialize>(
 
 /// Reads a `T` from `input`, taking tag 1 and tag 0 times as the
 /// [`Timestamp`]s they are.
-pub fn from_slice<T: DeserializeOwned>(input: &[u8]) -> Result<T, Error> {
+pub fn from_slice<T: Decode>(input: &[u8]) -> Result<T, Error> {
     let mut reader = read::Reader::new(input);
-    let value = T::deserialize(&mut reader)?;
+    let value = T::decode(&mut reader)?;
     reader.end()?;
     Ok(value)
 }
 
 /// A writer that writes tag 1 before each time: `cbor4ii` writes each scalar
 /// in one write, and a [`Timestamp`] reports when it is the next one.
+#[cfg(feature = "cbor")]
 struct DateTags<W>(W);
 
+#[cfg(feature = "cbor")]
 impl<W: io::Write> io::Write for DateTags<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.write_all(buf)?;
@@ -59,11 +70,14 @@ impl<W: io::Write> io::Write for DateTags<W> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "cbor"))]
 mod tests {
     use std::collections::BTreeMap;
 
+    use serde_json::json;
+
     use super::{from_slice, to_writer};
+    use crate::event::Event;
     use crate::time::Timestamp;
     use crate::value::Value;
 
@@ -175,6 +189,57 @@ mod tests {
             assert_eq!(error(input), want, "{input:x?}");
         }
         assert!(from_slice::<Value>(&deep[1..]).is_ok());
+    }
+
+    /// Reads the input, checking that serde reads the same.
+    fn read_as_serde<T>(input: &[(&str, serde_json::Value)]) -> Result<T, String>
+    where
+        T: super::Decode + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+    {
+        let mut bytes = vec![0xa0 | input.len() as u8];
+        for (key, value) in input {
+            to_writer(&mut bytes, key).unwrap();
+            to_writer(&mut bytes, value).unwrap();
+        }
+        let read = from_slice::<T>(&bytes).map_err(|error| error.to_string());
+        let serde = T::deserialize(&mut super::Reader::new(&bytes));
+        assert_eq!(read, serde.map_err(|error| error.to_string()), "{input:?}");
+        read
+    }
+
+    #[test]
+    fn types_are_read_as_serde_reads_them() {
+        let entries = [
+            ("runId", json!("wrun_1")),
+            ("eventId", json!("evnt_1")),
+            ("eventType", json!("step_started")),
+            ("data", json!({"attempt": 2})),
+            ("correlationId", json!("step_1")),
+            ("createdAt", json!(1_000)),
+            ("specVersion", json!(3)),
+        ];
+        let event = read_as_serde::<Event>(&entries).unwrap();
+        // In any order, with the data under its other name and before the type.
+        let mut other = entries.clone();
+        other[3].0 = "eventData";
+        other.reverse();
+        assert_eq!(read_as_serde::<Event>(&other).unwrap(), event);
+        let extra = [&entries[..], &[("unknown", json!([{"a": 1}]))]].concat();
+        assert_eq!(read_as_serde::<Event>(&extra).unwrap(), event);
+
+        for at in 0..entries.len() {
+            let mut fewer = entries.to_vec();
+            fewer.remove(at);
+            let _ = read_as_serde::<Event>(&fewer);
+        }
+        let error =
+            |input: &[(&str, serde_json::Value)]| read_as_serde::<Event>(input).unwrap_err();
+        assert_eq!(error(&entries[1..]), "missing field `runId`");
+        let twice = [&entries[..], &entries[..1]].concat();
+        assert_eq!(error(&twice), "duplicate field `runId`");
+        let mut unknown = entries.clone();
+        unknown[2].1 = json!("no_type");
+        assert!(error(&unknown).starts_with("unknown variant `no_type`"));
     }
 
     #[test]

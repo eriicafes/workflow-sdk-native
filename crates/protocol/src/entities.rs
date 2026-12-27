@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::cbor::Decode;
 use serde::{Deserialize, Serialize};
 
 use crate::event::JsonValue;
@@ -11,7 +12,7 @@ use crate::status::{Status, WaitStatus};
 use crate::time::Timestamp;
 
 /// The view of a run.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
@@ -67,7 +68,7 @@ pub struct Run {
 }
 
 /// The view of a step.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Step {
@@ -110,7 +111,7 @@ pub struct Step {
 /// The view of a hook. A hook exists from its hook_created until its
 /// hook_disposed, a forced claim of its token, or the end of its run once its
 /// token retention ends.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Hook {
@@ -151,7 +152,7 @@ pub struct Hook {
 }
 
 /// What a World attests of resumes on one read of a hook.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookResumeCapabilities {
@@ -161,7 +162,7 @@ pub struct HookResumeCapabilities {
 }
 
 /// What a resume needs to address a hook's run without reading it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookResumeContext {
@@ -189,7 +190,7 @@ pub struct HookResumeContext {
 }
 
 /// The view of a wait.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Wait {
@@ -214,7 +215,7 @@ pub struct Wait {
 }
 
 /// A hook created with its run, which claims its token in the same write.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StartHook {
@@ -232,7 +233,7 @@ pub struct StartHook {
 }
 
 /// The hook on one side of a forced claim of a token.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookForceClaim {
@@ -252,7 +253,7 @@ pub struct HookForceClaim {
 }
 
 /// One change to a run's attributes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttributeChange {
@@ -264,7 +265,7 @@ pub struct AttributeChange {
 }
 
 /// What set run attributes: the workflow, or one attempt of a step.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttributeWriter {

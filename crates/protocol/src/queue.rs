@@ -7,6 +7,7 @@
 
 use std::fmt;
 
+use crate::cbor::{self, Decode, Reader};
 use serde::de::{DeserializeSeed, IntoDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -26,7 +27,7 @@ pub const WORKFLOW_QUEUE_PREFIX: &str = "__wkf_workflow_";
 pub const LOCK_TICK_QUEUE_ID: &str = "$lock-ticks";
 
 /// `queue.queue`'s input: a message and the queue to send it to.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QueueInput {
@@ -40,7 +41,7 @@ pub struct QueueInput {
 }
 
 /// `queue.queueBatch`'s input: messages for one queue.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QueueBatchInput {
@@ -51,7 +52,7 @@ pub struct QueueBatchInput {
 }
 
 /// One message of a [`QueueBatchInput`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QueueBatchItem {
@@ -81,6 +82,16 @@ impl<'de> Deserialize<'de> for QueuePayload {
     /// the message buffered.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_struct(FIRST, &[HEALTH_CHECK, LOCK_TICK], PayloadVisitor::<true>)
+    }
+}
+
+impl Decode for QueuePayload {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, cbor::Error> {
+        Ok(match reader.first(&[HEALTH_CHECK, LOCK_TICK])? {
+            Some(0) => QueuePayload::HealthCheck(Decode::decode(reader)?),
+            Some(_) => QueuePayload::LockTick(Decode::decode(reader)?),
+            None => QueuePayload::Invoke(Decode::decode(reader)?),
+        })
     }
 }
 
@@ -172,7 +183,7 @@ impl QueuePayload {
 }
 
 /// What the queue keeps outside a message.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QueueOptions {
@@ -201,7 +212,7 @@ impl QueueOptions {
 }
 
 /// What a queue handler is told about the message it is handed: its `meta`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QueueMeta {
@@ -238,7 +249,7 @@ pub struct QueueMeta {
 
 /// What a queue handler answers: empty to acknowledge the message, or
 /// `timeoutSeconds` to have it delivered again after that many seconds.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QueueHandlerResult {
@@ -248,7 +259,7 @@ pub struct QueueHandlerResult {
 }
 
 /// A run's orchestrator or step message.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowInvokePayload {
@@ -333,7 +344,7 @@ pub struct WorkflowInvokePayload {
 /// of the delivery the wake resumed, when that delivery started, replayed
 /// and reached the step, as the SDK's `resumeTimingForMessage` forwards
 /// them to the step's delivery.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookResumeTiming {
@@ -380,7 +391,7 @@ pub struct HookResumeTiming {
 }
 
 /// The recovery deliveries queued after a message's replay diverged.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ReplayDivergence {
@@ -395,7 +406,7 @@ pub struct ReplayDivergence {
 /// A health check probe: the delivery answers it on the stream
 /// [`HealthCheckPayload::stream_name`] of the run
 /// [`HealthCheckPayload::stream_run_id`].
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HealthCheckPayload {
@@ -434,7 +445,7 @@ impl HealthCheckPayload {
 
 /// A message that runs one of the World's lock ticks, sent on the lock tick
 /// queue. It belongs to no run.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockTickPayload {
@@ -526,7 +537,7 @@ pub fn lock_tick_queue_name(queue_name: &str) -> String {
 }
 
 /// A run's creation data, carried on its first orchestrator message.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunInput {
@@ -583,7 +594,7 @@ pub const MAX_STEP_MESSAGE_INPUT_BYTES: usize = 128 * 1024;
 pub const SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT: u32 = 3;
 
 /// A step's input carried on its message.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StepDispatchInput {
@@ -592,7 +603,7 @@ pub struct StepDispatchInput {
 }
 
 /// The immutable identity of a step message's run.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunDispatchContext {
@@ -617,7 +628,7 @@ pub struct RunDispatchContext {
 
 /// Marks a timer message of a wait. A wait due further ahead than the
 /// queue's maximum delay is reached in hops.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WaitContinuation {
@@ -645,7 +656,7 @@ pub struct WaitContinuation {
 }
 
 /// A resume of a hook carried on an orchestrator message.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookResumeInput {
@@ -666,7 +677,7 @@ pub struct HookResumeInput {
 }
 
 /// The result of queueing one message.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QueueResult {

@@ -397,7 +397,10 @@ fn encode<T: serde::Serialize>(format: Format, value: &T) -> Vec<u8> {
     }
 }
 
-fn decode<T: serde::de::DeserializeOwned>(format: Format, bytes: &[u8]) -> T {
+fn decode<T: serde::de::DeserializeOwned + workflow_sdk_rs_protocol::cbor::Decode>(
+    format: Format,
+    bytes: &[u8],
+) -> T {
     match format {
         Format::Cbor => workflow_sdk_rs_protocol::cbor::from_slice(bytes).unwrap(),
         #[cfg(feature = "json")]
@@ -438,7 +441,9 @@ unsafe fn message(output: WfnOutput) -> String {
 }
 
 /// The reply of a call's output, decoded.
-unsafe fn reply<T: serde::de::DeserializeOwned>(output: WfnOutput) -> T {
+unsafe fn reply<T: serde::de::DeserializeOwned + workflow_sdk_rs_protocol::cbor::Decode>(
+    output: WfnOutput,
+) -> T {
     // SAFETY: as in `output_bytes`.
     workflow_sdk_rs_protocol::cbor::from_slice(unsafe { &output_bytes(output)[1..] }).unwrap()
 }

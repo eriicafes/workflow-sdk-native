@@ -8,6 +8,7 @@
 //!
 //! Only the calls a delivery makes are here.
 
+use crate::cbor::Decode;
 use serde::{Deserialize, Serialize};
 
 use crate::client::{HooksGetByTokenInput, StreamRef};
@@ -18,7 +19,7 @@ use crate::queue::{QueueBatchInput, QueueInput, QueueResult};
 use crate::time::Timestamp;
 
 /// A World call.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "method", content = "input")]
 pub enum WorldCall {
@@ -89,7 +90,7 @@ impl WorldCall {
 }
 
 /// The arguments of `runs.get`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunsGetInput {
@@ -101,7 +102,7 @@ pub struct RunsGetInput {
 }
 
 /// The arguments of `runs.getEncryptionKey`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunsGetEncryptionKeyInput {
@@ -112,7 +113,7 @@ pub struct RunsGetEncryptionKeyInput {
 }
 
 /// The arguments of `events.get`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsGetInput {
@@ -123,7 +124,7 @@ pub struct EventsGetInput {
 }
 
 /// The arguments of `streams.writeMulti`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StreamsWriteMultiInput {
@@ -136,7 +137,7 @@ pub struct StreamsWriteMultiInput {
 }
 
 /// The arguments of `events.list`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsListInput {
@@ -151,7 +152,7 @@ pub struct EventsListInput {
 }
 
 /// The arguments of `events.create`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsCreateInput {
@@ -166,7 +167,7 @@ pub struct EventsCreateInput {
 }
 
 /// How an append is fenced and which events it returns.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsCreateOptions {
@@ -227,7 +228,7 @@ pub struct EventsCreateOptions {
 }
 
 /// The arguments of `events.createBatch`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsCreateBatchInput {
@@ -247,7 +248,7 @@ pub struct EventsCreateBatchInput {
 }
 
 /// The result of a World call, by call.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum WorldResult {
@@ -286,7 +287,7 @@ pub enum WorldResult {
 }
 
 /// A page of a run's events, with the log's counts as of the read.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsPage {
@@ -307,7 +308,7 @@ pub struct EventsPage {
 }
 
 /// A run's log counts as of a read.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventLogSnapshot {
@@ -318,7 +319,7 @@ pub struct EventLogSnapshot {
 }
 
 /// The result of appending one event.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventResult {
@@ -378,7 +379,7 @@ pub struct EventResult {
 }
 
 /// A slot a lock write handed to a waiting call.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockHandoff {
@@ -399,7 +400,7 @@ pub struct LockHandoff {
 }
 
 /// A lock tick a World names.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockTickRef {
@@ -412,7 +413,7 @@ pub struct LockTickRef {
 }
 
 /// The result of appending a batch of events.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventBatchResult {
@@ -436,7 +437,7 @@ pub struct EventBatchResult {
 }
 
 /// A failed World call, as the World RPC reports one.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WorldError {
@@ -495,7 +496,7 @@ pub struct WorldError {
 }
 
 /// The class of a failed World call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum WorldErrorCode {
@@ -661,7 +662,7 @@ impl<'de> Deserialize<'de> for DeclaredCapabilities {
 }
 
 /// A capability that is on for some runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Active {
     /// Reports whether it is on.
@@ -689,7 +690,7 @@ impl Capabilities {
 }
 
 /// What a World Remote server answers `world.spec` with.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Spec {
@@ -710,7 +711,7 @@ pub struct Spec {
 
 /// The optional World members that are not capabilities. Each is off when
 /// unset.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Features {
@@ -820,7 +821,7 @@ const FEATURE_METHODS: &[(&str, FeatureFlag)] = &[
 type FeatureFlag = fn(&mut Features) -> &mut bool;
 
 /// The input of `locks.tick`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockTickParams {
@@ -831,7 +832,7 @@ pub struct LockTickParams {
 }
 
 /// The answer of `locks.tick`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LockTickResult {

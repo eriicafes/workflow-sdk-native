@@ -2,9 +2,10 @@
 //! Fields of type `Result` use `#[serde(with = "crate::result")]`, and lists
 //! of them `#[serde(with = "crate::result::list")]`.
 
+use crate::cbor::Decode;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "schema", schemars(rename = "Result_{T}_or_{E}"))]

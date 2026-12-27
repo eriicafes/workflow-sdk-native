@@ -22,7 +22,6 @@
 //! across the C ABI and WebAssembly boundaries; JSON is supported for
 //! debugging and test vectors. See `spec/` for the rules behind the types.
 
-#[cfg(feature = "cbor")]
 pub mod cbor;
 pub mod client;
 pub mod entities;

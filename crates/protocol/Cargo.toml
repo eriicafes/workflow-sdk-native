@@ -20,6 +20,7 @@ base64.workspace = true
 cbor4ii = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 serde.workspace = true
+workflow-sdk-rs-protocol-macros.workspace = true
 
 [dev-dependencies]
 ciborium.workspace = true
