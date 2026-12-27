@@ -717,7 +717,9 @@ pub enum Action {
     /// feed brought: the `workflow.resume.*` attributes of the hook resume
     /// the attempt reports, as the Workflow SDK's
     /// `computeResumeTtrAttributes` computes them from when the attempt's
-    /// code started. The host keeps the attempt's span open until the turn
+    /// code started, and `workflow.step.start_committed` or
+    /// `workflow.step.start_outcome_unknown` of a background attempt that
+    /// ran ahead of a start that failed before it returned. The host keeps the attempt's span open until the turn
     /// that answers its `StepDone`, sets these on it, and ends it.
     StepAttributes {
         /// The step.

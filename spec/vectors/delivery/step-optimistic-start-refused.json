@@ -163,6 +163,13 @@
       "turn": {
         "actions": [
           {
+            "type": "stepAttributes",
+            "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+            "attributes": {
+              "workflow.step.start_committed": false
+            }
+          },
+          {
             "type": "done",
             "outcome": {
               "type": "redeliver",

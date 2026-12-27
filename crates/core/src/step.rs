@@ -1251,6 +1251,23 @@ impl StepDelivery {
             .unwrap_or_default()
     }
 
+    /// The span attribute of an attempt that ran ahead of a start that
+    /// failed, as the SDK's `reconcileOptimisticStart` sets it.
+    pub(crate) fn failed_start_attribute(&self) -> Option<(String, JsonValue)> {
+        let State::Discard {
+            failed: Some(error),
+            ..
+        } = &self.state
+        else {
+            return None;
+        };
+        Some(if crate::resend::refuses(error) {
+            ("workflow.step.start_committed".into(), false.into())
+        } else {
+            ("workflow.step.start_outcome_unknown".into(), true.into())
+        })
+    }
+
     /// Writes the step's output with the context its input was read with.
     /// An output whose input was read without a context writes no records,
     /// and loses the SDK's frozen marks all the same.

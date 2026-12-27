@@ -292,14 +292,12 @@ impl Session {
                 {
                     return Err(ProtocolError(format!("step {} is not running", step_id.0)));
                 }
-                if let Some(code_started) = code_started_at {
-                    let attributes = self.delivery.step_attributes(&step_id, code_started);
-                    if !attributes.is_empty() {
-                        actions.push(Action::StepAttributes {
-                            step_id: step_id.clone(),
-                            attributes,
-                        });
-                    }
+                let attributes = self.delivery.step_attributes(&step_id, code_started_at);
+                if !attributes.is_empty() {
+                    actions.push(Action::StepAttributes {
+                        step_id: step_id.clone(),
+                        attributes,
+                    });
                 }
                 self.delivery.step_returned(now, &step_id);
                 self.returned.push(StepCompletion {

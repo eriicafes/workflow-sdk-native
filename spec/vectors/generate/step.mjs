@@ -683,6 +683,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const [start] = v.calls(call.create('step_started', { stepName: STEP, attempt: 1 }, { stepCreatedAt: CREATED }));
   v.answer(start, { err: { code: 'resource_exhausted', message: 'slow down', sentinel: 'throttled', retryAfter: 2500 } });
   v.stepDone({ type: 'completed', output: val('[42]') });
+  v.stepAttributes({ 'workflow.step.start_committed': false });
   v.done({ type: 'redeliver', after: 3000 });
   v.turn.actions.at(-1).logs.push({ level: 'warn', message: START_REFUSED_WARNING, attributes: { workflowRunId: RUN_ID, stepId: STEP_ID, stepName: STEP, attempt: 1, message: 'slow down' } });
   v.turn.actions.at(-1).logs.push({ level: 'info', message: 'Throttled on step_started, deferring', attributes: { retryAfterSeconds: 3 } });

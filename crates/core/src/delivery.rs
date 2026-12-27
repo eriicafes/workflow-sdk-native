@@ -841,18 +841,25 @@ impl Delivery {
 
     /// The span attributes of the attempt of `step_id` whose code started
     /// at `code_started`, as the host reported with its outcome: the time
-    /// to resume of the hook resume it reports, if it does.
+    /// to resume of the hook resume it reports, if it does, and that its
+    /// start had failed when it returned.
     pub(crate) fn step_attributes(
         &mut self,
         step_id: &StepId,
-        code_started: Timestamp,
+        code_started: Option<Timestamp>,
     ) -> BTreeMap<String, JsonValue> {
-        match &mut self.machine {
-            Machine::Step(step) => step.resume_attributes(code_started),
-            Machine::Orchestrator(orchestrator) => {
-                orchestrator.inline_resume_attributes(step_id, code_started)
+        match (&mut self.machine, code_started) {
+            (Machine::Step(step), code_started) => {
+                let mut attributes = code_started
+                    .map(|at| step.resume_attributes(at))
+                    .unwrap_or_default();
+                attributes.extend(step.failed_start_attribute());
+                attributes
             }
-            Machine::LockTick(_) | Machine::Done => BTreeMap::new(),
+            (Machine::Orchestrator(orchestrator), Some(at)) => {
+                orchestrator.inline_resume_attributes(step_id, at)
+            }
+            _ => BTreeMap::new(),
         }
     }
 

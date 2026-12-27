@@ -114,6 +114,11 @@ loop:
   World took: their workflow, status, and for a failure its stored error and
   code, which the host's lifecycle hooks report. `Done.lingered` is how
   long an orchestrator lingered (see Lingering), for the host's span.
+- A background attempt that ran ahead of a `step_started` which had failed
+  by the time it returned gets `workflow.step.start_committed` (false) when
+  the World refused the start, and `workflow.step.start_outcome_unknown`
+  (true) when it gave no answer, in the turn's `StepAttributes`. A start
+  that fails after the attempt returned reports only the warning.
 - `Done.logs` are the records the SDK's runtime and step loggers log during
   a delivery, in order, each with its level (`debug`, `info`, `warn` or
   `error`), its logger (`namespace`: `runtime` unless it says `step`),
