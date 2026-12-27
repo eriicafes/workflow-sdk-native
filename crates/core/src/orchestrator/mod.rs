@@ -650,6 +650,9 @@ enum State {
     DrainOutcomes,
     /// Waiting for the last write of a stopped run-ahead.
     DrainStopped,
+    /// Waiting for the run-ahead writes of a replay that diverged, then
+    /// loads the run afresh.
+    DrainDiverged,
 }
 
 /// The workflow the SDK holds, from the replay that started it through the
@@ -1482,6 +1485,7 @@ impl OrchestratorDelivery {
             | State::DrainAfterPass
             | State::DrainOutcomes
             | State::DrainStopped
+            | State::DrainDiverged
             | State::DrainFanOut => {
                 unreachable!("a draining orchestrator waits for its run-ahead writes")
             }
@@ -2952,6 +2956,15 @@ impl OrchestratorDelivery {
         Action::Effects(vec![self.create_event(event)])
     }
 
+    /// Reads the run and its whole log for a replay from the start.
+    pub(super) fn replay_afresh(&mut self) -> Action {
+        self.displaced = false;
+        self.reload_log = false;
+        self.forget_consumed();
+        self.full_loads();
+        self.read_run()
+    }
+
     /// Replays again from a fresh read of the run and its log after a
     /// divergence, as the Workflow SDK does, and fails the run with a
     /// corrupted event log once the recovery replays the limits allow
@@ -3032,9 +3045,11 @@ impl OrchestratorDelivery {
             );
             self.log(record);
             self.divergence_report = Some((report, false));
-            self.forget_consumed();
-            self.full_loads();
-            return self.read_run();
+            // The writes ahead settle first, as before any full load.
+            if self.channel_busy() {
+                return self.drain_channel(State::DrainDiverged);
+            }
+            return self.replay_afresh();
         }
         let ids: Vec<&str> = ids.iter().map(|id| id.0.as_str()).collect();
         let message = format!(

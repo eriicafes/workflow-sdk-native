@@ -407,7 +407,7 @@ and the consumer stopped at the event's index among the log's events, with
 nothing parked, after the event before it); one that completes or fails
 first ends with it, as the SDK's replay does. As the SDK
 does, the core then replays again within the delivery, from a fresh read of
-the run and its log. When the replay after `Limits.replayDivergenceMaxRetries`
+the run and its log, once the writes made ahead are answered. When the replay after `Limits.replayDivergenceMaxRetries`
 such recoveries (3 by default, as the SDK's
 `WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES`) diverges too, it fails the run
 with `errorCode` `CORRUPTED_EVENT_LOG`: a `CorruptedEventLogError` whose
@@ -1022,8 +1022,9 @@ ahead, the declarations the workflow made after taking them included,
 then carries `consumedThrough`: the highest slot the log held a committed
 event at, never lower than the delivery's last mark (the SDK's
 `consumedThroughNow`). The outcome of an attempt that returned while a read
-or another write held it takes the mark of when it returned, so the events
-that call then reports come after it. A replay consumes another writer's event that
+or another write held it takes the mark of when it returned, or the last
+mark written when that is higher, and goes ahead before the next replay, so
+the workflow takes it before the events that call then reports. A replay consumes another writer's event that
 lands below them after them, where this delivery did (see Replay). The
 World must echo each mark: a write answered with an event without it, as
 the SDK's `checkConsumedThrough` finds, has the delivery make no more marked

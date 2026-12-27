@@ -93,6 +93,13 @@ pub(super) struct InlineRun {
     pub(super) decided: Option<(Timestamp, Option<u64>)>,
 }
 
+impl InlineRun {
+    /// Whether the attempt returned at a mark its outcome is to carry.
+    pub(super) fn marked(&self) -> bool {
+        matches!(self.decided, Some((_, Some(_))))
+    }
+}
+
 /// A step as the log records it.
 pub(super) struct LogStep<'a> {
     pub(super) id: &'a str,
@@ -457,9 +464,14 @@ impl OrchestratorDelivery {
 
     /// Notes that the inline attempt of `step_id` returned. The workflow
     /// takes no outcome while the host runs it, so one that returns then is
-    /// decided once the workflow yields.
+    /// decided once the workflow yields. One that returns while a write the
+    /// delivery awaits is on the wire is decided behind it, as in the SDK:
+    /// the workflow takes that write's event first, and a mark made now
+    /// could not name it.
     pub(crate) fn attempt_returned(&mut self, now: Timestamp, step_id: &StepId) {
-        if matches!(self.state, State::Replaying | State::AwaitingInline { .. }) {
+        if matches!(self.state, State::Replaying | State::AwaitingInline { .. })
+            || self.awaits_event_write()
+        {
             return;
         }
         let Some(index) = self.running.iter().position(|run| run.id == *step_id) else {
@@ -469,7 +481,34 @@ impl OrchestratorDelivery {
         self.running[index].decided = Some((now, mark));
     }
 
-    /// Forgets when the attempts that returned were decided.
+    /// Reports whether the delivery waits for a write of events to be
+    /// answered.
+    fn awaits_event_write(&self) -> bool {
+        matches!(
+            self.state,
+            State::SendConfirmed
+                | State::StartRun
+                | State::ResilientStart
+                | State::FirstStart
+                | State::Hop
+                | State::CompleteWaits { .. }
+                | State::RearmClaim { .. }
+                | State::ClaimRates(_)
+                | State::RetryClaims(_)
+                | State::WriteCalls(_)
+                | State::ReleaseRefused { .. }
+                | State::RateRetry { .. }
+                | State::WriteHooks(_)
+                | State::WriteAborts(_)
+                | State::Declare { .. }
+                | State::StartInline(_)
+                | State::InlineOutcome { .. }
+                | State::RecordUnawaited { .. }
+        )
+    }
+
+    /// Forgets when the attempts that returned were decided: the workflow
+    /// takes events their marks leave out before it takes them.
     pub(super) fn undecide(&mut self) {
         let returned = self.outcomes.iter_mut().map(|(run, _)| run);
         for run in self.running.iter_mut().chain(returned) {

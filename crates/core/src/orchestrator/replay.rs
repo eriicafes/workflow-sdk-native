@@ -30,6 +30,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::children::{ChildJob, Children, OwnJob};
+use super::inline::InlineRun;
 use super::{OrchestratorDelivery, Pass, State, attributes, event_correlation_ulid, locks};
 use crate::delivery::{Action, retry};
 use crate::devalue;
@@ -83,6 +84,21 @@ impl OrchestratorDelivery {
         if let Some(action) = self.run_end_found() {
             return action;
         }
+        // The outcomes that returned before the workflow takes the events
+        // the log gained go before them, where their marks put them.
+        if self.returned_waiting > 0 && self.running.iter().any(InlineRun::marked) {
+            self.passes -= 1;
+            // The log is whole again, so they may go ahead in it.
+            let retains = !self.restart && self.start.optimizations.retains_workflow();
+            let jobs = self.job_events();
+            let retained = self
+                .pass
+                .as_ref()
+                .is_some_and(|pass| retains && self.in_step(pass, &jobs).is_some());
+            self.repaired(now, retained);
+            return self.wait_inline(now);
+        }
+        self.undecide();
         let node = matches!(self.engine(), Ok(WorkflowVm::Node));
         if self
             .event_limit()

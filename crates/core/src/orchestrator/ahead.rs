@@ -637,7 +637,12 @@ impl OrchestratorDelivery {
         seen: Observation,
         decided: Option<u64>,
     ) {
-        let mark = decided.or_else(|| self.consumed_through_now(&events, creation));
+        // A mark decided before the writes since carries theirs: marks never
+        // decrease.
+        let mark = decided
+            .or_else(|| self.consumed_through_now(&events, creation))
+            .map(|mark| mark.max(self.consumed_through));
+        self.consumed_through = mark.unwrap_or(self.consumed_through);
         if creation {
             for event in &events {
                 self.created_ahead.insert(event.correlation_id.clone());
@@ -1517,14 +1522,14 @@ impl OrchestratorDelivery {
     /// than the slot of the start of the step whose outcome it is, unless
     /// the delivery created the step ahead. `None` without speculative
     /// decisions, when no write carries one.
-    fn consumed_through_now(&mut self, events: &[NewEvent], creation: bool) -> Option<u64> {
+    fn consumed_through_now(&self, events: &[NewEvent], creation: bool) -> Option<u64> {
         let outcome = events.first().filter(|_| !creation);
         self.consumed_through_of(outcome.map_or("", |event| &event.correlation_id))
     }
 
     /// The mark of the outcome of `step`, or of a creation when empty, as
     /// [`Self::consumed_through_now`] has it.
-    pub(super) fn consumed_through_of(&mut self, step: &str) -> Option<u64> {
+    pub(super) fn consumed_through_of(&self, step: &str) -> Option<u64> {
         if !self.speculative_decisions() {
             return None;
         }
@@ -1543,11 +1548,11 @@ impl OrchestratorDelivery {
                     .and_then(|known| known.event_id.slot())
             })
             .unwrap_or(0);
-        self.consumed_through = self
-            .consumed_through
-            .max(self.committed_events() as u64)
-            .max(start);
-        Some(self.consumed_through)
+        Some(
+            self.consumed_through
+                .max(self.committed_events() as u64)
+                .max(start),
+        )
     }
 
     /// Reports whether the World answered a marked write without its mark.
@@ -1644,6 +1649,7 @@ impl OrchestratorDelivery {
             State::DrainBoundary(pass) => self.drained_boundary(now, *pass),
             State::DrainAfterPass => self.after_pass(now),
             State::DrainOutcomes | State::DrainFanOut => self.write_next_outcome(now),
+            State::DrainDiverged => self.replay_afresh(),
             State::DrainStopped => self
                 .run_ahead_failed(now)
                 .expect("a stopped run-ahead goes on once its last write is answered"),

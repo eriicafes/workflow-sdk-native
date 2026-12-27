@@ -5332,3 +5332,37 @@ for (const [file, title, answersRun] of [
     v.done({ type: 'ack' }, { memory: { consumed: { slot: 4 }, invocation: { messageId: 'msg_2', startedAt: NOW - 5, sent: [ids[1]], tooOld: [ids[0]] } } }).write('@workflow/core 5.13.0 runtime/spec9/creator-rules.js > stepsToReenqueue, invocationResends');
   }
 }
+
+// An outcome made while a write on the awaited path is unanswered goes
+// behind that write, whose event its mark then names: the workflow takes
+// that event first, and a mark made earlier could not name it.
+{
+  const executionContext = { workflowVm: 'node', allowSpeculativeDecisions: true };
+  const [[h, t], s1, s2] = drawsOf('hook', 'step', 'step');
+  const v = new Vector('orchestrator-outcome-behind-awaited-write', 'under speculative decisions, an outcome made while an awaited write is unanswered goes behind that write, and its mark names it', aheadStart({ capabilities: { batchOutcomeBarrier: true, consumedThrough: true } }));
+  v.speculative = true;
+  const before = [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })];
+  read(v, { executionContext }, before, 3);
+  v.replay(activation(createdJob(h)));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  v.replayed({ type: 'suspended' });
+  declareInline(v, [[s1, true], [s2, true]], 3, 3);
+  v.steps([...runStep(s1, 1, NOW), ...runStep(s2, 1, NOW)]);
+  // The first step's body wrote to its own run, so its outcome is awaited.
+  v.feed({ type: 'stepDone', stepId: s1, outcome: { type: 'completed', output: val('[8]') }, wroteToRun: true });
+  const first = newEvent('step_completed', completedData('[8]'), s1);
+  const [c] = v.calls(call.create(first, 5, 5));
+  v.feed({ type: 'stepDone', stepId: s2, outcome: { type: 'completed', output: val('[9]') } });
+  v.answer(c, eventResult(event('step_completed', first.data, NOW, s1)));
+  const second = { ...newEvent('step_completed', completedData('[9]'), s2), consumedThrough: 6 };
+  const [d] = v.calls(call.batch([second], 6, 6));
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[8]') }, { type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[9]') }));
+  v.replayed({ type: 'completed', output: val('[1]') });
+  v.answer(d, batchResult([{ ...event('step_completed', second.data, NOW, s2), consumedThrough: 6 }]));
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
+  const [e] = v.calls(call.create(end, 7, 7));
+  v.answer(e, eventResult(event('run_completed', end.data, NOW)));
+  v.done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; runtime/spec9/delivery.js > awaitedWritesInFlight`);
+}
