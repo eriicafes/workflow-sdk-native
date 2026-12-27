@@ -187,6 +187,15 @@
                   "deliveryCount": 1,
                   "decision": "run"
                 }
+              },
+              {
+                "level": "error",
+                "message": "Step function not registered, failing step",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                  "stepName": "charge"
+                }
               }
             ]
           }

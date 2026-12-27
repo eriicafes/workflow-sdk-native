@@ -390,6 +390,32 @@
               },
               {
                 "level": "debug",
+                "message": "Re-running an open inline step",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                  "starts": 1,
+                  "messageId": "msg_1",
+                  "deliveryCount": 1,
+                  "attempt": 1,
+                  "loopIteration": 1
+                }
+              },
+              {
+                "level": "warn",
+                "namespace": "step",
+                "message": "Step retry not run: the lease of a lock slot the run holds has passed",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                  "stepName": "charge",
+                  "attempt": 2,
+                  "fencingToken": 7,
+                  "leaseExpiresAt": "2025-03-26T10:15:14.076Z"
+                }
+              },
+              {
+                "level": "debug",
                 "message": "Starting workflow execution",
                 "attributes": {
                   "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",

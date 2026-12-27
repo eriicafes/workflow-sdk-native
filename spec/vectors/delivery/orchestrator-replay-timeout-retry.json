@@ -161,7 +161,20 @@
             "outcome": {
               "type": "retry",
               "message": "Workflow replay exceeded maximum duration (240s)"
-            }
+            },
+            "logs": [
+              {
+                "level": "warn",
+                "message": "Workflow replay exceeded timeout; retrying delivery",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "timeoutMs": 240000,
+                  "attempt": 3,
+                  "maxRetries": 3
+                }
+              }
+            ]
           }
         ]
       }

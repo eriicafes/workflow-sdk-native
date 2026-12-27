@@ -335,6 +335,18 @@
                   "eventCount": 2,
                   "executionMode": "replay"
                 }
+              },
+              {
+                "level": "error",
+                "message": "Error while running workflow",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "errorCode": "USER_ERROR",
+                  "errorName": "FatalError",
+                  "errorMessage": "queue.queue failed World validation: workflow/aws: a delivery due more than 1h ahead requires Config.Scheduler",
+                  "errorStack": "FatalError: queue.queue failed World validation: workflow/aws: a delivery due more than 1h ahead requires Config.Scheduler",
+                  "errorCause": "WorkflowWorldError: workflow/aws: a delivery due more than 1h ahead requires Config.Scheduler"
+                }
               }
             ]
           }

@@ -297,6 +297,19 @@
                   "decision": "fail",
                   "reason": "lock-lost"
                 }
+              },
+              {
+                "level": "warn",
+                "namespace": "step",
+                "message": "Step retry not run: the lease of a lock slot the run holds has passed",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                  "stepName": "charge",
+                  "attempt": 2,
+                  "fencingToken": 7,
+                  "leaseExpiresAt": "2025-03-26T10:15:14.076Z"
+                }
               }
             ]
           }

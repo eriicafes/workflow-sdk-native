@@ -33,6 +33,52 @@ use crate::protocol::worker::{
 };
 use crate::seed::RunSeed;
 
+/// An operation the workflow on the sandboxed engine holds open, as the
+/// SDK's QuickJS orchestrator logs it.
+pub(super) struct HeldOperation {
+    kind: &'static str,
+    correlation_id: String,
+    has_created_event: bool,
+    /// The step's registered name, of a step.
+    step: Option<String>,
+}
+
+impl HeldOperation {
+    fn of(operation: &SandboxOperation) -> Self {
+        let (kind, step) = match operation {
+            SandboxOperation::Step { step_id, .. } => ("step", Some(step_id.clone())),
+            SandboxOperation::Wait { .. } => ("wait", None),
+            SandboxOperation::Rate { .. } => ("rate", None),
+            SandboxOperation::Lock { .. } => ("lock", None),
+            SandboxOperation::LockRelease { .. } => ("lock_release", None),
+            SandboxOperation::Hook { .. } => ("hook", None),
+            SandboxOperation::Attribute { .. } => ("attribute", None),
+            SandboxOperation::HookDispose { .. } => ("hook_dispose", None),
+        };
+        HeldOperation {
+            kind,
+            correlation_id: operation.correlation_id().to_owned(),
+            has_created_event: operation.has_created_event(),
+            step,
+        }
+    }
+
+    fn record(&self) -> JsonValue {
+        let mut fields = vec![
+            ("type".to_owned(), self.kind.into()),
+            (
+                "correlationId".to_owned(),
+                self.correlation_id.clone().into(),
+            ),
+            ("hasCreatedEvent".to_owned(), self.has_created_event.into()),
+        ];
+        if let Some(step) = &self.step {
+            fields.push(("stepId".to_owned(), step.clone().into()));
+        }
+        JsonValue::Object(fields.into_iter().collect())
+    }
+}
+
 impl OrchestratorDelivery {
     /// Replays the run on its sandboxed engine: the events the workflow the
     /// host holds has not taken, or the whole log when it holds none or
@@ -103,6 +149,14 @@ impl OrchestratorDelivery {
         self.unseen_events = false;
         self.state = State::Replaying;
         let run = fed.is_none().then(|| Box::new(self.run().clone()));
+        if let Some(run) = &run {
+            let record = LogRecord::new(LogLevel::Debug, "QuickJS runtime: invoking VM")
+                .with("workflowRunId", run.run_id.0.clone())
+                .with("workflowId", run.workflow_name.clone())
+                .with("eventCount", events.len());
+            self.log(record);
+            self.vm_invoked = true;
+        }
         let tail_load = restore.is_some() && self.checkpoint_tail_loaded();
         Action::SandboxReplay(Box::new(SandboxAsk {
             engine,
@@ -173,6 +227,22 @@ impl OrchestratorDelivery {
             | SandboxResult::Completed { operations, .. }
             | SandboxResult::Failed { operations, .. } => operations,
         };
+        if std::mem::take(&mut self.vm_invoked) {
+            let suspended = matches!(result, SandboxResult::Suspended { .. });
+            let mut record = LogRecord::new(LogLevel::Debug, "QuickJS runtime: VM returned")
+                .with("workflowRunId", self.message.run_id.0.clone())
+                .with(
+                    "completed",
+                    matches!(result, SandboxResult::Completed { .. }),
+                )
+                .with("suspended", suspended)
+                .with("failed", matches!(result, SandboxResult::Failed { .. }));
+            if suspended {
+                record = record.with("pendingOpsCount", operations.len());
+            }
+            self.log(record);
+        }
+        self.sandbox_held = operations.iter().map(HeldOperation::of).collect();
         let ended = !matches!(result, SandboxResult::Suspended { .. });
         let mut pass = self.sandbox_pass(operations, ended)?;
         if let SandboxResult::Suspended {
@@ -214,6 +284,10 @@ impl OrchestratorDelivery {
                 None => self.declare(now, pass),
             },
             SandboxResult::Completed { output, .. } => {
+                self.info(
+                    "QuickJS runtime: workflow completed",
+                    vec![("workflowRunId", self.message.run_id.0.clone().into())],
+                );
                 let output = self.wrap_workflow_value(devalue_text(&output));
                 let end = EventKind::RunCompleted(RunCompletedData {
                     output: Some(output),
@@ -252,6 +326,32 @@ impl OrchestratorDelivery {
                 unreachable!("a divergence recovers above")
             }
         })
+    }
+
+    /// Logs that the delivery leaves a workflow on a sandboxed engine
+    /// suspended, and on what.
+    pub(super) fn log_sandbox_suspended(&mut self) {
+        if !self.sandboxed() {
+            return;
+        }
+        let mut held = std::mem::take(&mut self.sandbox_held);
+        // The SDK's VM took what the last pass wrote before it logs.
+        for held in held.iter_mut().filter(|held| !held.has_created_event) {
+            let mut events = self.log.events.iter();
+            held.has_created_event = events.any(|e| e.correlation_id == held.correlation_id);
+        }
+        let count = |kind| held.iter().filter(|held| held.kind == kind).count();
+        let operations = held.iter().map(HeldOperation::record).collect();
+        self.info(
+            "QuickJS runtime: workflow suspended",
+            vec![
+                ("workflowRunId", self.message.run_id.0.clone().into()),
+                ("inlineStepsExecuted", self.inline_started.into()),
+                ("pendingSteps", count("step").into()),
+                ("pendingWaits", count("wait").into()),
+                ("pendingOps", JsonValue::Array(operations)),
+            ],
+        );
     }
 
     /// The pass of what the workflow holds open: the operations the log

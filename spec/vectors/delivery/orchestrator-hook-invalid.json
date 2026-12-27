@@ -337,6 +337,18 @@
                   "eventCount": 2,
                   "executionMode": "replay"
                 }
+              },
+              {
+                "level": "error",
+                "message": "Error while running workflow",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "errorCode": "USER_ERROR",
+                  "errorName": "FatalError",
+                  "errorMessage": "createHook failed World validation: token too long",
+                  "errorStack": "FatalError: createHook failed World validation: token too long",
+                  "errorCause": "WorkflowWorldError: token too long"
+                }
               }
             ]
           }

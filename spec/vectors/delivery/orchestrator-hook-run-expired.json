@@ -335,6 +335,14 @@
                   "eventCount": 2,
                   "executionMode": "replay"
                 }
+              },
+              {
+                "level": "info",
+                "message": "Workflow run already completed, skipping hook",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "message": "run expired"
+                }
               }
             ]
           }

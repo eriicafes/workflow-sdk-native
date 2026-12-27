@@ -627,14 +627,17 @@ impl OrchestratorDelivery {
                     ..Default::default()
                 })
             }
-            AttemptResult::Failed(error) => EventKind::StepFailed(StepResultData {
-                step_name: run.name.clone(),
-                workflow_name: self.run().workflow_name.clone(),
-                attempt: run.attempt,
-                error: Some(self.wrap(devalue_text(&error))),
-                telemetry: step_telemetry(&run),
-                ..Default::default()
-            }),
+            AttemptResult::Failed { error, outlived } => {
+                self.log_outlived(&run, outlived);
+                EventKind::StepFailed(StepResultData {
+                    step_name: run.name.clone(),
+                    workflow_name: self.run().workflow_name.clone(),
+                    attempt: run.attempt,
+                    error: Some(self.wrap(devalue_text(&error))),
+                    telemetry: step_telemetry(&run),
+                    ..Default::default()
+                })
+            }
             AttemptResult::Retrying { .. } | AttemptResult::NotRun(_) => {
                 unreachable!("a delivery runs ahead of an attempt that ended its step")
             }

@@ -322,6 +322,19 @@
                   "decision": "fail",
                   "reason": "max-retries"
                 }
+              },
+              {
+                "level": "error",
+                "namespace": "step",
+                "message": "Step exceeded max retries",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                  "stepName": "charge",
+                  "attempt": 4,
+                  "maxRetries": 2,
+                  "lastStartedAt": "2025-03-26T10:15:07.226Z"
+                }
               }
             ]
           }

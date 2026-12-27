@@ -24,7 +24,7 @@ use super::{CHILD_RUN_COMPLETION_TOKEN_PREFIX, OrchestratorDelivery, State};
 use crate::delivery::Action;
 use crate::protocol::event::EventKind;
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::LingerTimes;
+use crate::protocol::worker::{LingerTimes, LogLevel, LogRecord};
 
 /// How long a delivery lingers on a background step when the limits leave
 /// it unset, as the SDK's `DEFAULT_ORCHESTRATOR_LINGER_MS`.
@@ -61,6 +61,8 @@ pub(super) struct Linger {
     kind: LingerKind,
     /// When the delivery last started waiting.
     since: Timestamp,
+    /// How long it waited so far, once it has.
+    waited: Option<u64>,
 }
 
 impl OrchestratorDelivery {
@@ -82,6 +84,7 @@ impl OrchestratorDelivery {
             until,
             kind,
             since: now,
+            waited: None,
         };
         if for_wait {
             let timers = self.arm_timers(now);
@@ -109,10 +112,16 @@ impl OrchestratorDelivery {
     /// Goes on after a linger's wait: another pass when the feed brought
     /// another writer's event or a wait fell due, more lingering until its
     /// end, and otherwise the delivery's end.
-    pub(super) fn lingered(&mut self, now: Timestamp, linger: Linger, log_grew: bool) -> Action {
+    pub(super) fn lingered(
+        &mut self,
+        now: Timestamp,
+        mut linger: Linger,
+        log_grew: bool,
+    ) -> Action {
         self.resume_budget(now);
-        self.add_linger_time(&linger, now);
+        self.add_linger_time(&mut linger, now);
         if log_grew {
+            self.log_lingered("Lingering delivery resumed", &linger);
             return self.read_after();
         }
         if self
@@ -120,21 +129,47 @@ impl OrchestratorDelivery {
             .iter()
             .any(|wait| wait.kind != super::timers::WaitKind::Rate)
         {
+            self.log_lingered("Lingering delivery resumed", &linger);
             return self.begin_pass(now);
         }
         if now.0 < linger.until.0 {
             return self.keep_lingering(now, linger);
         }
+        self.log_lingered("Lingering delivery found no new work", &linger);
         self.end_pass(now)
+    }
+
+    fn log_lingered(&mut self, message: &str, linger: &Linger) {
+        let kind = match linger.kind {
+            LingerKind::Wait => "wait",
+            LingerKind::Step => "step",
+            LingerKind::Hook => "hook",
+        };
+        let record = LogRecord::new(LogLevel::Debug, message)
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("kind", kind)
+            .with("lingeredMs", linger.waited.unwrap_or_default());
+        self.log(record);
     }
 
     /// Ends a linger whose feed went down: the delivery ends as it would
     /// have without lingering.
     pub(crate) fn feed_down(&mut self, now: Timestamp) -> Action {
         match std::mem::replace(&mut self.state, State::ReadRun) {
-            State::Lingering(linger) => {
+            State::Lingering(mut linger) => {
                 self.resume_budget(now);
-                self.add_linger_time(&linger, now);
+                // A feed that is down before the delivery waited at all was
+                // never up.
+                if linger.waited.is_none() && now == linger.since {
+                    let record =
+                        LogRecord::new(LogLevel::Debug, "Not lingering: live event feed is down")
+                            .with("workflowRunId", self.message.run_id.0.clone());
+                    self.log(record);
+                    return self.end_pass(now);
+                }
+                self.add_linger_time(&mut linger, now);
+                let message = "Lingering delivery ended: live event feed went down";
+                self.log_lingered(message, &linger);
                 self.end_pass(now)
             }
             _ => unreachable!("only a lingering orchestrator hears its feed went down"),
@@ -146,8 +181,9 @@ impl OrchestratorDelivery {
         self.linger_times
     }
 
-    fn add_linger_time(&mut self, linger: &Linger, now: Timestamp) {
+    fn add_linger_time(&mut self, linger: &mut Linger, now: Timestamp) {
         let ms = (now.0 - linger.since.0).max(0) as u64;
+        linger.waited = Some(linger.waited.unwrap_or_default() + ms);
         let times = self.linger_times.get_or_insert_with(LingerTimes::default);
         match linger.kind {
             LingerKind::Wait => times.wait += ms,

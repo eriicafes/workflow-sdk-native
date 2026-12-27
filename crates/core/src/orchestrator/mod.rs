@@ -69,7 +69,7 @@ use crate::protocol::world::{
 };
 use crate::seed::RunSeed;
 use crate::state::{StateContext, Write as StateWrite};
-use crate::step::step_retention;
+use crate::step::{start_refusal_record, step_retention};
 use hooks::{HookOptions, HookWrites, PassHook};
 use inline::InlineRun;
 pub use inline::{
@@ -394,6 +394,15 @@ pub(crate) struct OrchestratorDelivery {
     budget_since: Option<Timestamp>,
     /// Whether each event of the batch last written is an `attr_set`.
     batch_attributes: Vec<bool>,
+    /// How the run ends, once the delivery decided it.
+    ending: Option<Ending>,
+    /// The World rejected the log's cursor once.
+    cursor_rejected: bool,
+    /// The sandboxed engine was given a workflow to run, and what it did is
+    /// yet to be logged.
+    vm_invoked: bool,
+    /// What the workflow on the sandboxed engine last held open.
+    sandbox_held: Vec<sandbox::HeldOperation>,
     /// The steps whose `step_started` each event of the batch in flight
     /// writes, by the event's position.
     batch_items: Vec<(&'static str, String)>,
@@ -417,7 +426,7 @@ pub(crate) struct OrchestratorDelivery {
     /// The waiting lock calls one of this run's own writes handed a slot.
     own_handoffs: HashSet<String>,
     /// The wakes owed to other runs this delivery handed lock slots to.
-    lock_wakes: Vec<QueueInput>,
+    lock_wakes: Vec<crate::lock_tick::Wake>,
     /// The ticks the World named, to arm on the lock tick queue, at their
     /// grid points.
     lock_tick_arms: Vec<(crate::protocol::world::LockTickRef, String)>,
@@ -538,8 +547,8 @@ enum State {
     /// then ending with `outcome`.
     LockWakes {
         outcome: DeliveryOutcome,
-        /// How many of the sends are wakes; the rest arm lock ticks.
-        wakes: usize,
+        /// The wakes among the sends; the rest arm lock ticks.
+        wakes: Vec<crate::lock_tick::Wake>,
         /// The ticks the sends after the wakes arm, each with the lock call
         /// whose answer named it.
         ticks: Vec<(crate::protocol::world::LockTickRef, String)>,
@@ -556,7 +565,10 @@ enum State {
     /// Waiting for a hook write.
     WriteHooks(Box<HookWrites>),
     /// Waiting for the wakes of runs whose tokens a forced claim took.
-    WakeVictims(Box<HookWrites>),
+    WakeVictims {
+        writes: Box<HookWrites>,
+        wakes: Vec<hooks::VictimWake>,
+    },
     /// Waiting for a write of the record of an abort.
     WriteAborts(Box<HookWrites>),
     /// Waiting for the timer queued before the declarations, `chunks`.
@@ -578,7 +590,11 @@ enum State {
     AwaitingInline { until: Option<Timestamp> },
     /// Waiting for an inline attempt's outcome; `handoff` is the step's
     /// message to its next attempt, when it retries.
-    InlineOutcome { handoff: Option<Box<QueueInput>> },
+    InlineOutcome {
+        /// The step, when the outcome is its completion.
+        completed: Option<StepId>,
+        handoff: Option<Box<QueueInput>>,
+    },
     /// Waiting for the message that hands a retried inline step to step
     /// deliveries.
     HandOff,
@@ -663,6 +679,15 @@ enum State {
     /// Waiting for the run-ahead writes of a replay that diverged, then
     /// loads the run afresh.
     DrainDiverged,
+}
+
+/// How the delivery ends the run, for what it logs of the end's write.
+#[derive(Clone, Copy)]
+struct Ending {
+    completed: bool,
+    /// The SDK's QuickJS orchestrator writes the end, not the delivery
+    /// around it.
+    quickjs: bool,
 }
 
 /// The workflow the SDK holds, from the replay that started it through the
@@ -932,6 +957,10 @@ impl OrchestratorDelivery {
             budget_spent: 0,
             budget_since: Some(start.now),
             batch_attributes: Vec::new(),
+            ending: None,
+            cursor_rejected: false,
+            vm_invoked: false,
+            sandbox_held: Vec::new(),
             batch_items: Vec::new(),
             batch_single: false,
             start_refusals: HashMap::new(),
@@ -1255,6 +1284,15 @@ impl OrchestratorDelivery {
                 let next = page.cursor.filter(|_| page.has_more);
                 if next.is_some() && at_limit {
                     self.stopped_at_limit = true;
+                    self.info(
+                        "Event load stopped at the run event ceiling",
+                        vec![
+                            ("workflowRunId", self.message.run_id.0.clone().into()),
+                            ("totalEvents", self.log.events.len().into()),
+                            ("workflowEvents", self.workflow_events().into()),
+                            ("limit", self.event_limit().unwrap_or_default().into()),
+                        ],
+                    );
                 } else if let Some(cursor) = next {
                     self.state = State::ReadLog {
                         first: false,
@@ -1289,10 +1327,12 @@ impl OrchestratorDelivery {
                         self.state = State::Reroute;
                         return Action::Effects(vec![WorldCall::Queue(message)]);
                     }
-                    Guard::Fail(error) if self.key_error.is_none() => {
+                    Guard::Fail(failure) if self.key_error.is_none() => {
+                        let (error, record) = *failure;
+                        self.log(record);
                         return self.fail_mismatch(error);
                     }
-                    Guard::Fail(_) => {}
+                    Guard::Fail(..) => {}
                 }
                 if let Some(error) = self.key_error.take() {
                     return crate::delivery::retry_call("runs.getEncryptionKey", &error);
@@ -1445,8 +1485,9 @@ impl OrchestratorDelivery {
                 Action::Effects(vec![call])
             }
             State::WriteHooks(writes) => self.hook_written(now, *writes, results.next()),
-            // A run that is not woken reads its loss on its next orchestrator.
-            State::WakeVictims(writes) => self.write_hooks(now, *writes),
+            State::WakeVictims { writes, wakes } => {
+                self.victims_woken(now, *writes, wakes, results.collect())
+            }
             State::WriteAborts(writes) => self.abort_written(now, *writes, results.next()),
             State::Replaying => unreachable!("a replaying orchestrator waits for the SDK"),
             State::LoadCheckpoint => unreachable!("a loading orchestrator waits for the host"),
@@ -1504,15 +1545,29 @@ impl OrchestratorDelivery {
             | State::DrainFanOut => {
                 unreachable!("a draining orchestrator waits for its run-ahead writes")
             }
-            State::InlineOutcome { handoff } => {
-                self.inline_written(now, handoff.map(|message| *message), results.next())
+            State::InlineOutcome { completed, handoff } => {
+                let handoff = handoff.map(|message| *message);
+                self.inline_written(now, completed, handoff, results.next())
             }
             State::HandOff => match self.queued(results) {
                 Ok(()) => self.write_next_outcome(now),
                 Err(action) => action,
             },
             State::RecordUnawaited { mut rest, end } => {
-                if let Err(action) = self.written_batch(results.next(), true) {
+                let result = results.next();
+                // What the workflow left behind does not decide how the run
+                // ends: only the fence's refusal stops the run's end.
+                if let Some(Err(error)) = &result
+                    && error.sentinel != IN_BAND_SUPERSEDED
+                    && !self.batch_single
+                {
+                    self.batch_items.clear();
+                    self.batch_attributes.clear();
+                    self.log_drain_failed(error.message.clone());
+                    self.state = State::End;
+                    return Action::Effects(vec![self.create_event(*end)]);
+                }
+                if let Err(action) = self.written_batch(result, true) {
                     return action;
                 }
                 if rest.is_empty() {
@@ -1541,10 +1596,16 @@ impl OrchestratorDelivery {
                 _ => retry("runs.get returned no run"),
             },
             State::Reroute => match results.next() {
-                Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
+                Some(Ok(_)) => {
+                    self.log(affinity::rerouted(&self.start, self.run()));
+                    Action::Done(DeliveryOutcome::Ack)
+                }
                 Some(Err(error)) => match affinity::reroute_failed(&self.start, self.run(), &error)
                 {
-                    Some(failure) => self.fail_mismatch(failure),
+                    Some((failure, record)) => {
+                        self.log(record);
+                        self.fail_mismatch(failure)
+                    }
                     None => crate::delivery::retry_call("queue.queue", &error),
                 },
                 None => retry("queue.queue returned no result"),
@@ -1566,6 +1627,7 @@ impl OrchestratorDelivery {
                     Action::Done(DeliveryOutcome::Ack)
                 }
                 Some(Err(read)) if retryable(&read) => {
+                    self.warn_transient(&read);
                     crate::delivery::retry_call("runs.get", &read)
                 }
                 // A run still going, or one the World cannot read: the
@@ -1648,10 +1710,15 @@ impl OrchestratorDelivery {
             }
             // Another writer ended the run first.
             State::Mismatch | State::End => match results.next() {
-                Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
+                Some(Err(error)) if run_ended(&error) => {
+                    self.log_end_refused(&error);
+                    Action::Done(DeliveryOutcome::Ack)
+                }
                 Some(Err(error)) => crate::delivery::retry_call("events.create", &error),
                 Some(Ok(WorldResult::Event(result))) => {
-                    self.parent_notice = parent_notice(self.run(), &result.appended().kind);
+                    if !self.ended_otherwise(&result) {
+                        self.parent_notice = parent_notice(self.run(), &result.appended().kind);
+                    }
                     // The run's end released its lock slots: the delivery
                     // wakes the runs they went to as it ends.
                     self.merge(*result);
@@ -2177,6 +2244,19 @@ impl OrchestratorDelivery {
             events.push(self.new_event(kind, id.0.clone()));
         }
         for step in failed {
+            let error = step.input_error.as_ref();
+            let message = error
+                .and_then(|error| crate::devalue::Spliceable::parse(devalue_text(error)).ok())
+                .and_then(|error| error.error_message());
+            let record = LogRecord::new(
+                LogLevel::Warn,
+                "Step arguments failed to serialize; failing the step so the workflow can observe the error",
+            )
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("correlationId", step.id.0.clone())
+            .with("stepName", step.name.clone())
+            .with("error", message.unwrap_or_default());
+            self.log(record);
             events.extend(self.failed_step_events(step));
         }
         let created: Vec<(String, Timestamp)> = pass
@@ -2543,6 +2623,10 @@ impl OrchestratorDelivery {
     /// the workflow declared and never awaited, as the Workflow SDK does:
     /// nothing runs them.
     fn end_run(&mut self, now: Timestamp, pass: Pass, end: EventKind) -> Action {
+        self.ending = Some(Ending {
+            completed: matches!(end, EventKind::RunCompleted(_)),
+            quickjs: self.sandboxed(),
+        });
         let end = self.new_event(end, String::new());
         if Self::has_hook_writes(&pass) {
             return self.begin_hook_writes(now, pass, Some(end));
@@ -2632,6 +2716,20 @@ impl OrchestratorDelivery {
             ),
             "workflow-not-registered",
         );
+        if self.sandboxed() {
+            let record = LogRecord::new(LogLevel::Error, "QuickJS runtime: workflow failed")
+                .with("workflowRunId", self.message.run_id.0.clone())
+                .with("errorName", "WorkflowNotRegisteredError")
+                .with("errorMessage", error.message.clone())
+                .with("errorStack", error.stack())
+                .with("errorCode", "WORKFLOW_NOT_REGISTERED");
+            self.log(record);
+            self.ending = Some(Ending {
+                completed: false,
+                quickjs: true,
+            });
+            return self.write_run_failed(error, "WORKFLOW_NOT_REGISTERED");
+        }
         self.fail_run(error, "WORKFLOW_NOT_REGISTERED")
     }
 
@@ -2647,9 +2745,10 @@ impl OrchestratorDelivery {
         self.budget_since.get_or_insert(now);
     }
 
-    /// The replay budget spent by `now`.
-    fn budget_spent_by(&self, now: Timestamp) -> i64 {
-        self.budget_spent + self.budget_since.map_or(0, |since| now.0 - since.0)
+    /// Whether the replay budget is spent by `now`.
+    fn out_of_budget(&self, now: Timestamp) -> bool {
+        let running = self.budget_since.map_or(0, |since| now.0 - since.0);
+        self.budget_spent + running >= self.replay_timeout()
     }
 
     fn replay_timeout(&self) -> i64 {
@@ -2664,9 +2763,7 @@ impl OrchestratorDelivery {
     /// Ends a delivery that spent its replay budget: the queue delivers the
     /// message again while retries remain, and then the run fails.
     fn replay_timed_out(&mut self, now: Timestamp) -> Option<Action> {
-        let spent = self.budget_spent_by(now);
-        let limit = self.replay_timeout();
-        if spent < limit {
+        if !self.out_of_budget(now) {
             return None;
         }
         // The SDK's QuickJS orchestrator stops its loop on the budget and
@@ -2675,6 +2772,7 @@ impl OrchestratorDelivery {
             self.exit = Some("quickjs-continue".into());
             return Some(self.hand_off(now));
         }
+        let limit = self.replay_timeout();
         let seconds = limit as f64 / 1000.0;
         let attempt = self.start.meta.attempt.max(1);
         let retries = self
@@ -2683,10 +2781,32 @@ impl OrchestratorDelivery {
             .replay_timeout_max_retries
             .unwrap_or(REPLAY_TIMEOUT_MAX_RETRIES);
         if attempt <= retries {
+            let record = self.run_log(
+                LogLevel::Warn,
+                "Workflow replay exceeded timeout; retrying delivery",
+                vec![
+                    ("timeoutMs", limit.into()),
+                    ("attempt", attempt.into()),
+                    ("maxRetries", retries.into()),
+                ],
+            );
+            self.log(record);
             return Some(retry(format!(
                 "Workflow replay exceeded maximum duration ({seconds}s)"
             )));
         }
+        let record = self.run_log(
+            LogLevel::Error,
+            "Workflow replay exceeded timeout and max retries exceeded. Failing the run",
+            vec![
+                ("timeoutMs", limit.into()),
+                ("attempt", attempt.into()),
+                ("maxRetries", retries.into()),
+                ("errorCode", "REPLAY_TIMEOUT".into()),
+                ("errorAttribution", "sdk".into()),
+            ],
+        );
+        self.log(record);
         let error = ErrorRecord::typed(
             "FatalError",
             format!(
@@ -2770,20 +2890,46 @@ impl OrchestratorDelivery {
     /// failed to decrypt, as the SDK's `failRun` records it.
     fn fail_decryption(&mut self, error: &envelope::EnvelopeError) -> Action {
         let error = error.decryption_error();
-        let record = LogRecord::new(LogLevel::Error, "Error while running workflow").with_all([
-            ("workflowRunId", self.message.run_id.0.clone().into()),
-            ("errorCode", RUNTIME_ERROR.into()),
-            ("errorName", "RuntimeDecryptionError".into()),
-            ("errorMessage", error.message.clone().into()),
-            ("errorStack", error.stack().into()),
-        ]);
-        self.log(record);
         self.pass = None;
         self.fail_run(error, RUNTIME_ERROR)
     }
 
-    /// Fails the run with an error of the core's own, in-band.
+    /// Fails the run with an error of the core's own, in-band, logging it
+    /// before its write as the SDK's `failRun` does.
     fn fail_run(&mut self, error: ErrorRecord, code: &str) -> Action {
+        self.fail_run_with(error, code, Vec::new())
+    }
+
+    /// Fails the run as [`Self::fail_run`] does, logging `fields` with the
+    /// error.
+    fn fail_run_with(
+        &mut self,
+        error: ErrorRecord,
+        code: &str,
+        mut fields: Vec<(&str, JsonValue)>,
+    ) -> Action {
+        let name = error.name.clone().unwrap_or_else(|| error.r#type.clone());
+        fields.extend([
+            ("workflowRunId", self.message.run_id.0.clone().into()),
+            ("errorCode", code.into()),
+            ("errorName", name.into()),
+            ("errorMessage", error.message.clone().into()),
+            ("errorStack", error.stack().into()),
+        ]);
+        // The SDK's `formatErrorCauseChain`: the error it wraps.
+        if let Some(Cause::Record(cause)) = error.cause.as_deref() {
+            let name = cause.name.as_ref().unwrap_or(&cause.r#type);
+            fields.push(("errorCause", format!("{name}: {}", cause.message).into()));
+        }
+        self.log(LogRecord::new(LogLevel::Error, "Error while running workflow").with_all(fields));
+        self.ending = Some(Ending {
+            completed: false,
+            quickjs: false,
+        });
+        self.write_run_failed(error, code)
+    }
+
+    fn write_run_failed(&mut self, error: ErrorRecord, code: &str) -> Action {
         let error = self.wrap(error.to_devalue().as_bytes());
         let kind = EventKind::RunFailed(RunFailedData {
             error: Some(error),
@@ -3072,21 +3218,10 @@ impl OrchestratorDelivery {
             ids.join(", "),
             cause.message
         );
-        let cause_link = format!("ReplayDivergenceError: {}", cause.message);
         let error = ErrorRecord::runtime("CorruptedEventLogError", message, "corrupted-event-log")
             .with_cause(cause);
-        fields.extend([
-            ("workflowRunId", self.message.run_id.0.clone().into()),
-            ("errorCode", "CORRUPTED_EVENT_LOG".into()),
-            ("errorName", "CorruptedEventLogError".into()),
-            ("errorMessage", error.message.clone().into()),
-            ("errorStack", error.stack().into()),
-            // The SDK's `formatErrorCauseChain`: the divergence it wraps.
-            ("errorCause", cause_link.into()),
-        ]);
-        self.log(LogRecord::new(LogLevel::Error, "Error while running workflow").with_all(fields));
         self.divergence_report = Some((report, true));
-        self.fail_run(error, "CORRUPTED_EVENT_LOG")
+        self.fail_run_with(error, "CORRUPTED_EVENT_LOG", fields)
     }
 
     /// Returns the divergence of a replay that left a declaration of the log
@@ -3141,6 +3276,16 @@ impl OrchestratorDelivery {
     pub(super) fn run_found(&mut self, run: Run) -> Action {
         if run.status.is_terminal() {
             self.found_ended();
+            self.info(
+                "Workflow already completed or failed, skipping",
+                vec![
+                    ("workflowRunId", self.message.run_id.0.clone().into()),
+                    (
+                        "status",
+                        crate::rules::errors::status_name(run.status).into(),
+                    ),
+                ],
+            );
             return Action::Done(DeliveryOutcome::Ack);
         }
         // Past the most deliveries, a run of an earlier spec fails as its
@@ -3160,6 +3305,16 @@ impl OrchestratorDelivery {
             && run.spec_version != 0
             && run.spec_version < SINGLE_ORCHESTRATOR_SPEC
         {
+            let mut record = LogRecord::new(
+                LogLevel::Warn,
+                "Delivery reached the orchestrator of another spec version than its run's; handing it on",
+            )
+            .with("workflowRunId", run.run_id.0.clone())
+            .with("runSpecVersion", run.spec_version);
+            if self.message.run_spec_version != 0 {
+                record = record.with("messageRunSpecVersion", self.message.run_spec_version);
+            }
+            self.log(record);
             let message = self.queue_input(
                 &run.workflow_name,
                 WorkflowInvokePayload {
@@ -3380,7 +3535,28 @@ impl OrchestratorDelivery {
     ) -> Action {
         let page = match result {
             Some(Ok(WorldResult::Events(page))) => page,
-            Some(Err(error)) => return crate::delivery::retry_call("events.list", &error),
+            // A cursor the World rejects reads the whole log, once.
+            Some(Err(error))
+                if error.code == WorldErrorCode::InvalidArgument && !self.cursor_rejected =>
+            {
+                self.cursor_rejected = true;
+                let record = LogRecord::new(
+                    LogLevel::Warn,
+                    "Event cursor was rejected; retrying with a full event reload.",
+                )
+                .with("workflowRunId", self.message.run_id.0.clone());
+                self.log(record);
+                if self.channel_busy() {
+                    return self.drain_channel(State::DrainDiverged);
+                }
+                return self.replay_afresh();
+            }
+            Some(Err(error)) => {
+                if retryable(&error) {
+                    self.log_transient(&error);
+                }
+                return crate::delivery::retry_call("events.list", &error);
+            }
             _ => return retry("events.list returned no events"),
         };
         if page.max_events.is_some() {
@@ -3534,6 +3710,7 @@ impl OrchestratorDelivery {
                 code: WorldErrorCode::DeadlineExceeded,
                 ..crate::rules::errors::world_error(504, "TIMEOUT", message.clone())
             };
+            self.log_transient(&error);
             return Some(Action::Done(DeliveryOutcome::Retry {
                 message,
                 error: Some(Box::new(WorldError {
@@ -3633,6 +3810,10 @@ impl OrchestratorDelivery {
             }
             if attributes.get(index).copied().unwrap_or(false) {
                 if error.sentinel == ENTITY_CONFLICT {
+                    if !self.sandboxed() {
+                        let message = "Workflow attribute event already exists, continuing";
+                        self.log_conflict(message, &items[index].1, &error);
+                    }
                     self.reload_log = true;
                     continue;
                 }
@@ -3641,6 +3822,14 @@ impl OrchestratorDelivery {
                     continue;
                 }
             } else if drain && run_ended(&error) {
+                if !self.sandboxed() {
+                    let message = if items[index].0 == "wait_created" {
+                        "Wait not recorded by the drain, continuing"
+                    } else {
+                        "Step not recorded by the drain, continuing"
+                    };
+                    self.log_conflict(message, &items[index].1, &error);
+                }
                 continue;
             } else if error.sentinel != IN_BAND_SUPERSEDED {
                 match self.item_refused(error, &items, index) {
@@ -3652,6 +3841,17 @@ impl OrchestratorDelivery {
             refusal = Some(Ok(error));
         }
         match refusal {
+            Some(refusal) if drain => {
+                let message = match refusal {
+                    Ok(error) if error.sentinel == IN_BAND_SUPERSEDED => {
+                        return Err(self.superseded(&error));
+                    }
+                    Ok(error) => error.message,
+                    Err(failure) => failure.message,
+                };
+                self.log_drain_failed(message);
+                Ok(())
+            }
             Some(Ok(error)) => Err(self.refused(call, &error)),
             Some(Err(failure)) => Err(self.fail_run(failure, USER_ERROR)),
             None => Ok(()),
@@ -3677,7 +3877,12 @@ impl OrchestratorDelivery {
         let start = (items[index].0 == STEP_STARTED).then_some(items[index].1.as_str());
         if !single {
             let status = crate::rules::errors::status(&error);
-            let record = LogRecord::new(LogLevel::Warn, "Suspension batch item was not committed")
+            let message = if self.sandboxed() {
+                "QuickJS runtime: creation batch item refused"
+            } else {
+                "Suspension batch item was not committed"
+            };
+            let record = LogRecord::new(LogLevel::Warn, message)
                 .with("workflowRunId", self.message.run_id.0.clone())
                 .with("eventType", items[index].0)
                 .with("correlationId", items[index].1.clone())
@@ -3725,17 +3930,13 @@ impl OrchestratorDelivery {
         if throttled {
             let after = error.retry_after.map_or(1000, |after| after.0.max(1000));
             self.throttled = self.throttled.max(Some(Millis(after)));
-            if error.sentinel != "too_early" {
-                self.info(
-                    "Throttled on step_started, deferring",
-                    vec![("retryAfterSeconds", after.div_ceil(1000).into())],
-                );
-            }
         } else if error.sentinel == RUN_EXPIRED {
             self.run_gone = true;
         } else {
             return false;
         }
+        let record = start_refusal_record(&self.message.run_id.0, step, error);
+        self.logs.extend(record);
         self.inline_queue.retain(|run| run.id.0 != step);
         true
     }
@@ -3834,6 +4035,7 @@ impl OrchestratorDelivery {
             return self.superseded(error);
         }
         if retryable(error) {
+            self.log_transient(error);
             return crate::delivery::retry_call(call, error);
         }
         if run_ended(error) {
@@ -3870,19 +4072,102 @@ impl OrchestratorDelivery {
         } else {
             USER_ERROR
         };
-        let error = world_error(error);
-        // As the SDK's `failRun` logs the failure before its write.
-        let name = error.name.clone().unwrap_or_else(|| error.r#type.clone());
-        self.log(
-            LogRecord::new(LogLevel::Error, "Error while running workflow").with_all([
-                ("workflowRunId", self.message.run_id.0.clone().into()),
-                ("errorCode", code.into()),
+        self.fail_run(world_error(error), code)
+    }
+
+    /// Logs a World failure that ends a replay on `node` with a redelivery,
+    /// as the SDK's replay does before it throws it. A read or write before
+    /// the first replay throws without a log.
+    pub(super) fn log_transient(&mut self, error: &WorldError) {
+        if self.passes > 0 && !self.sandboxed() {
+            self.warn_transient(error);
+        }
+    }
+
+    fn warn_transient(&mut self, error: &WorldError) {
+        let record = world_error(error);
+        let name = record.name.unwrap_or(record.r#type);
+        let record = self.run_log(
+            LogLevel::Warn,
+            "Transient world error during replay; redelivering via queue instead of failing the run",
+            vec![
                 ("errorName", name.into()),
                 ("errorMessage", error.message.clone().into()),
-                ("errorStack", error.stack().into()),
-            ]),
+                ("deliveryAttempt", self.start.meta.attempt.into()),
+            ],
         );
-        self.fail_run(error, code)
+        self.log(record);
+    }
+
+    /// Logs that the World refused the run's end because the run had ended.
+    fn log_end_refused(&mut self, error: &WorldError) {
+        let Some(ending) = self.ending else { return };
+        let run = ("workflowRunId", self.message.run_id.0.clone().into());
+        if ending.quickjs {
+            let message = if ending.completed {
+                "Workflow already finished, skipping run_completed"
+            } else {
+                "Workflow already finished, skipping run_failed"
+            };
+            self.log(LogRecord::new(LogLevel::Warn, message).with_all([run]));
+            return;
+        }
+        let message = if ending.completed {
+            "Tried completing workflow run, but run has already finished."
+        } else {
+            "Tried failing workflow run, but run has already finished."
+        };
+        self.info(
+            message,
+            vec![run, ("message", error.message.clone().into())],
+        );
+    }
+
+    /// Whether another writer's end came before the one the World just
+    /// recorded, by the run it answered with: the first in the log decides
+    /// the run, so its parent hears of that one alone. The SDK's QuickJS
+    /// engine doesn't look.
+    fn ended_otherwise(&mut self, result: &EventResult) -> bool {
+        let Some(ending) = self.ending.filter(|ending| !ending.quickjs) else {
+            return false;
+        };
+        let expected = if ending.completed {
+            Status::Completed
+        } else {
+            Status::Failed
+        };
+        let Some(run) = result.run.as_ref().filter(|run| run.status != expected) else {
+            return false;
+        };
+        if ending.completed {
+            self.info(
+                "Run reached another terminal state first; not dispatching completion hooks",
+                vec![
+                    ("workflowRunId", self.message.run_id.0.clone().into()),
+                    (
+                        "status",
+                        crate::rules::errors::status_name(run.status).into(),
+                    ),
+                ],
+            );
+        }
+        true
+    }
+
+    /// Logs that what the workflow left behind could not be recorded as its
+    /// run ended.
+    pub(super) fn log_drain_failed(&mut self, message: String) {
+        let text = match self.ending {
+            Some(Ending { quickjs: true, .. }) => "QuickJS runtime: terminal drain failed",
+            Some(Ending {
+                completed: true, ..
+            }) => "Failed to drain pending queue items for completed workflow run",
+            _ => "Failed to drain pending queue items for failed workflow run",
+        };
+        let record = LogRecord::new(LogLevel::Warn, text)
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("message", message);
+        self.log(record);
     }
 
     /// Takes the answer of one in-band write: advances the in-band count by

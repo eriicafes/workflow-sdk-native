@@ -256,6 +256,19 @@
                   "attempt": 49,
                   "maxDeliveries": 48
                 }
+              },
+              {
+                "level": "error",
+                "namespace": "step",
+                "message": "Step message exceeded max deliveries without starting",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                  "stepName": "charge",
+                  "errorCode": "MAX_DELIVERIES_EXCEEDED",
+                  "deliveries": 49,
+                  "maxDeliveries": 48
+                }
               }
             ]
           }

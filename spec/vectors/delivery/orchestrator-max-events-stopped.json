@@ -233,6 +233,29 @@
                 "error": "enN0ZCi1L/1gagMVDQAWWVAzgClJBzMwV042OZ8xwT+tNbKlbES23EvQJo3IJQIZS6HeG2SpeLxDx1qMbGlkJvRWGR0NRQBBAEEA0bFIuivU10NeeyL4HGrpUnUiC+7VaRFJhlIeMCyNUo7pKEVAoyInm5USoFH6SGZ1SmlolLpc5UCZYFAUfBAuVEREm3QFD2Iplw81g5zROISByGExwb4z5I9luxEuj33tGx/e9DLoFSRMJkCYrASA5tT2zvNqD/rjtXOzhW+Ehypd3/Dn3QX56HIPPm/JaUSvML82W4uPJJuk8B2fusgKzxvhUogzzA2z+Z1Qv1fdPsimVXZm0GAAo6HA4YCgwIEHB4fyJQu6AxNv1MJLJJ0CQlVMupho8aJQNCx1Q2/YeYtChMlKMKsxyPnrZVfWJL4iaTqxzoXajcCZpRJGQ1KNzkwzx9qXbjEkIDBCY5y0G/kZkooaAqx9r70gQFJSZoXC83WWNot83V3RQDFCBna9ApAZzjd8bwrLVBdBvuUlEQiUez1swZRE6grN4BA3wneji8e4uVk88yujhLf5edzA5/ksGY0C",
                 "errorCode": "MAX_EVENTS_EXCEEDED"
               }
+            ],
+            "logs": [
+              {
+                "level": "info",
+                "message": "Event load stopped at the run event ceiling",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "totalEvents": 2,
+                  "workflowEvents": 2,
+                  "limit": 2
+                }
+              },
+              {
+                "level": "error",
+                "message": "Error while running workflow",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "errorCode": "MAX_EVENTS_EXCEEDED",
+                  "errorName": "MaxEventsExceededError",
+                  "errorMessage": "Workflow exceeded the maximum of 2 events per run (its event log holds at least 2 events)\n├▶ hint: Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with. Alternatively, split the work into child workflows.\n╰▶ docs: https://workflow-sdk.dev/err/max-events-exceeded",
+                  "errorStack": "MaxEventsExceededError: Workflow exceeded the maximum of 2 events per run (its event log holds at least 2 events)\n├▶ hint: Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with. Alternatively, split the work into child workflows.\n╰▶ docs: https://workflow-sdk.dev/err/max-events-exceeded"
+                }
+              }
             ]
           }
         ]

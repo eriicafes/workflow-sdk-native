@@ -196,7 +196,22 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "logs": [
+              {
+                "level": "warn",
+                "message": "Workflow run received by a deployment it is not pinned to; re-routing to its own deployment",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "pinnedDeploymentId": "dpl_a",
+                  "actualDeploymentId": "dpl_b",
+                  "retryCount": 0,
+                  "maxRetries": 3,
+                  "attempt": 1,
+                  "delaySeconds": 1
+                }
+              }
+            ]
           }
         ]
       }

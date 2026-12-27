@@ -66,7 +66,18 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "logs": [
+              {
+                "level": "error",
+                "message": "The World refused a lock tick; dropping it",
+                "attributes": {
+                  "lockTickId": "q:db",
+                  "messageId": "msg_tick",
+                  "error": "unknown tick"
+                }
+              }
+            ]
           }
         ]
       }

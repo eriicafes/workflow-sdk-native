@@ -97,6 +97,18 @@ impl Spliceable {
     /// Returns the stack of an error the value holds: the non-empty string
     /// the `stack` key of a typed value such as `["Error", i]` refers to.
     pub fn error_stack(&self) -> Option<String> {
+        self.error_text("\"stack\"")
+            .filter(|stack| !stack.is_empty())
+    }
+
+    /// Returns the message of an error the value holds.
+    pub fn error_message(&self) -> Option<String> {
+        self.error_text("\"message\"")
+    }
+
+    /// Returns the string the quoted `key` of the error the value holds
+    /// refers to.
+    fn error_text(&self, key: &str) -> Option<String> {
         let Root::Items(items) = &self.root else {
             return None;
         };
@@ -112,14 +124,13 @@ impl Spliceable {
         let Some(Node::Object(entries)) = item(items, *object) else {
             return None;
         };
-        let (_, Node::Int(_, stack)) = entries.iter().find(|(key, _)| key == "\"stack\"")? else {
+        let (_, Node::Int(_, text)) = entries.iter().find(|(name, _)| name == key)? else {
             return None;
         };
-        let Some(Node::Leaf(stack)) = item(items, *stack) else {
+        let Some(Node::Leaf(text)) = item(items, *text) else {
             return None;
         };
-        let stack: String = serde_json::from_str(stack).ok()?;
-        (!stack.is_empty()).then_some(stack)
+        serde_json::from_str(text).ok()
     }
 
     /// Appends the value's items to `items` as devalue flattens a value

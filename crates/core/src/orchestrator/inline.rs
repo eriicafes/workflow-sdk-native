@@ -14,7 +14,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::{OrchestratorDelivery, State, Then, carried_input, latency, step_message_key};
+use super::{
+    OrchestratorDelivery, RUN_EXPIRED, State, Then, carried_input, latency, step_message_key,
+};
 use crate::delivery::StepCompletion;
 use crate::delivery::run_context;
 use crate::delivery::{Action, Appended, delay_seconds, devalue_text, retry};
@@ -26,13 +28,13 @@ use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::{QueueInput, QueueOptions, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
-use crate::protocol::worker::{InlinePolicy, StepInvocation, StepOutcome};
+use crate::protocol::worker::{InlinePolicy, LogLevel, LogRecord, StepInvocation, StepOutcome};
 use crate::protocol::world::{EventsGetInput, WorldCall, WorldError, WorldResult};
 use crate::state::StepState;
 use crate::step::{
-    AttemptResult, DEFAULT_MAX_RETRIES, attempt_result, exceeded_retries,
-    is_unserializable_step_input, not_registered, start_not_confirmed, step_retention, thrown,
-    unreadable_state, unserializable_arguments,
+    AttemptResult, DEFAULT_MAX_RETRIES, attempt_result, exceeded_retries, exceeded_retries_record,
+    is_unserializable_step_input, not_registered, not_registered_record, retry_outlives, run_gone,
+    start_not_confirmed, step_retention, thrown, unreadable_state, unserializable_arguments,
 };
 
 /// How many new steps an orchestrator runs inline at once when the host sets no
@@ -209,7 +211,22 @@ impl OrchestratorDelivery {
                 decided: None,
             });
         }
+        let node = !self.sandboxed();
         for run in open {
+            if node && run.attempt > 1 {
+                let meta = &self.start.meta;
+                let mut record = LogRecord::new(LogLevel::Debug, "Re-running an open inline step")
+                    .with("workflowRunId", self.message.run_id.0.clone())
+                    .with("correlationId", run.id.0.clone())
+                    .with("starts", run.attempt - 1)
+                    .with("messageId", meta.message_id.clone())
+                    .with("deliveryCount", meta.delivery_count)
+                    .with("attempt", meta.attempt);
+                if let Some(id) = &meta.request_id {
+                    record = record.with("requestId", id.clone());
+                }
+                self.log(record.with("loopIteration", self.passes));
+            }
             self.ran_inline.insert(run.id.0.clone());
             self.inline_queue.push_back(run);
         }
@@ -246,6 +263,8 @@ impl OrchestratorDelivery {
                 .any(|step| step.name == run.name)
             {
                 let error = not_registered(&run.name);
+                let run_id = &self.message.run_id.0;
+                self.log(not_registered_record(run_id, &run.id.0, &run.name));
                 return self.write_inline_failure(&run, error.to_devalue().into_bytes(), false);
             }
             if is_unserializable_step_input(&run.input) {
@@ -261,6 +280,8 @@ impl OrchestratorDelivery {
                 let lost = super::locks::lost_lock_at_retry(events, &run.id.0, now);
                 if let Some(lost) = lost {
                     let error = lost.error().to_devalue().into_bytes();
+                    let run_id = &self.message.run_id.0;
+                    self.log(lost.record(run_id, &run.id.0, &run.name, run.attempt));
                     return self.write_inline_failure(&run, error, false);
                 }
             }
@@ -271,6 +292,14 @@ impl OrchestratorDelivery {
                     .map(|event| event.created_at)
                     .last();
                 let error = exceeded_retries(&run.name, max_retries, run.attempt, last_started_at);
+                self.log(exceeded_retries_record(
+                    &self.message.run_id.0,
+                    &run.id.0,
+                    &run.name,
+                    run.attempt,
+                    max_retries,
+                    last_started_at,
+                ));
                 return self.write_inline_failure(&run, error.to_devalue().into_bytes(), false);
             }
             if run.started {
@@ -699,7 +728,8 @@ impl OrchestratorDelivery {
                 });
                 self.write_inline_outcome(&run, kind, false, None)
             }
-            AttemptResult::Failed(error) => {
+            AttemptResult::Failed { error, outlived } => {
+                self.log_outlived(&run, outlived);
                 self.write_inline_failure(&run, devalue_text(&error).to_vec(), true)
             }
             AttemptResult::Retrying { .. } if self.channel_busy() => {
@@ -752,9 +782,15 @@ impl OrchestratorDelivery {
     pub(super) fn inline_written(
         &mut self,
         now: Timestamp,
+        completed: Option<StepId>,
         handoff: Option<QueueInput>,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
+        if let (Some(step), Some(Err(error))) = (&completed, &result)
+            && error.sentinel == RUN_EXPIRED
+        {
+            self.log(run_gone(&self.message.run_id.0, &step.0, error));
+        }
         if self.draining.is_some() {
             // The run has ended: nothing runs the step's retry, and the
             // delivery's end stands whatever the World answered.
@@ -938,6 +974,15 @@ impl OrchestratorDelivery {
         self.write_inline_outcome(run, kind, after_step_body, None)
     }
 
+    /// Logs that an attempt failed its step because its retry, due at
+    /// `outlived`, would come after its message expired.
+    pub(super) fn log_outlived(&mut self, run: &InlineRun, outlived: Option<Timestamp>) {
+        if let Some(retry_at) = outlived {
+            let run_id = &self.message.run_id.0;
+            self.log(retry_outlives(run_id, &run.name, run.attempt, retry_at));
+        }
+    }
+
     fn write_inline_outcome(
         &mut self,
         run: &InlineRun,
@@ -945,12 +990,14 @@ impl OrchestratorDelivery {
         after_step_body: bool,
         handoff: Option<QueueInput>,
     ) -> Action {
+        let completed = matches!(kind, EventKind::StepCompleted(_)).then(|| run.id.clone());
         let event = self.new_event(kind, run.id.0.clone());
         let mut call = self.event_call(event);
         if let WorldCall::EventsCreate(input) = &mut call {
             input.options.after_step_body = after_step_body;
         }
         self.state = State::InlineOutcome {
+            completed,
             handoff: handoff.map(Box::new),
         };
         Action::Effects(vec![call])

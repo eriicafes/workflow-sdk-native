@@ -432,6 +432,15 @@
               },
               {
                 "level": "debug",
+                "message": "Lingering delivery resumed",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "kind": "step",
+                  "lingeredMs": 300
+                }
+              },
+              {
+                "level": "debug",
                 "message": "Starting workflow execution",
                 "attributes": {
                   "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",

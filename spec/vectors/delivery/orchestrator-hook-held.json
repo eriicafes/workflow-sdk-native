@@ -380,6 +380,23 @@
                   "eventCount": 2,
                   "executionMode": "replay"
                 }
+              },
+              {
+                "level": "info",
+                "message": "Hook already exists, continuing",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "message": "hook exists"
+                }
+              },
+              {
+                "level": "info",
+                "message": "Hook not found for disposal, continuing",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "message": "hook not found"
+                }
               }
             ]
           }

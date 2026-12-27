@@ -340,6 +340,18 @@
                   "eventCount": 2,
                   "executionMode": "replay"
                 }
+              },
+              {
+                "level": "error",
+                "message": "Error while running workflow",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "errorCode": "USER_ERROR",
+                  "errorName": "FatalError",
+                  "errorMessage": "experimental_lock() call was refused by the World: lock call was already asked for with another key",
+                  "errorStack": "FatalError: experimental_lock() call was refused by the World: lock call was already asked for with another key",
+                  "errorCause": "WorkflowWorldError: lock call was already asked for with another key"
+                }
               }
             ]
           }

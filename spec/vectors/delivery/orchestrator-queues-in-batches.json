@@ -1449,6 +1449,17 @@
                   "eventCount": 2,
                   "executionMode": "replay"
                 }
+              },
+              {
+                "level": "warn",
+                "message": "Transient world error during replay; redelivering via queue instead of failing the run",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "errorName": "WorkflowWorldError",
+                  "errorMessage": "queue is down",
+                  "deliveryAttempt": 1
+                }
               }
             ]
           }

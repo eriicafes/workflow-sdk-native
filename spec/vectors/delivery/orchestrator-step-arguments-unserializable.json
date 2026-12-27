@@ -468,6 +468,16 @@
                 }
               },
               {
+                "level": "warn",
+                "message": "Step arguments failed to serialize; failing the step so the workflow can observe the error",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "stepName": "charge",
+                  "error": "Failed to serialize step arguments\n╰▶ hint: Ensure you're passing workflow serializable types. Check the serialization docs to see what's serializable: https://workflow-sdk.dev/docs/foundations/serialization"
+                }
+              },
+              {
                 "level": "debug",
                 "message": "Starting workflow execution",
                 "attributes": {

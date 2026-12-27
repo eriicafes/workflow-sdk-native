@@ -279,6 +279,15 @@
                   "eventCount": 3,
                   "executionMode": "replay"
                 }
+              },
+              {
+                "level": "debug",
+                "message": "Lingering delivery ended: live event feed went down",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "kind": "step",
+                  "lingeredMs": 100
+                }
               }
             ]
           }

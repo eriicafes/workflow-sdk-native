@@ -485,7 +485,47 @@
               "workflow.run_ahead.repairs": 0
             },
             "exitReason": "quickjs-continue",
-            "handoff": true
+            "handoff": true,
+            "logs": [
+              {
+                "level": "debug",
+                "message": "QuickJS runtime: invoking VM",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowId": "order",
+                  "eventCount": 2
+                }
+              },
+              {
+                "level": "debug",
+                "message": "QuickJS runtime: VM returned",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "completed": false,
+                  "suspended": true,
+                  "failed": false,
+                  "pendingOpsCount": 1
+                }
+              },
+              {
+                "level": "info",
+                "message": "QuickJS runtime: workflow suspended",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "inlineStepsExecuted": 1,
+                  "pendingSteps": 1,
+                  "pendingWaits": 0,
+                  "pendingOps": [
+                    {
+                      "type": "step",
+                      "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                      "hasCreatedEvent": false,
+                      "stepId": "charge"
+                    }
+                  ]
+                }
+              }
+            ]
           }
         ]
       }

@@ -447,6 +447,16 @@
                   "eventCount": 3,
                   "executionMode": "replay"
                 }
+              },
+              {
+                "level": "debug",
+                "message": "Republished the wake of a force-claimed hook victim",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "victimRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH",
+                  "victimWake": "published"
+                }
               }
             ]
           }

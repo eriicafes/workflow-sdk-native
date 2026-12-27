@@ -126,7 +126,20 @@
             },
             "attributes": {
               "workflow.step.dispatch_prologue": "runs_get"
-            }
+            },
+            "logs": [
+              {
+                "level": "error",
+                "message": "Workflow run kept arriving at a deployment it is not pinned to after re-routing; failing the run",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "pinnedDeploymentId": "dpl_a",
+                  "actualDeploymentId": "dpl_b",
+                  "retryCount": 3,
+                  "maxRetries": 3
+                }
+              }
+            ]
           }
         ]
       }

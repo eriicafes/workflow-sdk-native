@@ -17,7 +17,7 @@ use crate::protocol::queue::{
     lock_tick_queue_name,
 };
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{DeliveryOutcome, DeliveryStart};
+use crate::protocol::worker::{DeliveryOutcome, DeliveryStart, LogLevel, LogRecord};
 use crate::protocol::world::{
     LockHandoff, LockTickParams, LockTickRef, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
@@ -33,13 +33,17 @@ pub(crate) struct LockTickDelivery {
     deployment_id: String,
     /// The queue prefix of the delivery's queue.
     prefix: String,
+    message_id: String,
     state: State,
+    /// What the host logs.
+    logs: Vec<LogRecord>,
 }
 
 enum State {
     Tick,
     /// Waiting for the wakes, then the re-arm when there is one.
     Wakes {
+        wakes: Vec<Wake>,
         rearm: Option<Timestamp>,
     },
     Rearm,
@@ -53,10 +57,18 @@ impl LockTickDelivery {
             tick,
             prefix: delivery_prefix(&start).to_owned(),
             deployment_id: start.deployment_id,
+            message_id: start.meta.message_id,
             state: State::Tick,
+            logs: Vec::new(),
         };
         // A World that runs no ticks has nothing to run.
         if !lock_ticks {
+            let record = LogRecord::new(
+                LogLevel::Warn,
+                "Dropping a lock tick: this World runs no lock ticks",
+            );
+            let record = delivery.log_context(record);
+            delivery.logs.push(record);
             return (delivery, Action::Done(DeliveryOutcome::Ack));
         }
         let call = WorldCall::LocksTick(LockTickParams {
@@ -65,6 +77,17 @@ impl LockTickDelivery {
         });
         delivery.state = State::Tick;
         (delivery, Action::Effects(vec![call]))
+    }
+
+    /// Takes the records the host logs.
+    pub(crate) fn take_logs(&mut self) -> Vec<LogRecord> {
+        std::mem::take(&mut self.logs)
+    }
+
+    fn log_context(&self, record: LogRecord) -> LogRecord {
+        record
+            .with("lockTickId", self.tick.id.clone())
+            .with("messageId", self.message_id.clone())
     }
 
     /// Takes the results of the delivery's World calls.
@@ -78,19 +101,25 @@ impl LockTickDelivery {
             State::Tick => match results.next() {
                 Some(Ok(WorldResult::LockTick(result))) => {
                     let rearm = result.next.map(|next| rearm_at(next.at, now));
-                    let wakes: Vec<WorldCall> = wakes(&self.prefix, &result.lock_handoffs, None)
-                        .into_iter()
-                        .map(|wake| WorldCall::Queue(Box::new(wake)))
-                        .collect();
+                    let (wakes, unknown) = wakes(&self.prefix, &result.lock_handoffs, None);
+                    self.logs
+                        .extend(unknown.iter().map(|run| unknown_waiter(None, run)));
                     if wakes.is_empty() {
                         return self.rearm(now, rearm);
                     }
-                    self.state = State::Wakes { rearm };
-                    Action::Effects(wakes)
+                    let calls = wakes.iter().map(Wake::call).collect();
+                    self.state = State::Wakes { wakes, rearm };
+                    Action::Effects(calls)
                 }
                 // A tick the World refuses for good is dropped: every retry
                 // would be refused the same way.
                 Some(Err(error)) if error.code == WorldErrorCode::InvalidArgument => {
+                    let record = LogRecord::new(
+                        LogLevel::Error,
+                        "The World refused a lock tick; dropping it",
+                    );
+                    let record = self.log_context(record).with("error", error.message);
+                    self.logs.push(record);
                     Action::Done(DeliveryOutcome::Ack)
                 }
                 Some(Err(error)) => retry_call("locks.tick", &error),
@@ -98,7 +127,13 @@ impl LockTickDelivery {
             },
             // A wake that fails is let go: the waiter's backstop finds its
             // slot, which the World keeps for it.
-            State::Wakes { rearm } => self.rearm(now, rearm),
+            State::Wakes { wakes, rearm } => {
+                let failed = wakes.iter().zip(results).filter_map(|(wake, result)| {
+                    result.err().map(|error| wake.unsent(None, &error))
+                });
+                self.logs.extend(failed);
+                self.rearm(now, rearm)
+            }
             State::Rearm => match results.next() {
                 Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) => retry_call("queue.queue", &error),
@@ -150,25 +185,69 @@ pub(crate) fn arm_call(
     }))
 }
 
+/// A wake owed to a run the World handed a lock slot to.
+pub(crate) struct Wake {
+    pub(crate) run_id: RunId,
+    /// The lock call the slot is for.
+    correlation_id: String,
+    message: QueueInput,
+}
+
+impl Wake {
+    pub(crate) fn call(&self) -> WorldCall {
+        WorldCall::Queue(Box::new(self.message.clone()))
+    }
+
+    /// What the SDK logs of a wake that could not be sent. `writer` is the
+    /// run whose write handed the slot over, `None` for a lock tick.
+    pub(crate) fn unsent(&self, writer: Option<&RunId>, error: &WorldError) -> LogRecord {
+        let message =
+            "Handed a lock slot to a run but could not wake it; it claims the slot at its backstop";
+        handoff_record(message, writer, &self.run_id)
+            .with("correlationId", self.correlation_id.clone())
+            .with("error", error.message.clone())
+    }
+}
+
+/// What the SDK logs of a slot handed to a run whose workflow the World did
+/// not name.
+pub(crate) fn unknown_waiter(writer: Option<&RunId>, granted: &RunId) -> LogRecord {
+    let message =
+        "Handed a lock slot to a run whose workflow name is unknown; it claims it at its backstop";
+    handoff_record(message, writer, granted)
+}
+
+fn handoff_record(message: &str, writer: Option<&RunId>, granted: &RunId) -> LogRecord {
+    let mut record = LogRecord::new(LogLevel::Warn, message);
+    if let Some(writer) = writer {
+        record = record.with("workflowRunId", writer.0.clone());
+    }
+    record.with("grantedRunId", granted.0.clone())
+}
+
 /// The wakes owed to the runs `handoffs` gave slots to, one per run, leaving
-/// out `own`, which claims its slots itself, and runs whose workflow the
-/// World did not name, which claim theirs at their backstop.
-pub(crate) fn wakes(prefix: &str, handoffs: &[LockHandoff], own: Option<&str>) -> Vec<QueueInput> {
-    let mut wakes: Vec<QueueInput> = Vec::new();
+/// out `own`, which claims its slots itself. Beside them, the runs whose
+/// workflow the World did not name, which claim theirs at their backstop.
+pub(crate) fn wakes(
+    prefix: &str,
+    handoffs: &[LockHandoff],
+    own: Option<&str>,
+) -> (Vec<Wake>, Vec<RunId>) {
+    let mut wakes: Vec<Wake> = Vec::new();
+    let mut unknown: Vec<RunId> = Vec::new();
     for handoff in handoffs {
-        if own == Some(handoff.run_id.0.as_str()) {
-            continue;
-        }
-        let Some(workflow_name) = &handoff.workflow_name else {
-            continue;
-        };
-        if wakes
-            .iter()
-            .any(|wake| woken_run(wake) == Some(&handoff.run_id))
+        let run_id = &handoff.run_id;
+        if own == Some(run_id.0.as_str())
+            || unknown.contains(run_id)
+            || wakes.iter().any(|wake| wake.run_id == *run_id)
         {
             continue;
         }
-        wakes.push(run_queue_input(
+        let Some(workflow_name) = &handoff.workflow_name else {
+            unknown.push(run_id.clone());
+            continue;
+        };
+        let message = run_queue_input(
             prefix,
             workflow_name,
             WorkflowInvokePayload {
@@ -181,14 +260,14 @@ pub(crate) fn wakes(prefix: &str, handoffs: &[LockHandoff], own: Option<&str>) -
                 spec_version: Some(SPEC_VERSION_LOCKS),
                 ..Default::default()
             },
-        ));
+        );
+        wakes.push(Wake {
+            run_id: run_id.clone(),
+            correlation_id: handoff.correlation_id.clone(),
+            message,
+        });
     }
-    wakes
-}
-
-/// The run a wake wakes.
-pub(crate) fn woken_run(wake: &QueueInput) -> Option<&RunId> {
-    wake.message.invoke().map(|message| &message.run_id)
+    (wakes, unknown)
 }
 
 /// A tick named in a World's answer that the runtime may arm: an ID it may

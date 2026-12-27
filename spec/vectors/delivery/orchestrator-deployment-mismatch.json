@@ -235,6 +235,19 @@
                 "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6LTF9LCJXb3JrZmxvd0RlcGxveW1lbnRNaXNtYXRjaEVycm9yIiwiV29ya2Zsb3cgcnVuIFwid3J1bl8wMUpROFo1SzNNNE41UDZRN1I4UzlUMFZXWFwiIGlzIHBpbm5lZCB0byBkZXBsb3ltZW50IFwiZHBsX2FcIiwgYnV0IHdhcyByZWNlaXZlZCBieSBkZXBsb3ltZW50IFwiZHBsX2JcIi4gVGhlIHJ1bnRpbWUgcmUtcm91dGVkIHRoZSBtZXNzYWdlIHRvIFwiZHBsX2FcIiAzIHRpbWVzIGFuZCBpdCBrZXB0IGFycml2aW5nIGVsc2V3aGVyZSwgc28gdGhlIHJ1biB3YXMgc3RvcHBlZCB0byBwcm90ZWN0IGFnYWluc3QgY29kZS1za2V3IGVycm9ycy4gVmVyaWZ5IHRoYXQgdGhlIHJ1bidzIGRlcGxveW1lbnQgaXMgc3RpbGwgYXZhaWxhYmxlIGFuZCB0aGF0IHF1ZXVlIGNhbGxiYWNrcyBhcmUgcm91dGVkIHRvIGl0Llxu4pWw4pa2IGRvY3M6IGh0dHBzOi8vd29ya2Zsb3ctc2RrLmRldi9lcnIvZGVwbG95bWVudC1taXNtYXRjaCIsIldvcmtmbG93RGVwbG95bWVudE1pc21hdGNoRXJyb3I6IFdvcmtmbG93IHJ1biBcIndydW5fMDFKUThaNUszTTRONVA2UTdSOFM5VDBWV1hcIiBpcyBwaW5uZWQgdG8gZGVwbG95bWVudCBcImRwbF9hXCIsIGJ1dCB3YXMgcmVjZWl2ZWQgYnkgZGVwbG95bWVudCBcImRwbF9iXCIuIFRoZSBydW50aW1lIHJlLXJvdXRlZCB0aGUgbWVzc2FnZSB0byBcImRwbF9hXCIgMyB0aW1lcyBhbmQgaXQga2VwdCBhcnJpdmluZyBlbHNld2hlcmUsIHNvIHRoZSBydW4gd2FzIHN0b3BwZWQgdG8gcHJvdGVjdCBhZ2FpbnN0IGNvZGUtc2tldyBlcnJvcnMuIFZlcmlmeSB0aGF0IHRoZSBydW4ncyBkZXBsb3ltZW50IGlzIHN0aWxsIGF2YWlsYWJsZSBhbmQgdGhhdCBxdWV1ZSBjYWxsYmFja3MgYXJlIHJvdXRlZCB0byBpdC5cbuKVsOKWtiBkb2NzOiBodHRwczovL3dvcmtmbG93LXNkay5kZXYvZXJyL2RlcGxveW1lbnQtbWlzbWF0Y2giXQ==",
                 "errorCode": "DEPLOYMENT_MISMATCH"
               }
+            ],
+            "logs": [
+              {
+                "level": "error",
+                "message": "Workflow run kept arriving at a deployment it is not pinned to after re-routing; failing the run",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "pinnedDeploymentId": "dpl_a",
+                  "actualDeploymentId": "dpl_b",
+                  "retryCount": 3,
+                  "maxRetries": 3
+                }
+              }
             ]
           }
         ]

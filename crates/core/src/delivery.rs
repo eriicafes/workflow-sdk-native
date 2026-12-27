@@ -1117,6 +1117,9 @@ impl Delivery {
                     orchestrator.record_run_ahead();
                     self.attributes = orchestrator.take_attributes();
                 }
+                if let Machine::LockTick(tick) = &mut self.machine {
+                    self.logs.extend(tick.take_logs());
+                }
                 if let Machine::Step(step) = &mut self.machine {
                     let (attributes, logs) = step.take_report();
                     self.attributes = attributes;

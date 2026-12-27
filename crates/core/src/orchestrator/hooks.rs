@@ -27,7 +27,7 @@ use crate::protocol::ids::{HookId, RunId};
 use crate::protocol::payload::EncodedValue;
 use crate::protocol::queue::{QueueOptions, WorkflowInvokePayload};
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{CommandReply, DeliveryOutcome, ErrorClass};
+use crate::protocol::worker::{CommandReply, DeliveryOutcome, ErrorClass, LogLevel, LogRecord};
 use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 use crate::seed::ulid_time;
 
@@ -80,6 +80,17 @@ pub(super) struct HookWrites {
     /// token.
     pub(super) abort: Option<super::aborts::AbortStage>,
     pub(super) abort_token: String,
+    pub(super) abort_id: String,
+    /// A write made as the run ends failed, which the delivery logs once.
+    drain_failed: bool,
+}
+
+/// A wake sent to a run a forced claim took a token from.
+pub(super) struct VictimWake {
+    hook_id: String,
+    victim: RunId,
+    /// The wake repeats one an earlier delivery may have sent.
+    again: bool,
 }
 
 /// The options of a `CreateHook` command.
@@ -331,27 +342,96 @@ impl OrchestratorDelivery {
             aborting: 0,
             abort: None,
             abort_token: String::new(),
+            abort_id: String::new(),
+            drain_failed: false,
         };
         let own = self.run().run_id.clone();
         let prefix = delivery_prefix(&self.start);
-        let wakes: Vec<WorldCall> = self
+        let (wakes, calls): (Vec<VictimWake>, Vec<WorldCall>) = self
             .log
             .events
             .iter()
             .filter(|event| now.0 - event.created_at.0 < FORCE_CLAIM_WAKE_WINDOW)
-            .filter_map(|event| match &event.kind {
-                EventKind::HookCreated(data) => data
-                    .force_claimed_from
-                    .as_ref()
-                    .and_then(|from| wake(prefix, &own, &event.correlation_id, from)),
-                _ => None,
+            .filter_map(|event| {
+                let EventKind::HookCreated(data) = &event.kind else {
+                    return None;
+                };
+                let from = data.force_claimed_from.as_ref()?;
+                let call = wake(prefix, &own, &event.correlation_id, from)?;
+                let wake = VictimWake {
+                    hook_id: event.correlation_id.clone(),
+                    victim: from.run_id.clone(),
+                    again: true,
+                };
+                Some((wake, call))
             })
-            .collect();
+            .unzip();
         if wakes.is_empty() {
             return self.write_hooks(now, writes);
         }
-        self.state = State::WakeVictims(Box::new(writes));
-        Action::Effects(wakes)
+        self.state = State::WakeVictims {
+            writes: Box::new(writes),
+            wakes,
+        };
+        Action::Effects(calls)
+    }
+
+    /// Takes the results of `wakes`. A run that is not woken reads its loss on
+    /// its next orchestrator.
+    pub(super) fn victims_woken(
+        &mut self,
+        now: Timestamp,
+        writes: HookWrites,
+        wakes: Vec<VictimWake>,
+        results: Vec<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        for (wake, result) in wakes.iter().zip(results) {
+            let outcome = match result {
+                Ok(_) => "published",
+                Err(error) => {
+                    let record = LogRecord::new(
+                        LogLevel::Error,
+                        "Force-claimed a hook token but could not wake the run it was taken from; it will read the disposal on its next invocation",
+                    )
+                    .with("workflowRunId", self.message.run_id.0.clone())
+                    .with("victimRunId", wake.victim.0.clone())
+                    .with("error", error.message);
+                    self.log(record);
+                    "failed"
+                }
+            };
+            self.log_victim(wake, outcome);
+        }
+        self.write_hooks(now, writes)
+    }
+
+    fn log_victim(&mut self, wake: &VictimWake, outcome: &str) {
+        let (level, message) = if wake.again {
+            let message = "Republished the wake of a force-claimed hook victim";
+            (LogLevel::Debug, message)
+        } else {
+            (LogLevel::Info, "Hook token force-claimed from another run")
+        };
+        let record = LogRecord::new(level, message)
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("hookId", wake.hook_id.clone())
+            .with("victimRunId", wake.victim.0.clone())
+            .with("victimWake", outcome);
+        self.log(record);
+    }
+
+    /// Goes on after a hook write made as the run ends failed: the run ends
+    /// all the same.
+    pub(super) fn hook_drain_failed(
+        &mut self,
+        now: Timestamp,
+        mut writes: HookWrites,
+        message: String,
+    ) -> Action {
+        if !std::mem::replace(&mut writes.drain_failed, true) {
+            self.log_drain_failed(message);
+        }
+        self.write_hooks(now, writes)
     }
 
     /// Makes the pass's next hook write, or goes on once none is left.
@@ -520,19 +600,31 @@ impl OrchestratorDelivery {
                     writes.awaited_created = true;
                 }
                 self.merge(*result);
-                if creating {
+                if creating && let Some(from) = claimed_from {
                     let own = self.run().run_id.clone();
-                    if let Some(call) = claimed_from.as_ref().and_then(|from| {
-                        wake(
-                            delivery_prefix(&self.start),
-                            &own,
-                            &writes.pass.hooks[index].id.0,
-                            from,
-                        )
-                    }) {
-                        self.state = State::WakeVictims(Box::new(writes));
+                    let sent = VictimWake {
+                        hook_id: writes.pass.hooks[index].id.0.clone(),
+                        victim: from.run_id.clone(),
+                        again: false,
+                    };
+                    let prefix = delivery_prefix(&self.start);
+                    if let Some(call) = wake(prefix, &own, &sent.hook_id, &from) {
+                        self.state = State::WakeVictims {
+                            writes: Box::new(writes),
+                            wakes: vec![sent],
+                        };
                         return Action::Effects(vec![call]);
                     }
+                    if from.run_id != own {
+                        let record = LogRecord::new(
+                            LogLevel::Warn,
+                            "Force-claimed a hook from a run whose workflow name is unknown; not waking it",
+                        )
+                        .with("workflowRunId", own.0)
+                        .with("victimRunId", from.run_id.0.clone());
+                        self.log(record);
+                    }
+                    self.log_victim(&sent, "skipped");
                 }
             }
             // As the SDK's hook writes: a creation the World already holds
@@ -541,24 +633,60 @@ impl OrchestratorDelivery {
             // already holds, of a run that ended or of a hook it no longer
             // has, is done.
             Some(Err(error)) if creating && error.sentinel == ENTITY_CONFLICT => {
+                self.log_hook_conflict("Hook already exists, continuing", None, &error);
                 if writes.pass.hooks[index].awaited {
                     writes.reload = true;
                 }
             }
             Some(Err(error)) if creating && error.sentinel == RUN_EXPIRED => {
+                let message = "Workflow run already completed, skipping hook";
+                self.log_hook_conflict(message, None, &error);
                 writes.skipped.insert(id);
             }
             Some(Err(error)) if creating && validation_failure(&error) => {
+                if writes.end.is_some() {
+                    let message = fatal_validation("createHook", &error).message;
+                    return self.hook_drain_failed(now, writes, message);
+                }
                 return self.fail_run(fatal_validation("createHook", &error), USER_ERROR);
             }
             Some(Err(error))
                 if !creating
                     && (run_ended(&error)
-                        || error.code == crate::protocol::world::WorldErrorCode::NotFound) => {}
+                        || error.code == crate::protocol::world::WorldErrorCode::NotFound) =>
+            {
+                let message = match error.sentinel.as_str() {
+                    ENTITY_CONFLICT => "Hook already disposed, skipping duplicate disposal",
+                    RUN_EXPIRED => "Workflow run already completed, skipping hook disposal",
+                    _ => "Hook not found for disposal, continuing",
+                };
+                self.log_hook_conflict(message, Some(&id), &error);
+            }
+            Some(Err(error)) if writes.end.is_some() && error.sentinel != IN_BAND_SUPERSEDED => {
+                return self.hook_drain_failed(now, writes, error.message);
+            }
             Some(Err(error)) => return self.refused("events.create", &error),
             _ => return retry("events.create returned no event"),
         }
         self.write_hooks(now, writes)
+    }
+
+    /// Logs that the World refused a hook's write, which the delivery goes
+    /// on from. The SDK's QuickJS engine logs none.
+    fn log_hook_conflict(&mut self, message: &str, id: Option<&str>, error: &WorldError) {
+        if self.sandboxed() {
+            return;
+        }
+        match id {
+            Some(id) => self.log_conflict(message, id, error),
+            None => self.info(
+                message,
+                vec![
+                    ("workflowRunId", self.message.run_id.0.clone().into()),
+                    ("message", error.message.clone().into()),
+                ],
+            ),
+        }
     }
 
     /// Checks a hook the replay reached against the log's events for its

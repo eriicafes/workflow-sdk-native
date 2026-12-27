@@ -506,6 +506,14 @@
                 }
               },
               {
+                "level": "info",
+                "message": "Hook already exists, continuing",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "message": "hook exists"
+                }
+              },
+              {
                 "level": "debug",
                 "message": "Starting workflow execution",
                 "attributes": {

@@ -122,14 +122,11 @@ loop:
   hasn't logged that key, remembering up to 10,000 keys, as the SDK does.
   The SDK prints warnings and errors always and debug and info records only
   when debug logging names their logger (`workflow:runtime:*`,
-  `workflow:step:*`); a host logs them at those levels. The info
-  records are the SDK's: "Invocation deadline reached, handing the run to
-  the next delivery" (see Inline steps), "run_started conflicted with an
-  earlier start of the run; continuing in place from a full load", and "First
-  orchestrator message is older than a first delivery can be; loading the
-  log instead of taking the turbo path", and "Run-ahead stopped before
-  writing from a speculative state; continuing in place from a fresh load"
-  (see Running ahead).
+  `workflow:step:*`); a host logs them at those levels.
+  Each has the SDK's text, level and attributes. Where the SDK's two engines
+  log differently, the core logs as the one the run is on: the SDK's
+  QuickJS orchestrator logs its own steps ("QuickJS runtime: ...") and
+  leaves out most writes the World refused because it held them.
 - `Done.exitReason` is why an orchestrator delivery ended early or
   restarted in place, as the SDK's exit reasons: `deadline` (a handoff at
   the end of the inline window), `quickjs-continue` (the same, or a spent
@@ -630,7 +627,10 @@ writer.
    `run_failed` (`USER_ERROR`) in-band. Hooks, steps and waits the workflow
    declared but never awaited are recorded first, as the SDK records them,
    without messages or timers; a step or wait the World refuses because it
-   holds it or the run ended is left unrecorded. End with `Ack`, after
+   holds it or the run ended is left unrecorded, and any other failure to
+   record them but a write the fence refused is logged and leaves the run's
+   end as it is. When the World answers the end with a run that ended
+   otherwise, the parent run gets no notice. End with `Ack`, after
    waking the runs the write handed lock slots to.
 
 Every in-band write carries `inBand`, the fence (`expectedSeqInBand`) and
@@ -912,6 +912,8 @@ As the SDK's `loadAfter` does, it reads only the log's tail, the events
 after the cursor of the last page it read (`events.list` with that
 cursor), adds those it doesn't hold, and hands the workflow it holds only
 their jobs; the in-band count it writes with stays as its writes left it.
+A cursor the World rejects (`invalid_argument`) reads the whole log
+instead, once per delivery.
 The read of the tail runs under the deadline of the SDK's
 `readWithDeadline` (3 attempts), a `Timer` of `orchestratorReadTimeout`
 that doubles with each attempt: an attempt that runs out is abandoned with

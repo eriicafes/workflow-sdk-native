@@ -406,6 +406,16 @@
                   "eventCount": 2,
                   "executionMode": "replay"
                 }
+              },
+              {
+                "level": "info",
+                "message": "Hook token force-claimed from another run",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "victimRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH",
+                  "victimWake": "published"
+                }
               }
             ]
           }

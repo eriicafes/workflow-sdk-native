@@ -32,7 +32,17 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "logs": [
+              {
+                "level": "warn",
+                "message": "Dropping a lock tick: this World runs no lock ticks",
+                "attributes": {
+                  "lockTickId": "q:db",
+                  "messageId": "msg_tick"
+                }
+              }
+            ]
           }
         ]
       }

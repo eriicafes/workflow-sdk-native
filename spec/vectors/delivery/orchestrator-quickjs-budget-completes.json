@@ -542,6 +542,35 @@
                 "workflowName": "order",
                 "status": "completed"
               }
+            ],
+            "logs": [
+              {
+                "level": "debug",
+                "message": "QuickJS runtime: invoking VM",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowId": "order",
+                  "eventCount": 2
+                }
+              },
+              {
+                "level": "debug",
+                "message": "QuickJS runtime: VM returned",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "completed": false,
+                  "suspended": true,
+                  "failed": false,
+                  "pendingOpsCount": 1
+                }
+              },
+              {
+                "level": "info",
+                "message": "QuickJS runtime: workflow completed",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                }
+              }
             ]
           }
         ]

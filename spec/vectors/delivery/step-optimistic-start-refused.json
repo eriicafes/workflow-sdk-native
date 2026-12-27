@@ -196,6 +196,13 @@
                   "attempt": 1,
                   "message": "slow down"
                 }
+              },
+              {
+                "level": "info",
+                "message": "Throttled on step_started, deferring",
+                "attributes": {
+                  "retryAfterSeconds": 3
+                }
               }
             ]
           }

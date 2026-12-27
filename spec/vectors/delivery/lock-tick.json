@@ -170,7 +170,25 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "logs": [
+              {
+                "level": "warn",
+                "message": "Handed a lock slot to a run whose workflow name is unknown; it claims it at its backstop",
+                "attributes": {
+                  "grantedRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWB"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "Handed a lock slot to a run but could not wake it; it claims the slot at its backstop",
+                "attributes": {
+                  "grantedRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA",
+                  "correlationId": "lock_1",
+                  "error": "queue down"
+                }
+              }
+            ]
           }
         ]
       }

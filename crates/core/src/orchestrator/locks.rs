@@ -34,6 +34,7 @@ use crate::protocol::world::{
     LockHandoff, LockTickRef, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use crate::protocol::{SPEC_VERSION_LOCKS, SPEC_VERSION_RATE_LIMITS};
+use crate::step::lost_lock_record;
 
 /// The longest rate limit or lock key, in UTF-8 bytes.
 const MAX_KEY_BYTES: usize = 512;
@@ -470,12 +471,29 @@ impl OrchestratorDelivery {
             Some(Ok(_)) | None => ends(retry("events.create returned no event")),
             Some(Err(error)) => {
                 let refusal = match write {
-                    CallWrite::Release(id, _) if error.sentinel == ENTITY_CONFLICT => {
-                        let attributes = self.release_attributes(id, &error);
-                        self.info("Lock release already recorded, continuing", attributes);
+                    _ if error.sentinel == ENTITY_CONFLICT => {
+                        // The SDK's QuickJS engine logs only a lock's.
+                        let node = !self.sandboxed();
+                        let recorded = match write {
+                            CallWrite::Release(id, _) => {
+                                Some(("Lock release already recorded, continuing", id))
+                            }
+                            CallWrite::Lock(id, _) => {
+                                Some(("Lock call already recorded, continuing", id))
+                            }
+                            CallWrite::Rate(id, _) if node => {
+                                Some(("Rate limit call already recorded, continuing", id))
+                            }
+                            CallWrite::Attributes(id, _) if node => {
+                                Some(("Workflow attribute event already exists, continuing", id))
+                            }
+                            CallWrite::Rate(..) | CallWrite::Attributes(..) => None,
+                        };
+                        if let Some((message, id)) = recorded {
+                            self.log_conflict(message, id, &error);
+                        }
                         None
                     }
-                    _ if error.sentinel == ENTITY_CONFLICT => None,
                     CallWrite::Attributes(..) if validation_failure(&error) => {
                         Some(super::fatal_validation("setAttributes", &error))
                     }
@@ -589,9 +607,10 @@ impl OrchestratorDelivery {
         if ended {
             // As the SDK's `RELEASE_AFTER_RUN_ENDED_MESSAGE`.
             if let CallWrite::Release(id, _) = &writes.writes[writes.next - 1] {
-                self.info(
+                self.log_conflict(
                     "experimental_lock() release came after the run ended, so its lock was already released",
-                    self.release_attributes(id, &error),
+                    id,
+                    &error,
                 );
             }
             return self.write_calls(now, writes);
@@ -600,18 +619,17 @@ impl OrchestratorDelivery {
         self.fail_run(error, USER_ERROR)
     }
 
-    /// The attributes of the log line of a release of `id` the World refused
-    /// with `error`.
-    fn release_attributes(
-        &self,
-        id: &str,
-        error: &WorldError,
-    ) -> Vec<(&'static str, crate::protocol::event::JsonValue)> {
-        vec![
-            ("workflowRunId", self.message.run_id.0.clone().into()),
-            ("correlationId", id.into()),
-            ("message", error.message.clone().into()),
-        ]
+    /// Logs that the World refused the write of `id` with `error`, which the
+    /// delivery goes on from.
+    pub(super) fn log_conflict(&mut self, message: &str, id: &str, error: &WorldError) {
+        self.info(
+            message,
+            vec![
+                ("workflowRunId", self.message.run_id.0.clone().into()),
+                ("correlationId", id.into()),
+                ("message", error.message.clone().into()),
+            ],
+        );
     }
 
     /// The `FatalError` of a lock call or release the World refused.
@@ -700,11 +718,15 @@ impl OrchestratorDelivery {
             }
         }
         let prefix = delivery_prefix(&self.start).to_owned();
-        for wake in lock_tick::wakes(&prefix, handoffs, Some(&own.0)) {
+        let (wakes, unknown) = lock_tick::wakes(&prefix, handoffs, Some(&own.0));
+        for granted in unknown {
+            self.log(lock_tick::unknown_waiter(Some(&own), &granted));
+        }
+        for wake in wakes {
             if !self
                 .lock_wakes
                 .iter()
-                .any(|known| lock_tick::woken_run(known) == lock_tick::woken_run(&wake))
+                .any(|known| known.run_id == wake.run_id)
             {
                 self.lock_wakes.push(wake);
             }
@@ -747,11 +769,8 @@ impl OrchestratorDelivery {
         {
             return None;
         }
-        let mut calls: Vec<WorldCall> = std::mem::take(&mut self.lock_wakes)
-            .into_iter()
-            .map(|message| WorldCall::Queue(Box::new(message)))
-            .collect();
-        let wakes = calls.len();
+        let wakes = std::mem::take(&mut self.lock_wakes);
+        let mut calls: Vec<WorldCall> = wakes.iter().map(lock_tick::Wake::call).collect();
         let prefix = delivery_prefix(&self.start);
         let deployment = &self.start.deployment_id;
         let ticks = std::mem::take(&mut self.lock_tick_arms);
@@ -789,10 +808,16 @@ impl OrchestratorDelivery {
     pub(super) fn owed_sent(
         &mut self,
         outcome: DeliveryOutcome,
-        wakes: usize,
+        wakes: Vec<lock_tick::Wake>,
         ticks: Vec<(LockTickRef, String)>,
         results: Vec<Result<WorldResult, WorldError>>,
     ) -> Action {
+        for (wake, result) in wakes.iter().zip(&results) {
+            if let Err(error) = result {
+                self.log(wake.unsent(Some(&self.message.run_id), error));
+            }
+        }
+        let wakes = wakes.len();
         for ((tick, correlation_id), result) in ticks.into_iter().zip(&results[wakes..]) {
             if let Err(error) = result {
                 let record = LogRecord::new(
@@ -1180,6 +1205,24 @@ impl LostLock {
     /// The SDK's `LockLostError` for the slot, as a step's error.
     pub(crate) fn error(&self) -> ErrorRecord {
         ErrorRecord::lock_lost(&self.key, self.fencing_token, self.lease_expires_at)
+    }
+
+    /// What the SDK logs of the step it fails for the slot.
+    pub(crate) fn record(
+        &self,
+        run_id: &str,
+        step_id: &str,
+        step_name: &str,
+        attempt: u32,
+    ) -> LogRecord {
+        lost_lock_record(
+            run_id,
+            step_id,
+            step_name,
+            attempt,
+            self.fencing_token,
+            self.lease_expires_at,
+        )
     }
 }
 

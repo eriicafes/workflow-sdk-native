@@ -399,6 +399,15 @@
                 }
               },
               {
+                "level": "debug",
+                "message": "Lingering delivery resumed",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "kind": "step",
+                  "lingeredMs": 300
+                }
+              },
+              {
                 "level": "warn",
                 "message": "Event log read timed out",
                 "attributes": {
@@ -429,6 +438,17 @@
                   "timeoutMs": 20000,
                   "attempt": 3,
                   "attempts": 3
+                }
+              },
+              {
+                "level": "warn",
+                "message": "Transient world error during replay; redelivering via queue instead of failing the run",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "errorName": "WorkflowWorldError",
+                  "errorMessage": "Incremental event log read did not answer within 20000ms (attempt 3 of 3)",
+                  "deliveryAttempt": 1
                 }
               }
             ]

@@ -83,7 +83,17 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "logs": [
+              {
+                "level": "info",
+                "message": "Workflow already completed or failed, skipping",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "status": "completed"
+                }
+              }
+            ]
           }
         ]
       }

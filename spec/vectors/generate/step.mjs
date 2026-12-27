@@ -62,6 +62,7 @@ class Vector {
     this.file = file; this.name = name; this.start = start; this.id = 0; this.now = start.now;
     this.turn = { actions: [] };
     this.script = [{ turn: this.turn }];
+    this.logs = [];
   }
   // World calls in the current turn.
   calls(...calls) {
@@ -90,6 +91,13 @@ class Vector {
   // The span attributes of the step whose outcome the feed brought.
   stepAttributes(attributes) { this.turn.actions.push({ type: 'stepAttributes', stepId: STEP_ID, attributes }); return this; }
   stepCommand(command, reply) { this.script.push({ stepCommand: { stepId: STEP_ID, command }, reply }); return this; }
+  // A record the delivery logs after the one of its decision, as the SDK's
+  // runtime logger logs it, or its step logger with the `step` namespace.
+  log(level, message, attributes, namespace) { this.logs.push({ level, ...(namespace ? { namespace } : {}), message, attributes: { workflowRunId: RUN_ID, ...attributes } }); return this; }
+  stepLog(level, message, attributes) { return this.log(level, message, { stepId: STEP_ID, ...attributes }, 'step'); }
+  // How the SDK leaves out a delivery on another deployment than its run's
+  // (`guardDeploymentAffinity`): its context, and what else it says.
+  affinity(level, message, retryCount, attributes) { return this.log(level, message, { pinnedDeploymentId: 'dpl_a', actualDeploymentId: 'dpl_b', retryCount, maxRetries: 3, ...attributes }); }
   // `fail` is why the step fails without running, which the log decides.
   done(outcome, fail) { this.turn.actions.push({ type: 'done', outcome, ...this.report(outcome, fail) }); return this; }
   // What the delivery's span gains and what it logs
@@ -97,6 +105,11 @@ class Vector {
   // once the run is known to go on, and what the delivery decided to do with
   // its step, unless it ended before.
   report(outcome, fail) {
+    const { logs = [], ...report } = this.decisionReport(outcome, fail);
+    const all = [...logs, ...this.logs];
+    return { ...report, ...(all.length > 0 ? { logs: all } : {}) };
+  }
+  decisionReport(outcome, fail) {
     const { message, meta } = this.start;
     const actions = this.script.flatMap((step) => step.turn?.actions ?? []);
     const answers = this.script.flatMap((step) => step.feed?.answers ?? []);
@@ -328,6 +341,7 @@ const boom = await stepError(new Error('boom'));
   const [w] = v.calls(call.create('step_failed', data));
   v.answer(w, eventResult(event('step_failed', data, NOW + 1)));
   wake(v);
+  v.stepLog('error', 'Step exceeded max retries', { stepName: STEP, attempt: 4, maxRetries: 2, lastStartedAt: new Date(CREATED + 2050).toISOString() });
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-delivery.js > decideStepDelivery; step-executor.js > failStepForExhaustedRetries`);
 }
 
@@ -355,6 +369,7 @@ const boom = await stepError(new Error('boom'));
   const v = new Vector('step-run-finished', 'a delivery for a finished run runs nothing', deliveryStart());
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run({ status: 'completed', completedAt: T0 + 50 }) }));
+  v.log('debug', 'Run already finished, skipping background step', { status: 'completed' });
   v.done({ type: 'ack' }).write(`${SDK_SOURCE} > resolveRunIdentity`);
 }
 {
@@ -376,6 +391,7 @@ const boom = await stepError(new Error('boom'));
   const [w] = v.calls(call.create('step_failed', data));
   v.answer(w, eventResult(event('step_failed', data, NOW + 1)));
   wake(v);
+  v.log('error', 'Step function not registered, failing step', { stepId: STEP_ID, stepName: STEP });
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-executor.js > executeStep`);
 }
 
@@ -387,6 +403,7 @@ const boom = await stepError(new Error('boom'));
   v.answer(get, ok({ run: run() }));
   const [start] = v.calls(call.create('step_started', { stepName: STEP, attempt: 1 }, { stepCreatedAt: CREATED }));
   v.answer(start, { err: { code: 'resource_exhausted', message: 'slow down', sentinel: 'throttled', retryAfter: 2500 } });
+  v.logs.push({ level: 'info', message: 'Throttled on step_started, deferring', attributes: { retryAfterSeconds: 3 } });
   v.done({ type: 'redeliver', after: 3000 }).write(`${SDK_SOURCE}; runtime/spec9/step-executor.js > executeStep`);
 }
 
@@ -401,6 +418,7 @@ const boom = await stepError(new Error('boom'));
   const [w] = v.calls(call.create('step_failed', data));
   v.answer(w, eventResult(event('step_failed', data, now + 1)));
   wake(v);
+  v.stepLog('error', 'Step message exceeded max deliveries without starting', { stepName: STEP, errorCode: 'MAX_DELIVERIES_EXCEEDED', deliveries: 49, maxDeliveries: 48 });
   v.done({ type: 'ack' }, 'max-deliveries').write(`${SDK_SOURCE} > readDeliveryDecision; runtime/spec9/step-delivery.js > stepDeliveryStalled`);
 }
 
@@ -433,6 +451,7 @@ const boom = await stepError(new Error('boom'));
   v.stepDone({ type: 'completed', output: val('[42]') });
   const [w] = v.calls(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
   v.answer(w, { err: { code: 'conflict', message: 'run is completed', sentinel: 'run_expired' } });
+  v.stepLog('warn', 'Workflow run gone, skipping step', { during: 'outcome', status: 410, message: 'run is completed' });
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-executor.js > executeStep`);
 }
 
@@ -452,6 +471,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   readPinnedRun(v);
   const [q] = v.calls(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 2, stepId: STEP_ID, stepName: STEP, stepAttempt: 2 }, { deploymentId: 'dpl_a', delaySeconds: 2, retentionSeconds: 7 * 86_400, specVersion: 9 }));
   v.answer(q, ok({ queued: {} }));
+  v.affinity('warn', 'Workflow run received by a deployment it is not pinned to; re-routing to its own deployment', 1, { attempt: 2, delaySeconds: 2 });
   v.done({ type: 'ack' }).write(GUARD_SOURCE);
 }
 
@@ -461,6 +481,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   readPinnedRun(v);
   const [c] = v.calls(mismatchFailed(await runError(new errs.WorkflowDeploymentMismatchError(RUN_ID, 'dpl_a', 'dpl_b', { recoveryAttempts: 3 }))));
   v.answer(c, { err: { code: 'conflict', message: 'run is failed', sentinel: 'entity_conflict' } });
+  v.affinity('error', 'Workflow run kept arriving at a deployment it is not pinned to after re-routing; failing the run', 3);
   v.done({ type: 'ack' }).write(GUARD_SOURCE);
 }
 
@@ -513,6 +534,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const v = new Vector('step-deployment-reroute-context', "a step whose message names its run's deployment is re-routed there without reading the run, its resume's timing kept", pinned({ message }));
   const [q] = v.calls(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 1, stepId: STEP_ID, stepName: STEP, stepCreatedEventId: creation.eventId, stepCreatedAt: CREATED, stepInput: message.stepInput, runContext: context, hookResumeTiming }, { deploymentId: 'dpl_a', delaySeconds: 1, retentionSeconds: 7 * 86_400, specVersion: 9 }));
   v.answer(q, ok({ queued: {} }));
+  v.affinity('warn', 'Workflow run received by a deployment it is not pinned to; re-routing to its own deployment', 0, { attempt: 1, delaySeconds: 1 });
   v.done({ type: 'ack' }).write(`${GUARD_SOURCE} (runContext); runtime/spec9/delivery.js > guardDeployment`);
 }
 
@@ -600,6 +622,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const [w] = v.calls(call.create('step_failed', data));
   v.answer(w, eventResult(event('step_failed', data, NOW + 1)));
   wake(v);
+  v.stepLog('warn', 'Step retry not run: the lease of a lock slot the run holds has passed', { stepName: STEP, attempt: 2, fencingToken: 7, leaseExpiresAt: new Date(lease).toISOString() });
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-delivery.js > lockLostAtRetry; step-executor.js > failStepForLostLock`);
 }
 
@@ -662,6 +685,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   v.stepDone({ type: 'completed', output: val('[42]') });
   v.done({ type: 'redeliver', after: 3000 });
   v.turn.actions.at(-1).logs.push({ level: 'warn', message: START_REFUSED_WARNING, attributes: { workflowRunId: RUN_ID, stepId: STEP_ID, stepName: STEP, attempt: 1, message: 'slow down' } });
+  v.turn.actions.at(-1).logs.push({ level: 'info', message: 'Throttled on step_started, deferring', attributes: { retryAfterSeconds: 3 } });
   v.write(`${SDK_SOURCE}; runtime/spec9/step-executor.js > executeStep (reconcileOptimisticStart, startErrorToResult)`);
 }
 // `WORKFLOW_OPTIMISTIC_INLINE_START=0` wins over the background opt-in: the

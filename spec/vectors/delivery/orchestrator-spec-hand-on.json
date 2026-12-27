@@ -129,7 +129,18 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "logs": [
+              {
+                "level": "warn",
+                "message": "Delivery reached the orchestrator of another spec version than its run's; handing it on",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "runSpecVersion": 8,
+                  "messageRunSpecVersion": 9
+                }
+              }
+            ]
           }
         ]
       }

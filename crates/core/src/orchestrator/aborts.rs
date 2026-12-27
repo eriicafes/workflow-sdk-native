@@ -30,10 +30,10 @@ use crate::protocol::event::{EventKind, HookReceivedData};
 use crate::protocol::ids::RunId;
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::ErrorClass;
 use crate::protocol::worker::{
     ABORT_TOKEN_PREFIX, CommandReply, StepInvocation, abort_stream_name,
 };
+use crate::protocol::worker::{ErrorClass, LogLevel, LogRecord};
 use crate::protocol::world::{StreamsWriteMultiInput, WorldCall, WorldError, WorldResult};
 
 use super::hooks::HookWrites;
@@ -135,6 +135,7 @@ impl OrchestratorDelivery {
                 frame: Payload::from(frame),
             });
             writes.abort_token = token.clone();
+            writes.abort_id = id.clone();
             let kind = EventKind::HookReceived(HookReceivedData {
                 payload: Some(wrapped),
                 token,
@@ -172,12 +173,19 @@ impl OrchestratorDelivery {
             (Some(AbortStage::Event { .. }), Some(Err(error)))
                 if error.sentinel == ENTITY_CONFLICT || error.sentinel == RUN_EXPIRED =>
             {
+                if !self.sandboxed() {
+                    let message = "Workflow run already completed, skipping abort";
+                    self.log_conflict(message, &writes.abort_id, &error);
+                }
                 None
             }
             (Some(AbortStage::Event { .. }), Some(Err(error)))
                 if error.sentinel == IN_BAND_SUPERSEDED =>
             {
                 return self.superseded(&error);
+            }
+            (Some(AbortStage::Event { .. }), Some(Err(error))) if writes.end.is_some() => {
+                return self.hook_drain_failed(now, writes, error.message);
             }
             (Some(AbortStage::Event { .. }), Some(Err(error))) => {
                 return self.refused("events.create", &error);
@@ -190,6 +198,18 @@ impl OrchestratorDelivery {
                 Some(WorldCall::StreamsClose(stream))
             }
             // The stream is best-effort: the hook's payload is the record.
+            (Some(AbortStage::Write | AbortStage::Close), Some(Err(_))) => {
+                let message = if self.sandboxed() {
+                    "QuickJS runtime: failed to write abort stream packet"
+                } else {
+                    "Failed to write abort stream packet, hook event will provide fallback"
+                };
+                let record = LogRecord::new(LogLevel::Debug, message)
+                    .with("workflowRunId", self.message.run_id.0.clone())
+                    .with("correlationId", writes.abort_id.clone());
+                self.log(record);
+                None
+            }
             (Some(AbortStage::Write | AbortStage::Close), _) | (None, _) => None,
         };
         if let Some(call) = next {

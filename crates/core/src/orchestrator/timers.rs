@@ -144,11 +144,13 @@ impl OrchestratorDelivery {
     /// is checked before each replay, and for a workflow on QuickJS each time
     /// it blocks, before what it asks for is written, and once that is.
     pub(super) fn stops_loop(&mut self, now: Timestamp) -> Option<Action> {
+        let late = now.0 >= self.inline_deadline() && self.running.is_empty();
+        if !late && !self.out_of_budget(now) {
+            return None;
+        }
+        self.log_sandbox_suspended();
         if let Some(action) = self.replay_timed_out(now) {
             return Some(action);
-        }
-        if now.0 < self.inline_deadline() || !self.running.is_empty() {
-            return None;
         }
         let elapsed = now.0.saturating_sub(self.invocation_started_at().0);
         let run = ("workflowRunId", self.message.run_id.0.clone().into());
@@ -340,6 +342,7 @@ impl OrchestratorDelivery {
     /// timers it owns and acknowledges, or hands off a workflow on QuickJS
     /// whose replay budget ran out, as the SDK checks once its loop ended.
     pub(super) fn end_pass(&mut self, now: Timestamp) -> Action {
+        self.log_sandbox_suspended();
         if self.sandboxed()
             && let Some(action) = self.replay_timed_out(now)
         {
@@ -1055,6 +1058,7 @@ impl OrchestratorDelivery {
         if error.sentinel == QUEUE_DELAY_UNSUPPORTED {
             return Err(self.fail_run(fatal_validation(call, &error), USER_ERROR));
         }
+        self.log_transient(&error);
         Err(retry_queue(call, &error))
     }
 }

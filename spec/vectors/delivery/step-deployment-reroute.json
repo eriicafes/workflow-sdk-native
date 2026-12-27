@@ -130,7 +130,22 @@
             },
             "attributes": {
               "workflow.step.dispatch_prologue": "runs_get"
-            }
+            },
+            "logs": [
+              {
+                "level": "warn",
+                "message": "Workflow run received by a deployment it is not pinned to; re-routing to its own deployment",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "pinnedDeploymentId": "dpl_a",
+                  "actualDeploymentId": "dpl_b",
+                  "retryCount": 1,
+                  "maxRetries": 3,
+                  "attempt": 2,
+                  "delaySeconds": 2
+                }
+              }
+            ]
           }
         ]
       }

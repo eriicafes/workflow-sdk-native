@@ -444,6 +444,15 @@
                 }
               },
               {
+                "level": "info",
+                "message": "Workflow attribute event already exists, continuing",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "correlationId": "attr_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "message": "attribute event exists"
+                }
+              },
+              {
                 "level": "debug",
                 "message": "Starting workflow execution",
                 "attributes": {
