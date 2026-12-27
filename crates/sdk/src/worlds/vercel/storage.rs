@@ -256,6 +256,41 @@ impl VercelWorld {
         }
     }
 
+    /// Appends at most [`MAX_CHUNKS_PER_STREAM_WRITE`] chunks to a stream in
+    /// one request with `headers`, sending it again as long as it can't have
+    /// been stored.
+    pub(super) async fn stream_put(
+        &self,
+        run_id: &RunId,
+        name: &str,
+        chunks: &[Payload],
+        headers: &[(&str, String)],
+    ) -> Result<Response, Fault> {
+        let mut config = self.config();
+        for (name, value) in headers {
+            config = config.header(name, value);
+        }
+        let call = WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
+            run_id: run_id.clone(),
+            name: name.to_owned(),
+            chunks: chunks.to_vec(),
+        });
+        let mut operation = Operation::new(config, call, now());
+        loop {
+            let fault = match self.send(&operation.request(now())).await {
+                Ok(response) if (200..300).contains(&response.status) => return Ok(response),
+                Ok(response) => {
+                    operation.refused(refusal(&response, operation.operation_name(), now()))
+                }
+                Err(failure) => Fault::failed(failure),
+            };
+            match operation.decide(now(), &fault) {
+                Some(wait) => tokio::time::sleep(Duration::from_millis(wait)).await,
+                None => return Err(fault),
+            }
+        }
+    }
+
     /// Reads the hook of `token`: `GET /v2/hooks/by-token`. A hook an older
     /// server answers without its `resumeContext` has an empty one, whose
     /// `workflowName` the caller reads from the hook's run.
@@ -336,9 +371,11 @@ enum Handled {
 }
 
 /// A failed attempt.
-struct Fault {
-    error: WorldError,
-    status: Option<u16>,
+pub(super) struct Fault {
+    pub(super) error: WorldError,
+    pub(super) status: Option<u16>,
+    /// The request was never sent.
+    unsent: bool,
     code: Option<String>,
     /// `Retry-After` in seconds.
     retry_after: Option<f64>,
@@ -355,10 +392,20 @@ impl Fault {
         Fault {
             error: errors::failure(failure.kind, &failure.message),
             status: None,
+            unsent: failure.kind == FailureKind::Connect,
             code: None,
             retry_after: None,
             transient: true,
-            agent: failure.kind == FailureKind::Transport,
+            agent: failure.kind != FailureKind::Timeout,
+        }
+    }
+
+    /// Whether the write that failed may be stored: it was sent, and the
+    /// backend did not answer or answered a 5xx.
+    pub(super) fn outcome_unknown(&self) -> bool {
+        match self.status {
+            Some(status) => status >= 500,
+            None => !self.unsent,
         }
     }
 }
@@ -871,6 +918,7 @@ impl Operation {
         Fault {
             error,
             status: Some(status),
+            unsent: false,
             code,
             retry_after,
             transient: status >= 500,
@@ -904,6 +952,13 @@ impl Operation {
             let wait = (fault.retry_after.unwrap_or(1.0) * 1000.0) as u64;
             let elapsed = (now.0 - self.started.0).max(0) as u64;
             return (elapsed + wait <= 30_000 && self.before_deadline(now, wait)).then_some(wait);
+        }
+        // A stream append is not idempotent, so it is sent again only when
+        // it was never sent.
+        if fault.unsent && matches!(self.call, Call::Stream { .. }) && self.retries < 5 {
+            let backoff = 500 << self.retries;
+            self.retries += 1;
+            return Some(backoff);
         }
         if fault.transient && self.retry_eligible() && self.retries < 2 {
             let backoff = 100 << self.retries;
@@ -1030,7 +1085,7 @@ pub(super) fn hook_entity(mut hook: Value) -> Result<Hook, WorldError> {
 }
 
 /// The most chunks one stream write sends.
-const MAX_CHUNKS_PER_STREAM_WRITE: usize = 1000;
+pub(super) const MAX_CHUNKS_PER_STREAM_WRITE: usize = 1000;
 
 fn stream_url(base: &str, run_id: &str, name: &str) -> String {
     format!(
@@ -1309,6 +1364,7 @@ fn parse_fault(error: WorldError) -> Fault {
         transient: matches!(error.sentinel.as_str(), "PARSE_ERROR" | "TRANSPORT"),
         error,
         status: None,
+        unsent: false,
         code: None,
         retry_after: None,
         agent: false,

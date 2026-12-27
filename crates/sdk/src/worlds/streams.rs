@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// The sentinel of a write refused because its stream takes no more chunks,
+/// from a backend whose refusal fails the writing step without a retry.
+pub(crate) const STREAM_UNWRITABLE: &str = "stream_unwritable";
+
 /// A World's streams.
 pub trait Streams: Send + Sync {
     /// Appends chunks to a run's stream.
@@ -44,7 +48,8 @@ pub struct StreamsCreateWriteSessionInput {
     pub run_id: workflow_sdk_rs_core::protocol::ids::RunId,
     /// The stream's name.
     pub name: String,
-    /// The writer, for observability only, such as `wrtr_` and a ULID.
+    /// The writer, for observability and to deduplicate a write sent again,
+    /// such as `wrtr_` and a ULID.
     pub writer_id: String,
 }
 

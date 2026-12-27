@@ -627,6 +627,9 @@ pub(crate) fn world_failure(error: WorldError) -> Error {
         Some(name) => Error::named(name, error.message),
         None => Error::new(error.message),
     };
+    if error.sentinel == crate::worlds::STREAM_UNWRITABLE {
+        failure = failure.into_fatal();
+    }
     let run = error.conflicting_run_id.map(|run| run.0);
     match failure.kind_mut() {
         Some(crate::ErrorKind::HookConflict(conflict)) => {

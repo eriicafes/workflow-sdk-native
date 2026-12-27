@@ -986,6 +986,14 @@ the deployment, project, region, OIDC token and deployment key from the
 variables Vercel sets. Stream writes go over the backend's stream socket
 with the OIDC token, and through HTTP while it opens, when it fails, through
 Vercel's API proxy, or with `WORKFLOW_STREAMS_TRANSPORT=http`.
+A write whose connection drops, times out or is answered with a 5xx before
+the backend acknowledges it may or may not be stored. Once the backend has
+shown that it deduplicates the writer's writes, the World sends such a write
+again, up to 4 times in 15 seconds, and it is stored once. When it can't, or
+the resends don't settle it, the write fails with an error named
+`StreamWriteOutcomeUnknownError`, as does every later write of that writer,
+and the step is retried. The API proxy and `WORKFLOW_STREAMS_TRANSPORT=http`
+send no write again.
 `events.subscribe` reads a run's live feed over the backend's events
 socket, except through the API proxy or with
 `WORKFLOW_EVENTS_TRANSPORT=http`; `runs.waitForTerminalStatus` holds the
@@ -1100,7 +1108,9 @@ World Remote serves a World to another process over HTTP (see
 [`spec/world-remote.md`](https://github.com/eriicafes/workflow-sdk-native/blob/main/spec/world-remote.md)).
 
 A `RemoteWorld` writes streams over the server's stream socket when the
-server serves it, and through the RPC while it opens or when it fails.
+server serves it, and through the RPC while it opens or when it fails. A
+write whose socket fails before it is acknowledged is sent again through the
+RPC, so a chunk may be stored twice but is never lost.
 
 The `server` feature serves any Rust World. `workflow::server::handler`
 returns an axum `Router` to mount under a prefix, protected by a token, by

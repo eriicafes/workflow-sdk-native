@@ -29,7 +29,7 @@ const BUFFER_BYTES: usize = 1 << 20;
 const CHUNKS_PER_STORE: usize = 1000;
 
 /// How long one store of buffered chunks may take.
-const STORE_TIMEOUT: Duration = Duration::from_secs(60);
+const STORE_TIMEOUT: Duration = Duration::from_secs(150);
 
 /// Returns a writer of a stream of the running step's run: the run's
 /// default stream when `name` is empty, as the Workflow SDK's

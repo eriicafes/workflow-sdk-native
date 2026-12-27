@@ -506,9 +506,10 @@ impl RemoteWorld {
         let fallback = crate::worlds::direct_write_session(Arc::new(self.clone()), input);
         Some(crate::stream_socket::open(
             crate::stream_socket::SocketOptions {
-                url,
-                headers,
-                fallback,
+                url: Some(url),
+                headers: Box::new(move || headers.clone()),
+                fallback: crate::stream_socket::Fallback::Plain(fallback),
+                reply_timeout: None,
                 on_decline: None,
             },
         ))

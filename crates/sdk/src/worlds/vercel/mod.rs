@@ -33,6 +33,7 @@ mod run_id;
 mod runs;
 mod step_ids;
 mod storage;
+mod stream_writer;
 #[cfg(test)]
 mod testing;
 
@@ -879,36 +880,39 @@ impl VercelWorld {
 impl VercelWorld {
     /// Returns a writer that sends a stream's writes over the backend's
     /// stream socket, writing through HTTP while the socket opens and when
-    /// it is declined or fails. The socket is reachable with a deployment's
-    /// OIDC token only, so through the API proxy, with
-    /// `streams_over_http`, or for five minutes after the backend declined
-    /// one, writes go through HTTP.
+    /// it is declined or fails, and that settles the writes whose outcome is
+    /// unknown. The socket is reachable with a deployment's OIDC token only,
+    /// so through the API proxy, or with `streams_over_http`, writes go
+    /// through the World's plain ones. For five minutes after the backend
+    /// declined a socket, the writer opens none.
     fn write_session(
         &self,
         input: crate::worlds::StreamsCreateWriteSessionInput,
     ) -> Option<Box<dyn crate::worlds::StreamWriteSession>> {
-        if self.proxy().is_some()
-            || self.inner.options.streams_over_http
-            || self.inner.declined.active()
-        {
+        if self.proxy().is_some() || self.inner.options.streams_over_http {
             return None;
         }
-        let config = self.config();
-        let url = crate::stream_socket::socket_url(
-            &config.base_url,
-            &input.run_id,
-            &input.name,
-            &input.writer_id,
-        )?;
-        let world = self.clone();
-        let fallback = crate::worlds::direct_write_session(Arc::new(self.clone()), input);
+        let url = (!self.inner.declined.active())
+            .then(|| {
+                crate::stream_socket::socket_url(
+                    &self.config().base_url,
+                    &input.run_id,
+                    &input.name,
+                    &input.writer_id,
+                )
+            })
+            .flatten();
+        let (headers, declining) = (self.clone(), self.clone());
         Some(crate::stream_socket::open(
             crate::stream_socket::SocketOptions {
                 url,
-                headers: config.headers,
-                fallback,
-                on_decline: Some(Box::new(move || {
-                    world.inner.declined.note(STREAM_SOCKET_PAUSE)
+                headers: Box::new(move || headers.config().headers),
+                fallback: crate::stream_socket::Fallback::Resending(Box::new(
+                    stream_writer::StreamWriter::new(self.clone(), input),
+                )),
+                reply_timeout: Some(REQUEST_TIMEOUT),
+                on_decline: Some(Arc::new(move || {
+                    declining.inner.declined.note(STREAM_SOCKET_PAUSE)
                 })),
             },
         ))
@@ -1181,7 +1185,7 @@ mod tests {
         let world = VercelWorld::new(options.clone());
         assert!(world.write_session(input.clone()).is_some());
         world.inner.declined.note(STREAM_SOCKET_PAUSE);
-        assert!(world.write_session(input.clone()).is_none());
+        assert!(world.write_session(input.clone()).is_some());
         let over_http = VercelWorld::new(Options {
             streams_over_http: true,
             ..options

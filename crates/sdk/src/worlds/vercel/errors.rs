@@ -146,7 +146,7 @@ pub(crate) fn unimplemented(method: &str) -> WorldError {
 pub(crate) fn failure(kind: FailureKind, message: &str) -> WorldError {
     let (code, sentinel) = match kind {
         FailureKind::Timeout => (WorldErrorCode::DeadlineExceeded, "TIMEOUT"),
-        FailureKind::Transport => (WorldErrorCode::Internal, "TRANSPORT"),
+        FailureKind::Connect | FailureKind::Transport => (WorldErrorCode::Internal, "TRANSPORT"),
     };
     error(code, sentinel, "WorkflowWorldError", message.to_owned())
 }

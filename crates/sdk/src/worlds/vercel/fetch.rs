@@ -69,7 +69,9 @@ pub(crate) struct Failure {
 /// Why a request got no response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FailureKind {
-    /// The connection failed or broke: reset, refused, unreachable.
+    /// No connection was made, so the request was never sent.
+    Connect,
+    /// The connection broke.
     Transport,
     /// No response came in time.
     Timeout,
@@ -134,6 +136,8 @@ fn failure(error: reqwest::Error) -> Failure {
     Failure {
         kind: if error.is_timeout() {
             FailureKind::Timeout
+        } else if error.is_connect() {
+            FailureKind::Connect
         } else {
             FailureKind::Transport
         },
