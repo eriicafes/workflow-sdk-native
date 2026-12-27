@@ -353,7 +353,18 @@ impl Storage {
                 ))
             })?
             .into_iter()
-            .filter_map(|value| sql::run(value).ok());
+            .filter_map(|value| {
+                let text = |name: &str| value[name].as_str().unwrap_or_default().to_owned();
+                let (run_id, status) = (text("runId"), text("status"));
+                sql::run(value)
+                    .inspect_err(|error| {
+                        tracing::error!(
+                            run_id,
+                            "[world-postgres] Skipping run {run_id} in startup recovery: its row (status {status:?}) is invalid: {error}"
+                        );
+                    })
+                    .ok()
+            });
         for run in runs {
             let recorded = match run.execution_context.get(crate::runs::QUEUE_NAMESPACE) {
                 Some(workflow_sdk_rs_core::protocol::value::Value::String(namespace))

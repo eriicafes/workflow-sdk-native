@@ -1235,6 +1235,40 @@ async fn runs_are_recovered_onto_their_recorded_namespace() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_run_with_an_invalid_row_is_left_out_of_recovery() {
+    let Some(config) = config("invalid") else {
+        return;
+    };
+    let (schema, graphile) = (config.schema.clone(), config.graphile_schema.clone());
+    let idle = PostgresWorld::open(
+        Config {
+            skip_workers: true,
+            ..config.clone()
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    let client = Client::new(idle.clone());
+    let invalid = client.start(greet, "in".to_owned()).await.unwrap();
+    let valid = client.start(greet, "ok".to_owned()).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "UPDATE {schema}.workflow_runs SET execution_context_cbor = '\\xff' WHERE id = '{}';
+         DELETE FROM {graphile}._private_jobs",
+        invalid.run_id()
+    )))
+    .execute(idle.pool())
+    .await
+    .unwrap();
+    let (executor, mut delivered) = Recorder::new();
+    let world = PostgresWorld::open(config, executor).await.unwrap();
+    let (run_id, _, _) = timeout(delivered.recv()).await.unwrap();
+    assert_eq!(run_id, valid.run_id());
+    world.close().await;
+    idle.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
     let Some(config) = config("parked") else {
         return;
