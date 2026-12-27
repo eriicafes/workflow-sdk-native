@@ -962,6 +962,8 @@ any inline step, and stops for the rest of the delivery once a pass
 declares anything but steps and attributes (a hook, wait, rate limit or lock
 call). The messages of the background steps beside them go out as each
 batch of creations commits.
+A step missing from the registry isn't started: it fails once the batch
+commits.
 `DeliveryStart.optimizations.optimisticInlineStart` false
 (`WORKFLOW_OPTIMISTIC_INLINE_START=0`) turns it off, and so does a World
 that runs ahead (`batchOutcomeBarrier` or a Store), where the SDK creates

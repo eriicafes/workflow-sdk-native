@@ -4563,6 +4563,37 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.write(`${INLINE_SOURCE} (turbo, turboOptimistic); runtime/constants.js > isOptimisticInlineStartExplicitlyDisabled`);
 }
 
+// A step the deployment doesn't register has no body to start early: it
+// fails once the batch creating it committed.
+{
+  const [s1, s2] = idsOf('step', 'step');
+  const input = runInput();
+  const v = new Vector('orchestrator-turbo-step-not-registered', "a turbo fan-out fails an inline step the deployment does not register once the batch creating it committed, without starting it", inlineStart({ registry: { workflows: [WORKFLOW], steps: [] }, message: { runInput: input }, limits: { maxInlineSteps: 1 } }));
+  const [s, k] = v.startCalls(input);
+  const started = slotEvent(2, 'run_started', undefined, T0 + 50);
+  v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
+  v.replay(activation());
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  v.replayed({ type: 'suspended' });
+  declareInline(v, [[s1, true], [s2, false]], 2, 2);
+  v.boundary();
+  v.ofRun('error', 'Step function not registered, failing step', { stepId: s1, stepName: STEP });
+  const error = new errs.FatalError(`Step "${STEP}" is not registered in the current deployment. This usually indicates a build or bundling issue that caused the step to not be included in the deployment.`);
+  const payload = Buffer.from(await ser.dehydrateStepError(noStack(error), RUN_ID, undefined, [], globalThis, true));
+  const failed = newEvent('step_failed', { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: b64(payload) }, s1);
+  // The failure is written beside the background step's message.
+  const [f, q] = v.calls(
+    { method: 'events.create', input: { runId: RUN_ID, event: failed, options: { eventCount: 4, inBand: true, expectedSeqInBand: 4 } } },
+    call.queueBatch([stepMessage(s2, { runFields: { startedAt: NOW } })]),
+  );
+  v.turn.actions.push(v.turn.actions.shift());
+  v.answer(q, ok({ queuedBatch: [{ ok: {} }] })).answer(f, eventResult(event('step_failed', failed.data, NOW, s1)));
+  v.replay(resumed({ type: 'stepFailed', at: NOW, correlationId: s1, error: val(payload.subarray(4).toString()) }));
+  v.replayed({ type: 'suspended' });
+  v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (turbo, optimisticFanOut); runtime/spec9/step-executor.js > executeStep`);
+}
+
 // A turbo fan-out (`optimisticFanOut`): the inline body starts while the
 // batch creating it and the background step is written, and the
 // background step's message goes out once the batch committed.

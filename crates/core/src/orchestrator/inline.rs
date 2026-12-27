@@ -255,13 +255,7 @@ impl OrchestratorDelivery {
                 return Action::Effects(vec![call]);
             }
             let max_retries = self.max_retries(&run.name);
-            if !self
-                .start
-                .registry
-                .steps
-                .iter()
-                .any(|step| step.name == run.name)
-            {
+            if !self.registers_step(&run.name) {
                 let error = not_registered(&run.name);
                 let run_id = &self.message.run_id.0;
                 self.log(not_registered_record(run_id, &run.id.0, &run.name));
@@ -1045,6 +1039,12 @@ impl OrchestratorDelivery {
             Err(error) if error.is_decryption() => Ok(Err(error.decryption_error())),
             Err(error) => Err(format!("step {id}'s input: {error}")),
         }
+    }
+
+    /// Whether the deployment registers a step named `name`.
+    pub(super) fn registers_step(&self, name: &str) -> bool {
+        let steps = &self.start.registry.steps;
+        steps.iter().any(|step| step.name == name)
     }
 
     pub(super) fn max_retries(&self, name: &str) -> u32 {

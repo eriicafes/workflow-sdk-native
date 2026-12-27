@@ -2333,7 +2333,11 @@ impl OrchestratorDelivery {
                     .input
                     .devalue()
                     .is_none_or(|text| !self.state().borrow_mut().needs_recovery(text));
-            if !run.preclaimed || !readable || self.read_inline_input(&mut run).is_err() {
+            if !run.preclaimed
+                || !readable
+                || !self.registers_step(&run.name)
+                || self.read_inline_input(&mut run).is_err()
+            {
                 self.inline_queue.push_back(run);
                 continue;
             }
