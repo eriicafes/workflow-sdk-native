@@ -139,6 +139,7 @@ async fn read_answer<W: World + ?Sized>(
 /// Workflow SDK's `withHealthCheck` answers, with `spec_version`, the
 /// version the World declares; `None` for a request the route handles.
 #[cfg(feature = "handlers")]
+#[cfg_attr(not(any(feature = "vercel", feature = "remote")), allow(dead_code))]
 pub(crate) fn answer(
     request: &http::Request<bytes::Bytes>,
     spec_version: u32,

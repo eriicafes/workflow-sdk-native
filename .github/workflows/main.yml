@@ -27,6 +27,11 @@ jobs:
       - run: cargo test -p workflow-sdk-rs-ffi --features json
       - run: cargo test -p workflow-sdk-rs --features client --test client_build
       - run: cargo test -p workflow-sdk-rs --features server,remote
+      - name: Each feature of the SDK builds alone
+        run: |
+          for feature in "" client handlers local vercel server remote; do
+            cargo clippy -p workflow-sdk-rs --features "$feature" -- -D warnings
+          done
       - run: cargo clippy -p workflow-sdk-rs-ffi --features json --all-targets -- -D warnings
       - run: cargo clippy -p workflow-sdk-rs-protocol --features schema --all-targets -- -D warnings
       - name: Docs

@@ -107,8 +107,9 @@ pub use self::inputs::{
 };
 pub use self::locks::WorldLocks;
 pub use self::store::{Store, StoreTransaction};
+pub(crate) use self::streams::STREAM_UNWRITABLE;
 #[cfg(any(feature = "vercel", feature = "remote"))]
-pub(crate) use self::streams::{STREAM_UNWRITABLE, direct_write_session};
+pub(crate) use self::streams::direct_write_session;
 pub use self::streams::{
     StreamWriteSession, Streams, StreamsCreateWriteSessionInput, create_write_session,
 };

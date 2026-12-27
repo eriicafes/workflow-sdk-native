@@ -94,9 +94,13 @@ pub(crate) struct SocketOptions {
 
 /// What a socket writer writes through without its socket.
 pub(crate) enum Fallback {
-    /// Stores again a write whose outcome is unknown.
+    /// Stores again a write whose outcome is unknown. Only the Remote World
+    /// has one.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     Plain(Box<dyn StreamWriteSession>),
-    /// Settles a write whose outcome is unknown.
+    /// Settles a write whose outcome is unknown. Only the Vercel World has
+    /// one.
+    #[cfg_attr(not(feature = "vercel"), allow(dead_code))]
     Resending(Box<dyn ResendingSession>),
 }
 
