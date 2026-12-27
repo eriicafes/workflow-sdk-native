@@ -8,8 +8,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use workflow::worlds::local::{Config, LocalWorld};
-use workflow::worlds::testing::{Divergences, Vectors, world_vectors};
-use workflow::worlds::{BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime};
+use workflow::worlds::testing::{Divergences, Vectors, world_streams, world_vectors};
+use workflow::worlds::{
+    BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime, World as _,
+};
 
 /// Acknowledges every delivery: the vectors' queue calls only queue.
 struct Ack;
@@ -138,6 +140,52 @@ async fn a_world_that_answers_otherwise_fails() {
         failures.messages[1].contains("\"no such vector\""),
         "{failures}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_local_worlds_streams_conform() {
+    let dir = std::env::temp_dir().join(format!("world-streams-{}", std::process::id()));
+    let world = LocalWorld::open_with(Config::new(dir.clone()), Ack).unwrap();
+    let conforms = world_streams(&world).await;
+    world.close().await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    conforms.unwrap();
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_postgres_worlds_streams_conform() {
+    use workflow::worlds::postgres::{Config, PostgresWorld};
+
+    let Some(url) = std::env::var("DATABASE_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+    else {
+        eprintln!("DATABASE_URL is not set: skipping the Postgres World's streams");
+        return;
+    };
+    let id = std::process::id();
+    let config = Config {
+        connection_string: url.clone(),
+        schema: format!("ws_{id}"),
+        graphile_schema: format!("wsg_{id}"),
+        skip_workers: true,
+        ..Config::default()
+    };
+    let schemas = [config.schema.clone(), config.graphile_schema.clone()];
+    let world = PostgresWorld::open(config, Ack).await.unwrap();
+    let conforms = world_streams(&world).await;
+    world.close().await;
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    for schema in schemas {
+        let sql = format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    pool.close().await;
+    conforms.unwrap();
 }
 
 #[cfg(feature = "postgres")]

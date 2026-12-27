@@ -706,7 +706,8 @@ async fn my_world_conforms() {
 
 `Divergences` lists the calls a World answers otherwise, with why; a
 listed call that answers as the vector does fails the suite, so the list
-stays current. The Local and Postgres Worlds run the suite in
+stays current. `world_streams(&world)` checks the World's streams, which the
+vectors leave out. The Local and Postgres Worlds run both in
 `tests/conformance.rs`.
 
 ## Limits

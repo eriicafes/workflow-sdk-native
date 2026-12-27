@@ -150,10 +150,10 @@ impl Divergences {
     }
 }
 
-/// The vectors a World failed, each with why.
+/// The conformance checks a World failed, each with why.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Failures {
-    /// One message per failed vector or stale divergence.
+    /// One message per failed vector or stream case, or stale divergence.
     pub messages: Vec<String>,
 }
 
@@ -161,7 +161,7 @@ impl fmt::Display for Failures {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} World vector failure(s):\n\n{}",
+            "{} World conformance failure(s):\n\n{}",
             self.messages.len(),
             self.messages.join("\n\n")
         )

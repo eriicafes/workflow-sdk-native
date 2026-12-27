@@ -96,9 +96,17 @@
 //! A vector stops at its first call that differs, which fails it, or that
 //! [`Divergences`] lists, which fails it only when the World answers that
 //! call as the vector does.
+//!
+//! [`world_streams`] checks a World's streams, which the vectors leave out:
+//!
+//! ```ignore
+//! world_streams(&MyWorld::open().await).await.unwrap();
+//! ```
 
+mod streams;
 mod vectors;
 
+pub use streams::world_streams;
 pub use vectors::{Divergences, Failures, VECTORS_ENV, Vectors, world_vectors};
 
 use std::collections::HashSet;
