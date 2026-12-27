@@ -94,7 +94,7 @@ impl OrchestratorDelivery {
             .position(|hook| hook.token == token && token.starts_with(ABORT_TOKEN_PREFIX))
         else {
             return Err(format!(
-                "the workflow created no abort controller with token {token}"
+                "the workflow created no abort controller with token \"{token}\""
             ));
         };
         let id = pass.hooks[index].id.0.clone();

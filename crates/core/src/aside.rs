@@ -494,7 +494,10 @@ impl Notify {
                     None => {
                         return self.fail(
                             now,
-                            "the parent run's key is not 32 bytes",
+                            &format!(
+                                "the parent run's key is {} bytes, not 32",
+                                key.as_bytes().len()
+                            ),
                             false,
                             new_id,
                         );

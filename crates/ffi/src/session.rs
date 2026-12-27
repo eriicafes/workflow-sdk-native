@@ -364,7 +364,7 @@ fn cbor_error<E: std::fmt::Debug>(error: cbor4ii::serde::DecodeError<E>) -> Stri
         }
         Malformed::RequireUtf8 { name } => ("a text string is not UTF-8".to_string(), name),
         Malformed::DepthOverflow { name } => ("the input nests too deep".to_string(), name),
-        other => return format!("not valid CBOR: {other:?}"),
+        _ => return "not valid CBOR".to_string(),
     };
     format!("not valid CBOR: {reason} (reading {name})")
 }

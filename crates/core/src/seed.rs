@@ -41,7 +41,7 @@ pub enum SeedError {
 impl fmt::Display for SeedError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SeedError::InvalidRunId(id) => write!(f, "run ID {id:?} is not wrun_ and a ULID"),
+            SeedError::InvalidRunId(id) => write!(f, "run ID {id:?} is not \"wrun_\" and a ULID"),
             SeedError::UlidOverflow => f.write_str("correlation ID sequence overflowed"),
         }
     }
