@@ -2,6 +2,25 @@
   "name": "a step after a hook the workflow created and disposed of in the same delivery measures STSO",
   "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js (disposeHook marks the queue item disposed); runtime/suspension-hooks.js (created before disposed); global.js > WorkflowSuspension (hookCount); runtime/step-latency.js > computeStepLatencyTracking",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,24 +35,7 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
-    "limits": {},
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    "limits": {}
   },
   "script": [
     {

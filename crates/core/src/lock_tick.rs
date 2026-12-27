@@ -9,6 +9,7 @@
 //! own delivery runs `locks.tick`, wakes the runs the World handed slots to,
 //! and arms the next tick while the World names one.
 
+use crate::delivery::Start;
 use crate::delivery::{Action, delay_seconds, delivery_prefix, retry, retry_call, run_queue_input};
 use crate::protocol::SPEC_VERSION_LOCKS;
 use crate::protocol::ids::RunId;
@@ -17,7 +18,7 @@ use crate::protocol::queue::{
     lock_tick_queue_name,
 };
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{DeliveryOutcome, DeliveryStart, LogLevel, LogRecord};
+use crate::protocol::worker::{DeliveryOutcome, LogLevel, LogRecord};
 use crate::protocol::world::{
     LockHandoff, LockTickParams, LockTickRef, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
@@ -51,13 +52,13 @@ enum State {
 
 impl LockTickDelivery {
     /// Starts the delivery of `start`'s lock tick, `tick`.
-    pub(crate) fn start(start: DeliveryStart, tick: LockTickPayload) -> (Self, Action) {
-        let lock_ticks = start.capabilities().lock_ticks;
+    pub(crate) fn start(start: Start, tick: LockTickPayload) -> (Self, Action) {
+        let lock_ticks = start.host.capabilities().lock_ticks;
         let mut delivery = LockTickDelivery {
             tick,
             prefix: delivery_prefix(&start).to_owned(),
-            deployment_id: start.deployment_id,
-            message_id: start.meta.message_id,
+            deployment_id: start.delivery.deployment_id,
+            message_id: start.delivery.meta.message_id,
             state: State::Tick,
             logs: Vec::new(),
         };

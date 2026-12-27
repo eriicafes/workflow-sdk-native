@@ -2,6 +2,27 @@
   "name": "a run that allows speculative decisions, on a World that stores consumedThrough, runs ahead of an inline step's outcome with a hook open, and marks the writes it makes ahead",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); runtime/constants.js > allowsSpeculativeDecisions; runtime/spec9/delivery.js > consumedThroughNow",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true,
+      "batchOutcomeBarrier": true,
+      "consumedThrough": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,26 +37,7 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
-    "limits": {},
-    "capabilities": {
-      "inBandFence": true,
-      "batchOutcomeBarrier": true,
-      "consumedThrough": true
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    "limits": {}
   },
   "script": [
     {

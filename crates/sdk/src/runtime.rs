@@ -20,8 +20,8 @@ use workflow_sdk_rs_core::protocol::rules::{RulesRecord, RulesWrite};
 use workflow_sdk_rs_core::protocol::store::{StoreAnswer, StoreCommit, StoreRequest};
 use workflow_sdk_rs_core::protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_core::protocol::worker::{
-    Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Job, LogLevel, LogRecord, PushedEvent,
-    ReplayResult, RunEnded, RunMemory, StepInvocation, StepOutcome,
+    Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Host, Job, LogLevel, LogRecord,
+    PushedEvent, ReplayResult, RunEnded, RunMemory, StepInvocation, StepOutcome,
 };
 use workflow_sdk_rs_core::protocol::world::{
     EventBatchResult, EventResult, WorldCall, WorldError, WorldErrorCode, WorldResult,
@@ -362,6 +362,15 @@ impl Runtime {
         let mut entropy = vec![0u8; 32];
         getrandom::fill(&mut entropy).expect("the system has no randomness");
         let features = self.world.features();
+        let host = Host {
+            environment: self.world.get_environment(),
+            capabilities: Some(self.capabilities()),
+            spec_version: Some(self.world.spec_version()),
+            methods: features.methods(),
+            max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
+            store: self.world.store().map(|store| store.store_config()),
+            registry: registry.protocol(),
+        };
         let start = DeliveryStart {
             protocol_version: workflow_sdk_rs_core::PROTOCOL_VERSION,
             message,
@@ -369,7 +378,6 @@ impl Runtime {
             now: now(),
             entropy: Payload::from(entropy),
             deployment_id: self.world.get_deployment_id(),
-            environment: self.world.get_environment(),
             base_url: self.world.base_url(),
             codec: crate::limits::codec(),
             node_version: String::new(),
@@ -379,14 +387,8 @@ impl Runtime {
             quickjs: None,
             frozen_identity: true,
             awaits_runs: false,
-            capabilities: Some(self.capabilities()),
-            spec_version: Some(self.world.spec_version()),
-            methods: features.methods(),
-            max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
             // The SDK's Worlds run in processes with no end of their own.
             runtime_deadline: None,
-            store: self.world.store().map(|store| store.store_config()),
-            registry: registry.protocol(),
             limits: self.limits(registry),
             optimizations: crate::limits::optimizations(),
             memory: if orchestrator {
@@ -395,7 +397,7 @@ impl Runtime {
                 RunMemory::default()
             },
         };
-        let (machine, first) = Machine::start(start);
+        let (machine, first) = Machine::start(Arc::new(host), start);
         let delivery = Arc::new(Mutex::new(machine));
         let mut actions: VecDeque<Action> = first.actions.into();
         // The World calls and the replay in flight.

@@ -2,6 +2,25 @@
   "name": "a child is awaited on the workflow's completion hook, and its value is read once a read of finished children names it",
   "source": "@workflow/core 5.13.0 runtime/run.js > Run#returnValue; runtime/child-run-completion.js (ChildRunCompletionDispatcher); go-workflow worlds/core workflow_test.go",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,26 +35,9 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
-    },
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    }
   },
   "script": [
     {

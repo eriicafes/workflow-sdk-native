@@ -171,6 +171,7 @@ var protocolTypes = map[string]func() any{
 	"HooksGetByTokenInput":                         func() any { return new(HooksGetByTokenInput) },
 	"HooksGetInput":                                func() any { return new(HooksGetInput) },
 	"HooksListInput":                               func() any { return new(HooksListInput) },
+	"Host":                                         func() any { return new(Host) },
 	"HttpHeader":                                   func() any { return new(HttpHeader) },
 	"HttpResponse":                                 func() any { return new(HttpResponse) },
 	"InvocationResends":                            func() any { return new(InvocationResends) },

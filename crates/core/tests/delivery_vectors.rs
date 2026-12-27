@@ -8,19 +8,21 @@
 //! compared by its codec and what it opens to.
 
 use std::fs;
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use workflow_sdk_rs_core::envelope;
 use workflow_sdk_rs_core::protocol::worker::{
-    Action, Command, CommandReply, DeliveryStart, Feed, StepCommand, Turn,
+    Action, Command, CommandReply, DeliveryStart, Feed, Host, StepCommand, Turn,
 };
 use workflow_sdk_rs_core::session::Session;
 
 #[derive(Deserialize)]
 struct Vector {
     name: String,
+    host: Host,
     start: DeliveryStart,
     script: Vec<Entry>,
 }
@@ -73,8 +75,9 @@ fn resilient_start_answered_without_the_run() {
     );
     let mut vector: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let start: DeliveryStart = serde_json::from_value(vector["start"].take()).unwrap();
+    let host: Host = serde_json::from_value(vector["host"].take()).unwrap();
     let script = vector["script"].as_array_mut().unwrap();
-    let (mut session, _) = Session::start(start);
+    let (mut session, _) = Session::start(Arc::new(host), start);
     // runs.get and events.list, refused; then run_started, answered without the
     // run.
     let mut turn = None;
@@ -112,7 +115,7 @@ fn play_dir(dir: &str) {
 
 fn play(vector: &Vector) {
     let name = &vector.name;
-    let (mut session, first) = Session::start(vector.start.clone());
+    let (mut session, first) = Session::start(Arc::new(vector.host.clone()), vector.start.clone());
     let mut first = Some(first);
     for (index, step) in vector.script.iter().enumerate() {
         match step {

@@ -2,6 +2,30 @@
   "name": "a health check answers with the capabilities as the World declares them, in its order and with those the core does not know",
   "source": "@workflow/core 5.13.0 runtime/helpers.js > handleHealthCheckMessage",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "lockTicks": true,
+      "experimental_flag": false,
+      "inBandFence": true,
+      "hookRetention": {
+        "active": true
+      }
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -17,31 +41,9 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
-    },
-    "capabilities": {
-      "lockTicks": true,
-      "experimental_flag": false,
-      "inBandFence": true,
-      "hookRetention": {
-        "active": true
-      }
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    }
   },
   "script": [
     {

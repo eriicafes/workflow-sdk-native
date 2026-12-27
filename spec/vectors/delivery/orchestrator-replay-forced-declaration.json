@@ -2,6 +2,26 @@
   "name": "another writer's record of a call the workflow already made replays the workflow from its start",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runWorkflowDelivery (retained VM session: a full load drops it)",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch",
+      "events.subscribe"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,25 +36,7 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
-    "limits": {},
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch",
-      "events.subscribe"
-    ]
+    "limits": {}
   },
   "script": [
     {

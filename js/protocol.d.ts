@@ -1916,7 +1916,7 @@ export type DeliveryOutcome = {
 };
 
 /**
- * The start of one delivery's session.
+ * The start of one delivery's session, on a [`Host`].
  */
 export type DeliveryStart = {
   /**
@@ -1948,13 +1948,6 @@ export type DeliveryStart = {
    * deployments.
    */
   deploymentId?: string;
-  /**
-   * The environment the host's World writes in, such as Vercel's
-   * `production` or `preview`; empty when the World has no environments.
-   * A run's first message from a client in another environment is
-   * acknowledged without running it, so the run isn't created twice.
-   */
-  environment?: string;
   /**
    * The app's absolute public URL, its origin and any base path, which
    * the run's [`RunInfo::url`] is made from; empty when the host has
@@ -2016,52 +2009,11 @@ export type DeliveryStart = {
    */
   awaitsRuns?: boolean;
   /**
-   * What the World supports: the Workflow SDK World's `capabilities`
-   * object as the World declares it, unset when it declares none. The
-   * core reads it as the SDK does, tolerantly: an unknown key is ignored
-   * and a malformed one reads as unsupported. A health check answers with
-   * it as declared, and leaves it out when it is unset, as the SDK does.
-   */
-  capabilities?: Capabilities | null;
-  /**
-   * The spec version the World declares, its Workflow SDK `specVersion`:
-   * the version it creates runs with, which a health check answers with.
-   * Unset when the World declares none, when a health check answers with
-   * [`SPEC_VERSION_CURRENT`](crate::SPEC_VERSION_CURRENT), as the SDK
-   * does.
-   */
-  specVersion?: number | null;
-  /**
-   * The World's methods, by their dotted names in the Workflow SDK's
-   * World (`events.createBatch`, `runs.getMany`), from which the core
-   * takes the optional members it uses ([`Features::from_methods`]).
-   */
-  methods?: string[];
-  /**
-   * The furthest ahead the World's queue takes a message, when it has a
-   * limit, which caps the hops a wait's timer takes. Unset, the World's
-   * queue takes a message due any time ahead.
-   */
-  maxQueueDelayMs?: Millis | null;
-  /**
    * When the host's invocation ends, as the World's `getRuntimeDeadline`
    * answers it. An in-band write whose outcome the World left unknown is
    * sent again only until `inlineStepDeadlineMargin` before it.
    */
   runtimeDeadline?: Timestamp | null;
-  /**
-   * When the World is a Store World: how it is configured. The core then
-   * decides the delivery's writes (`events.create`, `events.createBatch`,
-   * `locks.tick`) itself, asking the host to read and commit them on the
-   * Store with [`Action::Read`] and [`Action::Commit`], instead of making
-   * them as World calls.
-   */
-  store?: StoreConfig | null;
-  /**
-   * What the SDK has registered, so the core fails a run or step that
-   * names something unknown without activating the SDK.
-   */
-  registry: Registry;
   /**
    * Execution limits; defaults apply to unset fields.
    */
@@ -3107,6 +3059,61 @@ export type HooksListInput = {
 };
 
 /**
+ * What a host's deliveries have in common: its World, and what it has
+ * registered. The host describes it once and starts its deliveries on it.
+ */
+export type Host = {
+  /**
+   * The environment the host's World writes in, such as Vercel's
+   * `production` or `preview`; empty when the World has no environments.
+   * A run's first message from a client in another environment is
+   * acknowledged without running it, so the run isn't created twice.
+   */
+  environment?: string;
+  /**
+   * What the World supports: the Workflow SDK World's `capabilities`
+   * object as the World declares it, unset when it declares none. The
+   * core reads it as the SDK does, tolerantly: an unknown key is ignored
+   * and a malformed one reads as unsupported. A health check answers with
+   * it as declared, and leaves it out when it is unset, as the SDK does.
+   */
+  capabilities?: Capabilities | null;
+  /**
+   * The spec version the World declares, its Workflow SDK `specVersion`:
+   * the version it creates runs with, which a health check answers with.
+   * Unset when the World declares none, when a health check answers with
+   * [`SPEC_VERSION_CURRENT`](crate::SPEC_VERSION_CURRENT), as the SDK
+   * does.
+   */
+  specVersion?: number | null;
+  /**
+   * The World's methods, by their dotted names in the Workflow SDK's
+   * World (`events.createBatch`, `runs.getMany`), from which the core
+   * takes the optional members it uses ([`Features::from_methods`]).
+   */
+  methods?: string[];
+  /**
+   * The furthest ahead the World's queue takes a message, when it has a
+   * limit, which caps the hops a wait's timer takes. Unset, the World's
+   * queue takes a message due any time ahead.
+   */
+  maxQueueDelayMs?: Millis | null;
+  /**
+   * When the World is a Store World: how it is configured. The core then
+   * decides the delivery's writes (`events.create`, `events.createBatch`,
+   * `locks.tick`) itself, asking the host to read and commit them on the
+   * Store with [`Action::Read`] and [`Action::Commit`], instead of making
+   * them as World calls.
+   */
+  store?: StoreConfig | null;
+  /**
+   * What the SDK has registered, so the core fails a run or step that
+   * names something unknown without activating the SDK.
+   */
+  registry: Registry;
+};
+
+/**
  * An HTTP header.
  */
 export type HttpHeader = {
@@ -3507,7 +3514,7 @@ export type Limits = {
    * The longest hop of a wait's timer, as the Workflow SDK's
    * `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
    * unset ([`WAIT_CONTINUATION_MAX_DELAY_MS`]). A World's
-   * [`DeliveryStart::max_queue_delay_ms`] caps it.
+   * [`Host::max_queue_delay_ms`] caps it.
    *
    * [`WAIT_CONTINUATION_MAX_DELAY_MS`]: crate::world::WAIT_CONTINUATION_MAX_DELAY_MS
    */
@@ -3907,9 +3914,9 @@ export type LockTickPayload = {
    */
   id: string;
   /**
-   * The deployment the tick runs on.
+   * The deployment the tick runs on; empty when its World has none.
    */
-  deploymentId: string;
+  deploymentId?: string;
 };
 
 /**

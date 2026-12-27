@@ -2,6 +2,25 @@
   "name": "step messages are queued in batches of 16 and a refused one retries the delivery",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > sendOwedMessages; go-workflow worlds/core messages_test.go TestQueueStepsSendsBatchesAndEndsTheDeliveryWhenAMessageIsRefused",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,26 +35,9 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
-    },
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    }
   },
   "script": [
     {

@@ -2,6 +2,25 @@
   "name": "a turbo delivery runs each new inline step while the batch creating it is written, and records the latency of its first step from the run's creation and start, and of the next from the previous step's outcome, with the replay that scheduled each",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (turbo, optimisticCreation, reconcileOptimisticStart); runtime/step-latency.js > computeStepLatencyTracking, computeStepLatencyEventData",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -22,24 +41,7 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
-    "limits": {},
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    "limits": {}
   },
   "script": [
     {

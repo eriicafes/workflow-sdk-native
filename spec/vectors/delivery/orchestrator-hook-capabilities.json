@@ -2,6 +2,25 @@
   "name": "a forced claim or a token retention the World's capabilities lack is rejected before it draws an ID",
   "source": "workflow/hook.js > createHook (worldCapabilities)",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,26 +35,9 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
-    },
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    }
   },
   "script": [
     {

@@ -91,10 +91,10 @@ impl OrchestratorDelivery {
             && young
             && start.meta.attempt == 1
             && start.meta.delivery_count == 1
-            && start.capabilities().in_band_fence
+            && start.host.capabilities().in_band_fence
             && self.message.hook_input.is_none()
             && (input.spec_version == 0 || input.spec_version >= SINGLE_ORCHESTRATOR_SPEC)
-            && (!start.capabilities().deployment_affinity
+            && (!start.host.capabilities().deployment_affinity
                 || input.deployment_id == start.deployment_id);
         if !first {
             return None;

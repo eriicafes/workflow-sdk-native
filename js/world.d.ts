@@ -1,7 +1,7 @@
 import type { Capabilities, WorldCall, WorldError, WorldResult } from "./protocol.js";
 
 /**
- * Describes a Workflow SDK World for `DeliveryStart`: its `capabilities` as
+ * Describes a Workflow SDK World for a `Host`: its `capabilities` as
  * it declares them, the spec version it declares, its methods by their
  * dotted names, and the environment it writes in. It declares no queue limit, as the SDK's Worlds declare
  * none.

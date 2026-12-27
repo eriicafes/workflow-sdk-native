@@ -2,7 +2,7 @@
 // the package's module: each turn holds the expected actions, and the
 // delivery ends with the expected outcome. Throws on the first mismatch.
 // It uses nothing but the package, so every runtime's test runs it.
-import { decode, encode } from "@eriicafes/workflow-native";
+import { decode, encode, Host } from "@eriicafes/workflow-native";
 
 export function play(instance, vector) {
   for (const _ of playSteps(instance, vector));
@@ -10,7 +10,7 @@ export function play(instance, vector) {
 
 // Plays a vector as play does, yielding after each step.
 export function* playSteps(instance, vector) {
-  const [session, first] = instance.start(encode(vector.start));
+  const [session, first] = instance.start(new Host(vector.host), encode(vector.start));
   let turn = decode(first);
   try {
     for (const [index, step] of vector.script.entries()) {
@@ -41,7 +41,7 @@ export function* playSteps(instance, vector) {
 export function completeStep(instance, vector, input, output) {
   const start = structuredClone(vector.start);
   start.message.stepInput.input = input;
-  const [session, first] = instance.start(encode(start));
+  const [session, first] = instance.start(new Host(vector.host), encode(start));
   const started = (turn) => turn.actions.find((action) => action.type === "startStep");
   try {
     let turn = decode(first);

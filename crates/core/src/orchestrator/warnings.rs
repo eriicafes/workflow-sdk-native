@@ -261,6 +261,7 @@ impl OrchestratorDelivery {
         });
         RetryScan::scan(from.unwrap_or_default(), events, |name| {
             self.start
+                .host
                 .registry
                 .steps
                 .iter()

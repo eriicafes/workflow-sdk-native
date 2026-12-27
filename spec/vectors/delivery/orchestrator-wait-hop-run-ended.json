@@ -2,6 +2,26 @@
   "name": "the delivery of an intermediate hop of a run that ended queues no other",
   "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > continueWaitHop",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ],
+    "maxQueueDelayMs": 3600000
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -22,27 +42,9 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
-    },
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch"
-    ],
-    "maxQueueDelayMs": 3600000
+    }
   },
   "script": [
     {

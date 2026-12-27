@@ -10,8 +10,8 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use workflow_sdk_rs_ffi::session::{Format, Session, Status};
-use workflow_sdk_rs_protocol::worker::{Command, DeliveryStart, Feed};
+use workflow_sdk_rs_ffi::session::{Format, Host, Session, Status};
+use workflow_sdk_rs_protocol::worker::{self, Command, DeliveryStart, Feed};
 
 const BUDGET: Duration = Duration::from_secs(2);
 
@@ -41,6 +41,7 @@ fn main() {
 /// A delivery's messages, encoded as the host sends them.
 struct Script {
     format: Format,
+    host: Host,
     start: Vec<u8>,
     calls: Vec<Call>,
 }
@@ -61,8 +62,11 @@ impl Script {
                 Step::Turn {} => None,
             })
             .collect();
+        let mut host = Host::new(format);
+        assert_eq!(host.describe(&encode(format, &vector.host)), Status::Ok);
         Script {
             format,
+            host,
             start: encode(format, &vector.start),
             calls,
         }
@@ -82,7 +86,7 @@ impl Script {
 
     fn play(&self) {
         let mut session = Session::new(self.format);
-        assert_eq!(session.start(&self.start), Status::Ok);
+        assert_eq!(session.start(&self.host, &self.start), Status::Ok);
         for call in &self.calls {
             let status = match call {
                 Call::Feed(bytes) => session.feed(bytes),
@@ -102,6 +106,7 @@ impl Script {
 #[derive(Deserialize)]
 struct Vector {
     name: String,
+    host: worker::Host,
     start: DeliveryStart,
     script: Vec<Step>,
 }

@@ -6,10 +6,11 @@
 //! [`DEFAULT_DEPLOYMENT_MISMATCH_MAX_RETRIES`] times, and then fails the run
 //! with `DEPLOYMENT_MISMATCH`, as the Workflow SDK's deployment guard does.
 
+use crate::delivery::Start;
 use crate::error::{Cause, ErrorRecord};
 use crate::protocol::entities::Run;
 use crate::protocol::queue::{QueueInput, QueuePayload};
-use crate::protocol::worker::{DeliveryStart, LogLevel, LogRecord};
+use crate::protocol::worker::{LogLevel, LogRecord};
 use crate::protocol::world::WorldError;
 
 /// Re-routes of a misrouted message before its run fails.
@@ -33,8 +34,8 @@ pub(crate) enum Guard {
 
 /// Checks that the delivery runs on its run's deployment. `input` is the
 /// message to queue again, which the guard addresses and delays.
-pub(crate) fn guard(start: &DeliveryStart, run: &Run, mut input: QueueInput) -> Guard {
-    if !start.capabilities().deployment_affinity || run.deployment_id == start.deployment_id {
+pub(crate) fn guard(start: &Start, run: &Run, mut input: QueueInput) -> Guard {
+    if !start.host.capabilities().deployment_affinity || run.deployment_id == start.deployment_id {
         return Guard::Continue;
     }
     let retries = retry_count(start);
@@ -59,13 +60,13 @@ pub(crate) fn guard(start: &DeliveryStart, run: &Run, mut input: QueueInput) -> 
 }
 
 /// The re-routes the delivery's message has had.
-fn retry_count(start: &DeliveryStart) -> u32 {
+fn retry_count(start: &Start) -> u32 {
     start
         .invoke()
         .map_or(0, |message| message.deployment_mismatch_retry_count)
 }
 
-fn max_retries(start: &DeliveryStart) -> u32 {
+fn max_retries(start: &Start) -> u32 {
     start
         .limits
         .deployment_mismatch_max_retries
@@ -78,7 +79,7 @@ fn reroute_delay(retries: u32) -> i64 {
 }
 
 /// Adds the fields every record of the SDK's deployment guard has.
-fn log_context(record: LogRecord, start: &DeliveryStart, run: &Run) -> LogRecord {
+fn log_context(record: LogRecord, start: &Start, run: &Run) -> LogRecord {
     record
         .with("workflowRunId", run.run_id.0.clone())
         .with("pinnedDeploymentId", run.deployment_id.clone())
@@ -88,7 +89,7 @@ fn log_context(record: LogRecord, start: &DeliveryStart, run: &Run) -> LogRecord
 }
 
 /// What the SDK logs once it queued a misrouted message again.
-pub(crate) fn rerouted(start: &DeliveryStart, run: &Run) -> LogRecord {
+pub(crate) fn rerouted(start: &Start, run: &Run) -> LogRecord {
     let retries = retry_count(start);
     let record = LogRecord::new(
         LogLevel::Warn,
@@ -102,7 +103,7 @@ pub(crate) fn rerouted(start: &DeliveryStart, run: &Run) -> LogRecord {
 /// Decides what a failed re-route does: a deployment that is gone fails the
 /// run, logging why, and anything else retries the delivery.
 pub(crate) fn reroute_failed(
-    start: &DeliveryStart,
+    start: &Start,
     run: &Run,
     error: &WorldError,
 ) -> Option<(ErrorRecord, LogRecord)> {
@@ -121,12 +122,7 @@ pub(crate) fn reroute_failed(
 }
 
 /// The SDK's `WorkflowDeploymentMismatchError`.
-fn mismatch(
-    start: &DeliveryStart,
-    run: &Run,
-    attempts: u32,
-    cause: Option<ErrorRecord>,
-) -> ErrorRecord {
+fn mismatch(start: &Start, run: &Run, attempts: u32, cause: Option<ErrorRecord>) -> ErrorRecord {
     let expected = &run.deployment_id;
     let recovery = if attempts > 0 {
         let times = if attempts == 1 { "time" } else { "times" };

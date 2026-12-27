@@ -2,6 +2,26 @@
   "name": "a rate limit wait woken early waits on, and reads the log again when the host saw it grow",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > waitForNearRateSlot; runtime/spec9/live-feed.js (DEFAULT_ORCHESTRATOR_RATE_WAIT_MS, RATE_SLOT_MARGIN_MS); runtime/spec9/live-feed.js > LiveLogFeed",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch",
+      "events.subscribe"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -20,27 +40,9 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
-    },
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch",
-      "events.subscribe"
-    ]
+    }
   },
   "script": [
     {

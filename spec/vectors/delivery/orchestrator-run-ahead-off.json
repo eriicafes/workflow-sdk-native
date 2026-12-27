@@ -2,6 +2,26 @@
   "name": "with a run-ahead depth of 0, an inline step's outcome is written before the workflow takes it",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); runtime/constants.js > getRunAheadDepth",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true,
+      "batchOutcomeBarrier": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,27 +36,9 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "runAheadDepth": 0
-    },
-    "capabilities": {
-      "inBandFence": true,
-      "batchOutcomeBarrier": true
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    }
   },
   "script": [
     {

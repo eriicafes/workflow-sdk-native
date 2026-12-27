@@ -2,6 +2,22 @@
   "name": "on a World without events.createBatch, steps scheduled together are declared one write at a time",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runWorkflowDelivery; runtime/spec9/in-band-writer.js > InBandWriter (supportsBatch)",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    }
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,22 +32,8 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
-    },
-    "capabilities": {
-      "inBandFence": true
     }
   },
   "script": [

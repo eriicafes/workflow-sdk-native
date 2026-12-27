@@ -2,6 +2,26 @@
   "name": "an orchestrator still delivered to the wrong deployment after its re-routes fails the run in-band",
   "source": "@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/delivery.js > guardRunDeployment; go-workflow worlds/core runtime_test.go TestDeploymentAffinityFailsRunAfterRerouteBudget",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true,
+      "deploymentAffinity": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -17,28 +37,10 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
     },
-    "deploymentId": "dpl_b",
-    "capabilities": {
-      "inBandFence": true,
-      "deploymentAffinity": true
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    "deploymentId": "dpl_b"
   },
   "script": [
     {

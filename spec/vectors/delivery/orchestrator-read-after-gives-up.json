@@ -2,6 +2,26 @@
   "name": "a read of the log after another writer's event whose three attempts run out of time fails the delivery, to be delivered again",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > loadAfter; runtime/spec9/read-deadline.js > readWithDeadline",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch",
+      "events.subscribe"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,27 +36,9 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
-    },
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch",
-      "events.subscribe"
-    ]
+    }
   },
   "script": [
     {

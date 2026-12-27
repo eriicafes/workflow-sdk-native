@@ -125,8 +125,8 @@ func TestRulesNestedEventData(t *testing.T) {
 	}
 	// The value sits inside the start's call, input, event, data and
 	// execution context, which count against the decoder's limit too.
-	if deepest < maxCBORDepth/2-16 || deepest >= maxCBORDepth/2 {
-		t.Fatalf("deepest accepted nesting %d, want just under %d", deepest, maxCBORDepth/2)
+	if deepest < maxCBORDepth-16 || deepest >= maxCBORDepth {
+		t.Fatalf("deepest accepted nesting %d, want just under %d", deepest, maxCBORDepth)
 	}
 	var status *core.StatusError
 	if !errors.As(refusal, &status) || !strings.Contains(status.Message, "nests too deep") {
@@ -193,14 +193,19 @@ func stepDelivery(ctx context.Context, instance *core.Instance, input []byte, ou
 		"meta": map[string]any{
 			"queueName": "__wkf_workflow_order", "messageId": "msg_1", "attempt": 1, "deliveryCount": 1, "createdAt": 1742984105176,
 		},
-		"now":      now,
-		"entropy":  bytes.Repeat([]byte{7}, 32),
+		"now":     now,
+		"entropy": bytes.Repeat([]byte{7}, 32),
+	})
+	if err != nil {
+		return nil, protocol.NewEvent{}, err
+	}
+	host, err := protocol.Marshal(map[string]any{
 		"registry": map[string]any{"workflows": []string{"order"}, "steps": []any{map[string]any{"name": "charge", "maxRetries": 0}}},
 	})
 	if err != nil {
 		return nil, protocol.NewEvent{}, err
 	}
-	session, output, err := instance.Start(ctx, start)
+	session, output, err := instance.Start(ctx, core.NewHost(host), start)
 	if err != nil {
 		return nil, protocol.NewEvent{}, err
 	}

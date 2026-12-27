@@ -1,12 +1,14 @@
 //! C ABI over the Workflow SDK native core, for Go, Swift and other native
 //! hosts.
 //!
-//! A host drives one delivery per session:
+//! A host describes itself once, `wdk_host_new` then `wdk_host_describe`
+//! with an encoded `Host`, and starts its deliveries on that until
+//! `wdk_host_free`. It drives one delivery per session:
 //!
 //! 1. `wdk_delivery_new` creates a session in a format: 0 for CBOR, or 1
 //!    for JSON when built with the `json` feature.
-//! 2. `wdk_delivery_start` starts it from an encoded `DeliveryStart` and
-//!    returns the first `Turn`.
+//! 2. `wdk_delivery_start` starts it on the host from an encoded
+//!    `DeliveryStart` and returns the first `Turn`.
 //! 3. The host carries out the turn's actions and feeds their answers with
 //!    `wdk_delivery_feed` and an encoded `Feed`, which returns the next
 //!    `Turn`. While the workflow replays and while steps run, it sends their
@@ -43,7 +45,7 @@ pub mod session;
 
 use std::slice;
 
-use session::{CallSession, Format, PureSession, Session, Status};
+use session::{CallSession, Format, Host, PureSession, Session, Status};
 
 /// The output of a call: where it is in memory and its length in bytes. Its
 /// first byte is the call's status. In WebAssembly, where a function returns
@@ -80,6 +82,53 @@ pub extern "C" fn wdk_spec_version() -> u32 {
     workflow_sdk_rs_protocol::SPEC_VERSION
 }
 
+/// Creates a host that deliveries start on, whose description is encoded in
+/// `format`, as `wdk_delivery_new` takes it. Describe it with
+/// `wdk_host_describe` and free it with `wdk_host_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn wdk_host_new(format: u32) -> *mut Host {
+    #[cfg(target_arch = "wasm32")]
+    panic_report::install();
+    match Format::from_code(format) {
+        Some(format) => Box::into_raw(Box::new(Host::new(format))),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Describes the host with the encoded `Host` at `input`, `len` bytes long,
+/// and returns null. The deliveries started on the host before keep its
+/// earlier description.
+///
+/// # Safety
+///
+/// `host` is null or a live host from `wdk_host_new`, used by one thread at
+/// a time. `input` points to `len` readable bytes, or `len` is 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wdk_host_describe(
+    host: *mut Host,
+    input: *const u8,
+    len: usize,
+) -> WfnOutput {
+    // SAFETY: the caller passes a live host or null, and `len` readable
+    // bytes at `input`.
+    unsafe { call(host, input, len, Host::describe) }
+}
+
+/// Frees a host. Null is ignored. The deliveries started on it go on.
+///
+/// # Safety
+///
+/// `host` is null or a live host from `wdk_host_new`, not used again after
+/// this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wdk_host_free(host: *mut Host) {
+    if !host.is_null() {
+        // SAFETY: the host came from `Box::into_raw` in `wdk_host_new` and
+        // the caller does not use it again.
+        drop(unsafe { Box::from_raw(host) });
+    }
+}
+
 /// Creates a session whose messages are encoded in `format`: 0 for CBOR, 1
 /// for JSON when the library is built with JSON. Returns null for another
 /// format. Free it with
@@ -98,22 +147,33 @@ pub extern "C" fn wdk_delivery_new(format: u32) -> *mut Session {
     }
 }
 
-/// Starts the session's delivery from the encoded `DeliveryStart` at
-/// `input`, `len` bytes long, and returns the first `Turn`.
+/// Starts the session's delivery on `host` from the encoded `DeliveryStart`
+/// at `input`, `len` bytes long, and returns the first `Turn`.
 ///
 /// # Safety
 ///
-/// `session` is null or a live session from `wdk_delivery_new`, used by one
-/// thread at a time. `input` points to `len` readable bytes, or `len` is 0.
+/// `session` is null or a live session from `wdk_delivery_new`, and `host`
+/// null or a live host from `wdk_host_new`, each used by one thread at a
+/// time. `input` points to `len` readable bytes, or `len` is 0.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wdk_delivery_start(
     session: *mut Session,
+    host: *const Host,
     input: *const u8,
     len: usize,
 ) -> WfnOutput {
+    // SAFETY: the caller passes a live host or null.
+    let host = unsafe { host.as_ref() };
+    let start = |session: &mut Session, input: &[u8]| match host {
+        Some(host) => session.start(host, input),
+        None => {
+            session.misuse("the host is null");
+            Status::Misuse
+        }
+    };
     // SAFETY: the caller passes a live session or null, and `len` readable
     // bytes at `input`.
-    unsafe { call(session, input, len, Session::start) }
+    unsafe { call(session, input, len, start) }
 }
 
 /// Feeds the session's delivery the encoded `Feed` at `input`, `len` bytes
@@ -299,7 +359,7 @@ unsafe fn call<S: Output>(
     session: *mut S,
     input: *const u8,
     len: usize,
-    method: fn(&mut S, &[u8]) -> Status,
+    method: impl FnOnce(&mut S, &[u8]) -> Status,
 ) -> WfnOutput {
     // SAFETY: the caller passes a live session or null.
     let Some(session) = (unsafe { session.as_mut() }) else {
@@ -319,6 +379,16 @@ unsafe fn call<S: Output>(
 trait Output {
     fn output(&self) -> &[u8];
     fn misuse(&mut self, message: &str);
+}
+
+impl Output for Host {
+    fn output(&self) -> &[u8] {
+        Host::output(self)
+    }
+
+    fn misuse(&mut self, message: &str) {
+        Host::misuse(self, message);
+    }
 }
 
 impl Output for Session {

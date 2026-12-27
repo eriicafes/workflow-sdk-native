@@ -716,7 +716,7 @@ impl OrchestratorDelivery {
     /// Whether the World commits nothing of a batch behind an outcome it
     /// refuses, so writes decided from an outcome may share its batch.
     fn outcome_barrier(&self) -> bool {
-        self.start.capabilities().batch_outcome_barrier || self.start.store.is_some()
+        self.start.host.capabilities().batch_outcome_barrier || self.start.host.store.is_some()
     }
 
     /// Whether a rate limit call's write may go out behind the outcome that
@@ -1600,7 +1600,7 @@ impl OrchestratorDelivery {
     /// and a run without one follows the host's setting, which turns them
     /// off for every run when `false`.
     pub(super) fn speculative_decisions(&self) -> bool {
-        if !self.start.capabilities().consumed_through || self.live_order_disabled {
+        if !self.start.host.capabilities().consumed_through || self.live_order_disabled {
             return false;
         }
         let host = self.start.limits.allow_speculative_decisions;

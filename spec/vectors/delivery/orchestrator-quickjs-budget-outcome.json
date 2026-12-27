@@ -2,6 +2,25 @@
   "name": "a QuickJS run whose replay budget runs out while a step's outcome is written starts no other step: the next delivery does",
   "source": "@workflow/core 5.13.0 runtime/quickjs-entrypoint.js > executeQuickJSWorkflow (the inline loop, budget_exhausted_requeue, deadline_handoff)",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,27 +35,10 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {},
     "workflowVms": [
       "node",
       "quickjs"
-    ],
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch"
     ]
   },
   "script": [

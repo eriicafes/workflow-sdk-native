@@ -28,7 +28,7 @@ use workflow_sdk_rs_protocol::status::Status;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::worker::{
     Action, ActionId, Answer, Command, CommandReply, DeliveryOutcome, DeliveryStart, ErrorClass,
-    Feed, InlinePolicy, Job, LingerTimes, LogLevel, LogRecord, PushedEvent, RegisteredStep,
+    Feed, Host, InlinePolicy, Job, LingerTimes, LogLevel, LogRecord, PushedEvent, RegisteredStep,
     Registry, ReplayResult, RunEnded, RunInfo, StepCommand, StepOutcome, ThrownError, Turn,
 };
 use workflow_sdk_rs_protocol::world::{
@@ -322,6 +322,26 @@ fn worker_messages_round_trip() {
         stream_prefix: "strm_01J_user".into(),
         spec_version: 9,
     };
+    round_trip(&Host {
+        environment: "production".into(),
+        capabilities: Default::default(),
+        spec_version: Some(11),
+        methods: vec!["events.createBatch".into()],
+        max_queue_delay_ms: Some(Millis(82_800_000)),
+        store: Some(workflow_sdk_rs_protocol::store::StoreConfig {
+            tag: Some("blue".into()),
+            limits: serde_json::from_value(json!({"maxEvents": 25_000, "hookRetentionDays": 30.0}))
+                .unwrap(),
+            conditions: true,
+        }),
+        registry: Registry {
+            workflows: vec!["onboard".into()],
+            steps: vec![RegisteredStep {
+                name: "sendEmail".into(),
+                max_retries: Some(0),
+            }],
+        },
+    });
     round_trip(&DeliveryStart {
         protocol_version: PROTOCOL_VERSION,
         message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
@@ -375,7 +395,6 @@ fn worker_messages_round_trip() {
         now: Timestamp(20),
         entropy: Payload::from(vec![7; 32]),
         deployment_id: String::new(),
-        environment: "production".into(),
         base_url: "https://app.example".into(),
         codec: Codec::Gzip,
         node_version: "24.11.0".into(),
@@ -390,24 +409,7 @@ fn worker_messages_round_trip() {
         }),
         frozen_identity: true,
         awaits_runs: true,
-        capabilities: Default::default(),
-        spec_version: Some(11),
-        methods: vec!["events.createBatch".into()],
-        max_queue_delay_ms: Some(Millis(82_800_000)),
         runtime_deadline: Some(Timestamp(1_735_689_900_000)),
-        store: Some(workflow_sdk_rs_protocol::store::StoreConfig {
-            tag: Some("blue".into()),
-            limits: serde_json::from_value(json!({"maxEvents": 25_000, "hookRetentionDays": 30.0}))
-                .unwrap(),
-            conditions: true,
-        }),
-        registry: Registry {
-            workflows: vec!["onboard".into()],
-            steps: vec![RegisteredStep {
-                name: "sendEmail".into(),
-                max_retries: Some(0),
-            }],
-        },
         limits: Default::default(),
         optimizations: workflow_sdk_rs_protocol::worker::Optimizations {
             turbo: Some(false),
@@ -1028,7 +1030,6 @@ fn lock_ticks_round_trip() {
         "meta": {"queueName": "__wkf_workflow_$lock-ticks", "messageId": "msg_1", "attempt": 1},
         "now": 1,
         "entropy": "",
-        "registry": {"workflows": [], "steps": []},
     }))
     .unwrap();
     assert_eq!(start.message, QueuePayload::LockTick(tick));

@@ -1625,7 +1625,7 @@ type DeliveryOutcomeRetry struct {
 	Error *WorldError `cbor:"error,omitempty"`
 }
 
-// DeliveryStart is the start of one delivery's session.
+// DeliveryStart is the start of one delivery's session, on a Host.
 type DeliveryStart struct {
 	// The worker protocol version the host speaks; the core refuses
 	// another.
@@ -1641,9 +1641,6 @@ type DeliveryStart struct {
 	// ephemeral keys when it encrypts payloads. Workflow code never sees
 	// them: its randomness comes from the run's seed.
 	Entropy Payload `cbor:"entropy"`
-	// What the SDK has registered, so the core fails a run or step that
-	// names something unknown without activating the SDK.
-	Registry Registry `cbor:"registry"`
 	// Reports that the host's workflow code waits for the runs it started
 	// itself, with the Workflow SDK's own `child-run-completion.ts`, and
 	// never sends Command::AwaitChildRun. The core then hands it the
@@ -1654,12 +1651,6 @@ type DeliveryStart struct {
 	// the run's RunInfo::url is made from; empty when the host has
 	// none.
 	BaseURL string `cbor:"baseUrl,omitempty"`
-	// What the World supports: the Workflow SDK World's `capabilities`
-	// object as the World declares it, unset when it declares none. The
-	// core reads it as the SDK does, tolerantly: an unknown key is ignored
-	// and a malformed one reads as unsupported. A health check answers with
-	// it as declared, and leaves it out when it is unset, as the SDK does.
-	Capabilities *Capabilities `cbor:"capabilities,omitempty"`
 	// The codec the host compresses payloads with, as its environment
 	// chooses it: the core compresses the run's payloads and those it
 	// writes into other runs with it, as the Workflow SDK's writers do.
@@ -1670,11 +1661,6 @@ type DeliveryStart struct {
 	// Reports that the host executes dynamic workflows, which a health
 	// check answers with its `dynamicWorkflowVersion`.
 	DynamicWorkflows bool `cbor:"dynamicWorkflows,omitempty"`
-	// The environment the host's World writes in, such as Vercel's
-	// `production` or `preview`; empty when the World has no environments.
-	// A run's first message from a client in another environment is
-	// acknowledged without running it, so the run isn't created twice.
-	Environment string `cbor:"environment,omitempty"`
 	// Reports that the host keeps the identity of the frozen values it is
 	// handed. The core then hands it each object of a value it rebuilds
 	// from the run's state records wrapped as `["Frozen", index, token]`
@@ -1684,18 +1670,10 @@ type DeliveryStart struct {
 	FrozenIdentity bool `cbor:"frozenIdentity,omitempty"`
 	// Execution limits; defaults apply to unset fields.
 	Limits *Limits `cbor:"limits,omitempty"`
-	// The furthest ahead the World's queue takes a message, when it has a
-	// limit, which caps the hops a wait's timer takes. Unset, the World's
-	// queue takes a message due any time ahead.
-	MaxQueueDelayMs *Millis `cbor:"maxQueueDelayMs,omitempty"`
 	// What the host's process remembers of the delivered run from its
 	// earlier deliveries, as the host kept it from their
 	// Action::Done's `memory`; empty when it remembers nothing.
 	Memory *RunMemory `cbor:"memory,omitempty"`
-	// The World's methods, by their dotted names in the Workflow SDK's
-	// World (`events.createBatch`, `runs.getMany`), from which the core
-	// takes the optional members it uses (Features::from_methods).
-	Methods []string `cbor:"methods"`
 	// The Node.js version the host runs on, as the Workflow SDK's
 	// `getCurrentNodeVersion` reads it, which a health check answers with;
 	// empty on any other runtime.
@@ -1712,18 +1690,6 @@ type DeliveryStart struct {
 	// answers it. An in-band write whose outcome the World left unknown is
 	// sent again only until `inlineStepDeadlineMargin` before it.
 	RuntimeDeadline *Timestamp `cbor:"runtimeDeadline,omitempty"`
-	// The spec version the World declares, its Workflow SDK `specVersion`:
-	// the version it creates runs with, which a health check answers with.
-	// Unset when the World declares none, when a health check answers with
-	// SPEC_VERSION_CURRENT(crate::SPEC_VERSION_CURRENT), as the SDK
-	// does.
-	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
-	// When the World is a Store World: how it is configured. The core then
-	// decides the delivery's writes (`events.create`, `events.createBatch`,
-	// `locks.tick`) itself, asking the host to read and commit them on the
-	// Store with Action::Read and Action::Commit, instead of making
-	// them as World calls.
-	Store *StoreConfig `cbor:"store,omitempty"`
 	// The host's `WORKFLOW_VM`, as its environment sets it: the engine of
 	// a run that records none. Unset or empty, such a run runs on `node`;
 	// any value other than an engine's name fails it, as the Workflow
@@ -2364,6 +2330,45 @@ type HooksListInput struct {
 	RunID *RunID `cbor:"runId,omitempty"`
 }
 
+// Host is what a host's deliveries have in common: its World, and what it has
+// registered. The host describes it once and starts its deliveries on it.
+type Host struct {
+	// What the SDK has registered, so the core fails a run or step that
+	// names something unknown without activating the SDK.
+	Registry Registry `cbor:"registry"`
+	// What the World supports: the Workflow SDK World's `capabilities`
+	// object as the World declares it, unset when it declares none. The
+	// core reads it as the SDK does, tolerantly: an unknown key is ignored
+	// and a malformed one reads as unsupported. A health check answers with
+	// it as declared, and leaves it out when it is unset, as the SDK does.
+	Capabilities *Capabilities `cbor:"capabilities,omitempty"`
+	// The environment the host's World writes in, such as Vercel's
+	// `production` or `preview`; empty when the World has no environments.
+	// A run's first message from a client in another environment is
+	// acknowledged without running it, so the run isn't created twice.
+	Environment string `cbor:"environment,omitempty"`
+	// The furthest ahead the World's queue takes a message, when it has a
+	// limit, which caps the hops a wait's timer takes. Unset, the World's
+	// queue takes a message due any time ahead.
+	MaxQueueDelayMs *Millis `cbor:"maxQueueDelayMs,omitempty"`
+	// The World's methods, by their dotted names in the Workflow SDK's
+	// World (`events.createBatch`, `runs.getMany`), from which the core
+	// takes the optional members it uses (Features::from_methods).
+	Methods []string `cbor:"methods"`
+	// The spec version the World declares, its Workflow SDK `specVersion`:
+	// the version it creates runs with, which a health check answers with.
+	// Unset when the World declares none, when a health check answers with
+	// SPEC_VERSION_CURRENT(crate::SPEC_VERSION_CURRENT), as the SDK
+	// does.
+	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
+	// When the World is a Store World: how it is configured. The core then
+	// decides the delivery's writes (`events.create`, `events.createBatch`,
+	// `locks.tick`) itself, asking the host to read and commit them on the
+	// Store with Action::Read and Action::Commit, instead of making
+	// them as World calls.
+	Store *StoreConfig `cbor:"store,omitempty"`
+}
+
 // HttpHeader is an HTTP header.
 type HttpHeader struct {
 	// The header's name.
@@ -2722,7 +2727,7 @@ type Limits struct {
 	// The longest hop of a wait's timer, as the Workflow SDK's
 	// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
 	// unset (WAIT_CONTINUATION_MAX_DELAY_MS). A World's
-	// DeliveryStart::max_queue_delay_ms caps it.
+	// Host::max_queue_delay_ms caps it.
 	//
 	// WAIT_CONTINUATION_MAX_DELAY_MS: crate::world::WAIT_CONTINUATION_MAX_DELAY_MS
 	WaitContinuationMaxDelay *Millis `cbor:"waitContinuationMaxDelay,omitempty"`
@@ -2931,7 +2936,7 @@ type LockTickPayload struct {
 	LockTick Marker `cbor:"__lockTick"`
 	// The tick, as the World named it.
 	ID string `cbor:"id"`
-	// The deployment the tick runs on.
+	// The deployment the tick runs on; empty when its World has none.
 	DeploymentID string `cbor:"deploymentId"`
 }
 
@@ -5740,7 +5745,7 @@ var FieldKinds = map[string]map[string]string{
 	"ConsumedPosition":                             {"nextTimerAt": "time"},
 	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
 	"DeliveryOutcomeRetry":                         {"error": "object:WorldError"},
-	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "memory": "object:RunMemory", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "quickjs": "object:QuickJsSettings", "registry": "object:Registry", "runtimeDeadline": "time", "store": "object:StoreConfig"},
+	"DeliveryStart":                                {"entropy": "bytes", "limits": "object:Limits", "memory": "object:RunMemory", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "quickjs": "object:QuickJsSettings", "runtimeDeadline": "time"},
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                             {"events": "array:object:Event"},
 	"EventList":                                    {"data": "array:object:Event", "pageInfo": "object:PageInfo"},
@@ -5760,6 +5765,7 @@ var FieldKinds = map[string]map[string]string{
 	"HookReceivedData":                             {"payload": "bytes"},
 	"HookResumeInput":                              {"payload": "bytes"},
 	"HooksListInput":                               {"pagination": "object:Pagination"},
+	"Host":                                         {"capabilities": "object:Capabilities", "registry": "object:Registry", "store": "object:StoreConfig"},
 	"HttpResponse":                                 {"headers": "array:object:HttpHeader"},
 	"InvocationResends":                            {"startedAt": "time"},
 	"JobAborted":                                   {"at": "time", "reason": "bytes"},
@@ -14289,10 +14295,7 @@ func (v *DeliveryStart) encodeCBOR(e *encoder) {
 }
 
 func (v *DeliveryStart) fieldCount() int {
-	n := 8
-	if v.Environment != "" {
-		n++
-	}
+	n := 6
 	if v.BaseURL != "" {
 		n++
 	}
@@ -14320,19 +14323,7 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.AwaitsRuns {
 		n++
 	}
-	if v.Capabilities != nil {
-		n++
-	}
-	if v.SpecVersion != nil {
-		n++
-	}
-	if v.MaxQueueDelayMs != nil {
-		n++
-	}
 	if v.RuntimeDeadline != nil {
-		n++
-	}
-	if v.Store != nil {
 		n++
 	}
 	if v.Limits != nil {
@@ -14360,10 +14351,6 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	e.bytes(v.Entropy)
 	e.text("deploymentId")
 	e.text(v.DeploymentID)
-	if v.Environment != "" {
-		e.text("environment")
-		e.text(v.Environment)
-	}
 	if v.BaseURL != "" {
 		e.text("baseUrl")
 		e.text(v.BaseURL)
@@ -14407,41 +14394,10 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 		e.text("awaitsRuns")
 		e.bool(bool(v.AwaitsRuns))
 	}
-	if v.Capabilities != nil {
-		e.text("capabilities")
-		if v.Capabilities == nil {
-			e.null()
-		} else {
-			v.Capabilities.encodeCBOR(e)
-		}
-	}
-	if v.SpecVersion != nil {
-		e.text("specVersion")
-		e.uint(uint64((*v.SpecVersion)))
-	}
-	e.text("methods")
-	e.arrayHeader(len(v.Methods))
-	for _, item := range v.Methods {
-		e.text(item)
-	}
-	if v.MaxQueueDelayMs != nil {
-		e.text("maxQueueDelayMs")
-		e.int(int64((*v.MaxQueueDelayMs)))
-	}
 	if v.RuntimeDeadline != nil {
 		e.text("runtimeDeadline")
 		e.time(int64((*v.RuntimeDeadline)))
 	}
-	if v.Store != nil {
-		e.text("store")
-		if v.Store == nil {
-			e.null()
-		} else {
-			v.Store.encodeCBOR(e)
-		}
-	}
-	e.text("registry")
-	v.Registry.encodeCBOR(e)
 	if v.Limits != nil {
 		e.text("limits")
 		if v.Limits == nil {
@@ -14489,8 +14445,6 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 			v.Entropy = d.bytes()
 		case "deploymentId":
 			v.DeploymentID = d.text()
-		case "environment":
-			v.Environment = d.text()
 		case "baseUrl":
 			v.BaseURL = d.text()
 		case "codec":
@@ -14531,42 +14485,6 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 			v.FrozenIdentity = d.boolean()
 		case "awaitsRuns":
 			v.AwaitsRuns = d.boolean()
-		case "capabilities":
-			if d.null() {
-				v.Capabilities = nil
-			} else {
-				p0 := new(Capabilities)
-				p0.decodeCBOR(d)
-				v.Capabilities = p0
-			}
-		case "specVersion":
-			if d.null() {
-				v.SpecVersion = nil
-			} else {
-				p0 := new(uint32)
-				(*p0) = uint32(d.uint32())
-				v.SpecVersion = p0
-			}
-		case "methods":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]string, 0, capacity(n0))
-				for d.more(&n0) {
-					var value0 string
-					value0 = d.text()
-					list0 = append(list0, value0)
-				}
-				v.Methods = list0
-			} else {
-				v.Methods = nil
-			}
-		case "maxQueueDelayMs":
-			if d.null() {
-				v.MaxQueueDelayMs = nil
-			} else {
-				p0 := new(Millis)
-				(*p0) = Millis(d.millis())
-				v.MaxQueueDelayMs = p0
-			}
 		case "runtimeDeadline":
 			if d.null() {
 				v.RuntimeDeadline = nil
@@ -14575,16 +14493,6 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 				(*p0) = Timestamp(d.time())
 				v.RuntimeDeadline = p0
 			}
-		case "store":
-			if d.null() {
-				v.Store = nil
-			} else {
-				p0 := new(StoreConfig)
-				p0.decodeCBOR(d)
-				v.Store = p0
-			}
-		case "registry":
-			v.Registry.decodeCBOR(d)
 		case "limits":
 			if d.null() {
 				v.Limits = nil
@@ -17439,6 +17347,136 @@ func (v *HooksListInput) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("HooksListInput", key)
+			return
+		}
+	}
+}
+
+func (v *Host) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Host) fieldCount() int {
+	n := 2
+	if v.Environment != "" {
+		n++
+	}
+	if v.Capabilities != nil {
+		n++
+	}
+	if v.SpecVersion != nil {
+		n++
+	}
+	if v.MaxQueueDelayMs != nil {
+		n++
+	}
+	if v.Store != nil {
+		n++
+	}
+	return n
+}
+
+func (v *Host) encodeFields(e *encoder) {
+	if v.Environment != "" {
+		e.text("environment")
+		e.text(v.Environment)
+	}
+	if v.Capabilities != nil {
+		e.text("capabilities")
+		if v.Capabilities == nil {
+			e.null()
+		} else {
+			v.Capabilities.encodeCBOR(e)
+		}
+	}
+	if v.SpecVersion != nil {
+		e.text("specVersion")
+		e.uint(uint64((*v.SpecVersion)))
+	}
+	e.text("methods")
+	e.arrayHeader(len(v.Methods))
+	for _, item := range v.Methods {
+		e.text(item)
+	}
+	if v.MaxQueueDelayMs != nil {
+		e.text("maxQueueDelayMs")
+		e.int(int64((*v.MaxQueueDelayMs)))
+	}
+	if v.Store != nil {
+		e.text("store")
+		if v.Store == nil {
+			e.null()
+		} else {
+			v.Store.encodeCBOR(e)
+		}
+	}
+	e.text("registry")
+	v.Registry.encodeCBOR(e)
+}
+
+func (v *Host) decodeCBOR(d *decoder) {
+	*v = Host{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "environment":
+			v.Environment = d.text()
+		case "capabilities":
+			if d.null() {
+				v.Capabilities = nil
+			} else {
+				p0 := new(Capabilities)
+				p0.decodeCBOR(d)
+				v.Capabilities = p0
+			}
+		case "specVersion":
+			if d.null() {
+				v.SpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.SpecVersion = p0
+			}
+		case "methods":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]string, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 string
+					value0 = d.text()
+					list0 = append(list0, value0)
+				}
+				v.Methods = list0
+			} else {
+				v.Methods = nil
+			}
+		case "maxQueueDelayMs":
+			if d.null() {
+				v.MaxQueueDelayMs = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.MaxQueueDelayMs = p0
+			}
+		case "store":
+			if d.null() {
+				v.Store = nil
+			} else {
+				p0 := new(StoreConfig)
+				p0.decodeCBOR(d)
+				v.Store = p0
+			}
+		case "registry":
+			v.Registry.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Host", key)
 			return
 		}
 	}
@@ -35029,6 +35067,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case Host:
+		v.encodeCBOR(e)
+	case *Host:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case HttpHeader:
 		v.encodeCBOR(e)
 	case *HttpHeader:
@@ -37526,6 +37572,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *HooksGetInput:
 		v.decodeCBOR(d)
 	case *HooksListInput:
+		v.decodeCBOR(d)
+	case *Host:
 		v.decodeCBOR(d)
 	case *HttpHeader:
 		v.decodeCBOR(d)
@@ -40096,6 +40144,18 @@ func (v HooksListInput) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *HooksListInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Host) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Host) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

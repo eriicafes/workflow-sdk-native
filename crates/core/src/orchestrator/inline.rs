@@ -1043,12 +1043,13 @@ impl OrchestratorDelivery {
 
     /// Whether the deployment registers a step named `name`.
     pub(super) fn registers_step(&self, name: &str) -> bool {
-        let steps = &self.start.registry.steps;
+        let steps = &self.start.host.registry.steps;
         steps.iter().any(|step| step.name == name)
     }
 
     pub(super) fn max_retries(&self, name: &str) -> u32 {
         self.start
+            .host
             .registry
             .steps
             .iter()

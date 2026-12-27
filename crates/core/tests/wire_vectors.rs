@@ -21,7 +21,7 @@ use workflow_sdk_rs_core::protocol::rules::RulesCall;
 use workflow_sdk_rs_core::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::worker::{
-    Command, CommandReply, DeliveryStart, Feed, StepCommand, Turn,
+    Command, CommandReply, DeliveryStart, Feed, Host, StepCommand, Turn,
 };
 use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldError, WorldResult};
 use workflow_sdk_rs_core::session::CallSession;
@@ -40,11 +40,12 @@ fn wire_vectors_are_current() {
         let vector = read(&path);
         // A binding's host declares its World's capabilities from its
         // `Capabilities`, so they go on the wire in that type's order.
-        let mut start: DeliveryStart = serde_json::from_value(vector["start"].clone()).unwrap();
-        start.capabilities = start
+        let mut host: Host = serde_json::from_value(vector["host"].clone()).unwrap();
+        host.capabilities = host
             .capabilities
             .map(|declared| declared.capabilities().clone().into());
-        wire.keep(&start);
+        wire.keep(&host);
+        wire.add::<DeliveryStart>(&vector["start"]);
         for entry in vector["script"].as_array().unwrap() {
             if let Some(turn) = entry.get("turn") {
                 wire.add::<Turn>(turn);

@@ -2,6 +2,26 @@
   "name": "a re-route the queue refuses because the run's deployment is gone fails the run at once",
   "source": "@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/delivery.js > guardRunDeployment (isDeploymentUnavailableError); go-workflow worlds/core runtime_test.go TestDeploymentAffinityFailsRunWhenDeploymentIsUnavailable",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true,
+      "deploymentAffinity": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,28 +36,10 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
     },
-    "deploymentId": "dpl_b",
-    "capabilities": {
-      "inBandFence": true,
-      "deploymentAffinity": true
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    "deploymentId": "dpl_b"
   },
   "script": [
     {

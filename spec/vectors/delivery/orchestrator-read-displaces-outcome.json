@@ -2,6 +2,28 @@
   "name": "a read that finds another writer's event where an outcome was written ahead has the workflow wait for that write, and take the log its answer leaves",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); runtime/spec9/delivery.js > loadAfter, foldReadIntoLog; runtime/spec9/speculative-placement.js > foldReadEvents",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true,
+      "batchOutcomeBarrier": true,
+      "consumedThrough": true
+    },
+    "methods": [
+      "events.createBatch",
+      "events.subscribe"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,27 +38,7 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
-    "limits": {},
-    "capabilities": {
-      "inBandFence": true,
-      "batchOutcomeBarrier": true,
-      "consumedThrough": true
-    },
-    "methods": [
-      "events.createBatch",
-      "events.subscribe"
-    ]
+    "limits": {}
   },
   "script": [
     {

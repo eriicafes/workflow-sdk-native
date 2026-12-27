@@ -2,6 +2,19 @@
   "name": "a resent message's first delivery reads the log and finds the step finished",
   "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage > readDeliveryDecision; runtime/spec9/step-delivery.js > stepDeliveryNeedsLogRead",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    }
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -29,18 +42,7 @@
       "createdAt": 1742984105176
     },
     "now": 1742984115076,
-    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    }
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
   },
   "script": [
     {

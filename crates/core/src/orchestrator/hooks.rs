@@ -170,7 +170,7 @@ impl OrchestratorDelivery {
         // The options and the World's capabilities, checked as the SDK
         // checks them, after the start hook and before the hook draws an
         // ID.
-        let capabilities = self.start.capabilities();
+        let capabilities = self.start.host.capabilities();
         let retained = options.token_retention_until.is_some();
         let option = || vec![("option", JsonValue::from(retention.as_str()))];
         if options.webhook && retained {

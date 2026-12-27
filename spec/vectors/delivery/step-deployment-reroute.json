@@ -2,6 +2,22 @@
   "name": "a step delivered to a deployment other than its run's is queued again on the run's deployment",
   "source": "@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/step-handler.js > handleStepMessage",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "deploymentAffinity": true
+    }
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -20,21 +36,7 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
-    "deploymentId": "dpl_b",
-    "capabilities": {
-      "deploymentAffinity": true
-    }
+    "deploymentId": "dpl_b"
   },
   "script": [
     {

@@ -23,7 +23,7 @@ impl OrchestratorDelivery {
     /// delivery that holds its run. One that serves `invoke()` already holds
     /// the run for the request.
     pub(super) fn delivers_unstamped_beside_holder(&self) -> bool {
-        let capabilities = self.start.capabilities();
+        let capabilities = self.start.host.capabilities();
         capabilities.max_concurrency && !capabilities.invoke
     }
 
@@ -51,7 +51,7 @@ impl OrchestratorDelivery {
     /// message on another deployment than the run's is left to the
     /// deployment guard.
     pub(super) fn forward_wake(&mut self, run: &Run) -> Option<Action> {
-        let here = !self.start.capabilities().deployment_affinity
+        let here = !self.start.host.capabilities().deployment_affinity
             || run.deployment_id == self.start.deployment_id;
         if run.spec_version < SINGLE_ORCHESTRATOR_SPEC || !here {
             return None;

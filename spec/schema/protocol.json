@@ -3,6 +3,9 @@
   "title": "Workflow SDK native wire types",
   "description": "Generated from crates/protocol by tests/schema.rs; do not edit.",
   "roots": {
+    "Host": {
+      "$ref": "#/$defs/Host"
+    },
     "DeliveryStart": {
       "$ref": "#/$defs/DeliveryStart"
     },
@@ -4136,10 +4139,6 @@
           "description": "The deployment whose code the host runs; empty when the World has no\ndeployments.",
           "default": ""
         },
-        "environment": {
-          "type": "string",
-          "description": "The environment the host's World writes in, such as Vercel's\n`production` or `preview`; empty when the World has no environments.\nA run's first message from a client in another environment is\nacknowledged without running it, so the run isn't created twice."
-        },
         "baseUrl": {
           "type": "string",
           "description": "The app's absolute public URL, its origin and any base path, which\nthe run's [`RunInfo::url`] is made from; empty when the host has\nnone."
@@ -4189,45 +4188,6 @@
           "type": "boolean",
           "description": "Reports that the host's workflow code waits for the runs it started\nitself, with the Workflow SDK's own `child-run-completion.ts`, and\nnever sends [`Command::AwaitChildRun`]. The core then hands it the\nevents of the completion hook, and of the steps and waits it reads\nthe runs with, like any other."
         },
-        "capabilities": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Capabilities"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "What the World supports: the Workflow SDK World's `capabilities`\nobject as the World declares it, unset when it declares none. The\ncore reads it as the SDK does, tolerantly: an unknown key is ignored\nand a malformed one reads as unsupported. A health check answers with\nit as declared, and leaves it out when it is unset, as the SDK does."
-        },
-        "specVersion": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0,
-          "description": "The spec version the World declares, its Workflow SDK `specVersion`:\nthe version it creates runs with, which a health check answers with.\nUnset when the World declares none, when a health check answers with\n[`SPEC_VERSION_CURRENT`](crate::SPEC_VERSION_CURRENT), as the SDK\ndoes."
-        },
-        "methods": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "The World's methods, by their dotted names in the Workflow SDK's\nWorld (`events.createBatch`, `runs.getMany`), from which the core\ntakes the optional members it uses ([`Features::from_methods`]).",
-          "default": []
-        },
-        "maxQueueDelayMs": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Millis"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The furthest ahead the World's queue takes a message, when it has a\nlimit, which caps the hops a wait's timer takes. Unset, the World's\nqueue takes a message due any time ahead."
-        },
         "runtimeDeadline": {
           "anyOf": [
             {
@@ -4238,21 +4198,6 @@
             }
           ],
           "description": "When the host's invocation ends, as the World's `getRuntimeDeadline`\nanswers it. An in-band write whose outcome the World left unknown is\nsent again only until `inlineStepDeadlineMargin` before it."
-        },
-        "store": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/StoreConfig"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "When the World is a Store World: how it is configured. The core then\ndecides the delivery's writes (`events.create`, `events.createBatch`,\n`locks.tick`) itself, asking the host to read and commit them on the\nStore with [`Action::Read`] and [`Action::Commit`], instead of making\nthem as World calls."
-        },
-        "registry": {
-          "$ref": "#/$defs/Registry",
-          "description": "What the SDK has registered, so the core fails a run or step that\nnames something unknown without activating the SDK."
         },
         "limits": {
           "$ref": "#/$defs/Limits",
@@ -4273,10 +4218,9 @@
         "message",
         "meta",
         "now",
-        "entropy",
-        "registry"
+        "entropy"
       ],
-      "description": "The start of one delivery's session."
+      "description": "The start of one delivery's session, on a [`Host`]."
     },
     "EncodedValue": {
       "description": "Bytes: a byte string in CBOR, standard base64 in JSON.",
@@ -6241,6 +6185,73 @@
       },
       "description": "The arguments of `hooks.list`."
     },
+    "Host": {
+      "type": "object",
+      "properties": {
+        "environment": {
+          "type": "string",
+          "description": "The environment the host's World writes in, such as Vercel's\n`production` or `preview`; empty when the World has no environments.\nA run's first message from a client in another environment is\nacknowledged without running it, so the run isn't created twice."
+        },
+        "capabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capabilities"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the World supports: the Workflow SDK World's `capabilities`\nobject as the World declares it, unset when it declares none. The\ncore reads it as the SDK does, tolerantly: an unknown key is ignored\nand a malformed one reads as unsupported. A health check answers with\nit as declared, and leaves it out when it is unset, as the SDK does."
+        },
+        "specVersion": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The spec version the World declares, its Workflow SDK `specVersion`:\nthe version it creates runs with, which a health check answers with.\nUnset when the World declares none, when a health check answers with\n[`SPEC_VERSION_CURRENT`](crate::SPEC_VERSION_CURRENT), as the SDK\ndoes."
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The World's methods, by their dotted names in the Workflow SDK's\nWorld (`events.createBatch`, `runs.getMany`), from which the core\ntakes the optional members it uses ([`Features::from_methods`]).",
+          "default": []
+        },
+        "maxQueueDelayMs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The furthest ahead the World's queue takes a message, when it has a\nlimit, which caps the hops a wait's timer takes. Unset, the World's\nqueue takes a message due any time ahead."
+        },
+        "store": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoreConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the World is a Store World: how it is configured. The core then\ndecides the delivery's writes (`events.create`, `events.createBatch`,\n`locks.tick`) itself, asking the host to read and commit them on the\nStore with [`Action::Read`] and [`Action::Commit`], instead of making\nthem as World calls."
+        },
+        "registry": {
+          "$ref": "#/$defs/Registry",
+          "description": "What the SDK has registered, so the core fails a run or step that\nnames something unknown without activating the SDK."
+        }
+      },
+      "required": [
+        "registry"
+      ],
+      "description": "What a host's deliveries have in common: its World, and what it has\nregistered. The host describes it once and starts its deliveries on it."
+    },
     "HttpHeader": {
       "type": "object",
       "properties": {
@@ -6988,7 +6999,7 @@
               "type": "null"
             }
           ],
-          "description": "The longest hop of a wait's timer, as the Workflow SDK's\n`WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours\nunset ([`WAIT_CONTINUATION_MAX_DELAY_MS`]). A World's\n[`DeliveryStart::max_queue_delay_ms`] caps it.\n\n[`WAIT_CONTINUATION_MAX_DELAY_MS`]: crate::world::WAIT_CONTINUATION_MAX_DELAY_MS"
+          "description": "The longest hop of a wait's timer, as the Workflow SDK's\n`WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours\nunset ([`WAIT_CONTINUATION_MAX_DELAY_MS`]). A World's\n[`Host::max_queue_delay_ms`] caps it.\n\n[`WAIT_CONTINUATION_MAX_DELAY_MS`]: crate::world::WAIT_CONTINUATION_MAX_DELAY_MS"
         },
         "nearElapsedWaitThreshold": {
           "anyOf": [
@@ -7634,13 +7645,13 @@
         },
         "deploymentId": {
           "type": "string",
-          "description": "The deployment the tick runs on."
+          "description": "The deployment the tick runs on; empty when its World has none.",
+          "default": ""
         }
       },
       "required": [
         "__lockTick",
-        "id",
-        "deploymentId"
+        "id"
       ],
       "description": "A message that runs one of the World's lock ticks, sent on the lock tick\nqueue. It belongs to no run."
     },

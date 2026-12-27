@@ -12,6 +12,9 @@
 // One client write decided on a Store, driven over bytes.
 typedef struct CallSession CallSession;
 
+// A host that deliveries start on, described over bytes once.
+typedef struct WfnHost WfnHost;
+
 // The core's pure functions, called over bytes.
 typedef struct PureSession PureSession;
 
@@ -40,6 +43,29 @@ uint32_t wdk_protocol_version(void);
 // Returns the World spec version the core follows.
 uint32_t wdk_spec_version(void);
 
+// Creates a host that deliveries start on, whose description is encoded in
+// `format`, as `wdk_delivery_new` takes it. Describe it with
+// `wdk_host_describe` and free it with `wdk_host_free`.
+WfnHost *wdk_host_new(uint32_t format);
+
+// Describes the host with the encoded `Host` at `input`, `len` bytes long,
+// and returns null. The deliveries started on the host before keep its
+// earlier description.
+//
+// # Safety
+//
+// `host` is null or a live host from `wdk_host_new`, used by one thread at
+// a time. `input` points to `len` readable bytes, or `len` is 0.
+WfnOutput wdk_host_describe(WfnHost *host, const uint8_t *input, size_t len);
+
+// Frees a host. Null is ignored. The deliveries started on it go on.
+//
+// # Safety
+//
+// `host` is null or a live host from `wdk_host_new`, not used again after
+// this call.
+void wdk_host_free(WfnHost *host);
+
 // Creates a session whose messages are encoded in `format`: 0 for CBOR, 1
 // for JSON when the library is built with JSON. Returns null for another
 // format. Free it with
@@ -47,14 +73,18 @@ uint32_t wdk_spec_version(void);
 // the core.
 WfnSession *wdk_delivery_new(uint32_t format);
 
-// Starts the session's delivery from the encoded `DeliveryStart` at
-// `input`, `len` bytes long, and returns the first `Turn`.
+// Starts the session's delivery on `host` from the encoded `DeliveryStart`
+// at `input`, `len` bytes long, and returns the first `Turn`.
 //
 // # Safety
 //
-// `session` is null or a live session from `wdk_delivery_new`, used by one
-// thread at a time. `input` points to `len` readable bytes, or `len` is 0.
-WfnOutput wdk_delivery_start(WfnSession *session, const uint8_t *input, size_t len);
+// `session` is null or a live session from `wdk_delivery_new`, and `host`
+// null or a live host from `wdk_host_new`, each used by one thread at a
+// time. `input` points to `len` readable bytes, or `len` is 0.
+WfnOutput wdk_delivery_start(WfnSession *session,
+                             const WfnHost *host,
+                             const uint8_t *input,
+                             size_t len);
 
 // Feeds the session's delivery the encoded `Feed` at `input`, `len` bytes
 // long, and returns the next `Turn`.

@@ -2,6 +2,26 @@
   "name": "a health check of a host on Node.js that executes dynamic workflows names its Node.js version, the dynamic-workflow version and its World's spec version",
   "source": "@workflow/core 5.13.0 runtime/helpers.js > handleHealthCheckMessage",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ],
+    "specVersion": 11
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -17,29 +37,11 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
     },
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch"
-    ],
     "nodeVersion": "24.11.0",
-    "dynamicWorkflows": true,
-    "specVersion": 11
+    "dynamicWorkflows": true
   },
   "script": [
     {

@@ -3,6 +3,7 @@
 //! its workflow holds open, as the Workflow SDK's QuickJS VM does, instead
 //! of taking jobs and sending commands.
 
+use crate::tagged::tagged;
 use serde::{Deserialize, Serialize};
 
 use crate::entities::AttributeChange;
@@ -48,15 +49,11 @@ impl WorkflowVm {
     }
 }
 
+tagged! {
+"SandboxResult":
 /// Where a sandboxed engine's workflow stopped after an
 /// [`Action::SandboxReplay`](crate::worker::Action::SandboxReplay).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SandboxResult {
     /// It suspended. The engine keeps it for the delivery's next replay.
     Suspended {
@@ -118,6 +115,7 @@ pub enum SandboxResult {
         reason: String,
     },
 }
+}
 
 /// A hook a workflow on a sandboxed engine holds open.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -139,16 +137,12 @@ pub struct OpenHook {
     pub disposed: bool,
 }
 
+tagged! {
+"SandboxOperation":
 /// One operation a sandboxed engine's workflow holds open, as the Workflow
 /// SDK's QuickJS VM reports it (`PendingOperation`). `hasCreatedEvent`
 /// tells whether the log holds the event that declares it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SandboxOperation {
     /// A step call.
     Step {
@@ -308,6 +302,7 @@ pub enum SandboxOperation {
         has_created_event: bool,
     },
 }
+}
 
 impl SandboxOperation {
     /// The operation's correlation ID.
@@ -461,15 +456,11 @@ pub enum CheckpointSource {
     Storage,
 }
 
+tagged! {
+"CheckpointLoad":
 /// What the host found of the run's stored snapshot after an
 /// [`Action::LoadCheckpoint`](crate::worker::Action::LoadCheckpoint).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CheckpointLoad {
     /// The World stores none.
     Missing,
@@ -493,6 +484,7 @@ pub enum CheckpointLoad {
         /// The log positions through that cursor.
         event_count: u64,
     },
+}
 }
 
 /// What the host does with the run's checkpoints as a delivery ends, as

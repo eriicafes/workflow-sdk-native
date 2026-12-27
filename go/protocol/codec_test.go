@@ -122,11 +122,13 @@ func TestVectorMessages(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(vectorsDir(), "delivery", "*.json"))
 	for _, file := range files {
 		var vector struct {
+			Host   json.RawMessage              `json:"host"`
 			Start  json.RawMessage              `json:"start"`
 			Script []map[string]json.RawMessage `json:"script"`
 		}
 		readJSON(t, file, &vector)
 		at := filepath.Base(file)
+		check("Host", vector.Host, at)
 		check("DeliveryStart", vector.Start, at)
 		for i, entry := range vector.Script {
 			at := fmt.Sprintf("%s [%d]", at, i)
@@ -306,7 +308,7 @@ func FuzzValues(f *testing.F) {
 }
 
 // fuzzTypes are the messages FuzzUnmarshal decodes.
-var fuzzTypes = []string{"DeliveryStart", "Turn", "Feed", "Command", "CommandReply", "StepCommand", "CallStart", "CallNext", "StoreAnswer", "WorldCall", "WorldResult", "WorldError", "ClientCall", "ClientResult", "Event"}
+var fuzzTypes = []string{"Host", "DeliveryStart", "Turn", "Feed", "Command", "CommandReply", "StepCommand", "CallStart", "CallNext", "StoreAnswer", "WorldCall", "WorldResult", "WorldError", "ClientCall", "ClientResult", "Event"}
 
 func newValue(tb testing.TB, typ string) any {
 	make, ok := protocolTypes[typ]

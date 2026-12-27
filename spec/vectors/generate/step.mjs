@@ -1,5 +1,6 @@
 // Generates spec/vectors/delivery/step-*.json: scripted step deliveries.
 // Error payloads the core writes come from the SDK's own serializer.
+import { onHost } from './host.mjs';
 import { writeFileSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { SDK, VECTORS } from './paths.mjs';
 const OUT = `${VECTORS}/delivery`;
@@ -140,7 +141,7 @@ class Vector {
     return { attributes, logs: [{ level: 'debug', message: 'Step delivery decision', attributes: record }] };
   }
   write(source) {
-    writeFileSync(`${OUT}/${this.file}.json`, JSON.stringify({ name: this.name, source, kind: 'delivery', start: this.start, script: this.script }, null, 2) + '\n');
+    writeFileSync(`${OUT}/${this.file}.json`, JSON.stringify({ name: this.name, source, kind: 'delivery', ...onHost(this.start), script: this.script }, null, 2) + '\n');
   }
 }
 

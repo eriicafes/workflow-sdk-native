@@ -70,7 +70,14 @@ impl OrchestratorDelivery {
     /// the run waits on work done elsewhere or a wait due soon. `None` when
     /// it doesn't linger.
     pub(super) fn linger(&mut self, now: Timestamp) -> Option<Action> {
-        if !self.start.methods.iter().any(|m| m == "events.subscribe") || self.end_seen() {
+        if !self
+            .start
+            .host
+            .methods
+            .iter()
+            .any(|m| m == "events.subscribe")
+            || self.end_seen()
+        {
             return None;
         }
         let work = self.external_work();

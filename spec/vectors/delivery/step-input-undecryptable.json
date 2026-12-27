@@ -2,6 +2,19 @@
   "name": "a step whose input fails to decrypt fails its attempt with a RuntimeDecryptionError, which its retries retry",
   "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-executor.js > executeStep (hydrateStepArguments); serialization/encryption.js > decrypt",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    }
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -28,18 +41,7 @@
       "createdAt": 1742984105176
     },
     "now": 1742984115076,
-    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    }
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
   },
   "script": [
     {

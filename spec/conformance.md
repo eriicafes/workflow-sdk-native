@@ -87,6 +87,7 @@ Each vector is one JSON file:
   "name": "step completes on its first attempt",
   "source": "go-workflow worlds/core/durable_step_test.go > TestDurableStepRecordsRetryAndCompletionEvents",
   "kind": "delivery",
+  "host": { "...": "Host" },
   "start": { "...": "DeliveryStart" },
   "script": [
     { "turn": { "actions": [{ "type": "worldCall", "id": 1, "call": { "...": "..." } }] } },
@@ -104,7 +105,7 @@ Each vector is one JSON file:
 
 ### Delivery vectors
 
-A delivery vector's `start` is a `DeliveryStart`, and its `script` plays the
+A delivery vector's `host` is a `Host`, its `start` a `DeliveryStart`, and its `script` plays the
 delivery in order:
 
 - The first entry's `turn` holds the `Turn` the machine starts with.

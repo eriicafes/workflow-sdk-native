@@ -10,16 +10,13 @@ use serde::{Deserialize, Serialize};
 use crate::ids::RunId;
 use crate::payload::{EncodedValue, Payload};
 use crate::queue::{QueueInput, QueuePayload};
+use crate::tagged::tagged;
 use crate::world::Capabilities;
 
+tagged! {
+"PureCall":
 /// A pure function of the core.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PureCall {
     /// How a World's queue routes a message, answered with
     /// [`PureReply::Route`].
@@ -165,6 +162,7 @@ pub enum PureCall {
         /// The chunks of the answer's stream, in order.
         chunks: Vec<Payload>,
     },
+}
 }
 
 /// An HTTP response.

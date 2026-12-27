@@ -8,7 +8,7 @@
 //! them, ends the machine's waits when their time passes or the run's live
 //! feed brings another writer's event, and runs that feed itself.
 //!
-//! On a Store World ([`DeliveryStart::store`]) the session decides the
+//! On a Store World ([`Host::store`]) the session decides the
 //! delivery's writes (`events.create`, `events.createBatch`, `locks.tick`)
 //! itself, one at a time before the delivery's other World calls, asking
 //! the host to read and commit them on the Store ([`Action::Read`],
@@ -21,8 +21,10 @@
 //! expiry.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use crate::aside::{self, Aside};
+use crate::delivery::Start;
 use crate::delivery::{self, Asked, Delivery, ProtocolError, SandboxAsk, StepCompletion, once_key};
 use crate::envelope::Entropy;
 use crate::feed::LogWatch;
@@ -33,7 +35,7 @@ use crate::protocol::sandbox::SandboxResult;
 use crate::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig, StoreRequest};
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{
-    Action, ActionId, Answer, Command, CommandReply, DeliveryStart, Feed, ReplayResult,
+    Action, ActionId, Answer, Command, CommandReply, DeliveryStart, Feed, Host, ReplayResult,
     StepCommand, StepOutcome, Turn,
 };
 use crate::protocol::world::{WorldCall, WorldResult};
@@ -85,10 +87,15 @@ struct Write {
 
 impl Session {
     /// Starts the session of a delivery and returns its first turn.
-    pub fn start(start: DeliveryStart) -> (Self, Turn) {
+    pub fn start(host: Arc<Host>, start: DeliveryStart) -> (Self, Turn) {
+        let start = Start {
+            host,
+            delivery: start,
+        };
         let now = start.now;
-        let store = start.store.clone();
+        let store = start.host.store.clone();
         let push = start
+            .host
             .methods
             .iter()
             .any(|method| method == EVENTS_SUBSCRIBE);
@@ -721,17 +728,14 @@ impl CallSession {
 
 /// What the delivery's aside needs of its start, with entropy of its own,
 /// apart from what the delivery's machine draws.
-fn aside_context(start: &DeliveryStart) -> aside::Context {
+fn aside_context(start: &Start) -> aside::Context {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(start.entropy.as_bytes());
     hasher.update(b"aside");
     let seed: [u8; 32] = hasher.finalize().into();
     aside::Context {
-        capabilities: start.capabilities.clone(),
-        spec_version: start
-            .spec_version
-            .unwrap_or(crate::protocol::SPEC_VERSION_CURRENT),
+        host: start.host.clone(),
         codec: start.codec,
         node_version: start.node_version.clone(),
         dynamic_workflows: start.dynamic_workflows,
@@ -767,7 +771,6 @@ mod tests {
             now: Timestamp(0),
             entropy: Payload::from(vec![0; 32]),
             deployment_id: String::new(),
-            environment: String::new(),
             base_url: String::new(),
             codec: Default::default(),
             node_version: String::new(),
@@ -777,13 +780,7 @@ mod tests {
             quickjs: None,
             frozen_identity: false,
             awaits_runs: false,
-            capabilities: None,
-            spec_version: None,
-            methods: Vec::new(),
-            max_queue_delay_ms: None,
             runtime_deadline: None,
-            store: None,
-            registry: Default::default(),
             limits: Default::default(),
             optimizations: Default::default(),
             memory: Default::default(),
@@ -806,7 +803,7 @@ mod tests {
 
     #[test]
     fn refuses_answers_to_what_it_did_not_ask() {
-        let (mut session, turn) = Session::start(step_start());
+        let (mut session, turn) = Session::start(Arc::default(), step_start());
         assert!(matches!(
             turn.actions.as_slice(),
             [Action::WorldCall {
@@ -836,7 +833,7 @@ mod tests {
         let mut short_entropy = step_start();
         short_entropy.entropy = short_entropy.entropy.0[..31].into();
         for start in [other_protocol, short_entropy] {
-            let (mut session, turn) = Session::start(start);
+            let (mut session, turn) = Session::start(Arc::default(), start);
             assert!(matches!(
                 turn.actions.as_slice(),
                 [Action::Done {

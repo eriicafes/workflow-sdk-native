@@ -1,4 +1,7 @@
+import type { Host as HostDescription } from "./protocol.js";
+
 export type * from "./protocol.js";
+export type { HostDescription };
 
 /** The worker protocol version the packaged module and these types speak. */
 export declare const PROTOCOL_VERSION: number;
@@ -29,6 +32,16 @@ export declare class CoreError extends Error {
 }
 
 /**
+ * A host that deliveries start on: its World, and the workflows and steps it
+ * registered. An instance reads the description once, however many
+ * deliveries start on it, so a program makes a Host for each description it
+ * has and starts every delivery on it.
+ */
+export declare class Host {
+  constructor(description: HostDescription);
+}
+
+/**
  * An instance of the module. Its sessions are independent, so one instance
  * runs any number of them, their calls one at a time.
  */
@@ -43,10 +56,10 @@ export declare class Instance {
   /** The size of the instance's memory in bytes, which grows and never shrinks. */
   memorySize(): number;
   /**
-   * Starts a delivery from an encoded DeliveryStart; returns its session and
-   * the encoded first Turn.
+   * Starts a delivery on `host` from an encoded DeliveryStart; returns its
+   * session and the encoded first Turn.
    */
-  start(start: Uint8Array): [Session, Uint8Array];
+  start(host: Host, start: Uint8Array): [Session, Uint8Array];
   /**
    * Starts a call session, a client's write decided on a Store, from an
    * encoded CallStart; returns its session and the encoded first CallNext.

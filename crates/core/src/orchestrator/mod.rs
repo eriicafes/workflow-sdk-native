@@ -8,6 +8,7 @@
 //! writes are in-band, fenced by the run's in-band count, so of two overlapping
 //! orchestrators only one writes.
 
+use crate::delivery::Start;
 use crate::protocol::pure::Codec;
 use crate::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -61,8 +62,8 @@ use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
     ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, Command, CommandReply, DeliveryOutcome,
-    DeliveryStart, InlinePolicy, LogLevel, LogRecord, RepeatedSteps, ReplayResult, RunInfo,
-    StepInvocation, StepOutcome,
+    InlinePolicy, LogLevel, LogRecord, RepeatedSteps, ReplayResult, RunInfo, StepInvocation,
+    StepOutcome,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
@@ -184,7 +185,7 @@ const RESEND_MAX_AGE: i64 = 23 * 60 * 60 * 1000;
 
 /// The machine of one orchestrator delivery.
 pub(crate) struct OrchestratorDelivery {
-    start: DeliveryStart,
+    start: Start,
     /// Whether the World writes events in batches: it has
     /// `events.createBatch`.
     create_batch: bool,
@@ -853,7 +854,7 @@ impl OrchestratorDelivery {
     /// Starts the machine for `start`'s message, `message`, which has no
     /// step ID.
     pub(crate) fn start(
-        start: DeliveryStart,
+        start: Start,
         message: WorkflowInvokePayload,
     ) -> Result<(Self, Action), String> {
         let seed: [u8; 32] = start.entropy.as_bytes().try_into().map_err(|_| {
@@ -863,12 +864,13 @@ impl OrchestratorDelivery {
             )
         })?;
         let registered = start
+            .host
             .registry
             .workflows
             .iter()
             .any(|name| name == delivery_workflow(&start));
         let mut machine = OrchestratorDelivery {
-            create_batch: Features::from_methods(&start.methods).create_batch,
+            create_batch: Features::from_methods(&start.host.methods).create_batch,
             entropy: Entropy::new(seed),
             codec: start.codec,
             registered,
@@ -3365,7 +3367,7 @@ impl OrchestratorDelivery {
         }
         // As the SDK's in-band writer, refuse to drive the run
         // on a World that cannot fence its writes.
-        if !self.start.capabilities().in_band_fence {
+        if !self.start.host.capabilities().in_band_fence {
             return retry(IN_BAND_FENCE_MISSING);
         }
         self.run = Some(run);
@@ -3412,7 +3414,7 @@ impl OrchestratorDelivery {
     /// holds no position yet, so the write is fenced at the count right after
     /// the run's creation, as the SDK's resilient start is.
     fn start_resilient(&mut self) -> Action {
-        if !self.start.capabilities().in_band_fence {
+        if !self.start.host.capabilities().in_band_fence {
             return retry(IN_BAND_FENCE_MISSING);
         }
         self.in_band = IN_BAND_COUNT_AT_RUN_CREATION;

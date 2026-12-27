@@ -822,6 +822,7 @@ impl OrchestratorDelivery {
         };
         let lists = self
             .start
+            .host
             .methods
             .iter()
             .any(|method| method == "events.listByCorrelationId");

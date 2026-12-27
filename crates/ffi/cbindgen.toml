@@ -16,3 +16,4 @@ exclude = ["zstd_compress", "zstd_decompress", "wdk_panic_message"]
 
 [export.rename]
 "Session" = "WfnSession"
+"Host" = "WfnHost"

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { decode, encode, Instance } from "@eriicafes/workflow-native";
+import { decode, encode, Host, Instance } from "@eriicafes/workflow-native";
 import { callWorld, describeWorld, limits, methods, optimizations, worldError } from "@eriicafes/workflow-native/world";
 import { CreateEventSchema, QueuePayloadSchema } from "@workflow/world";
 
@@ -169,9 +169,9 @@ test("an invalid tuning value warns as the SDK's envNumber does, once per proces
   ]);
 });
 
-test("the core takes a delivery start with a World's description as it is", async () => {
+test("the core takes a host with a World's description as it is", async () => {
   const instance = await Instance.create();
-  const [session] = instance.start(encode({ ...firstVector.start, ...describeWorld(fullWorld) }));
+  const [session] = instance.start(new Host({ ...firstVector.host, ...describeWorld(fullWorld) }), encode(firstVector.start));
   session.free();
 });
 
@@ -179,8 +179,8 @@ test("the core takes a delivery start with a World's description as it is", asyn
 // input as the core wrote it.
 async function firstCall(name, method) {
   const instance = await Instance.create();
-  const { start, script } = vector(name);
-  const [session, first] = instance.start(encode(start));
+  const { host, start, script } = vector(name);
+  const [session, first] = instance.start(new Host(host), encode(start));
   try {
     let turn = decode(first);
     for (const step of script) {

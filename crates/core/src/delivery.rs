@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 
 use crate::aside::ParentNotice;
 use crate::envelope::{self, Encryption, Entropy, RunKeys};
@@ -29,8 +30,8 @@ use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
-    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, LingerTimes, LogLevel,
-    LogRecord, ReplayResult, RunEnded, RunInfo, RunMemory, StepCommand, StepInvocation,
+    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Host, Job, LingerTimes,
+    LogLevel, LogRecord, ReplayResult, RunEnded, RunInfo, RunMemory, StepCommand, StepInvocation,
     StepOutcome,
 };
 use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
@@ -215,9 +216,29 @@ enum Machine {
     Done,
 }
 
+/// What a delivery starts from: its message, and the host it runs on.
+pub(crate) struct Start {
+    pub(crate) host: Arc<Host>,
+    pub(crate) delivery: DeliveryStart,
+}
+
+impl std::ops::Deref for Start {
+    type Target = DeliveryStart;
+
+    fn deref(&self) -> &DeliveryStart {
+        &self.delivery
+    }
+}
+
+impl std::ops::DerefMut for Start {
+    fn deref_mut(&mut self) -> &mut DeliveryStart {
+        &mut self.delivery
+    }
+}
+
 impl Delivery {
     /// Starts the machine for a delivery.
-    pub(crate) fn start(start: DeliveryStart) -> Self {
+    pub(crate) fn start(start: Start) -> Self {
         let now = start.now;
         let refusal = cross_environment(&start);
         let (machine, action) = if start.protocol_version != crate::PROTOCOL_VERSION {
@@ -1301,12 +1322,12 @@ pub(crate) fn call_failed(call: &str, error: &WorldError) -> String {
 
 /// The queue prefix of the delivery's queue, which the core's messages go
 /// under.
-pub(crate) fn delivery_prefix(start: &DeliveryStart) -> &str {
+pub(crate) fn delivery_prefix(start: &Start) -> &str {
     queue_prefix(&start.meta.queue_name).unwrap_or(WORKFLOW_QUEUE_PREFIX)
 }
 
 /// The workflow the delivery's queue belongs to.
-pub(crate) fn delivery_workflow(start: &DeliveryStart) -> &str {
+pub(crate) fn delivery_workflow(start: &Start) -> &str {
     queue_workflow_name(&start.meta.queue_name).unwrap_or_default()
 }
 
@@ -1491,7 +1512,7 @@ fn command_name(command: &Command) -> &'static str {
 
 /// Returns what workflow and step code read about a run.
 pub(crate) fn run_info(
-    start: &DeliveryStart,
+    start: &Start,
     run: &Run,
     started_at: Timestamp,
     encryption: bool,
@@ -1546,14 +1567,14 @@ pub(crate) fn run_context(run: &Run) -> RunDispatchContext {
 /// As the SDK's `refuseCrossEnvironmentDelivery` does, the check is skipped
 /// when either environment is unknown, and the message is acknowledged
 /// without a write.
-fn cross_environment(start: &DeliveryStart) -> Option<LogRecord> {
+fn cross_environment(start: &Start) -> Option<LogRecord> {
     let message = start.invoke()?;
     if message.step_id.is_some() {
         return None;
     }
     let input = message.run_input.as_ref()?;
     let creator = &input.environment;
-    let current = &start.environment;
+    let current = &start.host.environment;
     if creator.is_empty() || current.is_empty() || creator == current {
         return None;
     }

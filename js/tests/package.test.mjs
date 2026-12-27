@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import zlib from "node:zlib";
-import { decode, encode, Instance, InstancePool, loadModule, PROTOCOL_VERSION } from "@eriicafes/workflow-native";
+import { decode, encode, Host, Instance, InstancePool, loadModule, PROTOCOL_VERSION } from "@eriicafes/workflow-native";
 import { describeWorld } from "@eriicafes/workflow-native/world";
 import { completeStep, play, playSteps } from "./play.mjs";
 
@@ -37,9 +37,32 @@ test("the delivery vectors play side by side on one instance", async () => {
   while (playing.length > 0) playing = playing.filter((steps) => !steps.next().done);
 });
 
+test("an instance describes a host once, and keeps the hosts used last", async () => {
+  const instance = await Instance.create();
+  const described = [];
+  const describe = instance.exports.wdk_host_describe;
+  instance.exports = { ...instance.exports, wdk_host_describe: (...args) => (described.push(args[0]), describe(...args)) };
+  const start = encode(vectors[0].start);
+  const hosts = Array.from({ length: 9 }, () => new Host(vectors[0].host));
+  const [open] = instance.start(hosts[0], start);
+  for (const host of [...hosts.slice(0, 8), hosts[0]]) instance.start(host, start)[0].free();
+  assert.equal(described.length, 8);
+  // A ninth host takes the place of the one used longest ago.
+  instance.start(hosts[8], start)[0].free();
+  instance.start(hosts[0], start)[0].free();
+  assert.equal(described.length, 9);
+  assert.ok(!instance.hosts.has(hosts[1]));
+  assert.throws(() => instance.start(new Host({ registry: 1 }), start), { status: 1 });
+  // A delivery goes on when its host is freed.
+  for (const host of hosts.slice(1)) instance.start(host, start)[0].free();
+  assert.ok(!instance.hosts.has(hosts[0]));
+  assert.throws(() => open.feed(encode({ now: 0, answers: [] })), { status: 2 });
+  open.free();
+});
+
 test("a released session takes no calls", async () => {
   const instance = await Instance.create();
-  const [session] = instance.start(encode(vectors[0].start));
+  const [session] = instance.start(new Host(vectors[0].host), encode(vectors[0].start));
   session.free();
   session.free();
   assert.throws(() => session.feed(encode({ now: 0, answers: [] })), { status: 3 });
@@ -78,9 +101,10 @@ for (const [name, message] of [["panic", "workflow runtime panicked: boom"], ["t
     const pool = new InstancePool();
     const instance = await trapping(pool, message);
     assert.equal(await pool.acquire(), instance);
+    const host = new Host(vectors[0].host);
     const start = encode(vectors[0].start);
-    const [failing] = instance.start(start);
-    const [other] = instance.start(start);
+    const [failing] = instance.start(host, start);
+    const [other] = instance.start(host, start);
     assert.throws(() => failing.feed(encode({ now: 0, answers: [] })), message ? { status: 4, message } : /unreachable/);
     failing.free();
     // A panic leaves the other session going; a trap fails it.
@@ -126,8 +150,9 @@ test("a run_created is decided through a call session", async () => {
 
 test("fields left undefined are left out", async () => {
   const instance = await Instance.create();
-  const start = { ...vectors[0].start, limits: undefined, deploymentId: undefined, capabilities: { lockTicks: undefined } };
-  const [session] = instance.start(encode(start));
+  const start = { ...vectors[0].start, limits: undefined, deploymentId: undefined };
+  const host = new Host({ ...vectors[0].host, store: undefined, capabilities: { lockTicks: undefined } });
+  const [session] = instance.start(host, encode(start));
   session.free();
 });
 

@@ -6,7 +6,7 @@
 // `WorldError`s.
 
 /**
- * Describes a World for `DeliveryStart`: its `capabilities` as it declares
+ * Describes a World for a `Host`: its `capabilities` as it declares
  * them, the spec version it declares, its methods by their dotted names,
  * and the environment it writes in. It declares no queue limit, as the Workflow SDK's Worlds declare
  * none: a wait's timer hops at the SDK's 23 hours, or the host's

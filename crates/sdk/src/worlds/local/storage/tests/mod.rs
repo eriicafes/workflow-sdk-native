@@ -579,7 +579,7 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
     use workflow_sdk_rs_protocol::event::EventType;
     use workflow_sdk_rs_protocol::queue::QueueResult;
     use workflow_sdk_rs_protocol::worker::{
-        Action, Answer, Command, DeliveryOutcome, DeliveryStart, Feed, ReplayResult,
+        Action, Answer, Command, DeliveryOutcome, DeliveryStart, Feed, Host, ReplayResult,
     };
     use workflow_sdk_rs_protocol::world::{
         EventsCreateInput, EventsListInput, RunsGetEncryptionKeyInput,
@@ -587,7 +587,11 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
 
     let dir = data_dir("core");
     let mut world = open(&dir, None);
-    let mut start: DeliveryStart = serde_json::from_value(serde_json::json!({
+    let mut host: Host = serde_json::from_value(serde_json::json!({
+        "registry": { "workflows": ["order"], "steps": [{ "name": "charge" }] }
+    }))
+    .unwrap();
+    let start: DeliveryStart = serde_json::from_value(serde_json::json!({
         "protocolVersion": 0,
         "message": { "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX" },
         "meta": {
@@ -599,11 +603,10 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
         },
         "now": 1742984115076u64,
         "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-        "registry": { "workflows": ["order"], "steps": [{ "name": "charge" }] },
         "limits": { "maxInlineSteps": 0 }
     }))
     .unwrap();
-    start.capabilities = Some(world.capabilities().into());
+    host.capabilities = Some(world.capabilities().into());
     let run_id = start.invoke().unwrap().run_id.clone();
     let now = start.now;
     let created: EventsCreateInput = serde_json::from_value(serde_json::json!({
@@ -619,7 +622,7 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
         .call(now, WorldCall::EventsCreate(Box::new(created)))
         .unwrap();
 
-    let (mut session, turn) = Session::start(start);
+    let (mut session, turn) = Session::start(std::sync::Arc::new(host), start);
     let mut actions: std::collections::VecDeque<Action> = turn.actions.into();
     let mut writes = Vec::new();
     let outcome = loop {

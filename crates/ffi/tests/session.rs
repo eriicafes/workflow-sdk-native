@@ -9,19 +9,20 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use workflow_sdk_rs_core::envelope;
-use workflow_sdk_rs_ffi::session::{Format, Session, Status};
+use workflow_sdk_rs_ffi::session::{Format, Host, Session, Status};
 use workflow_sdk_rs_ffi::{
     WfnOutput, wdk_call_free, wdk_call_new, wdk_call_send, wdk_call_start, wdk_delivery_command,
     wdk_delivery_feed, wdk_delivery_free, wdk_delivery_new, wdk_delivery_start,
-    wdk_delivery_step_command,
+    wdk_delivery_step_command, wdk_host_describe, wdk_host_free, wdk_host_new,
 };
 use workflow_sdk_rs_protocol::worker::{
-    Command, CommandReply, DeliveryStart, Feed, StepCommand, Turn,
+    self, Command, CommandReply, DeliveryStart, Feed, StepCommand, Turn,
 };
 
 #[derive(Deserialize)]
 struct Vector {
     name: String,
+    host: worker::Host,
     start: DeliveryStart,
     script: Vec<Entry>,
 }
@@ -64,10 +65,16 @@ fn vectors_over_the_c_abi() {
         let name = &vector.name;
         let session = wdk_delivery_new(0);
         assert!(!session.is_null());
+        let description = cbor(&vector.host);
         let start = cbor(&vector.start);
         // SAFETY: the session is live and the buffers are the test's.
         unsafe {
-            let mut output = wdk_delivery_start(session, start.as_ptr(), start.len());
+            let host = wdk_host_new(0);
+            let output = wdk_host_describe(host, description.as_ptr(), description.len());
+            assert_eq!(status(output), 0, "{name}: {}", message(output));
+            let mut output = wdk_delivery_start(session, host, start.as_ptr(), start.len());
+            // The delivery goes on without its host.
+            wdk_host_free(host);
             assert_eq!(status(output), 0, "{name}: {}", message(output));
             for (index, step) in vector.script.iter().enumerate() {
                 match step {
@@ -173,15 +180,16 @@ fn a_call_over_the_c_abi() {
 fn errors_leave_their_message_in_the_output() {
     // An orchestrator's delivery, which reads its run first.
     let vector = &vector("orchestrator-abort-recorded");
+    let host = described(Format::Json, &vector.host);
     let mut session = Session::new(Format::Json);
 
     assert_eq!(session.feed(b"{}"), Status::Decode);
     assert_eq!(session.command(br#"{"type":"noop"}"#), Status::Decode);
 
-    assert_eq!(session.start(b"not json"), Status::Decode);
+    assert_eq!(session.start(&host, b"not json"), Status::Decode);
     let start = serde_json::to_vec(&vector.start).unwrap();
-    assert_eq!(session.start(&start), Status::Ok);
-    assert_eq!(session.start(&start), Status::Misuse);
+    assert_eq!(session.start(&host, &start), Status::Ok);
+    assert_eq!(session.start(&host, &start), Status::Misuse);
     assert_eq!(text(&session), "the delivery has already started");
 
     // The session asks for the run first; a step's end is out of order.
@@ -207,15 +215,19 @@ fn errors_leave_their_message_in_the_output() {
 
 #[test]
 fn cbor_errors_are_described_in_words() {
+    let host = described(Format::Cbor, &worker::Host::default());
     let mut session = Session::new(Format::Cbor);
     // A JSON object read as CBOR: a text string, not a map.
-    assert_eq!(session.start(br#"{"stepName":"x"}"#), Status::Decode);
+    assert_eq!(session.start(&host, br#"{"stepName":"x"}"#), Status::Decode);
     assert_eq!(
         text(&session),
         "not valid CBOR: unexpected initial byte 0x7b (reading map)"
     );
     // A map missing a field its type needs.
-    assert_eq!(session.start(&cbor(&serde_json::json!({}))), Status::Decode);
+    assert_eq!(
+        session.start(&host, &cbor(&serde_json::json!({}))),
+        Status::Decode
+    );
     assert!(
         text(&session).starts_with("missing field"),
         "{}",
@@ -236,10 +248,20 @@ fn invalid_arguments_are_refused() {
         wdk_delivery_free(std::ptr::null_mut());
 
         let session = wdk_delivery_new(0);
-        let output = wdk_delivery_start(session, std::ptr::null(), 4);
+        let output = wdk_delivery_start(session, std::ptr::null(), std::ptr::null(), 0);
+        assert_eq!(status(output), 3);
+        assert_eq!(message(output), "the host is null");
+        let host = wdk_host_new(0);
+        let output = wdk_delivery_start(session, host, std::ptr::null(), 0);
+        assert_eq!(status(output), 3);
+        assert_eq!(message(output), "the host has not been described");
+        let output = wdk_host_describe(host, std::ptr::null(), 4);
+        assert_eq!(status(output), 3);
+        let output = wdk_delivery_start(session, host, std::ptr::null(), 4);
         assert_eq!(status(output), 3);
         assert_eq!(message(output), "the input is null");
         wdk_delivery_free(session);
+        wdk_host_free(host);
     }
 }
 
@@ -256,20 +278,29 @@ fn times_written_as_floats_are_read() {
         .find(|(key, _)| key.as_text() == Some("now"))
         .unwrap();
     now.1 = ciborium::Value::Float(vector.start.now.0 as f64);
+    let host = described(Format::Cbor, &vector.host);
     let mut session = Session::new(Format::Cbor);
     assert_eq!(
-        session.start(&cbor(&start)),
+        session.start(&host, &cbor(&start)),
         Status::Ok,
         "{}",
         text(&session)
     );
 }
 
+/// A host described as `description`.
+fn described(format: Format, description: &worker::Host) -> Host {
+    let mut host = Host::new(format);
+    assert_eq!(host.describe(&encode(format, description)), Status::Ok);
+    host
+}
+
 fn play(vector: &Vector, format: Format) {
     let name = &vector.name;
+    let host = described(format, &vector.host);
     let mut session = Session::new(format);
     assert_eq!(
-        session.start(&encode(format, &vector.start)),
+        session.start(&host, &encode(format, &vector.start)),
         Status::Ok,
         "{name}: {}",
         text(&session)

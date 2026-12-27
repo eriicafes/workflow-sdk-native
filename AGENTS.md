@@ -56,8 +56,8 @@ run of the Workflow SDK's e2e suite check the core from Go.
   (`workflow-sdk-rs-macros`).
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
   native hosts, with its cbindgen header in `include/`: a delivery session
-  (`wdk_delivery_*`) and a call session (`wdk_call_*`). Symbols
-  start with `wdk_`.
+  (`wdk_delivery_*`), the host it starts on (`wdk_host_*`) and a call
+  session (`wdk_call_*`). Symbols start with `wdk_`.
 - `crates/wasm`: the WebAssembly module for JavaScript runtimes and for Go
   through wazero. Exports start with `wdk_`; it imports zstd from its host
   (`crates/ffi/src/host_zstd.rs`).

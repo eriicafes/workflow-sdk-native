@@ -23,13 +23,18 @@ way.
 
 ## The loop
 
+A `Host` message describes what a host's deliveries have in common: its
+environment, its World's capabilities, methods and Store, and the workflows
+and steps the SDK registered. The host sends it once, and starts every
+delivery on it.
+
 A delivery runs as a loop of turns. The host starts the machine with a
 `DeliveryStart` and gets the first `Turn`; it carries out the turn's actions
 and feeds what came of them back as answers in a `Feed`, which returns the
 next turn:
 
 ```text
-turn = start(DeliveryStart)
+turn = start(Host, DeliveryStart)
 loop:
   for action in turn.actions:
     WorldCall{id, call, once}
@@ -99,7 +104,7 @@ loop:
   the nonces and ephemeral keys of the payloads it encrypts from it, which
   keeps it free of randomness of its own. Workflow code's randomness comes
   from the run's seed instead, the same on every replay.
-- On a Store World, `DeliveryStart.store` holds the Store's configuration,
+- On a Store World, `Host.store` holds the Store's configuration,
   and the core decides the delivery's `events.create`,
   `events.createBatch` and `locks.tick` itself, one at a time, asking the
   host to read records and commit them on the Store (`Read`, `Commit`,
@@ -223,7 +228,7 @@ loop:
 - `DeliveryStart.runtimeDeadline` is when the host's invocation ends, as the
   World's `getRuntimeDeadline` answers. No write is sent again within
   `inlineStepDeadlineMargin` of it.
-- `DeliveryStart.registry` lists the workflows and steps the SDK registered,
+- `Host.registry` lists the workflows and steps the SDK registered,
   with each step's `maxRetries`. The core fails a run of an unregistered
   workflow, or a step of an unregistered name, without replaying it.
 
@@ -237,7 +242,10 @@ session holds one delivery:
 | Call | Does |
 |---|---|
 | `wdk_delivery_new(format)` | Creates a session. Format 0 is CBOR, and 1 JSON in a build with the `json` feature; another format gives null. |
-| `wdk_delivery_start(session, input, len)` | Starts the delivery from a `DeliveryStart`. |
+| `wdk_host_new(format)` | Creates a host, in the format of its description, as `wdk_delivery_new`. |
+| `wdk_host_describe(host, input, len)` | Describes it with a `Host`, before the first delivery starts on it. |
+| `wdk_host_free(host)` | Frees the host. Deliveries started on it go on. |
+| `wdk_delivery_start(session, host, input, len)` | Starts the delivery on a described host from a `DeliveryStart`. |
 | `wdk_delivery_feed(session, input, len)` | Feeds a `Feed`. |
 | `wdk_delivery_command(session, input, len)` | Answers a `Command` with its `CommandReply`, while a `Replay` is outstanding. |
 | `wdk_delivery_step_command(session, input, len)` | Answers a `StepCommand` with its `CommandReply`, while the step it names runs. |
@@ -266,10 +274,10 @@ session holds one delivery:
 - Both builds speak CBOR only unless built with the `json` feature
   (`workflow-sdk-rs-ffi` or `workflow-sdk-rs-wasm`), for a host without a
   CBOR codec or for debugging. JSON is a third of the wasm module's size.
-- The CBOR decoder reads 256 levels of nesting. A value of no fixed shape,
-  such as an execution context, takes two levels for each of its own, so
-  one in a rules start's event data decodes up to 123 arrays or maps deep.
-  Deeper input does not decode (status 1). The wasm module's stack is
+- The CBOR decoder reads 256 levels of nesting. Deeper input does not decode
+  (status 1). A map's entries whose value is `undefined` are left out, and
+  other `undefined` values read as null. An enum's tag may come anywhere in
+  its map; it costs least to read first. The wasm module's stack is
   256 KiB; the deepest input the core reads needs under 64 KiB of it.
 - The wasm module has no zstd of its own: it imports `zstd_compress` and
   `zstd_decompress` from the module `wfn`, which compress and decompress
@@ -515,8 +523,8 @@ writer.
    the World, skipping" at error (with the World's `error`). Without `runInput`, a run that
    can't be read ends with `Retry`. The messages the core queues to continue
    a run never carry `runInput`. Before reading anything, a delivery whose
-   `runInput.environment` differs from the host's (`DeliveryStart`'s
-   `environment`, the environment its World writes in) ends with `Ack` and
+   `runInput.environment` differs from the host's (`Host.environment`,
+   the environment its World writes in) ends with `Ack` and
    the SDK's "Refusing to run this workflow: ..." error in `Done.logs`
    (with the run, its workflow, both environments and its pinned
    deployment): the client created the run in
@@ -2045,7 +2053,7 @@ JSON chunk, to the stream `__health_check__<correlationId>` of the run
 (`streams.close`), and ends with `Ack`; a failed write ends with `Retry`.
 The answer holds, in order, `healthy: true`, `correlationId`,
 `specVersion`, the spec version the World declares
-(`DeliveryStart.specVersion`, or else the SDK's `SPEC_VERSION_CURRENT`, 8,
+(`Host.specVersion`, or else the SDK's `SPEC_VERSION_CURRENT`, 8,
 as the SDK answers for a World that declares none), `workflowCoreVersion`, `nodeVersion` when the host runs
 on Node.js (`DeliveryStart.nodeVersion`), `hookResumeInputVersion` and
 `childRunCompletionVersion` (both 1), `dynamicWorkflowVersion` (1) when
@@ -2089,7 +2097,7 @@ prober that runs out of time reports `healthy: false` and the error
 
 ## World capabilities
 
-`DeliveryStart.capabilities` tells the core what the World supports. It
+`Host.capabilities` tells the core what the World supports. It
 is the SDK World's own `capabilities` object, passed as the World declares
 it, and left unset when the World declares none: the SDK's
 `WorldCapabilities` in their names and shapes (`hookRetention` and
@@ -2110,7 +2118,7 @@ as the SDK does. Those the core reads:
 | `rateEventsInBatch` | With `createBatch`, rate limit calls made at once, or from an outcome that waits to be written, go out in one batch. |
 | `consumedThrough` | Runs that allow it run ahead beside other writers (see Running ahead). |
 
-`DeliveryStart.methods` lists the World's methods by their dotted names
+`Host.methods` lists the World's methods by their dotted names
 in the SDK's World, such as `events.createBatch` or `analytics.runs.list`,
 and the core finds the optional members it uses there, as the SDK tells
 them by the World having the method:
@@ -2119,7 +2127,7 @@ them by the World having the method:
 |---|---|
 | `events.createBatch` | The orchestrator writes its events in batches, else one at a time. |
 
-`DeliveryStart.maxQueueDelayMs` is the furthest ahead the World's queue
+`Host.maxQueueDelayMs` is the furthest ahead the World's queue
 takes a message, when it has a limit, which caps the hops of a wait's
 timer (see Waits). Unset, the queue takes a message due any time ahead.
 

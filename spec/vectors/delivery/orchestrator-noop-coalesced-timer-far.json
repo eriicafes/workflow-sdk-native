@@ -2,6 +2,25 @@
   "name": "a coalesced re-run has nothing to do when the run's open wait is too far out for its timer to have come",
   "source": "@workflow/core (040acc41) runtime/spec9/consumed-position.ts > isNoopDelivery; runtime/spec9/wait-timer.ts > coalescedTimerHorizonMs",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -17,17 +36,6 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0
     },
@@ -40,13 +48,7 @@
         "messageId": "msg_2",
         "startedAt": 1742984115071
       }
-    },
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    }
   },
   "script": [
     {

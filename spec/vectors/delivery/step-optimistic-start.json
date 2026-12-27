@@ -2,6 +2,19 @@
   "name": "a first delivery with optimistic background start runs the body while its start is written, and writes the outcome once the start committed",
   "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage (forceOptimisticStart: isOptimisticBackgroundStartEnabled); runtime/spec9/step-executor.js > executeStep (reconcileOptimisticStart)",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    }
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -29,17 +42,6 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "optimizations": {
       "optimisticBackgroundStart": true
     }

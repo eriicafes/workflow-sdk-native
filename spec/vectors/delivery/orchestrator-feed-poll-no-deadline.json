@@ -2,6 +2,26 @@
   "name": "a poll of the run's log reads without a deadline when the limits turn it off",
   "source": "@workflow/core 5.13.0 runtime/spec9/live-feed.js > LiveLogFeed.pollNow; runtime/spec9/read-deadline.js > readWithDeadline",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch",
+      "events.subscribe"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,30 +36,12 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "limits": {
       "maxInlineSteps": 0,
       "orchestratorPollInterval": 1000,
       "orchestratorFeedPollInterval": 1000,
       "orchestratorReadTimeout": 0
-    },
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch",
-      "events.subscribe"
-    ]
+    }
   },
   "script": [
     {

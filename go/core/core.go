@@ -1,5 +1,5 @@
 // Package core runs the Workflow SDK native core's WebAssembly module on
-// wazero. A session is one delivery: the host starts it with a
+// wazero. A session is one delivery: the host starts it on a Host with a
 // DeliveryStart, carries out each Turn's actions and feeds their answers
 // back, in the CBOR of the protocol package. A call session is one client write a Store World makes:
 // the World starts it with a CallStart and answers the reads and the commit
@@ -157,9 +157,12 @@ type Instance struct {
 		version, new, start, feed, command, stepCommand, free, alloc, dealloc api.Function
 		callNew, callStart, callSend, callFree                                api.Function
 		pureNew, pureCall                                                     api.Function
+		hostNew, hostDescribe, hostFree                                       api.Function
 		// panicMessage reads the message of the panic a call trapped on.
 		panicMessage api.Function
 	}
+	// hosts are the hosts the module holds, the one used longest ago first.
+	hosts []describedHost
 	// pure is the instance's pure session, made on its first pure call.
 	pure uint32
 	// input is a buffer in the module's memory that inputs are written to,
@@ -175,9 +178,12 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 	if err != nil {
 		return nil, fmt.Errorf("instantiate the core: %w", err)
 	}
-	instance := &Instance{module: module, memory: module.Memory(), stack: make([]uint64, 3)}
+	instance := &Instance{module: module, memory: module.Memory(), stack: make([]uint64, 4)}
 	for name, fn := range map[string]*api.Function{
 		"wdk_protocol_version":      &instance.fns.version,
+		"wdk_host_new":              &instance.fns.hostNew,
+		"wdk_host_describe":         &instance.fns.hostDescribe,
+		"wdk_host_free":             &instance.fns.hostFree,
 		"wdk_delivery_new":          &instance.fns.new,
 		"wdk_delivery_start":        &instance.fns.start,
 		"wdk_delivery_feed":         &instance.fns.feed,
@@ -210,9 +216,78 @@ func (i *Instance) ProtocolVersion(ctx context.Context) (uint32, error) {
 	return uint32(i.stack[0]), nil
 }
 
-// Start starts a delivery from an encoded DeliveryStart and returns the
-// encoded first Turn. Free the session when the delivery is over.
-func (i *Instance) Start(ctx context.Context, start []byte) (*Session, []byte, error) {
+// Host describes a host that deliveries start on: its World, and the
+// workflows and steps it registered. An instance reads the description once,
+// however many deliveries start on it, so a program makes a Host for each
+// description it has and starts every delivery on it. It is safe for
+// concurrent use.
+type Host struct {
+	encoded []byte
+}
+
+// NewHost returns the host an encoded Host message describes. It keeps
+// encoded.
+func NewHost(encoded []byte) *Host {
+	return &Host{encoded: encoded}
+}
+
+// Encoded returns the encoded Host message, not to be changed.
+func (h *Host) Encoded() []byte {
+	return h.encoded
+}
+
+// maxHosts is how many hosts an instance keeps: a process has one or two,
+// and one more for each World and registry it serves.
+const maxHosts = 8
+
+type describedHost struct {
+	host   *Host
+	handle uint32
+}
+
+// host returns the handle of host in the module, describing it on its first
+// use. The deliveries started on a host go on when it is freed.
+func (i *Instance) host(ctx context.Context, host *Host) (uint32, error) {
+	for at, described := range i.hosts {
+		if described.host == host {
+			i.hosts = append(append(i.hosts[:at], i.hosts[at+1:]...), described)
+			return described.handle, nil
+		}
+	}
+	i.stack[0] = 0
+	if err := i.fns.hostNew.CallWithStack(ctx, i.stack); err != nil {
+		return 0, err
+	}
+	handle := uint32(i.stack[0])
+	if handle == 0 {
+		return 0, errors.New("the core refused the host's format")
+	}
+	if _, err := i.call(ctx, handle, i.fns.hostDescribe, host.encoded); err != nil {
+		i.freeHost(ctx, handle)
+		return 0, fmt.Errorf("describe the host: %w", err)
+	}
+	if len(i.hosts) == maxHosts {
+		if err := i.freeHost(ctx, i.hosts[0].handle); err != nil {
+			return 0, err
+		}
+		i.hosts = i.hosts[1:]
+	}
+	i.hosts = append(i.hosts, describedHost{host: host, handle: handle})
+	return handle, nil
+}
+
+func (i *Instance) freeHost(ctx context.Context, handle uint32) error {
+	i.stack[0] = uint64(handle)
+	return i.fns.hostFree.CallWithStack(ctx, i.stack)
+}
+
+// Start starts a delivery on host from an encoded DeliveryStart and returns
+// the encoded first Turn. Free the session when the delivery is over.
+func (i *Instance) Start(ctx context.Context, host *Host, start []byte) (*Session, []byte, error) {
+	described, err := i.host(ctx, host)
+	if err != nil {
+		return nil, nil, err
+	}
 	i.stack[0] = 0
 	if err := i.fns.new.CallWithStack(ctx, i.stack); err != nil {
 		return nil, nil, err
@@ -221,7 +296,7 @@ func (i *Instance) Start(ctx context.Context, start []byte) (*Session, []byte, e
 	if session.handle == 0 {
 		return nil, nil, errors.New("the core refused the session's format")
 	}
-	next, err := session.call(ctx, i.fns.start, start)
+	next, err := i.call(ctx, session.handle, i.fns.start, start, described)
 	if err != nil {
 		session.Free(ctx)
 		return nil, nil, err
@@ -357,17 +432,23 @@ func (s *CallSession) call(ctx context.Context, fn api.Function, input []byte) (
 }
 
 // call writes input to the instance's input buffer, calls fn with a
-// session's handle, and returns a copy of its reply. fn returns where its
+// session's or host's handle, args and the input, and returns a copy of its reply. fn returns where its
 // output is, the address in the low 32 bits and the length in the high 32:
 // a status byte, then the reply or the error.
-func (i *Instance) call(ctx context.Context, handle uint32, fn api.Function, input []byte) ([]byte, error) {
+func (i *Instance) call(ctx context.Context, handle uint32, fn api.Function, input []byte, args ...uint32) ([]byte, error) {
 	if err := i.reserve(ctx, uint32(len(input))); err != nil {
 		return nil, err
 	}
 	if !i.memory.Write(i.input, input) {
 		return nil, errors.New("write input out of range")
 	}
-	i.stack[0], i.stack[1], i.stack[2] = uint64(handle), uint64(i.input), uint64(len(input))
+	i.stack[0] = uint64(handle)
+	at := 1
+	for _, arg := range args {
+		i.stack[at] = uint64(arg)
+		at++
+	}
+	i.stack[at], i.stack[at+1] = uint64(i.input), uint64(len(input))
 	if err := fn.CallWithStack(ctx, i.stack); err != nil {
 		if message := i.panicked(ctx); message != "" {
 			return nil, &StatusError{Status: StatusPanic, Message: message}

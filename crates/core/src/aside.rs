@@ -25,14 +25,15 @@ use crate::protocol::queue::{
     WorkflowInvokePayload, workflow_queue_name,
 };
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{ActionId, DeliveryOutcome, LogLevel, LogRecord};
+use crate::protocol::worker::{ActionId, DeliveryOutcome, Host, LogLevel, LogRecord};
 use crate::protocol::world::StreamsWriteMultiInput;
 use crate::protocol::world::{
-    Capabilities, DeclaredCapabilities, EventsCreateInput, EventsCreateOptions,
-    RunsGetEncryptionKeyInput, RunsGetInput, WorldCall, WorldError, WorldResult,
+    DeclaredCapabilities, EventsCreateInput, EventsCreateOptions, RunsGetEncryptionKeyInput,
+    RunsGetInput, WorldCall, WorldError, WorldResult,
 };
 use crate::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY};
 use crate::rules;
+use std::sync::Arc;
 
 /// The waits before each retry of a parent notice, in milliseconds, as the
 /// Workflow SDK's `notifyParentOfRunCompletion` spaces them.
@@ -85,21 +86,13 @@ pub(crate) struct ParentNotice {
 
 /// What every aside needs of the delivery's start.
 pub(crate) struct Context {
-    pub(crate) capabilities: Option<DeclaredCapabilities>,
-    pub(crate) spec_version: u32,
+    pub(crate) host: Arc<Host>,
     pub(crate) codec: Codec,
     pub(crate) node_version: String,
     pub(crate) dynamic_workflows: bool,
     pub(crate) deployment_id: String,
     pub(crate) queue_prefix: String,
     pub(crate) entropy: Entropy,
-}
-
-impl Context {
-    /// The World's capabilities as the core reads them.
-    fn capabilities(&self) -> &Capabilities {
-        DeclaredCapabilities::or_none(self.capabilities.as_ref())
-    }
 }
 
 /// The work beside a delivery's machine.
@@ -303,11 +296,14 @@ impl Health {
         self.step = HealthStep::Write;
         let answer = health_answer(
             &self.check.correlation_id,
-            self.context.spec_version,
+            self.context
+                .host
+                .spec_version
+                .unwrap_or(crate::protocol::SPEC_VERSION_CURRENT),
             self.public_key.as_deref(),
             &self.context.node_version,
             self.context.dynamic_workflows,
-            self.context.capabilities.as_ref(),
+            self.context.host.capabilities.as_ref(),
             now,
         );
         WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
@@ -594,7 +590,7 @@ impl Notify {
         // which keys the payload, from spec 9.
         let run_spec_version = hook.resume_context.run_spec_version;
         let legacy = hook.spec_version <= SPEC_VERSION_LEGACY;
-        self.claimed = (self.context.capabilities().hook_resume_dedup || attested) && !legacy;
+        self.claimed = (self.context.host.capabilities().hook_resume_dedup || attested) && !legacy;
         if self.claimed {
             options.resume_id = Some(self.resume_id.clone());
             options.resume_payload_digest = Some(hex(&Sha256::digest(&payload)));
@@ -651,7 +647,7 @@ impl Notify {
         } else {
             String::new()
         };
-        let deployment_id = if self.context.capabilities().deployment_affinity {
+        let deployment_id = if self.context.host.capabilities().deployment_affinity {
             hook.resume_context.deployment_id.clone()
         } else {
             String::new()
@@ -802,6 +798,7 @@ fn new_ulid(now: Timestamp, entropy: &mut Entropy) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::world::Capabilities;
 
     #[test]
     fn mints_ulids_of_their_time() {

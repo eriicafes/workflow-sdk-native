@@ -15,11 +15,14 @@
 //! A [`PureSession`] answers the core's pure calls.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use workflow_sdk_rs_core::protocol::store::{CallStart, StoreAnswer};
-use workflow_sdk_rs_core::protocol::worker::{Command, DeliveryStart, Feed, StepCommand, Turn};
+use workflow_sdk_rs_core::protocol::worker::{
+    Command, DeliveryStart, Feed, Host as Description, StepCommand, Turn,
+};
 use workflow_sdk_rs_core::session as core;
 
 /// How messages are encoded across the boundary.
@@ -63,6 +66,52 @@ pub enum Status {
     Panic = 4,
 }
 
+/// A host that deliveries start on, described over bytes once.
+pub struct Host {
+    format: Format,
+    description: Option<Arc<Description>>,
+    output: Vec<u8>,
+}
+
+impl Host {
+    /// Returns a host that has not been described.
+    pub fn new(format: Format) -> Self {
+        Host {
+            format,
+            description: None,
+            output: Vec::new(),
+        }
+    }
+
+    /// Describes the host with an encoded
+    /// [`Host`](workflow_sdk_rs_core::protocol::worker::Host), and writes a
+    /// null reply to the output.
+    pub fn describe(&mut self, input: &[u8]) -> Status {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let description =
+                decode(self.format, input).map_err(|error| (Status::Decode, error))?;
+            self.description = Some(Arc::new(description));
+            succeed(&mut self.output, self.format, &())
+        }));
+        match result {
+            Ok(Ok(())) => Status::Ok,
+            Ok(Err((status, message))) => fail(&mut self.output, status, &message),
+            Err(panic) => fail(&mut self.output, Status::Panic, &panicked(panic.as_ref())),
+        }
+    }
+
+    /// Returns the output of the last call: its status byte, then its reply
+    /// or error.
+    pub fn output(&self) -> &[u8] {
+        &self.output
+    }
+
+    /// Writes a misuse of the host, such as a null input, to the output.
+    pub fn misuse(&mut self, message: &str) {
+        fail(&mut self.output, Status::Misuse, message);
+    }
+}
+
 /// One delivery driven over bytes.
 pub struct Session {
     format: Format,
@@ -80,15 +129,18 @@ impl Session {
         }
     }
 
-    /// Starts the delivery from an encoded [`DeliveryStart`], and writes its
-    /// first [`Turn`] to the output.
-    pub fn start(&mut self, input: &[u8]) -> Status {
+    /// Starts the delivery from an encoded [`DeliveryStart`] on `host`, which
+    /// must be described, and writes its first [`Turn`] to the output.
+    pub fn start(&mut self, host: &Host, input: &[u8]) -> Status {
         self.guard(|session| -> Result<Turn, _> {
+            let Some(host) = &host.description else {
+                return Err((Status::Misuse, "the host has not been described".into()));
+            };
             if session.delivery.is_some() {
                 return Err((Status::Misuse, "the delivery has already started".into()));
             }
             let start: DeliveryStart = session.decode(input)?;
-            let (delivery, turn) = core::Session::start(start);
+            let (delivery, turn) = core::Session::start(host.clone(), start);
             session.delivery = Some(delivery);
             Ok(turn)
         })
@@ -334,39 +386,12 @@ fn fail(output: &mut Vec<u8>, status: Status, message: &str) -> Status {
 
 pub(crate) fn decode<T: DeserializeOwned>(format: Format, input: &[u8]) -> Result<T, String> {
     match format {
-        Format::Cbor => workflow_sdk_rs_protocol::cbor::from_slice(input).map_err(cbor_error),
+        Format::Cbor => {
+            workflow_sdk_rs_protocol::cbor::from_slice(input).map_err(|error| error.to_string())
+        }
         #[cfg(feature = "json")]
         Format::Json => serde_json::from_slice(input).map_err(|error| error.to_string()),
     }
-}
-
-/// Describes a CBOR decoding error in words: the message of a value the
-/// protocol's types refuse, or what makes the input malformed CBOR.
-fn cbor_error<E: std::fmt::Debug>(error: cbor4ii::serde::DecodeError<E>) -> String {
-    use cbor4ii::core::error::DecodeError as Malformed;
-    let error = match error {
-        cbor4ii::serde::DecodeError::Custom(message) => return message.into(),
-        cbor4ii::serde::DecodeError::Core(error) => error,
-    };
-    let (reason, name) = match error {
-        Malformed::Eof { name, .. } => ("the input ends early".to_string(), name),
-        Malformed::Mismatch { name, found } => {
-            (format!("unexpected initial byte {found:#04x}"), name)
-        }
-        Malformed::Unsupported { name, found } => {
-            (format!("unsupported initial byte {found:#04x}"), name)
-        }
-        Malformed::LengthOverflow { name, .. } | Malformed::CastOverflow { name } => {
-            ("a length is longer than the input".to_string(), name)
-        }
-        Malformed::RequireLength { name, .. } => {
-            ("an indefinite length is not allowed here".to_string(), name)
-        }
-        Malformed::RequireUtf8 { name } => ("a text string is not UTF-8".to_string(), name),
-        Malformed::DepthOverflow { name } => ("the input nests too deep".to_string(), name),
-        _ => return "not valid CBOR".to_string(),
-    };
-    format!("not valid CBOR: {reason} (reading {name})")
 }
 
 pub(crate) fn encode<T: Serialize>(

@@ -3,7 +3,7 @@
 //! A [`Store`] answers keyed reads and commits atomically, and nothing else.
 //! The core's sessions decide every write on it: a delivery's own
 //! `events.create`, `events.createBatch` and `locks.tick`
-//! ([`DeliveryStart::store`](workflow_sdk_rs_core::protocol::worker::DeliveryStart::store)),
+//! ([`Host::store`](workflow_sdk_rs_core::protocol::worker::Host::store)),
 //! and a client's in a call session ([`call`]). Each write is one Store
 //! transaction, which [`Store::serve`] runs: the session's first read opens
 //! it, its commit closes it.

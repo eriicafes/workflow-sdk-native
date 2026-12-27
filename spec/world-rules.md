@@ -124,7 +124,7 @@ loop:
   on them, rather than reading them again. A Store that holds what it read
   until it commits, such as a database's row or advisory locks, sets none.
 - **A delivery's writes.** A delivery on a Store World
-  (`DeliveryStart.store`) decides its `events.create`,
+  (`Host.store`) decides its `events.create`,
   `events.createBatch` and `locks.tick` itself, one at a time, before its
   other World calls: it asks with `Action::Read` and `Action::Commit`, and
   the host answers with `Answer::Store`.

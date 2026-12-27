@@ -22,7 +22,7 @@
 //! [`Feed`], which returns the next turn:
 //!
 //! ```text
-//! turn = start(DeliveryStart)
+//! turn = start(Host, DeliveryStart)
 //! loop {
 //!     for action in turn.actions {
 //!         WorldCall(id, call)  => make the call;     later WorldResult(id, result)
@@ -66,6 +66,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::tagged::tagged;
 use serde::{Deserialize, Serialize};
 
 use crate::entities::Run;
@@ -85,7 +86,64 @@ use crate::world::{Capabilities, DeclaredCapabilities, WorldCall, WorldError, Wo
 #[cfg(doc)]
 use crate::world::Features;
 
-/// The start of one delivery's session.
+/// What a host's deliveries have in common: its World, and what it has
+/// registered. The host describes it once and starts its deliveries on it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Host {
+    /// The environment the host's World writes in, such as Vercel's
+    /// `production` or `preview`; empty when the World has no environments.
+    /// A run's first message from a client in another environment is
+    /// acknowledged without running it, so the run isn't created twice.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub environment: String,
+    /// What the World supports: the Workflow SDK World's `capabilities`
+    /// object as the World declares it, unset when it declares none. The
+    /// core reads it as the SDK does, tolerantly: an unknown key is ignored
+    /// and a malformed one reads as unsupported. A health check answers with
+    /// it as declared, and leaves it out when it is unset, as the SDK does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Capabilities>"))]
+    pub capabilities: Option<DeclaredCapabilities>,
+    /// The spec version the World declares, its Workflow SDK `specVersion`:
+    /// the version it creates runs with, which a health check answers with.
+    /// Unset when the World declares none, when a health check answers with
+    /// [`SPEC_VERSION_CURRENT`](crate::SPEC_VERSION_CURRENT), as the SDK
+    /// does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec_version: Option<u32>,
+    /// The World's methods, by their dotted names in the Workflow SDK's
+    /// World (`events.createBatch`, `runs.getMany`), from which the core
+    /// takes the optional members it uses ([`Features::from_methods`]).
+    #[serde(default)]
+    pub methods: Vec<String>,
+    /// The furthest ahead the World's queue takes a message, when it has a
+    /// limit, which caps the hops a wait's timer takes. Unset, the World's
+    /// queue takes a message due any time ahead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_queue_delay_ms: Option<Millis>,
+    /// When the World is a Store World: how it is configured. The core then
+    /// decides the delivery's writes (`events.create`, `events.createBatch`,
+    /// `locks.tick`) itself, asking the host to read and commit them on the
+    /// Store with [`Action::Read`] and [`Action::Commit`], instead of making
+    /// them as World calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<StoreConfig>,
+    /// What the SDK has registered, so the core fails a run or step that
+    /// names something unknown without activating the SDK.
+    pub registry: Registry,
+}
+
+impl Host {
+    /// The World's capabilities as the core reads them, none when it
+    /// declares none.
+    pub fn capabilities(&self) -> &Capabilities {
+        DeclaredCapabilities::or_none(self.capabilities.as_ref())
+    }
+}
+
+/// The start of one delivery's session, on a [`Host`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -108,12 +166,6 @@ pub struct DeliveryStart {
     /// deployments.
     #[serde(default)]
     pub deployment_id: String,
-    /// The environment the host's World writes in, such as Vercel's
-    /// `production` or `preview`; empty when the World has no environments.
-    /// A run's first message from a client in another environment is
-    /// acknowledged without running it, so the run isn't created twice.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub environment: String,
     /// The app's absolute public URL, its origin and any base path, which
     /// the run's [`RunInfo::url`] is made from; empty when the host has
     /// none.
@@ -165,46 +217,11 @@ pub struct DeliveryStart {
     /// the runs with, like any other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaits_runs: bool,
-    /// What the World supports: the Workflow SDK World's `capabilities`
-    /// object as the World declares it, unset when it declares none. The
-    /// core reads it as the SDK does, tolerantly: an unknown key is ignored
-    /// and a malformed one reads as unsupported. A health check answers with
-    /// it as declared, and leaves it out when it is unset, as the SDK does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<Capabilities>"))]
-    pub capabilities: Option<DeclaredCapabilities>,
-    /// The spec version the World declares, its Workflow SDK `specVersion`:
-    /// the version it creates runs with, which a health check answers with.
-    /// Unset when the World declares none, when a health check answers with
-    /// [`SPEC_VERSION_CURRENT`](crate::SPEC_VERSION_CURRENT), as the SDK
-    /// does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spec_version: Option<u32>,
-    /// The World's methods, by their dotted names in the Workflow SDK's
-    /// World (`events.createBatch`, `runs.getMany`), from which the core
-    /// takes the optional members it uses ([`Features::from_methods`]).
-    #[serde(default)]
-    pub methods: Vec<String>,
-    /// The furthest ahead the World's queue takes a message, when it has a
-    /// limit, which caps the hops a wait's timer takes. Unset, the World's
-    /// queue takes a message due any time ahead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_queue_delay_ms: Option<Millis>,
     /// When the host's invocation ends, as the World's `getRuntimeDeadline`
     /// answers it. An in-band write whose outcome the World left unknown is
     /// sent again only until `inlineStepDeadlineMargin` before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_deadline: Option<Timestamp>,
-    /// When the World is a Store World: how it is configured. The core then
-    /// decides the delivery's writes (`events.create`, `events.createBatch`,
-    /// `locks.tick`) itself, asking the host to read and commit them on the
-    /// Store with [`Action::Read`] and [`Action::Commit`], instead of making
-    /// them as World calls.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub store: Option<StoreConfig>,
-    /// What the SDK has registered, so the core fails a run or step that
-    /// names something unknown without activating the SDK.
-    pub registry: Registry,
     /// Execution limits; defaults apply to unset fields.
     #[serde(default)]
     pub limits: Limits,
@@ -358,12 +375,6 @@ impl DeliveryStart {
     /// The delivered run message, when it is one.
     pub fn invoke(&self) -> Option<&WorkflowInvokePayload> {
         self.message.invoke()
-    }
-
-    /// The World's capabilities as the core reads them, none when it
-    /// declares none.
-    pub fn capabilities(&self) -> &Capabilities {
-        DeclaredCapabilities::or_none(self.capabilities.as_ref())
     }
 }
 
@@ -534,7 +545,7 @@ pub struct Limits {
     /// The longest hop of a wait's timer, as the Workflow SDK's
     /// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
     /// unset ([`WAIT_CONTINUATION_MAX_DELAY_MS`]). A World's
-    /// [`DeliveryStart::max_queue_delay_ms`] caps it.
+    /// [`Host::max_queue_delay_ms`] caps it.
     ///
     /// [`WAIT_CONTINUATION_MAX_DELAY_MS`]: crate::world::WAIT_CONTINUATION_MAX_DELAY_MS
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1004,14 +1015,10 @@ pub struct Feed {
     pub answers: Vec<Answer>,
 }
 
+tagged! {
+"Answer":
 /// The host's answer to an [`Action`], or something that came of one.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     /// The result of an [`Action::WorldCall`].
     WorldResult {
@@ -1080,6 +1087,7 @@ pub enum Answer {
         /// Whether the push is up.
         live: bool,
     },
+}
 }
 
 /// What workflow code may read about its run.
@@ -1307,17 +1315,13 @@ pub enum Job {
     },
 }
 
+tagged! {
+"Command":
 /// A durable operation workflow code declares. The machine answers each at
 /// once with a [`CommandReply`]. Commands must be sent in the order the
 /// workflow code reaches them; that order is what replay matches against the
 /// log.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     /// Declare a step call, as the Workflow SDK's `useStep` does.
     Step {
@@ -1496,6 +1500,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<EncodedValue>,
     },
+}
 }
 
 /// The prefix of a workflow's child-run completion hook token, before its
@@ -1708,14 +1713,10 @@ pub enum CommandReply {
     },
 }
 
+tagged! {
+"ReplayResult":
 /// Where the workflow stopped after a replay.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ReplayResult {
     /// It suspended, waiting on jobs it has not received. The SDK keeps it,
     /// parked, for the delivery's next replay.
@@ -1747,6 +1748,7 @@ pub enum ReplayResult {
     },
     /// The SDK stopped after a [`CommandReply::Diverged`].
     Stopped,
+}
 }
 
 /// What a host reports of an error its workflow threw, for the core to log
@@ -1820,14 +1822,10 @@ pub struct StepCommand {
     pub command: Command,
 }
 
+tagged! {
+"StepOutcome":
 /// How a step attempt ended.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum StepOutcome {
     /// The step returned.
     Completed {
@@ -1866,6 +1864,7 @@ pub enum StepOutcome {
         /// How long until the delivery comes back.
         after: Millis,
     },
+}
 }
 
 /// How a delivery ended, which tells the host what to do with its message.

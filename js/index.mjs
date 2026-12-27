@@ -40,8 +40,25 @@ const decoder = new Decoder({ useRecords: false, mapsAsObjects: true, int64AsNum
  * JSON.stringify does.
  */
 export function encode(message) {
-  return encoder.encode(defined(message));
+  return encoder.encode(message);
 }
+
+/**
+ * A host that deliveries start on: its World, and the workflows and steps it
+ * registered. An instance reads the description once, however many
+ * deliveries start on it, so a program makes a Host for each description it
+ * has and starts every delivery on it.
+ */
+export class Host {
+  /** `description` is the protocol's `Host` message. */
+  constructor(description) {
+    this.encoded = encode(description);
+  }
+}
+
+// How many hosts an instance keeps: a process has one or two, and one more
+// for each World and registry it serves.
+const MAX_HOSTS = 8;
 
 /** Decodes a protocol message from CBOR, as the core writes it. */
 export function decode(bytes) {
@@ -83,6 +100,9 @@ export class Instance {
     this.exports = exports;
     this.input = 0;
     this.inputCap = 0;
+    // The handles of the hosts the module holds, the one used longest ago
+    // first.
+    this.hosts = new Map();
     // The trap that left the instance's memory in doubt.
     this.trap = undefined;
     // Whether a call into the instance trapped.
@@ -100,19 +120,46 @@ export class Instance {
   }
 
   /**
-   * Starts a delivery from an encoded DeliveryStart; returns its session and
-   * the encoded first Turn.
+   * Starts a delivery on `host` from an encoded DeliveryStart; returns its
+   * session and the encoded first Turn.
    */
-  start(bytes) {
+  start(host, bytes) {
+    const described = this.host(host);
     const handle = this.exports.wdk_delivery_new(0);
     if (handle === 0) throw new Error("internal error: the core module does not support CBOR");
     const session = new Session(this, handle);
     try {
-      return [session, session.call(this.exports.wdk_delivery_start, bytes)];
+      return [session, session.call(this.exports.wdk_delivery_start, bytes, described)];
     } catch (error) {
       session.free();
       throw error;
     }
+  }
+
+  // The handle of `host` in the module, which it is described to on its
+  // first use. The deliveries started on a host go on when it is freed.
+  host(host) {
+    let handle = this.hosts.get(host);
+    if (handle === undefined) {
+      handle = this.exports.wdk_host_new(0);
+      if (handle === 0) throw new Error("internal error: the core module does not support CBOR");
+      const described = { instance: this, handle };
+      try {
+        call(described, this.exports.wdk_host_describe, host.encoded);
+      } catch (error) {
+        if (!described.trapped) this.exports.wdk_host_free(handle);
+        throw error;
+      }
+      if (this.hosts.size === MAX_HOSTS) {
+        const [[oldest, freed]] = this.hosts;
+        this.hosts.delete(oldest);
+        this.exports.wdk_host_free(freed);
+      }
+    } else {
+      this.hosts.delete(host);
+    }
+    this.hosts.set(host, handle);
+    return handle;
   }
 
   /**
@@ -244,8 +291,8 @@ export class Session {
     this.handle = 0;
   }
 
-  call(fn, bytes) {
-    return call(this, fn, bytes);
+  call(fn, bytes, ...args) {
+    return call(this, fn, bytes, ...args);
   }
 }
 
@@ -334,14 +381,14 @@ function zstdImports(exports) {
 // Calls a session's fn with bytes as its input, and returns a copy of its
 // reply. fn returns where its output is, the address in the low 32 bits and
 // the length in the high 32: a status byte, then the reply or the error.
-function call(session, fn, bytes) {
+function call(session, fn, bytes, ...args) {
   const { instance } = session;
   // Its memory may be another session's by now.
   if (session.handle === 0) throw new CoreError(STATUS_MISUSE, "the session was released");
   if (instance.trap) throw new Error("internal error: another session's call trapped the core", { cause: instance.trap });
   let output;
   try {
-    output = fn(session.handle, instance.write(bytes), bytes.length);
+    output = fn(session.handle, ...args, instance.write(bytes), bytes.length);
   } catch (error) {
     session.trapped = true;
     instance.trapped = true;
@@ -375,17 +422,4 @@ function panicMessage(exports) {
   const start = Number(output & 0xffffffffn);
   const bytes = new Uint8Array(exports.memory.buffer, start, Number(output >> 32n));
   return new TextDecoder().decode(bytes);
-}
-
-// Copies plain objects and arrays without their undefined values, sharing
-// everything else.
-function defined(value) {
-  if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : defined(item)));
-  if (value === null || typeof value !== "object" || ArrayBuffer.isView(value) || value instanceof Date) return value;
-  const copy = {};
-  for (const key in value) {
-    const item = value[key];
-    if (item !== undefined) copy[key] = defined(item);
-  }
-  return copy;
 }

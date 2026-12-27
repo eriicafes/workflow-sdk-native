@@ -2,6 +2,7 @@
 // Step IDs and random values come from the SDK's own generators (seedrandom
 // and ulid's monotonicFactory, seeded as the SDK seeds a run), and the errors
 // the core writes from the SDK's serializer and error classes.
+import { onHost } from './host.mjs';
 import { writeFileSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { SDK, VECTORS, require } from './paths.mjs';
 const OUT = `${VECTORS}/delivery`;
@@ -695,7 +696,7 @@ class Vector {
         for (const job of action.type === 'startStep' ? [action] : action.jobs ?? []) if (job.run) job.run = { ...job.run, startedAt: this.start.now };
       }
     }
-    writeFileSync(`${OUT}/${this.file}.json`, JSON.stringify({ name: this.name, source, kind: 'delivery', start: this.start, script: this.script }, null, 2) + '\n');
+    writeFileSync(`${OUT}/${this.file}.json`, JSON.stringify({ name: this.name, source, kind: 'delivery', ...onHost(this.start), script: this.script }, null, 2) + '\n');
   }
 }
 
@@ -2603,7 +2604,7 @@ const runEndedLog = (read, message) => ({
   // The SDK warns of the step the run repeated.
   const [repeated] = sdkWarnings(() => maybeWarnRepeatedSteps({ runId: RUN_ID, workflowName: WORKFLOW, events: sdkEvents(log), eventCount: () => log.length }));
   v.warned(once(`repeated:${RUN_ID}:${STEP}:100`, repeated)).done({ type: 'ack' });
-  writeFileSync(`${OUT}/../bench/orchestrator-replay.json`, JSON.stringify({ name: v.name, source: `${SPEC9} > runWorkflowDelivery`, kind: 'delivery', start: v.start, script: v.script }) + '\n');
+  writeFileSync(`${OUT}/../bench/orchestrator-replay.json`, JSON.stringify({ name: v.name, source: `${SPEC9} > runWorkflowDelivery`, kind: 'delivery', ...onHost(v.start), script: v.script }) + '\n');
 }
 
 // World errors during the replay: a transient one is retried, any other

@@ -2,6 +2,15 @@
   "name": "a lock tick on a World that runs none is dropped",
   "source": "@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js > handleLockTick (worldRunsLockTicks)",
   "kind": "delivery",
+  "host": {
+    "capabilities": {},
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": []
+    }
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -15,14 +24,7 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "deploymentId": "dpl_a",
-    "capabilities": {},
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": []
-    }
+    "deploymentId": "dpl_a"
   },
   "script": [
     {

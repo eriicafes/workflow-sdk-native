@@ -2,6 +2,18 @@
   "name": "a run that records an engine no host runs fails in its setup",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > useQuickJSVm, recordWorkflowSetupFailure; runtime/delivery.js > recordFatalRunError",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [],
+      "steps": []
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,22 +28,12 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [],
-      "steps": []
-    },
     "limits": {
       "maxInlineSteps": 0
     },
     "workflowVms": [
       "node",
       "quickjs"
-    ],
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch"
     ]
   },
   "script": [

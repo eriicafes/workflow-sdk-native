@@ -36,6 +36,7 @@ pub mod rules;
 pub mod sandbox;
 pub mod status;
 pub mod store;
+mod tagged;
 pub mod time;
 pub mod value;
 pub mod worker;
@@ -47,7 +48,7 @@ pub const SPEC_VERSION: u32 = 9;
 
 /// The Workflow SDK's `SPEC_VERSION_CURRENT`: the spec version the SDK
 /// assumes for a World that declares none, which a health check answers
-/// with when the host names no [`worker::DeliveryStart::spec_version`].
+/// with when the host names no [`worker::Host::spec_version`].
 pub const SPEC_VERSION_CURRENT: u32 = 8;
 
 /// The spec version from which a run may make rate limit calls; their

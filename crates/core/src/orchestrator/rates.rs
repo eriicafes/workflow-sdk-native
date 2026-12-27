@@ -40,7 +40,7 @@ impl OrchestratorDelivery {
     /// Reports whether the World decides the rate limit calls of a batch as
     /// it decides a single one.
     pub(super) fn batches_rates(&self) -> bool {
-        self.create_batch && self.start.capabilities().rate_events_in_batch
+        self.create_batch && self.start.host.capabilities().rate_events_in_batch
     }
 
     /// How many times the write of the rate limit call `id` will have been

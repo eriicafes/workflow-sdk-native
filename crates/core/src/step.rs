@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 
 use crate::affinity::{self, Guard};
+use crate::delivery::Start;
 use crate::delivery::StepCompletion;
 use crate::delivery::{
     Action, Appended, ROOT_RUN_ID_ATTRIBUTE, delivery_prefix, delivery_workflow, devalue_text,
@@ -34,7 +35,7 @@ use crate::protocol::status::Status;
 use crate::protocol::time::Timestamp;
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
-    DeliveryOutcome, DeliveryStart, LogLevel, LogRecord, RunInfo, StepInvocation, StepOutcome,
+    DeliveryOutcome, LogLevel, LogRecord, RunInfo, StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldResult,
@@ -73,7 +74,7 @@ const MAX_RECOVERY_PAGES: u32 = 1000;
 
 /// The machine of one step delivery.
 pub(crate) struct StepDelivery {
-    start: DeliveryStart,
+    start: Start,
     /// The delivered message.
     message: WorkflowInvokePayload,
     step_id: StepId,
@@ -242,7 +243,7 @@ impl StepDelivery {
     /// Starts the machine for `start`'s message, `message`, which has a step
     /// ID.
     pub(crate) fn start(
-        start: DeliveryStart,
+        start: Start,
         message: WorkflowInvokePayload,
     ) -> Result<(Self, Action), String> {
         let step_id = message
@@ -257,6 +258,7 @@ impl StepDelivery {
         })?;
         let step_name = message.step_name.clone();
         let registration = start
+            .host
             .registry
             .steps
             .iter()
@@ -1524,7 +1526,7 @@ impl StepDelivery {
 /// Returns the run a step message's run context names, as far as the
 /// delivery needs it: a running run of the message's workflow.
 fn context_run(
-    start: &DeliveryStart,
+    start: &Start,
     message: &WorkflowInvokePayload,
     context: &RunDispatchContext,
 ) -> Run {

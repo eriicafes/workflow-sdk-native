@@ -2,6 +2,19 @@
   "name": "a first delivery whose optimistic inline start is turned off writes its start before the body, whatever optimistic background start says",
   "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage; runtime/constants.js > isOptimisticInlineStartExplicitlyDisabled",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    }
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -29,17 +42,6 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    },
     "optimizations": {
       "optimisticBackgroundStart": true,
       "optimisticInlineStart": false

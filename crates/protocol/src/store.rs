@@ -10,6 +10,7 @@
 //! closes it. Every transaction ends with a commit, which may hold nothing.
 //! `spec/world-rules.md` describes the records, the writes and the session.
 
+use crate::tagged::tagged;
 use serde::{Deserialize, Serialize};
 
 use crate::event::Event;
@@ -60,14 +61,10 @@ pub enum StoreRequest {
     },
 }
 
+tagged! {
+"StoreAnswer":
 /// A Store's answer to a [`StoreRequest`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum StoreAnswer {
     /// The records a read asked for, one per read in order;
     /// [`RulesRecord::None`] for a record the Store doesn't hold.
@@ -85,6 +82,7 @@ pub enum StoreAnswer {
         /// The failure.
         error: Box<WorldError>,
     },
+}
 }
 
 /// One write's commit: the events to append, then the record writes in

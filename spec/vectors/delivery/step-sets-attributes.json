@@ -2,6 +2,19 @@
   "name": "step code sets attributes with an out-of-band write naming its attempt",
   "source": "set-attributes.js > setAttributes (step context); attribute-changes.js; @workflow/world attributes-validation.js > validateAttributeChanges",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    }
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -28,18 +41,7 @@
       "createdAt": 1742984105176
     },
     "now": 1742984115076,
-    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": [
-        {
-          "name": "charge",
-          "maxRetries": 2
-        }
-      ]
-    }
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
   },
   "script": [
     {

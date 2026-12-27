@@ -577,7 +577,7 @@ impl OrchestratorDelivery {
             .limits
             .wait_continuation_max_delay
             .map_or(WAIT_CONTINUATION_MAX_DELAY_MS, |delay| delay.0);
-        match self.start.max_queue_delay_ms.map(|delay| delay.0) {
+        match self.start.host.max_queue_delay_ms.map(|delay| delay.0) {
             Some(world) if world > 0 => Some(hop.min(world)),
             _ => Some(hop),
         }

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::entities::{Hook, HookForceClaim, Run, Step, Wait};
 use crate::event::{Event, EventType};
 use crate::ids::{HookId, RunId, StepId};
+use crate::tagged::tagged;
 use crate::time::Timestamp;
 use crate::world::{
     EventsCreateBatchInput, EventsCreateInput, LockHandoff, LockTickParams, WorldError, WorldResult,
@@ -38,10 +39,10 @@ pub struct RulesStart {
     pub tag: Option<String>,
 }
 
+tagged! {
+"RulesCall" (tag = "method", content = "input") []:
 /// A World call the rules decide.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "method", content = "input")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RulesCall {
     /// `events.create`: one event, `run_created` included.
     #[serde(rename = "events.create")]
@@ -68,6 +69,7 @@ pub enum RulesCall {
     /// the run and every record of it. Answered with `runExpired`.
     #[serde(rename = "runs.expire")]
     RunsExpire(RunsExpireParams),
+}
 }
 
 impl RulesCall {
@@ -420,14 +422,10 @@ pub enum RulesRead {
     },
 }
 
+tagged! {
+"RulesRecord":
 /// A record the World answers a read with.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RulesRecord {
     /// The World holds no such record.
     None,
@@ -520,6 +518,7 @@ pub enum RulesRecord {
         /// The tick.
         tick: LockTickRecord,
     },
+}
 }
 
 /// A record write. Each replaces or deletes one record, except the purges.

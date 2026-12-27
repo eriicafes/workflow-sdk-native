@@ -5,7 +5,10 @@
 //! attempt of one step. Whether a delivery may do anything is decided from the
 //! event log, so duplicate and stale deliveries are safe.
 
-use serde::{Deserialize, Serialize};
+use std::fmt;
+
+use serde::de::{DeserializeSeed, IntoDeserializer, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use std::collections::BTreeMap;
 
@@ -13,6 +16,7 @@ use crate::entities::StartHook;
 use crate::event::{JsonValue, RunCreatedData};
 use crate::ids::{EventId, HookId, RunId, StepId};
 use crate::payload::Payload;
+use crate::tagged::{Buffered, Entries, FIRST};
 use crate::time::Timestamp;
 
 /// The prefix of a workflow's queue outside any queue namespace.
@@ -59,7 +63,7 @@ pub struct QueueBatchItem {
 }
 
 /// A queued message: a run's, a health check or a lock tick.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum QueuePayload {
@@ -69,6 +73,86 @@ pub enum QueuePayload {
     LockTick(LockTickPayload),
     /// A run's orchestrator or step message.
     Invoke(Box<WorkflowInvokePayload>),
+}
+
+impl<'de> Deserialize<'de> for QueuePayload {
+    /// A health check and a lock tick have a field of their own, which tells
+    /// them from a run's message. A format that doesn't give it first has
+    /// the message buffered.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_struct(FIRST, &[HEALTH_CHECK, LOCK_TICK], PayloadVisitor::<true>)
+    }
+}
+
+const HEALTH_CHECK: &str = "__healthCheck";
+const LOCK_TICK: &str = "__lockTick";
+
+/// Reads a queued message by its first field, buffering it to find the field
+/// if `BUFFER`.
+struct PayloadVisitor<const BUFFER: bool>;
+
+impl<'de, const BUFFER: bool> Visitor<'de> for PayloadVisitor<BUFFER> {
+    type Value = QueuePayload;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a queued message")
+    }
+
+    fn visit_newtype_struct<D: Deserializer<'de>>(self, map: D) -> Result<QueuePayload, D::Error> {
+        map.deserialize_map(PayloadVisitor::<false>)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<QueuePayload, A::Error> {
+        if BUFFER {
+            let message = Buffered::deserialize(Entries(map))?;
+            return if message.has(HEALTH_CHECK) {
+                message.read().map(QueuePayload::HealthCheck)
+            } else if message.has(LOCK_TICK) {
+                message.read().map(QueuePayload::LockTick)
+            } else {
+                message.read().map(QueuePayload::Invoke)
+            };
+        }
+        let first: Option<String> = map.next_key()?;
+        let message = |first| Entries(Started { first, map });
+        match first.as_deref() {
+            Some(HEALTH_CHECK) => {
+                HealthCheckPayload::deserialize(message(first)).map(QueuePayload::HealthCheck)
+            }
+            Some(LOCK_TICK) => {
+                LockTickPayload::deserialize(message(first)).map(QueuePayload::LockTick)
+            }
+            _ => Box::deserialize(message(first)).map(QueuePayload::Invoke),
+        }
+    }
+}
+
+/// A map whose first key was read already.
+struct Started<A> {
+    first: Option<String>,
+    map: A,
+}
+
+impl<'de, A: MapAccess<'de>> MapAccess<'de> for Started<A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, A::Error> {
+        match self.first.take() {
+            Some(key) => seed.deserialize(key.into_deserializer()).map(Some),
+            None => self.map.next_key_seed(seed),
+        }
+    }
+
+    fn next_value_seed<T: DeserializeSeed<'de>>(&mut self, seed: T) -> Result<T::Value, A::Error> {
+        self.map.next_value_seed(seed)
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        self.map.size_hint()
+    }
 }
 
 impl Default for QueuePayload {
@@ -359,7 +443,8 @@ pub struct LockTickPayload {
     pub lock_tick: Marker,
     /// The tick, as the World named it.
     pub id: String,
-    /// The deployment the tick runs on.
+    /// The deployment the tick runs on; empty when its World has none.
+    #[serde(default)]
     pub deployment_id: String,
 }
 

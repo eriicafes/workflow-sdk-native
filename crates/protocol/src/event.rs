@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::entities::{AttributeChange, AttributeWriter, HookForceClaim, StartHook};
 use crate::ids::{CorrelationId, EventId, RunId};
 use crate::payload::Payload;
+use crate::tagged::tagged;
 use crate::time::Timestamp;
 
 /// The kind of an event.
@@ -117,7 +118,7 @@ impl EventType {
 }
 
 /// An event of a run's log.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 // serde writes a struct that flattens a field as a map of unknown length,
 // the flattened entries after the field `x-flatten` names; the schema
@@ -131,7 +132,7 @@ pub struct Event {
     pub event_id: EventId,
     /// The event's type and data. The data reads from `data`, or from
     /// `eventData` as the Workflow SDK's World names it.
-    #[serde(flatten, deserialize_with = "event_data_alias::deserialize")]
+    #[serde(flatten)]
     pub kind: EventKind,
     /// The step, hook or wait the event belongs to; empty for run events.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -156,7 +157,7 @@ pub struct Event {
 
 /// An event to append: an [`Event`] before the World gives it an ID and a
 /// time.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 // serde writes a struct that flattens a field as a map of unknown length,
 // the flattened entries after the field `x-flatten` names; the schema
@@ -166,7 +167,7 @@ pub struct Event {
 pub struct NewEvent {
     /// The event's type and data. The data reads from `data`, or from
     /// `eventData` as the Workflow SDK's World names it.
-    #[serde(flatten, deserialize_with = "event_data_alias::deserialize")]
+    #[serde(flatten)]
     pub kind: EventKind,
     /// The step, hook or wait the event belongs to; empty for run events.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -185,10 +186,10 @@ pub struct NewEvent {
     pub spec_version: u32,
 }
 
+tagged! {
+"EventKind" (tag = "eventType", content = "data") [rename_all = "snake_case"]:
 /// An event's type with the data that type carries.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "eventType", content = "data", rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EventKind {
     /// See [`EventType::RunCreated`].
     RunCreated(RunCreatedData),
@@ -243,6 +244,7 @@ pub enum EventKind {
     LockReleased(LockReleasedData),
     /// See [`EventType::LockFailed`].
     LockFailed(LockFailedData),
+}
 }
 
 impl EventKind {
@@ -413,7 +415,7 @@ impl StepStartedData {
 }
 
 /// The data of a step_completed, step_failed or step_retrying event.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 // serde writes a struct that flattens a field as a map of unknown length,
 // the flattened entries after the field `x-flatten` names; the schema
@@ -850,105 +852,310 @@ fn millis<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u6
     deserializer.deserialize_option(Millis)
 }
 
-/// Reads an [`EventKind`] whose data is under `eventData`, as the Workflow
-/// SDK's World writes it, as one under `data`: it renames the key on the
-/// way to the derived reader. An event without data, as a World answers one
-/// it read without its payloads, reads as one with empty data.
-mod event_data_alias {
+/// Reads events. An event's type and data lie among its other fields, where
+/// serde's derive would buffer the whole event to find them. The fields are
+/// read as they come instead, the data once the type is known: writers put
+/// the type first, and the data is buffered only when it comes before it.
+mod read {
     use std::fmt;
-    use std::marker::PhantomData;
 
-    use serde::de::value::MapDeserializer;
     use serde::de::{self, DeserializeSeed, IntoDeserializer, MapAccess, Visitor};
     use serde::{Deserialize, Deserializer, forward_to_deserialize_any};
 
-    use super::EventKind;
+    use super::{Event, EventKind, EventType, NewEvent, StepResultData, StepTelemetry, millis};
+    use crate::ids::{CorrelationId, EventId, RunId};
+    use crate::payload::Payload;
+    use crate::tagged::{Buffered, FIRST, Ordered};
+    use crate::time::Timestamp;
 
-    /// The keys an event's kind reads.
-    const KEYS: &[&str] = &["eventType", "data", "eventData"];
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<EventKind, D::Error> {
-        EventKind::deserialize(Aliased(deserializer))
+    #[derive(Deserialize)]
+    #[serde(remote = "Event", rename_all = "camelCase")]
+    struct EventFields {
+        run_id: RunId,
+        event_id: EventId,
+        kind: EventKind,
+        #[serde(default)]
+        correlation_id: CorrelationId,
+        created_at: Timestamp,
+        #[serde(default)]
+        occurred_at: Option<Timestamp>,
+        #[serde(default)]
+        resume_id: Option<String>,
+        spec_version: u32,
+        #[serde(default)]
+        consumed_through: Option<u64>,
     }
 
-    struct Aliased<D>(D);
+    impl<'de> Deserialize<'de> for Event {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            EventFields::deserialize(WithKind(deserializer))
+        }
+    }
 
-    impl<'de, D: Deserializer<'de>> Deserializer<'de> for Aliased<D> {
+    #[derive(Deserialize)]
+    #[serde(remote = "NewEvent", rename_all = "camelCase")]
+    struct NewEventFields {
+        kind: EventKind,
+        #[serde(default)]
+        correlation_id: CorrelationId,
+        #[serde(default)]
+        occurred_at: Option<Timestamp>,
+        #[serde(default)]
+        consumed_through: Option<u64>,
+        spec_version: u32,
+    }
+
+    impl<'de> Deserialize<'de> for NewEvent {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            NewEventFields::deserialize(WithKind(deserializer))
+        }
+    }
+
+    /// The fields of [`StepResultData`] and its [`StepTelemetry`].
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct StepResultFields {
+        #[serde(default)]
+        step_name: String,
+        #[serde(default)]
+        workflow_name: String,
+        #[serde(default)]
+        attempt: u32,
+        #[serde(default)]
+        result: Option<Payload>,
+        #[serde(default)]
+        error: Option<Payload>,
+        #[serde(default)]
+        retry_after: Option<Timestamp>,
+        #[serde(default)]
+        creator_message_id: String,
+        #[serde(default, deserialize_with = "millis")]
+        ttfs: Option<u64>,
+        #[serde(default, deserialize_with = "millis")]
+        stso: Option<u64>,
+        #[serde(default)]
+        step_count: Option<u32>,
+        #[serde(default)]
+        event_count: Option<u32>,
+        #[serde(default, deserialize_with = "millis")]
+        rsfs: Option<u64>,
+        #[serde(default, deserialize_with = "millis")]
+        final_scheduling_replay: Option<u64>,
+        #[serde(default)]
+        optimizations: Option<Vec<String>>,
+    }
+
+    impl<'de> Deserialize<'de> for StepResultData {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let fields = StepResultFields::deserialize(deserializer)?;
+            Ok(StepResultData {
+                step_name: fields.step_name,
+                workflow_name: fields.workflow_name,
+                attempt: fields.attempt,
+                result: fields.result,
+                error: fields.error,
+                retry_after: fields.retry_after,
+                creator_message_id: fields.creator_message_id,
+                telemetry: StepTelemetry {
+                    ttfs: fields.ttfs,
+                    stso: fields.stso,
+                    step_count: fields.step_count,
+                    event_count: fields.event_count,
+                    rsfs: fields.rsfs,
+                    final_scheduling_replay: fields.final_scheduling_replay,
+                    optimizations: fields.optimizations,
+                },
+            })
+        }
+    }
+
+    /// Presents an event's type and data as one field, `kind`.
+    struct WithKind<D>(D);
+
+    impl<'de, D: Deserializer<'de>> Deserializer<'de> for WithKind<D> {
         type Error = D::Error;
 
         fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, D::Error> {
-            self.0.deserialize_any(Renaming(visitor))
-        }
-
-        fn deserialize_struct<V: Visitor<'de>>(
-            self,
-            name: &'static str,
-            _fields: &'static [&'static str],
-            visitor: V,
-        ) -> Result<V::Value, D::Error> {
-            self.0.deserialize_struct(name, KEYS, Renaming(visitor))
+            self.0
+                .deserialize_struct(FIRST, &["eventType"], EventVisitor::<V, true>(visitor))
         }
 
         forward_to_deserialize_any! {
             bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
             bytes byte_buf option unit unit_struct newtype_struct seq tuple
-            tuple_struct map enum identifier ignored_any
+            tuple_struct map struct enum identifier ignored_any
         }
     }
 
-    /// Hands a map on with its `eventData` key renamed `data`.
-    struct Renaming<V>(V);
+    /// Reads an event, buffering data that comes before its type if
+    /// `BUFFER`.
+    struct EventVisitor<V, const BUFFER: bool>(V);
 
-    impl<'de, V: Visitor<'de>> Visitor<'de> for Renaming<V> {
+    impl<'de, V: Visitor<'de>, const BUFFER: bool> Visitor<'de> for EventVisitor<V, BUFFER> {
         type Value = V::Value;
 
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             self.0.expecting(f)
         }
 
+        fn visit_newtype_struct<D: Deserializer<'de>>(self, map: D) -> Result<V::Value, D::Error> {
+            map.deserialize_map(EventVisitor::<V, false>(self.0))
+        }
+
         fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<V::Value, A::Error> {
-            self.0.visit_map(RenamedKeys {
+            self.0.visit_map(EventMap::<A, BUFFER> {
                 map,
+                event_type: None,
                 data: Data::Unread,
+                kind_next: false,
             })
         }
     }
 
-    struct RenamedKeys<A> {
+    struct EventMap<A, const BUFFER: bool> {
         map: A,
+        event_type: Option<EventType>,
         data: Data,
+        /// Reports that `kind` was the last key given.
+        kind_next: bool,
     }
 
-    /// Whether the event's data was read.
-    #[derive(PartialEq)]
+    /// Where the event's data is.
     enum Data {
+        /// Not come to yet.
         Unread,
-        Read,
-        /// The event has none: the reader gets [`NoData`] in its place.
+        /// The next value.
+        Next,
+        /// Read before the event's type.
+        Buffered(Buffered),
+        /// The event has none.
         Absent,
+        Read,
     }
 
-    impl<'de, A: MapAccess<'de>> MapAccess<'de> for RenamedKeys<A> {
+    impl<'de, A: MapAccess<'de>, const BUFFER: bool> MapAccess<'de> for EventMap<A, BUFFER> {
         type Error = A::Error;
 
         fn next_key_seed<K: DeserializeSeed<'de>>(
             &mut self,
             seed: K,
         ) -> Result<Option<K::Value>, A::Error> {
-            let key = match self.map.next_key::<Key>()? {
-                Some(key) => key,
-                None if self.data == Data::Unread => {
-                    self.data = Data::Absent;
-                    return seed.deserialize("data".into_deserializer()).map(Some);
+            let mut seed = Some(seed);
+            loop {
+                let kind_next = match self.map.next_key_seed(EventKey(&mut seed))? {
+                    Some(EventKeyRead::Other(key)) => return Ok(Some(key)),
+                    Some(EventKeyRead::Type) => {
+                        self.event_type = Some(self.map.next_value()?);
+                        // Data that came before it has its type now.
+                        matches!(self.data, Data::Buffered(_))
+                    }
+                    Some(EventKeyRead::Data) if self.event_type.is_some() => {
+                        self.data = Data::Next;
+                        true
+                    }
+                    Some(EventKeyRead::Data) if !BUFFER => {
+                        return Err(de::Error::missing_field("eventType"));
+                    }
+                    Some(EventKeyRead::Data) => {
+                        self.data = Data::Buffered(self.map.next_value()?);
+                        false
+                    }
+                    None if matches!(self.data, Data::Unread) => {
+                        if self.event_type.is_none() {
+                            return Err(de::Error::missing_field("eventType"));
+                        }
+                        self.data = Data::Absent;
+                        true
+                    }
+                    None => return Ok(None),
+                };
+                if kind_next {
+                    self.kind_next = true;
+                    let seed = seed.take().expect("the key was not read yet");
+                    return seed.deserialize("kind".into_deserializer()).map(Some);
                 }
-                None => return Ok(None),
-            };
-            let key = if key.0 == "eventData" { "data" } else { &key.0 };
-            if key == "data" {
-                self.data = Data::Read;
             }
+        }
+
+        fn next_value_seed<T: DeserializeSeed<'de>>(
+            &mut self,
+            seed: T,
+        ) -> Result<T::Value, A::Error> {
+            if !std::mem::take(&mut self.kind_next) {
+                return self.map.next_value_seed(seed);
+            }
+            let kind = KindMap::<A, BUFFER> {
+                event_type: self.event_type,
+                data: Some(std::mem::replace(&mut self.data, Data::Read)),
+                map: &mut self.map,
+            };
+            seed.deserialize(Ordered(kind))
+        }
+    }
+
+    /// Reads an event's key: its type's, its data's, under either name, or
+    /// another, which `0` reads.
+    struct EventKey<'a, K>(&'a mut Option<K>);
+
+    enum EventKeyRead<T> {
+        Type,
+        Data,
+        Other(T),
+    }
+
+    impl<'de, K: DeserializeSeed<'de>> DeserializeSeed<'de> for EventKey<'_, K> {
+        type Value = EventKeyRead<K::Value>;
+
+        fn deserialize<D: Deserializer<'de>>(
+            self,
+            deserializer: D,
+        ) -> Result<Self::Value, D::Error> {
+            deserializer.deserialize_identifier(self)
+        }
+    }
+
+    impl<'de, K: DeserializeSeed<'de>> Visitor<'de> for EventKey<'_, K> {
+        type Value = EventKeyRead<K::Value>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a key")
+        }
+
+        fn visit_str<E: de::Error>(self, key: &str) -> Result<Self::Value, E> {
+            self.visit_bytes(key.as_bytes())
+        }
+
+        fn visit_bytes<E: de::Error>(self, key: &[u8]) -> Result<Self::Value, E> {
+            Ok(match key {
+                b"eventType" => EventKeyRead::Type,
+                b"data" | b"eventData" => EventKeyRead::Data,
+                _ => {
+                    let seed = self.0.take().expect("a key is read once");
+                    EventKeyRead::Other(seed.deserialize(de::value::BytesDeserializer::new(key))?)
+                }
+            })
+        }
+    }
+
+    /// An event's type and data as its [`EventKind`] reads them.
+    struct KindMap<'a, A, const BUFFER: bool> {
+        event_type: Option<EventType>,
+        data: Option<Data>,
+        map: &'a mut A,
+    }
+
+    impl<'de, A: MapAccess<'de>, const BUFFER: bool> MapAccess<'de> for KindMap<'_, A, BUFFER> {
+        type Error = A::Error;
+
+        fn next_key_seed<K: DeserializeSeed<'de>>(
+            &mut self,
+            seed: K,
+        ) -> Result<Option<K::Value>, A::Error> {
+            let key = match (self.event_type, &self.data) {
+                (Some(_), _) => "eventType",
+                (None, Some(Data::Next | Data::Buffered(_))) => "data",
+                _ => return Ok(None),
+            };
             seed.deserialize(key.into_deserializer()).map(Some)
         }
 
@@ -956,68 +1163,13 @@ mod event_data_alias {
             &mut self,
             seed: T,
         ) -> Result<T::Value, A::Error> {
-            if self.data == Data::Absent {
-                return seed.deserialize(NoData(PhantomData));
+            if let Some(event_type) = self.event_type.take() {
+                return seed.deserialize(event_type.as_str().into_deserializer());
             }
-            self.map.next_value_seed(seed)
-        }
-
-        fn size_hint(&self) -> Option<usize> {
-            None
-        }
-    }
-
-    /// The data of an event without any: a map without fields where the data
-    /// has some, and none otherwise.
-    struct NoData<E>(PhantomData<E>);
-
-    impl<'de, E: de::Error> Deserializer<'de> for NoData<E> {
-        type Error = E;
-
-        fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
-            visitor.visit_unit()
-        }
-
-        fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
-            visitor.visit_map(MapDeserializer::new(std::iter::empty::<((), ())>()))
-        }
-
-        fn deserialize_struct<V: Visitor<'de>>(
-            self,
-            _name: &'static str,
-            _fields: &'static [&'static str],
-            visitor: V,
-        ) -> Result<V::Value, E> {
-            self.deserialize_map(visitor)
-        }
-
-        fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
-            visitor.visit_none()
-        }
-
-        forward_to_deserialize_any! {
-            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-            bytes byte_buf unit unit_struct newtype_struct seq tuple
-            tuple_struct enum identifier ignored_any
-        }
-    }
-
-    /// A map key as text.
-    struct Key(String);
-
-    impl<'de> Deserialize<'de> for Key {
-        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            struct KeyVisitor;
-            impl Visitor<'_> for KeyVisitor {
-                type Value = Key;
-                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    f.write_str("a key")
-                }
-                fn visit_str<E: de::Error>(self, v: &str) -> Result<Key, E> {
-                    Ok(Key(v.to_owned()))
-                }
+            match self.data.take() {
+                Some(Data::Buffered(data)) if BUFFER => seed.deserialize(data.into_deserializer()),
+                _ => self.map.next_value_seed(seed),
             }
-            deserializer.deserialize_str(KeyVisitor)
         }
     }
 }

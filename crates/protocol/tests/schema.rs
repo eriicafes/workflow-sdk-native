@@ -12,7 +12,7 @@ use workflow_sdk_rs_protocol::event::Event;
 use workflow_sdk_rs_protocol::pure::{PureCall, PureReply};
 use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer};
 use workflow_sdk_rs_protocol::worker::{
-    Command, CommandReply, DeliveryStart, Feed, ReplayResult, StepCommand, Turn,
+    Command, CommandReply, DeliveryStart, Feed, Host, ReplayResult, StepCommand, Turn,
 };
 use workflow_sdk_rs_protocol::world::{Features, Spec, WorldCall, WorldError, WorldResult};
 
@@ -26,6 +26,7 @@ fn schema_is_current() {
         )*};
     }
     roots!(
+        Host,
         DeliveryStart,
         Turn,
         Feed,

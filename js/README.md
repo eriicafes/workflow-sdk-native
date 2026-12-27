@@ -5,10 +5,12 @@ runtimes: the module, a loader for Node, Bun, Deno, workerd, edge runtimes
 and browsers, the worker protocol's CBOR codec, and its TypeScript types.
 
 ```js
-import { decode, encode, Instance } from "@eriicafes/workflow-native";
+import { decode, encode, Host, Instance } from "@eriicafes/workflow-native";
+import { describeWorld } from "@eriicafes/workflow-native/world";
 
 const instance = await Instance.create();
-const [session, first] = instance.start(encode(deliveryStart));
+const host = new Host({ ...describeWorld(world), registry });
+const [session, first] = instance.start(host, encode(deliveryStart));
 let turn = decode(first);
 // Carry out each turn and feed its answers as spec/worker-protocol.md
 // describes (turn = decode(session.feed(encode(feed)))), then:
@@ -27,7 +29,7 @@ is described in
 `@eriicafes/workflow-native/world` answers the core's World calls with a Workflow SDK
 World, handing the core the World's values as they are. `describeWorld(world)`
 gives the `capabilities`, `specVersion`, `methods` and `environment` of the
-`DeliveryStart`, and no `maxQueueDelayMs`, as the SDK's Worlds declare no
+`Host`, and no `maxQueueDelayMs`, as the SDK's Worlds declare no
 queue limit, so a run's first
 message from a client in another environment is refused. When the delivery
 ends with a `Done` that carries a `refusal`, log it as an error, as the SDK's

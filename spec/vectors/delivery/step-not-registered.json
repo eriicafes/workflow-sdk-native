@@ -2,6 +2,14 @@
   "name": "a step the SDK has not registered fails without starting",
   "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-executor.js > executeStep",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": []
+    }
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -28,13 +36,7 @@
       "createdAt": 1742984105176
     },
     "now": 1742984115076,
-    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": []
-    }
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
   },
   "script": [
     {

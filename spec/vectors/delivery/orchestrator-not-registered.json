@@ -2,6 +2,18 @@
   "name": "a workflow the deployment does not register fails the run",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > WorkflowNotRegisteredError; go-workflow worlds/core runtime_test.go TestRuntimeMarksRunsWithUnknownWorkflowsAsFailed",
   "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [],
+      "steps": []
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -16,19 +28,9 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "registry": {
-      "workflows": [],
-      "steps": []
-    },
     "limits": {
       "maxInlineSteps": 0
-    },
-    "capabilities": {
-      "inBandFence": true
-    },
-    "methods": [
-      "events.createBatch"
-    ]
+    }
   },
   "script": [
     {

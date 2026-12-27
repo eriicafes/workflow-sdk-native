@@ -2,6 +2,17 @@
   "name": "a lock tick the World refuses for good is dropped",
   "source": "@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js > handleLockTick",
   "kind": "delivery",
+  "host": {
+    "capabilities": {
+      "lockTicks": true
+    },
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": []
+    }
+  },
   "start": {
     "protocolVersion": 0,
     "message": {
@@ -15,16 +26,7 @@
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
-    "deploymentId": "dpl_a",
-    "capabilities": {
-      "lockTicks": true
-    },
-    "registry": {
-      "workflows": [
-        "order"
-      ],
-      "steps": []
-    }
+    "deploymentId": "dpl_a"
   },
   "script": [
     {
