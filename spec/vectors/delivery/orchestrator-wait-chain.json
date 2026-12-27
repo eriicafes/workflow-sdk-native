@@ -1,6 +1,6 @@
 {
   "name": "completing a wait arms the next wait of its chain before the completion lands",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > chainTimersBeforeCompletion; go-workflow worlds/core timers.go armChainBefore",
+  "source": "@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > chainTimersBeforeCompletion; go-workflow worlds/core timers.go armChainBefore",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "a step still delivered to the wrong deployment after its re-routes fails the run",
-  "source": "@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/step-handler.js > handleStepMessage",
+  "source": "@workflow/core 5.13.2 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/step-handler.js > handleStepMessage",
   "kind": "delivery",
   "host": {
     "registry": {

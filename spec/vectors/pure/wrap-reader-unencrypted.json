@@ -1,6 +1,6 @@
 {
   "name": "a run of a release before encryption gets the payload unencrypted",
-  "source": "@workflow/core 5.13.0 capabilities.js > getRunCapabilities, getCompressionMode; runtime/resume-hook.js > resumeHook",
+  "source": "@workflow/core 5.13.2 capabilities.js > getRunCapabilities, getCompressionMode; runtime/resume-hook.js > resumeHook",
   "kind": "pure",
   "call": {
     "type": "wrap",

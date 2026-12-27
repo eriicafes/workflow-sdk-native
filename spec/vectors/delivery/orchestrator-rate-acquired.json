@@ -1,6 +1,6 @@
 {
   "name": "a rate limit call the World lets through at once is replayed again as acquired",
-  "source": "@workflow/core 5.13.0 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js",
+  "source": "@workflow/core 5.13.2 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js",
   "kind": "delivery",
   "host": {
     "registry": {

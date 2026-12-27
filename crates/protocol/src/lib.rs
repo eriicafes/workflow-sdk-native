@@ -72,7 +72,7 @@ pub const WORKFLOW_CORE_VERSION: &str = workflow_core_version!();
 #[macro_export]
 macro_rules! workflow_core_version {
     () => {
-        "5.13.0"
+        "5.13.2"
     };
 }
 

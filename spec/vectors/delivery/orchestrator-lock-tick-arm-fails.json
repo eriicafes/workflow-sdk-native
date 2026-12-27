@@ -1,6 +1,6 @@
 {
   "name": "a delivery whose tick fails to arm is retried, since the waiting call has no timer of its own",
-  "source": "@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js",
+  "source": "@workflow/core 5.13.2 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js",
   "kind": "delivery",
   "host": {
     "registry": {

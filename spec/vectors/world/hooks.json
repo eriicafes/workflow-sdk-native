@@ -1,6 +1,6 @@
 {
   "name": "a hook is created, receives and is disposed",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: hook existence guards, hook_created, hook_disposed",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > create: hook existence guards, hook_created, hook_disposed",
   "kind": "world",
   "script": [
     {

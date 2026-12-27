@@ -1,6 +1,6 @@
 {
   "name": "a step_started with its input creates its step",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: lazy step creation",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > create: lazy step creation",
   "kind": "world",
   "script": [
     {

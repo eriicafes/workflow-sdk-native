@@ -1,6 +1,6 @@
 {
   "name": "in-band writes are fenced by the run's in-band count",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > fencedCreate",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > fencedCreate",
   "kind": "world",
   "script": [
     {

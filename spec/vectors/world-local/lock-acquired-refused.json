@@ -1,6 +1,6 @@
 {
   "name": "a lock_acquired that names no lock_created of its call is refused",
-  "source": "@workflow/world-local 5.7.2 src/storage/locks.test.ts > locks on the Local World > refuses a lock_acquired whose createdSlot is not its own lock_created",
+  "source": "@workflow/world-local 5.7.3 src/storage/locks.test.ts > locks on the Local World > refuses a lock_acquired whose createdSlot is not its own lock_created",
   "kind": "world",
   "script": [
     {

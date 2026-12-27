@@ -1,6 +1,6 @@
 {
   "name": "a delivery reports the warnings the SDK logs about the run's log: the event limit near, a step repeated and a step out of retries; a host that runs the SDK's QuickJS VM gets the event-limit warning's remediation",
-  "source": "@workflow/core 5.13.0 runtime/event-limit-warning.js > maybeWarnApproachingEventLimit; runtime/repeated-step-warning.js > maybeWarnRepeatedSteps; runtime/retry-exhaustion-warning.js > maybeWarnRepeatedRetryExhaustion",
+  "source": "@workflow/core 5.13.2 runtime/event-limit-warning.js > maybeWarnApproachingEventLimit; runtime/repeated-step-warning.js > maybeWarnRepeatedSteps; runtime/retry-exhaustion-warning.js > maybeWarnRepeatedRetryExhaustion",
   "kind": "delivery",
   "host": {
     "registry": {

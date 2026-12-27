@@ -1,6 +1,6 @@
 {
   "name": "the delivery of an intermediate hop of a run that ended queues no other",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > continueWaitHop",
+  "source": "@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > continueWaitHop",
   "kind": "delivery",
   "host": {
     "registry": {

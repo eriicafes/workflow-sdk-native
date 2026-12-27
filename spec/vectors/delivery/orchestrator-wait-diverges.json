@@ -1,6 +1,6 @@
 {
   "name": "a wait_completed that names another time than its wait diverges",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js; go-workflow worlds/core durable_wait_test.go TestWaitCompletedForAnotherTimeThanItsWaitDiverges",
+  "source": "@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js; go-workflow worlds/core durable_wait_test.go TestWaitCompletedForAnotherTimeThanItsWaitDiverges",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "a step completes on its first attempt, from the run's identity and the input its message carries",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage (resolveRunIdentity, readDeliveryDecision, resolveStepInput); runtime/spec9/step-delivery.js > stepDeliveryNeedsLogRead",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage (resolveRunIdentity, readDeliveryDecision, resolveStepInput); runtime/spec9/step-delivery.js > stepDeliveryNeedsLogRead",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -26,7 +26,7 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
 // gate and concurrency keys are the Local and Vercel Worlds' keys of a
 // run's orchestrator messages and lock ticks.
 {
-  const SOURCE = '@workflow/world 5.5.1 queue.js > messageRunSpecVersion; @workflow/world-vercel queue concurrency keys; @workflow/world-local queue gates';
+  const SOURCE = '@workflow/world 5.5.3 queue.js > messageRunSpecVersion; @workflow/world-vercel queue concurrency keys; @workflow/world-local queue gates';
   const route = (file, name, message, specVersion, expect) => {
     QueuePayloadSchema.parse(message);
     const spec = message.__healthCheck || message.__lockTick ? undefined : messageRunSpecVersion(message);
@@ -48,7 +48,7 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
 
 // Stream names, as getWorkflowRunStreamId names them.
 {
-  const SOURCE = '@workflow/core 5.13.0 util.js > getWorkflowRunStreamId';
+  const SOURCE = '@workflow/core 5.13.2 util.js > getWorkflowRunStreamId';
   for (const [file, name, namespace] of [
     ['stream-name-default', "a run's default stream", undefined],
     ['stream-name-namespace', 'a named stream, its name in base64url', 'logs/äöü?'],
@@ -68,13 +68,13 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
     write(file, `a run's key under ${scope}`, SOURCE, { type: 'deriveRunKey', key: b64(key), scope, runId: RUN_ID }, { type: 'bytes', bytes: b64(derived) });
   }
   const keys = await ser.deriveRunPayloadKeys(key);
-  write('public-key', "a run key's public key", '@workflow/core 5.13.0 sealed-box.js > deriveRunKeyPair', { type: 'publicKey', runKey: b64(key) }, { type: 'bytes', bytes: b64(new Uint8Array(keys.keyPair.publicKey)) });
+  write('public-key', "a run key's public key", '@workflow/core 5.13.2 sealed-box.js > deriveRunKeyPair', { type: 'publicKey', runKey: b64(key) }, { type: 'bytes', bytes: b64(new Uint8Array(keys.keyPair.publicKey)) });
 }
 
 // Stream frames: a big-endian u32 length, then the value's payload, never
 // compressed. Unprotected frames are the same bytes from every host.
 {
-  const SOURCE = '@workflow/core 5.13.0 serialization.js > getSerializeStream, getDeserializeStream';
+  const SOURCE = '@workflow/core 5.13.2 serialization.js > getSerializeStream, getDeserializeStream';
   const frame = (payload) => { const out = Buffer.alloc(4 + payload.length); out.writeUInt32BE(payload.length); Buffer.from(payload).copy(out, 4); return out; };
   const one = devl('["a"]');
   const two = devl('[2]');
@@ -86,7 +86,7 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
 // The envelope's compression choice: none before spec 5 or below 1 KiB,
 // and the host's codec otherwise when it saves 5%.
 {
-  const SOURCE = '@workflow/core 5.13.0 serialization/compression.js > compress';
+  const SOURCE = '@workflow/core 5.13.2 serialization/compression.js > compress';
   const small = devl('["small"]');
   write('wrap-small', 'a small value is not compressed', SOURCE, { type: 'wrap', value: b64(small), specVersion: 9, codec: 'zstd', entropy: b64(new Uint8Array(32)) }, { type: 'bytes', bytes: b64(small) });
   const large = devl(JSON.stringify(['a'.repeat(4096)]));
@@ -100,15 +100,15 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
 // execution context records: compression only with a codec its runtime
 // decodes, and encryption with its key only when it reads that.
 {
-  const SOURCE = '@workflow/core 5.13.0 capabilities.js > getRunCapabilities, getCompressionMode; runtime/resume-hook.js > resumeHook';
+  const SOURCE = '@workflow/core 5.13.2 capabilities.js > getRunCapabilities, getCompressionMode; runtime/resume-hook.js > resumeHook';
   const { getRunCapabilities, getCompressionMode } = await import(`${SDK}/@workflow/core/dist/capabilities.js`);
   const large = devl(JSON.stringify(['a'.repeat(4096)]));
   const runKey = { type: 'run', runKey: b64(new Uint8Array(32).fill(7)) };
   for (const [file, name, reader, protection] of [
     ['wrap-reader-unknown', 'a run that records no release reads no compressed payload', {}],
-    ['wrap-reader-gzip', 'a run that records no Node.js version reads gzip', { workflowCoreVersion: '5.13.0' }],
-    ['wrap-reader-zstd', 'a run whose Node.js has zstd reads zstd', { workflowCoreVersion: '5.13.0', nodeVersion: '24.12.0' }],
-    ['wrap-reader-old-node', 'a run whose Node.js lacks zstd reads gzip', { workflowCoreVersion: '5.13.0', nodeVersion: '22.14.0' }],
+    ['wrap-reader-gzip', 'a run that records no Node.js version reads gzip', { workflowCoreVersion: '5.13.2' }],
+    ['wrap-reader-zstd', 'a run whose Node.js has zstd reads zstd', { workflowCoreVersion: '5.13.2', nodeVersion: '24.12.0' }],
+    ['wrap-reader-old-node', 'a run whose Node.js lacks zstd reads gzip', { workflowCoreVersion: '5.13.2', nodeVersion: '22.14.0' }],
     ['wrap-reader-unencrypted', 'a run of a release before encryption gets the payload unencrypted', { workflowCoreVersion: '4.1.0' }, runKey],
   ]) {
     const capabilities = getRunCapabilities(reader.workflowCoreVersion, reader.nodeVersion);
@@ -143,7 +143,7 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
       headers: Object.entries(built.init.headers).map(([name, value]) => ({ name, value })),
       ...(built.body !== null ? { body: built.body } : {}),
     };
-    write(file, name, '@workflow/core 5.13.0 runtime/helpers.js > withHealthCheck', {
+    write(file, name, '@workflow/core 5.13.2 runtime/helpers.js > withHealthCheck', {
       type: 'withHealthCheck', method, url, ...(specVersion !== undefined ? { specVersion } : {}), ...(nodeVersion ? { nodeVersion } : {}),
     }, { type: 'response', ...(response ? { response } : {}) });
   };
@@ -155,7 +155,7 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
   await answer('with-health-check-encoded', 'the parameter name is read form-decoded', { method: 'GET', url: '/api/flow?%5F%5Fhealth', specVersion: 9 });
   await answer('with-health-check-none', 'a request without the parameter is the route\'s', { method: 'POST', url: `${FLOW}?__healthy`, specVersion: 9 });
 
-  const SOURCE = '@workflow/core 5.13.0 runtime/helpers.js > healthCheck';
+  const SOURCE = '@workflow/core 5.13.2 runtime/helpers.js > healthCheck';
   const CORRELATION_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY';
   const run = async (options, chunks, timeout = 2000) => {
     const seen = {};
@@ -192,7 +192,7 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
   // Reading the answer. A result healthCheck returns once it read the
   // chunks is parseHealthCheckResponse's, with its latency; chunks it can't
   // read leave it polling until it times out.
-  const SOURCE_PARSE = '@workflow/core 5.13.0 runtime/helpers.js > healthCheck, parseHealthCheckResponse';
+  const SOURCE_PARSE = '@workflow/core 5.13.2 runtime/helpers.js > healthCheck, parseHealthCheckResponse';
   const parse = async (file, name, texts) => {
     const chunks = texts.map((text) => (typeof text === 'string' ? enc.encode(text) : text));
     const { result } = await run({}, chunks, 300);
@@ -205,7 +205,7 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
     write(file, name, SOURCE_PARSE, { type: 'parseHealthCheckResponse', chunks: chunks.map(b64) }, reply);
   };
   const full = JSON.stringify({
-    healthy: true, correlationId: CORRELATION_ID, specVersion: 11, workflowCoreVersion: '5.13.0', nodeVersion: '24.11.0',
+    healthy: true, correlationId: CORRELATION_ID, specVersion: 11, workflowCoreVersion: '5.13.2', nodeVersion: '24.11.0',
     hookResumeInputVersion: 1, childRunCompletionVersion: 1, dynamicWorkflowVersion: 1, encryptionPublicKey: 'a2V5',
     capabilities: { locks: true, hookRetention: { active: true }, inBandFence: 'yes', future: true }, timestamp: 5,
   });

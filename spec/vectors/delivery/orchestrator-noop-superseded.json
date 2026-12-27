@@ -1,6 +1,6 @@
 {
   "name": "a delivery the fence refuses forgets the recorded position",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js > forgetConsumedPosition",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js > forgetConsumedPosition",
   "kind": "delivery",
   "host": {
     "registry": {

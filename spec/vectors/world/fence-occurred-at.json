@@ -1,6 +1,6 @@
 {
   "name": "an in-band write is stamped with its occurredAt",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > eventPosition, create",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > eventPosition, create",
   "kind": "world",
   "script": [
     {

@@ -46,7 +46,7 @@ const cases = inputs.map(([executionContext, env]) => {
 delete process.env.WORKFLOW_VM;
 writeFileSync(`${OUT}/resolve.json`, JSON.stringify({
   name: "the engine of a run, from its executionContext.workflowVm, else the host's WORKFLOW_VM, else node",
-  source: '@workflow/core 5.13.0 runtime/vm-mode.js useQuickJSVm; vm-mode.test.ts',
+  source: '@workflow/core 5.13.2 runtime/vm-mode.js useQuickJSVm; vm-mode.test.ts',
   kind: 'engine',
   cases,
 }, null, 2) + '\n');

@@ -1,6 +1,6 @@
 {
   "name": "the first step the wake of a hook resume runs inline reports the resume's time to resume as its code is about to run",
-  "source": "@workflow/core 5.13.0 runtime.js > resumeTrackingFromMessage; runtime/resume-latency.js; runtime/spec9/delivery.js > runWorkflowDelivery",
+  "source": "@workflow/core 5.13.2 runtime.js > resumeTrackingFromMessage; runtime/resume-latency.js; runtime/spec9/delivery.js > runWorkflowDelivery",
   "kind": "delivery",
   "host": {
     "registry": {

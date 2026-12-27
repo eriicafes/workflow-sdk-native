@@ -1,6 +1,6 @@
 {
   "name": "a hook event that names another token than the replay diverges",
-  "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js (token divergence)",
+  "source": "@workflow/core 5.13.2 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js (token divergence)",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -821,12 +821,12 @@ mod tests {
         );
         assert_eq!(
             answer,
-            r#"{"healthy":true,"correlationId":"c1","specVersion":11,"workflowCoreVersion":"5.13.0","hookResumeInputVersion":1,"childRunCompletionVersion":1,"encryptionPublicKey":"a2V5","capabilities":{},"timestamp":5}"#
+            r#"{"healthy":true,"correlationId":"c1","specVersion":11,"workflowCoreVersion":"5.13.2","hookResumeInputVersion":1,"childRunCompletionVersion":1,"encryptionPublicKey":"a2V5","capabilities":{},"timestamp":5}"#
         );
         let answer = health_answer("c1", 9, None, "24.11.0", true, None, Timestamp(5));
         assert_eq!(
             answer,
-            r#"{"healthy":true,"correlationId":"c1","specVersion":9,"workflowCoreVersion":"5.13.0","nodeVersion":"24.11.0","hookResumeInputVersion":1,"childRunCompletionVersion":1,"dynamicWorkflowVersion":1,"timestamp":5}"#
+            r#"{"healthy":true,"correlationId":"c1","specVersion":9,"workflowCoreVersion":"5.13.2","nodeVersion":"24.11.0","hookResumeInputVersion":1,"childRunCompletionVersion":1,"dynamicWorkflowVersion":1,"timestamp":5}"#
         );
     }
 
@@ -839,7 +839,7 @@ mod tests {
         let answer = health_answer("c1", 9, None, "", false, Some(&declared), Timestamp(5));
         assert_eq!(
             answer,
-            r#"{"healthy":true,"correlationId":"c1","specVersion":9,"workflowCoreVersion":"5.13.0","hookResumeInputVersion":1,"childRunCompletionVersion":1,"capabilities":{"locks":"yes","inBandFence":true,"custom":{"b":1,"a":[null,1.5]}},"timestamp":5}"#
+            r#"{"healthy":true,"correlationId":"c1","specVersion":9,"workflowCoreVersion":"5.13.2","hookResumeInputVersion":1,"childRunCompletionVersion":1,"capabilities":{"locks":"yes","inBandFence":true,"custom":{"b":1,"a":[null,1.5]}},"timestamp":5}"#
         );
     }
 }

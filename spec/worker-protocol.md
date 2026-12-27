@@ -1571,7 +1571,7 @@ child-run completion dispatcher does (`orchestrator/children.rs`):
   once its end is recorded (below).
 - Once the hook's creation is applied, the core reads the children awaited
   since the last read with the Workflow SDK's step `Run.readFinishedRunIds`
-  (`step//@workflow/core/runtime/run@5.13.0//Run.readFinishedRunIds`),
+  (`step//@workflow/core/runtime/run@5.13.2//Run.readFinishedRunIds`),
   which returns the IDs of those that are completed, failed, cancelled or
   not found, in their order. Children awaited while the core waits are read
   together, when the workflow next waits.
@@ -1585,7 +1585,7 @@ child-run completion dispatcher does (`orchestrator/children.rs`):
   fails for good releases the waiting ones.
 - A released child's value, and at once that of a run the workflow did not
   start, is read with the SDK's step `Run#readReturnValue`
-  (`step//@workflow/core/runtime/run@5.13.0//Run#readReturnValue`): it
+  (`step//@workflow/core/runtime/run@5.13.2//Run#readReturnValue`): it
   waits for the run to end and returns its output, or fails for good with
   its error, a cancellation as the SDK's `WorkflowRunCancelledError`. Its
   outcome is the job. `awaitId` is the run ID for a child, which a second
@@ -2062,7 +2062,7 @@ the host executes dynamic workflows (`DeliveryStart.dynamicWorkflows`),
 declares them, as it declares them, and `timestamp`, the delivery's
 `now`. `workflowCoreVersion` is the
 `@workflow/core` release whose payload formats the core reads
-(`WORKFLOW_CORE_VERSION`, 5.13.0), which callers detect the deployment's
+(`WORKFLOW_CORE_VERSION`, 5.13.2), which callers detect the deployment's
 formats by. A host on another runtime leaves `nodeVersion` empty, and the
 answer leaves it out, as the SDK leaves it out where it cannot read one, so
 callers write that deployment gzip rather than zstd.

@@ -1,6 +1,6 @@
 {
   "name": "a replay that diverges after three recovery replays fails the run",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > replay recovery (CorruptedEventLogError); go-workflow worlds/core runtime_test.go TestReplayDivergenceFailsRunWithoutReachingRunnerCode",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > replay recovery (CorruptedEventLogError); go-workflow worlds/core runtime_test.go TestReplayDivergenceFailsRunWithoutReachingRunnerCode",
   "kind": "delivery",
   "host": {
     "registry": {

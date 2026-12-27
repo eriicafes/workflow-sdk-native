@@ -324,7 +324,7 @@
                   "createdAt": 1742984105076,
                   "updatedAt": 1742984105076,
                   "executionContext": {
-                    "workflowCoreVersion": "5.13.0",
+                    "workflowCoreVersion": "5.13.2",
                     "nodeVersion": "24.0.0",
                     "traceCarrier": {
                       "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"

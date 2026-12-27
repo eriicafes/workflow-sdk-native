@@ -1,6 +1,6 @@
 {
   "name": "a transient World failure during the replay is retried",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "steps a workflow schedules together are declared in one write",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runWorkflowDelivery; go-workflow worlds/core execution_test.go TestBatchChunksKeepsABatchWithinItsEventAndByteLimits",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runWorkflowDelivery; go-workflow worlds/core execution_test.go TestBatchChunksKeepsABatchWithinItsEventAndByteLimits",
   "kind": "delivery",
   "host": {
     "registry": {

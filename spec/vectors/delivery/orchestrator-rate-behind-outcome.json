@@ -1,6 +1,6 @@
 {
   "name": "a rate limit call made from an outcome that waits to be written goes out in the outcome's batch",
-  "source": "@workflow/core 5.13.0 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)",
   "kind": "delivery",
   "host": {
     "registry": {

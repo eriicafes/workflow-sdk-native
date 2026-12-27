@@ -1,6 +1,6 @@
 {
   "name": "an invalid attribute change is rejected before it draws an ID",
-  "source": "@workflow/core 5.13.0 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set); world attributes-validation.js > validateAttributeChanges",
+  "source": "@workflow/core 5.13.2 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set); world attributes-validation.js > validateAttributeChanges",
   "kind": "delivery",
   "host": {
     "registry": {

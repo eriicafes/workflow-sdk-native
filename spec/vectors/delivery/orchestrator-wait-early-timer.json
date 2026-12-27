@@ -1,6 +1,6 @@
 {
   "name": "a timer delivered before its wait is due arms it again under the next attempt",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js; go-workflow worlds/core runtime_test.go TestEarlyTimerDeliveryQueuesItsReplacement, timers_test.go TestTimerDeliveryArmsItsWaitAgainWhenItFellDueAfterTheReplay",
+  "source": "@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js; go-workflow worlds/core runtime_test.go TestEarlyTimerDeliveryQueuesItsReplacement, timers_test.go TestTimerDeliveryArmsItsWaitAgainWhenItFellDueAfterTheReplay",
   "kind": "delivery",
   "host": {
     "registry": {

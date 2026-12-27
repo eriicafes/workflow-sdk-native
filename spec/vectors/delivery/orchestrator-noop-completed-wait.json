@@ -1,6 +1,6 @@
 {
   "name": "the timer of a wait the process completed is acknowledged after one read",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js > isCompletedWaitTimer",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js > isCompletedWaitTimer",
   "kind": "delivery",
   "host": {
     "registry": {

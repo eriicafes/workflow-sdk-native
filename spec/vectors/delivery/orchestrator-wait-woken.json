@@ -1,6 +1,6 @@
 {
   "name": "a message completes the waits it names before they are due, and only those",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js (completeWaits); go-workflow worlds/core durable_wait_test.go TestWakeRunCompletesOnlySelectedWaits",
+  "source": "@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js (completeWaits); go-workflow worlds/core durable_wait_test.go TestWakeRunCompletesOnlySelectedWaits",
   "kind": "delivery",
   "host": {
     "registry": {

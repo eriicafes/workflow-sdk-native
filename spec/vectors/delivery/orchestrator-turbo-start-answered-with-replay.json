@@ -1,6 +1,6 @@
 {
   "name": "a step a turbo delivery's workflow asks for in the feed that answers its run_started does not await the start",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (turbo, runReadyBarrier)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (turbo, runReadyBarrier)",
   "kind": "delivery",
   "host": {
     "registry": {

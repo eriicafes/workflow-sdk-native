@@ -1,6 +1,6 @@
 {
   "name": "an orchestrator on a World without the in-band fence writes nothing and asks for the message again",
-  "source": "@workflow/core 5.13.0 runtime/world-compatibility.js > assertWorldSupportsInBandFence; runtime/spec9/in-band-writer.js > InBandWriter",
+  "source": "@workflow/core 5.13.2 runtime/world-compatibility.js > assertWorldSupportsInBandFence; runtime/spec9/in-band-writer.js > InBandWriter",
   "kind": "delivery",
   "host": {
     "registry": {

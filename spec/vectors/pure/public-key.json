@@ -1,6 +1,6 @@
 {
   "name": "a run key's public key",
-  "source": "@workflow/core 5.13.0 sealed-box.js > deriveRunKeyPair",
+  "source": "@workflow/core 5.13.2 sealed-box.js > deriveRunKeyPair",
   "kind": "pure",
   "call": {
     "type": "publicKey",

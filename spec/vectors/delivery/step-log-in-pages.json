@@ -1,6 +1,6 @@
 {
   "name": "the log is read page by page before the delivery decides",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage > readDeliveryDecision",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage > readDeliveryDecision",
   "kind": "delivery",
   "host": {
     "registry": {

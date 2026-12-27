@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/vercel/workflow",
-  "commit": "5740909a21b991433bc29f2f4af927a1d36e07cd",
+  "commit": "ae9b02952959278fa7a11fd0e5983bf066b80df7",
   "path": "packages/world-sim/src/store.ts",
   "license": "Apache-2.0"
 }

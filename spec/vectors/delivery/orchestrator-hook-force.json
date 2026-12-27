@@ -1,6 +1,6 @@
 {
   "name": "a forced claim wakes the run it took the token from, and keeps waking it while it writes hooks for a day",
-  "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; runtime/hook-creation.js and runtime/hook-wake.js > publishForceClaimVictimWake; go-workflow worlds/core durable_hook_test.go TestDurableHookForceClaimWakesTheDisplacedRun",
+  "source": "@workflow/core 5.13.2 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; runtime/hook-creation.js and runtime/hook-wake.js > publishForceClaimVictimWake; go-workflow worlds/core durable_hook_test.go TestDurableHookForceClaimWakesTheDisplacedRun",
   "kind": "delivery",
   "host": {
     "registry": {

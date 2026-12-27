@@ -1,6 +1,6 @@
 {
   "name": "a redelivery leaves alone a step whose message may no longer be deduplicated, and remembers both for its invocation's re-runs",
-  "source": "@workflow/core 5.13.0 runtime/spec9/creator-rules.js > stepsToReenqueue, invocationResends",
+  "source": "@workflow/core 5.13.2 runtime/spec9/creator-rules.js > stepsToReenqueue, invocationResends",
   "kind": "delivery",
   "host": {
     "registry": {

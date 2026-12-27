@@ -3,5 +3,5 @@
   "kind": "open",
   "payload": "677a69701f8b08000000000000034bafca2c90efe6600003e6b70737f2322870306c88af386d30e1c1b1337fff25defa76d732908181e1c07725f94f171fdee010606000007deaffbe36000000",
   "error": "invalid",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4"
 }

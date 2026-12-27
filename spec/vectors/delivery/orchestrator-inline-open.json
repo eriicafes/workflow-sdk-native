@@ -1,6 +1,6 @@
 {
   "name": "an orchestrator runs the next attempt of an inline step a stopped delivery started",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (runnableInline); go-workflow worlds/core durable_inline_step_test.go TestFlowRunsAgainAnInlineAttemptAStoppedDeliveryLeft",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (runnableInline); go-workflow worlds/core durable_inline_step_test.go TestFlowRunsAgainAnInlineAttemptAStoppedDeliveryLeft",
   "kind": "delivery",
   "host": {
     "registry": {

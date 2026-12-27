@@ -1,6 +1,6 @@
 {
   "name": "the workflow takes an inline step's result before its step_completed is written, and runs the next step before its step_started is",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead)",
   "kind": "delivery",
   "host": {
     "registry": {

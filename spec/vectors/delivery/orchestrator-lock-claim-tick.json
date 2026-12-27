@@ -1,6 +1,6 @@
 {
   "name": "a claim still waiting with a tick and no retry time is not asked again or timed, and arms the tick",
-  "source": "@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js; runtime/spec9/delivery.js > acquireLock",
+  "source": "@workflow/core 5.13.2 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js; runtime/spec9/delivery.js > acquireLock",
   "kind": "delivery",
   "host": {
     "registry": {

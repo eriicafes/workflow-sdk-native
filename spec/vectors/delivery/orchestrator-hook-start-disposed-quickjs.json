@@ -1,6 +1,6 @@
 {
   "name": "the disposals a QuickJS workflow lists as it completes are released before the run ends, its start hook's too",
-  "source": "@workflow/core 5.13.0 runtime/quickjs-runtime.js > drainOperations; runtime/quickjs-pending-ops.js > processHookDisposeOp",
+  "source": "@workflow/core 5.13.2 runtime/quickjs-runtime.js > drainOperations; runtime/quickjs-pending-ops.js > processHookDisposeOp",
   "kind": "delivery",
   "host": {
     "registry": {

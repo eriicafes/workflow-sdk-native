@@ -1,6 +1,6 @@
 {
   "name": "a lease that ran out frees its slot for the next write, and the run's late release still learns it",
-  "source": "@workflow/world-local 5.7.2 src/storage/locks.test.ts > locks on the Local World > answers a release long after another write expired the lease",
+  "source": "@workflow/world-local 5.7.3 src/storage/locks.test.ts > locks on the Local World > answers a release long after another write expired the lease",
   "kind": "world",
   "script": [
     {

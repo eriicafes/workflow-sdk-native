@@ -6,7 +6,7 @@ import { seededBytes } from './seeded.mjs';
 const OUT = VECTORS;
 const ser = await import(`${SDK}/@workflow/core/dist/serialization.js`);
 const errs = await import(`${SDK}/@workflow/errors/dist/index.js`);
-const SOURCE = '@workflow/core 5.13.0 and devalue 6.0.4';
+const SOURCE = '@workflow/core 5.13.2 and devalue 6.0.4';
 const hex = (b) => Buffer.from(b).toString('hex');
 const enc = new TextEncoder();
 const devl = (s) => ser.encodeWithFormatPrefix('devl', typeof s === 'string' ? enc.encode(s) : s);

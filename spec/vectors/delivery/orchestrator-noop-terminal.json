@@ -1,6 +1,6 @@
 {
   "name": "a wake of a run the process saw end is acknowledged without a read",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "client calls the reference World has no methods for",
-  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow 5740909) > Storage",
+  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow ae9b029) > Storage",
   "kind": "world-client",
   "script": [
     {

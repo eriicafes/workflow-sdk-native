@@ -1,6 +1,6 @@
 {
   "name": "a resume carried on the message whose write is refused with run_expired ends the delivery",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > orchestrate (legacy lazy hook resume); @workflow/world 5.13.0 queue.js (HookResumeInputSchema) (RunExpiredError)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > orchestrate (legacy lazy hook resume); @workflow/world 5.13.2 queue.js (HookResumeInputSchema) (RunExpiredError)",
   "kind": "delivery",
   "host": {
     "registry": {

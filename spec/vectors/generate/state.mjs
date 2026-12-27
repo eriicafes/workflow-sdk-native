@@ -9,7 +9,7 @@ const ser = await import(`${SDK}/@workflow/core/dist/serialization.js`);
 const refs = await import(`${SDK}/@workflow/core/dist/serialization/state-refs.js`);
 const { devalueCodec } = await import(`${SDK}/@workflow/core/dist/serialization/codec-devalue.js`);
 const { getCommonReducers, getCommonRevivers } = await import(`${SDK}/@workflow/core/dist/serialization/reducers/common.js`);
-const SOURCE = '@workflow/core 5.13.0 and devalue 6.0.4';
+const SOURCE = '@workflow/core 5.13.2 and devalue 6.0.4';
 const OUT = `${VECTORS}/state`;
 mkdirSync(OUT, { recursive: true });
 for (const f of readdirSync(OUT)) unlinkSync(`${OUT}/${f}`);

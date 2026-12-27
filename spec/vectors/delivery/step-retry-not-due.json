@@ -1,6 +1,6 @@
 {
   "name": "a delivery before the retry is due asks for the message again when it is",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-delivery.js > decideStepDelivery",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-delivery.js > decideStepDelivery",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "state built step by step, read back by replay",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4",
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4",
   "ops": [
     {
       "op": "context",

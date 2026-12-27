@@ -1,6 +1,6 @@
 {
   "name": "the delivery of an intermediate hop reads the run and queues the next hop",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > continueWaitHop; go-workflow worlds/core timers.go continueWaitHop",
+  "source": "@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > continueWaitHop; go-workflow worlds/core timers.go continueWaitHop",
   "kind": "delivery",
   "host": {
     "registry": {

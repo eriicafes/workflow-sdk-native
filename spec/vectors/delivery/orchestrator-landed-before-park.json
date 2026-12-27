@@ -1,6 +1,6 @@
 {
   "name": "an event that landed after the workflow decided is taken before the delivery parks",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > handleOrchestratorSuspension (wroteSomething)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > handleOrchestratorSuspension (wroteSomething)",
   "kind": "delivery",
   "host": {
     "registry": {

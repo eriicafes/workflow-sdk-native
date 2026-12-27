@@ -1,6 +1,6 @@
 {
   "name": "a wake that names an event past the recorded position replays without reading the tail",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js > isAboveConsumedPosition",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js > isAboveConsumedPosition",
   "kind": "delivery",
   "host": {
     "registry": {

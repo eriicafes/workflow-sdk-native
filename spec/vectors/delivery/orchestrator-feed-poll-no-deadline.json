@@ -1,6 +1,6 @@
 {
   "name": "a poll of the run's log reads without a deadline when the limits turn it off",
-  "source": "@workflow/core 5.13.0 runtime/spec9/live-feed.js > LiveLogFeed.pollNow; runtime/spec9/read-deadline.js > readWithDeadline",
+  "source": "@workflow/core 5.13.2 runtime/spec9/live-feed.js > LiveLogFeed.pollNow; runtime/spec9/read-deadline.js > readWithDeadline",
   "kind": "delivery",
   "host": {
     "registry": {

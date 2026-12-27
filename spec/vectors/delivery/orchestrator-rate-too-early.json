@@ -1,6 +1,6 @@
 {
   "name": "a rate limit claim the World finds too early is made again after 10 ms",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > acquireRate; runtime/spec9/live-feed.js (RATE_TOO_EARLY_RETRY_MS)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > acquireRate; runtime/spec9/live-feed.js (RATE_TOO_EARLY_RETRY_MS)",
   "kind": "delivery",
   "host": {
     "registry": {

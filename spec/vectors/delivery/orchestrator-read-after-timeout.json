@@ -1,6 +1,6 @@
 {
   "name": "a read of the log after another writer's event that doesn't answer within the read deadline is sent again with twice the deadline, and its late answer dropped",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > loadAfter; runtime/spec9/read-deadline.js > readWithDeadline",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > loadAfter; runtime/spec9/read-deadline.js > readWithDeadline",
   "kind": "delivery",
   "host": {
     "registry": {

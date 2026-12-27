@@ -1,6 +1,6 @@
 {
   "name": "a read of the log after another writer's event whose three attempts run out of time fails the delivery, to be delivered again",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > loadAfter; runtime/spec9/read-deadline.js > readWithDeadline",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > loadAfter; runtime/spec9/read-deadline.js > readWithDeadline",
   "kind": "delivery",
   "host": {
     "registry": {

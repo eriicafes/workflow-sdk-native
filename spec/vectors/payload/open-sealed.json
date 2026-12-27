@@ -4,5 +4,5 @@
   "runKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
   "payload": "656e6370c78cdaa373d2ef7f2553f2af400d3da4b3ca5b9058184d84b327f519d5e45c0e60026d9ced1934f2fa6cdd4c656b52aaf014d46d459f43a1a2e94973053ffb2604ae2ca3a64a58ae60",
   "text": "[\"small\"]",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4"
 }

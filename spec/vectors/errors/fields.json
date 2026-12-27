@@ -16,5 +16,5 @@
     ]
   },
   "text": "[[\"HookConflictError\",1],{\"message\":2,\"stack\":3,\"token\":4,\"conflictingRunId\":5},\"Hook token \\\"tok_1\\\" is already in use by another workflow (run \\\"wrun_2\\\")\\n╰▶ docs: https://workflow-sdk.dev/err/hook-conflict\",\"HookConflictError: Hook token \\\"tok_1\\\" is already in use by another workflow (run \\\"wrun_2\\\")\\n╰▶ docs: https://workflow-sdk.dev/err/hook-conflict\",\"tok_1\",\"wrun_2\"]",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4"
 }

@@ -1,6 +1,6 @@
 {
   "name": "a child is awaited on the workflow's completion hook, and its value is read once a read of finished children names it",
-  "source": "@workflow/core 5.13.0 runtime/run.js > Run#returnValue; runtime/child-run-completion.js (ChildRunCompletionDispatcher); go-workflow worlds/core workflow_test.go",
+  "source": "@workflow/core 5.13.2 runtime/run.js > Run#returnValue; runtime/child-run-completion.js (ChildRunCompletionDispatcher); go-workflow worlds/core workflow_test.go",
   "kind": "delivery",
   "host": {
     "registry": {
@@ -153,10 +153,10 @@
                       "eventId": "evnt_01JQ8Z5K3M00000000000000506",
                       "eventType": "step_started",
                       "data": {
-                        "stepName": "step//@workflow/core/runtime/run@5.13.0//Run.readFinishedRunIds",
+                        "stepName": "step//@workflow/core/runtime/run@5.13.2//Run.readFinishedRunIds",
                         "attempt": 1,
                         "workflowName": "order",
-                        "input": "ZGV2bFt7ImFyZ3MiOjEsImNsb3N1cmVWYXJzIjotMSwidGhpc1ZhbCI6NCwic3RhdGVSZWZzIjo3fSxbMl0sWzNdLCJ3cnVuXzAxSlE4WjVLM000TjVQNlE3UjhTOVQwQ0hEIixbIkNsYXNzIiw1XSx7ImNsYXNzSWQiOjZ9LCJjbGFzcy8vQHdvcmtmbG93L2NvcmUvcnVudGltZS9ydW5ANS4xMy4wLy9SdW4iLDFd",
+                        "input": "ZGV2bFt7ImFyZ3MiOjEsImNsb3N1cmVWYXJzIjotMSwidGhpc1ZhbCI6NCwic3RhdGVSZWZzIjo3fSxbMl0sWzNdLCJ3cnVuXzAxSlE4WjVLM000TjVQNlE3UjhTOVQwQ0hEIixbIkNsYXNzIiw1XSx7ImNsYXNzSWQiOjZ9LCJjbGFzcy8vQHdvcmtmbG93L2NvcmUvcnVudGltZS9ydW5ANS4xMy4yLy9SdW4iLDFd",
                         "inline": true
                       },
                       "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
@@ -168,7 +168,7 @@
                       "eventId": "evnt_01JQ8Z5K3M00000000000000507",
                       "eventType": "step_completed",
                       "data": {
-                        "stepName": "step//@workflow/core/runtime/run@5.13.0//Run.readFinishedRunIds",
+                        "stepName": "step//@workflow/core/runtime/run@5.13.2//Run.readFinishedRunIds",
                         "workflowName": "order",
                         "result": "ZGV2bFtbMV0sIndydW5fMDFKUThaNUszTTRONVA2UTdSOFM5VDBDSEQiXQ=="
                       },
@@ -181,10 +181,10 @@
                       "eventId": "evnt_01JQ8Z5K3M00000000000000508",
                       "eventType": "step_started",
                       "data": {
-                        "stepName": "step//@workflow/core/runtime/run@5.13.0//Run#readReturnValue",
+                        "stepName": "step//@workflow/core/runtime/run@5.13.2//Run#readReturnValue",
                         "attempt": 1,
                         "workflowName": "order",
-                        "input": "ZGV2bFt7ImFyZ3MiOjEsImNsb3N1cmVWYXJzIjotMSwidGhpc1ZhbCI6Miwic3RhdGVSZWZzIjo5fSxbXSxbIkluc3RhbmNlIiwzXSx7ImNsYXNzSWQiOjQsImRhdGEiOjV9LCJjbGFzcy8vQHdvcmtmbG93L2NvcmUvcnVudGltZS9ydW5ANS4xMy4wLy9SdW4iLHsicnVuSWQiOjYsInJlc2lsaWVudFN0YXJ0Ijo3LCJwYXJlbnRSdW5JZCI6OH0sIndydW5fMDFKUThaNUszTTRONVA2UTdSOFM5VDBDSEQiLGZhbHNlLCJ3cnVuXzAxSlE4WjVLM000TjVQNlE3UjhTOVQwVldYIiwxXQ==",
+                        "input": "ZGV2bFt7ImFyZ3MiOjEsImNsb3N1cmVWYXJzIjotMSwidGhpc1ZhbCI6Miwic3RhdGVSZWZzIjo5fSxbXSxbIkluc3RhbmNlIiwzXSx7ImNsYXNzSWQiOjQsImRhdGEiOjV9LCJjbGFzcy8vQHdvcmtmbG93L2NvcmUvcnVudGltZS9ydW5ANS4xMy4yLy9SdW4iLHsicnVuSWQiOjYsInJlc2lsaWVudFN0YXJ0Ijo3LCJwYXJlbnRSdW5JZCI6OH0sIndydW5fMDFKUThaNUszTTRONVA2UTdSOFM5VDBDSEQiLGZhbHNlLCJ3cnVuXzAxSlE4WjVLM000TjVQNlE3UjhTOVQwVldYIiwxXQ==",
                         "inline": true
                       },
                       "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1E",
@@ -196,7 +196,7 @@
                       "eventId": "evnt_01JQ8Z5K3M00000000000000509",
                       "eventType": "step_completed",
                       "data": {
-                        "stepName": "step//@workflow/core/runtime/run@5.13.0//Run#readReturnValue",
+                        "stepName": "step//@workflow/core/runtime/run@5.13.2//Run#readReturnValue",
                         "workflowName": "order",
                         "result": "ZGV2bFs3XQ=="
                       },

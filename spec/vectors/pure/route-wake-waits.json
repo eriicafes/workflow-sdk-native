@@ -1,6 +1,6 @@
 {
   "name": "a wake naming the waits it completes is never coalesced",
-  "source": "@workflow/world 5.5.1 queue.js > messageRunSpecVersion; @workflow/world-vercel queue concurrency keys; @workflow/world-local queue gates",
+  "source": "@workflow/world 5.5.3 queue.js > messageRunSpecVersion; @workflow/world-vercel queue concurrency keys; @workflow/world-local queue gates",
   "kind": "pure",
   "call": {
     "type": "route",

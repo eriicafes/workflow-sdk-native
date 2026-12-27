@@ -125,7 +125,7 @@ core, except that compressed bytes differ between encoders: a compressed
 payload (`zstd` or `gzip`) is compared by its codec and the text it opens
 to. The payload vectors cover encryption. The `step-*` vectors come from
 the SDK's step handler (`runtime/spec9/step-handler.js` and
-`step-executor.js` in `@workflow/core` 5.13.0), with the error payloads the
+`step-executor.js` in `@workflow/core` 5.13.2), with the error payloads the
 core writes made by the SDK's own serializer.
 
 The `orchestrator-*` vectors come from the SDK's orchestrator delivery
@@ -214,7 +214,7 @@ lowercase, and `runKey` is a 32-byte run key. A vector is one of:
   "compression": "zstd",
   "encryption": "none",
   "outer": "devl",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4"
 }
 ```
 
@@ -236,7 +236,7 @@ when absent), and an optional `cause`, itself an error.
     "message": "replay diverged three times"
   },
   "text": "[[\"Error\",1],{\"name\":2,\"message\":3,\"stack\":4},\"CorruptedEventLogError\",\"replay diverged three times\",\"CorruptedEventLogError: replay diverged three times\"]",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4"
 }
 ```
 
@@ -252,7 +252,7 @@ World. Each entry holds `now`, the World's clock for the call, the `call`
 ```json
 {
   "name": "a second run_created of a run is refused",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: per-event-type validation, run_created",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > create: per-event-type validation, run_created",
   "kind": "world",
   "script": [
     {

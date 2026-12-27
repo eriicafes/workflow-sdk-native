@@ -1,6 +1,6 @@
 {
   "name": "a run's steps are read and listed",
-  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow 5740909) > steps.get, steps.list",
+  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow ae9b029) > steps.get, steps.list",
   "kind": "world-client",
   "script": [
     {

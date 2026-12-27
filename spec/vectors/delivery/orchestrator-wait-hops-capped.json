@@ -1,6 +1,6 @@
 {
   "name": "a wait's timer hops at the World's queue limit when the host raises its maximum above it",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > waitTimerHopAtMs; spec/worker-protocol.md Waits: a World's queue limit caps the hop",
+  "source": "@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > waitTimerHopAtMs; spec/worker-protocol.md Waits: a World's queue limit caps the hop",
   "kind": "delivery",
   "host": {
     "registry": {

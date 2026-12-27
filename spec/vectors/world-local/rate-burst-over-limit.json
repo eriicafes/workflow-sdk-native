@@ -1,6 +1,6 @@
 {
   "name": "a burst larger than the limit is admitted, and one past a day is refused",
-  "source": "@workflow/world-local 5.7.2 src/storage/rate-limits.test.ts > rate limits on the Local World > admits a burst larger than the limit, and refuses one past a day",
+  "source": "@workflow/world-local 5.7.3 src/storage/rate-limits.test.ts > rate limits on the Local World > admits a burst larger than the limit, and refuses one past a day",
   "kind": "world",
   "script": [
     {

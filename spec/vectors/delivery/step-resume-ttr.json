@@ -1,6 +1,6 @@
 {
   "name": "a step message carrying a hook resume's timing reports its time to resume on the first attempt, as its code is about to run",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage; runtime.js > resumeTrackingFromMessage; runtime/spec9/step-executor.js > reportResumeTtr; runtime/resume-latency.js > computeResumeTtrAttributes",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage; runtime.js > resumeTrackingFromMessage; runtime/spec9/step-executor.js > reportResumeTtr; runtime/resume-latency.js > computeResumeTtrAttributes",
   "kind": "delivery",
   "host": {
     "registry": {

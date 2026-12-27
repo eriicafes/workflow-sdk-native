@@ -1,6 +1,6 @@
 {
   "name": "a wait's timer hops at a maximum the host raises above 23 h on a World that declares no queue limit",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > waitTimerHopAtMs (WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS)",
+  "source": "@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > waitTimerHopAtMs (WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS)",
   "kind": "delivery",
   "host": {
     "registry": {

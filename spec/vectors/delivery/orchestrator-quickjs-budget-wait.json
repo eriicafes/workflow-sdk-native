@@ -1,6 +1,6 @@
 {
   "name": "a QuickJS run whose replay budget runs out while its wait is recorded is handed to the next delivery, with the timer already sent",
-  "source": "@workflow/core 5.13.0 runtime/quickjs-entrypoint.js > executeQuickJSWorkflow (the inline loop, budget_exhausted_requeue, deadline_handoff)",
+  "source": "@workflow/core 5.13.2 runtime/quickjs-entrypoint.js > executeQuickJSWorkflow (the inline loop, budget_exhausted_requeue, deadline_handoff)",
   "kind": "delivery",
   "host": {
     "registry": {

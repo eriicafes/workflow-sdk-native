@@ -1,6 +1,6 @@
 {
   "name": "a hook with the start hook's token opens it, and the next hook draws past its ULID",
-  "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; runtime/start-hook-binding.js",
+  "source": "@workflow/core 5.13.2 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; runtime/start-hook-binding.js",
   "kind": "delivery",
   "host": {
     "registry": {

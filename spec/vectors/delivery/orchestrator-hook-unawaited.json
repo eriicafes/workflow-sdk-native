@@ -1,6 +1,6 @@
 {
   "name": "hooks created as the run ends are recorded before it ends; a release no later hook needs is left to the run end",
-  "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js (terminalDrain); go-workflow worlds/core durable_hook_test.go TestDurableHookRetentionKeepsAndThenReleasesTheToken",
+  "source": "@workflow/core 5.13.2 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js (terminalDrain); go-workflow worlds/core durable_hook_test.go TestDurableHookRetentionKeepsAndThenReleasesTheToken",
   "kind": "delivery",
   "host": {
     "registry": {

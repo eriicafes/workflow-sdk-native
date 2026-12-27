@@ -1,6 +1,6 @@
 {
   "name": "a wait further away than the SDK's 23 h is armed with its first hop on a World that declares no queue limit",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > waitTimerHopAtMs (WAIT_CONTINUATION_MAX_DELAY_SECONDS); go-workflow worlds/core worlds/local, worlds/postgres, worlds/aws Features",
+  "source": "@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > waitTimerHopAtMs (WAIT_CONTINUATION_MAX_DELAY_SECONDS); go-workflow worlds/core worlds/local, worlds/postgres, worlds/aws Features",
   "kind": "delivery",
   "host": {
     "registry": {

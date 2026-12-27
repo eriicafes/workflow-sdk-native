@@ -1,6 +1,6 @@
 {
   "name": "a rate limit call the World left undecided in an outcome's batch is written again",
-  "source": "@workflow/core 5.13.0 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)",
   "kind": "delivery",
   "host": {
     "registry": {

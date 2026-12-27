@@ -1,6 +1,6 @@
 {
   "name": "a World without deployment affinity runs a step on any deployment",
-  "source": "@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/step-handler.js > handleStepMessage (capabilities.deploymentAffinity)",
+  "source": "@workflow/core 5.13.2 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/step-handler.js > handleStepMessage (capabilities.deploymentAffinity)",
   "kind": "delivery",
   "host": {
     "registry": {

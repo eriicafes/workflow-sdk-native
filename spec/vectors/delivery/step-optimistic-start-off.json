@@ -1,6 +1,6 @@
 {
   "name": "a first delivery whose optimistic inline start is turned off writes its start before the body, whatever optimistic background start says",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage; runtime/constants.js > isOptimisticInlineStartExplicitlyDisabled",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage; runtime/constants.js > isOptimisticInlineStartExplicitlyDisabled",
   "kind": "delivery",
   "host": {
     "registry": {

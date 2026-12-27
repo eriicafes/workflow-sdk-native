@@ -1,6 +1,6 @@
 {
   "name": "a retry of a step created under a lock slot whose lease has passed fails with LockLostError without running",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-delivery.js > lockLostAtRetry; step-executor.js > failStepForLostLock",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-delivery.js > lockLostAtRetry; step-executor.js > failStepForLostLock",
   "kind": "delivery",
   "host": {
     "registry": {

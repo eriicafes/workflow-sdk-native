@@ -1,6 +1,6 @@
 {
   "name": "a start hook without a retention, disposed as its run completes, is left to the run's end",
-  "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js (terminalDrain); runtime/start-hook-binding.js > resolveRunStartHook",
+  "source": "@workflow/core 5.13.2 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js (terminalDrain); runtime/start-hook-binding.js > resolveRunStartHook",
   "kind": "delivery",
   "host": {
     "registry": {

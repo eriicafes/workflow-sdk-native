@@ -1,6 +1,6 @@
 {
   "name": "a lock tick on a World that runs none is dropped",
-  "source": "@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js > handleLockTick (worldRunsLockTicks)",
+  "source": "@workflow/core 5.13.2 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js > handleLockTick (worldRunsLockTicks)",
   "kind": "delivery",
   "host": {
     "capabilities": {},

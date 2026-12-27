@@ -6,5 +6,5 @@
   "encryption": "run",
   "runKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
   "outer": "encr",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4"
 }

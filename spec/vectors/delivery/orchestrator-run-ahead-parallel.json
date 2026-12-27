@@ -1,6 +1,6 @@
 {
   "name": "a result the workflow took ahead of its write, from which it declares nothing, is written before the delivery waits for the step still running",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead)",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "a first delivery whose run_started another orchestrator's write fenced off waits for its message again",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runSpec9Delivery (exit superseded; turboStartFailure is no EntityConflictError)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runSpec9Delivery (exit superseded; turboStartFailure is no EntityConflictError)",
   "kind": "delivery",
   "host": {
     "registry": {

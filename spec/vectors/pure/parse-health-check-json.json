@@ -1,12 +1,12 @@
 {
   "name": "a JSON answer split across chunks, its capabilities read tolerantly",
-  "source": "@workflow/core 5.13.0 runtime/helpers.js > healthCheck, parseHealthCheckResponse",
+  "source": "@workflow/core 5.13.2 runtime/helpers.js > healthCheck, parseHealthCheckResponse",
   "kind": "pure",
   "call": {
     "type": "parseHealthCheckResponse",
     "chunks": [
       "eyJoZWFsdGh5Ijp0cnVlLCJjb3JyZWxhdGlvbklkIjoid3J1bl8wMQ==",
-      "SlE4WjVLM000TjVQNlE3UjhTOVQwVldZIiwic3BlY1ZlcnNpb24iOjExLCJ3b3JrZmxvd0NvcmVWZXJzaW9uIjoiNS4xMy4wIiwibm9kZVZlcnNpb24iOiIyNC4xMS4wIiwiaG9va1Jlc3VtZUlucHV0VmVyc2lvbiI6MSwiY2hpbGRSdW5Db21wbGV0aW9uVmVyc2lvbiI6MSwiZHluYW1pY1dvcmtmbG93VmVyc2lvbiI6MSwiZW5jcnlwdGlvblB1YmxpY0tleSI6ImEyVjUiLCJjYXBhYmlsaXRpZXMiOnsibG9ja3MiOnRydWUsImhvb2tSZXRlbnRpb24iOnsiYWN0aXZlIjp0cnVlfSwiaW5CYW5kRmVuY2UiOiJ5ZXMiLCJmdXR1cmUiOnRydWV9LCJ0aW1lc3RhbXAiOjV9"
+      "SlE4WjVLM000TjVQNlE3UjhTOVQwVldZIiwic3BlY1ZlcnNpb24iOjExLCJ3b3JrZmxvd0NvcmVWZXJzaW9uIjoiNS4xMy4yIiwibm9kZVZlcnNpb24iOiIyNC4xMS4wIiwiaG9va1Jlc3VtZUlucHV0VmVyc2lvbiI6MSwiY2hpbGRSdW5Db21wbGV0aW9uVmVyc2lvbiI6MSwiZHluYW1pY1dvcmtmbG93VmVyc2lvbiI6MSwiZW5jcnlwdGlvblB1YmxpY0tleSI6ImEyVjUiLCJjYXBhYmlsaXRpZXMiOnsibG9ja3MiOnRydWUsImhvb2tSZXRlbnRpb24iOnsiYWN0aXZlIjp0cnVlfSwiaW5CYW5kRmVuY2UiOiJ5ZXMiLCJmdXR1cmUiOnRydWV9LCJ0aW1lc3RhbXAiOjV9"
     ]
   },
   "reply": {
@@ -15,7 +15,7 @@
       "healthy": true,
       "format": "json",
       "specVersion": 11,
-      "workflowCoreVersion": "5.13.0",
+      "workflowCoreVersion": "5.13.2",
       "nodeVersion": "24.11.0",
       "encryptionPublicKey": "a2V5",
       "hookResumeInputVersion": 1,

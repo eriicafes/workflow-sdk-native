@@ -1,6 +1,6 @@
 {
   "name": "a step created within inlineStepDeadlineMargin of the end of the inline window is created and queued",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js; runtime/spec9/deadline.js (mayStartInlineStep, WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS default 60s)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js; runtime/spec9/deadline.js (mayStartInlineStep, WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS default 60s)",
   "kind": "delivery",
   "host": {
     "registry": {

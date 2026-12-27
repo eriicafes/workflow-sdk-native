@@ -1,6 +1,6 @@
 {
   "name": "a log is read a page at a time",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > paginate, events.list, events.get",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > paginate, events.list, events.get",
   "kind": "world",
   "script": [
     {

@@ -1,6 +1,6 @@
 {
   "name": "a step whose input fails to decrypt fails its attempt with a RuntimeDecryptionError, which its retries retry",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-executor.js > executeStep (hydrateStepArguments); serialization/encryption.js > decrypt",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-executor.js > executeStep (hydrateStepArguments); serialization/encryption.js > decrypt",
   "kind": "delivery",
   "host": {
     "registry": {

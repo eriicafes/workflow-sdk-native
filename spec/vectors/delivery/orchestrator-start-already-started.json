@@ -1,6 +1,6 @@
 {
   "name": "a run_started refused because another delivery started the run reads the run again",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > run_started (isRunAlreadyStartedError, restartInPlace); errors isRunAlreadyStartedError",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > run_started (isRunAlreadyStartedError, restartInPlace); errors isRunAlreadyStartedError",
   "kind": "delivery",
   "host": {
     "registry": {

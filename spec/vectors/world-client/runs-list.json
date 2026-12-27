@@ -1,6 +1,6 @@
 {
   "name": "runs are listed newest first, filtered and paged",
-  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow 5740909) > runs.list, paginate",
+  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow ae9b029) > runs.list, paginate",
   "kind": "world-client",
   "script": [
     {

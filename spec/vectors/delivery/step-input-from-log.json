@@ -1,6 +1,6 @@
 {
   "name": "a first delivery whose message names no creation finds it in the log and reads it",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage > resolveStepInput",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage > resolveStepInput",
   "kind": "delivery",
   "host": {
     "registry": {

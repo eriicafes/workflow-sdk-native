@@ -1,6 +1,6 @@
 {
   "name": "the first delivery of an inline step's retry reads the log, and the input from the step's inline start",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage > readDeliveryDecision, resolveStepInput; runtime/spec9/step-delivery.js > stepDeliveryNeedsLogRead",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage > readDeliveryDecision, resolveStepInput; runtime/spec9/step-delivery.js > stepDeliveryNeedsLogRead",
   "kind": "delivery",
   "host": {
     "registry": {

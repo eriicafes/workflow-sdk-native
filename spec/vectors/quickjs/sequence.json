@@ -1,5 +1,5 @@
 {
- "source": "@workflow/core 5.13.0",
+ "source": "@workflow/core 5.13.2",
  "workflow": "sequence",
  "args": [
   4
@@ -18,7 +18,7 @@
        "encryption": false
       },
       "hookResumeInputVersion": 1,
-      "workflowCoreVersion": "5.13.0",
+      "workflowCoreVersion": "5.13.2",
       "workflowVm": "node"
      },
      "input": "devl[[1],4]",
@@ -141,7 +141,7 @@
       "hookResumeInputVersion": 1,
       "quickjsClock": "delivery",
       "snapshotThreshold": 1000,
-      "workflowCoreVersion": "5.13.0",
+      "workflowCoreVersion": "5.13.2",
       "workflowVm": "quickjs"
      },
      "input": "devl[[1],4]",
@@ -260,7 +260,7 @@
        "encryption": false
       },
       "hookResumeInputVersion": 1,
-      "workflowCoreVersion": "5.13.0",
+      "workflowCoreVersion": "5.13.2",
       "workflowVm": "node"
      },
      "input": "devl[[1],4]",
@@ -278,7 +278,7 @@
       "hookResumeInputVersion": 1,
       "quickjsClock": "delivery",
       "snapshotThreshold": 1000,
-      "workflowCoreVersion": "5.13.0",
+      "workflowCoreVersion": "5.13.2",
       "workflowVm": "quickjs"
      },
      "input": "devl[[1],4]",

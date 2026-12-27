@@ -1,6 +1,6 @@
 {
   "name": "a key is shared across runs, and keys are independent",
-  "source": "@workflow/world-local 5.7.2 src/storage/rate-limits.test.ts > rate limits on the Local World > shares a key across runs",
+  "source": "@workflow/world-local 5.7.3 src/storage/rate-limits.test.ts > rate limits on the Local World > shares a key across runs",
   "kind": "world",
   "script": [
     {

@@ -1,6 +1,6 @@
 {
   "name": "an orchestrator of a run of an earlier spec version is handed, unchanged but for its hint, to that spec's orchestrator",
-  "source": "@workflow/core 5.13.0 runtime/delivery.js > handOffToRunOrchestrator; runtime/spec9/delivery.js",
+  "source": "@workflow/core 5.13.2 runtime/delivery.js > handOffToRunOrchestrator; runtime/spec9/delivery.js",
   "kind": "delivery",
   "host": {
     "registry": {

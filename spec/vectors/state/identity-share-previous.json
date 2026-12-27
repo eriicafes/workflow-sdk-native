@@ -1,6 +1,6 @@
 {
   "name": "a whole copy read on the previous version of its log",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4",
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4",
   "ops": [
     {
       "op": "context",

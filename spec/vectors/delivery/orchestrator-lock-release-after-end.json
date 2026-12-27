@@ -1,6 +1,6 @@
 {
   "name": "a release refused as not held because the run ended is let go",
-  "source": "@workflow/core 5.13.0 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js; runtime/lock-wake.js > isReleaseAfterRunEnded",
+  "source": "@workflow/core 5.13.2 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js; runtime/lock-wake.js > isReleaseAfterRunEnded",
   "kind": "delivery",
   "host": {
     "registry": {

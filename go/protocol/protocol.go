@@ -53,7 +53,7 @@ const (
 // and capabilities the core follows: a health check answers with it, and a
 // host records it as a run's executionContext workflowCoreVersion, which the
 // Workflow SDK detects a run's formats by.
-const WorkflowCoreVersion = "5.13.0"
+const WorkflowCoreVersion = "5.13.2"
 
 // ChildRunCompletionTokenPrefix is the prefix of a workflow's child-run
 // completion hook token, before its run ID.

@@ -1,6 +1,6 @@
 {
   "name": "a declaration the replay never reaches diverges",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > Replay finished without consuming event; go-workflow worlds/core runtime_test.go TestReplayDivergenceCatchesUnreachedOperations, TestReplayDivergenceCatchesAnOperationASuspendedReplayNeverDeclared",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > Replay finished without consuming event; go-workflow worlds/core runtime_test.go TestReplayDivergenceCatchesUnreachedOperations, TestReplayDivergenceCatchesAnOperationASuspendedReplayNeverDeclared",
   "kind": "delivery",
   "host": {
     "registry": {

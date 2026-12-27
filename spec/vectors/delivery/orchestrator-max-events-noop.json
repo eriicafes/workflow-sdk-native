@@ -1,6 +1,6 @@
 {
   "name": "the ceiling does not count noop events",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (enforceEventLimit, logStoppedAtEventLimit), runtime/helpers.js > loadWorkflowRunEvents (countWorkflowEvents)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (enforceEventLimit, logStoppedAtEventLimit), runtime/helpers.js > loadWorkflowRunEvents (countWorkflowEvents)",
   "kind": "delivery",
   "host": {
     "registry": {

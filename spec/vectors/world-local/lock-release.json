@@ -1,6 +1,6 @@
 {
   "name": "a release names its fencing token; a retry converges and a wrong token is not held",
-  "source": "@workflow/world-local 5.7.2 src/storage/locks.test.ts > locks on the Local World > releases by token, accepts a retried release, and refuses a wrong token",
+  "source": "@workflow/world-local 5.7.3 src/storage/locks.test.ts > locks on the Local World > releases by token, accepts a retried release, and refuses a wrong token",
   "kind": "world",
   "script": [
     {

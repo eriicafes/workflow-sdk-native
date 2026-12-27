@@ -1,6 +1,6 @@
 {
   "name": "a wait further away than the queue's maximum delay is armed with its first hop",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > waitTimerHopAtMs; go-workflow worlds/core timers_test.go TestHopDeadlineAnchorsHopsOnTheWaitsDeadline",
+  "source": "@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > waitTimerHopAtMs; go-workflow worlds/core timers_test.go TestHopDeadlineAnchorsHopsOnTheWaitsDeadline",
   "kind": "delivery",
   "host": {
     "registry": {

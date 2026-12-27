@@ -1,6 +1,6 @@
 {
   "name": "a failed step resolves as an error and the workflow fails the run",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > failRun; go-workflow worlds/core errors_test.go TestEncodeRunFailedSetsTheSDKErrorCode",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > failRun; go-workflow worlds/core errors_test.go TestEncodeRunFailedSetsTheSDKErrorCode",
   "kind": "delivery",
   "host": {
     "registry": {

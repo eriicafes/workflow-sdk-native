@@ -1,6 +1,6 @@
 {
   "name": "an orchestrator that writes hooks wakes again the runs its forced claims of the last day took tokens from",
-  "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; runtime/hook-wake.js > republishOwedForceClaimVictimWakes",
+  "source": "@workflow/core 5.13.2 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; runtime/hook-wake.js > republishOwedForceClaimVictimWakes",
   "kind": "delivery",
   "host": {
     "registry": {

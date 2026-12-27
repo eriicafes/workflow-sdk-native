@@ -1,6 +1,6 @@
 {
   "name": "a turbo delivery whose batch the fence refuses after its inline body started waits for the body, drops its outcome and asks for its message again",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (turbo, optimisticCreation: creationGate); runtime/spec9/step-executor.js > START_REFUSED_WARNING",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (turbo, optimisticCreation: creationGate); runtime/spec9/step-executor.js > START_REFUSED_WARNING",
   "kind": "delivery",
   "host": {
     "registry": {

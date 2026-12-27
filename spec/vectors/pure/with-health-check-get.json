@@ -1,6 +1,6 @@
 {
   "name": "a health check is answered with the JSON and the CORS headers",
-  "source": "@workflow/core 5.13.0 runtime/helpers.js > withHealthCheck",
+  "source": "@workflow/core 5.13.2 runtime/helpers.js > withHealthCheck",
   "kind": "pure",
   "call": {
     "type": "withHealthCheck",
@@ -31,7 +31,7 @@
           "value": "Content-Type"
         }
       ],
-      "body": "{\"healthy\":true,\"endpoint\":\"/.well-known/workflow/v1/flow\",\"specVersion\":11,\"workflowCoreVersion\":\"5.13.0\",\"nodeVersion\":\"24.11.0\"}"
+      "body": "{\"healthy\":true,\"endpoint\":\"/.well-known/workflow/v1/flow\",\"specVersion\":11,\"workflowCoreVersion\":\"5.13.2\",\"nodeVersion\":\"24.11.0\"}"
     }
   }
 }

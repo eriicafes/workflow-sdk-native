@@ -1,6 +1,6 @@
 {
   "name": "before single orchestrators, any writer completes a wait",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: wait_completed",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > create: wait_completed",
   "kind": "world",
   "script": [
     {

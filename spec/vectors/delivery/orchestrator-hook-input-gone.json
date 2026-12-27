@@ -1,6 +1,6 @@
 {
   "name": "a resume carried on the message is recorded once the run starts, and a refusal with hook_not_found ends the delivery",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > orchestrate (legacy lazy hook resume); @workflow/world 5.13.0 queue.js (HookResumeInputSchema) (HookNotFoundError)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > orchestrate (legacy lazy hook resume); @workflow/world 5.13.2 queue.js (HookResumeInputSchema) (HookNotFoundError)",
   "kind": "delivery",
   "host": {
     "registry": {

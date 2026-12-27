@@ -6,5 +6,5 @@
     "message": "boom"
   },
   "text": "[[\"Error\",1],{\"name\":2,\"message\":3,\"stack\":4},\"Error\",\"boom\",\"Error: boom\"]",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4"
 }

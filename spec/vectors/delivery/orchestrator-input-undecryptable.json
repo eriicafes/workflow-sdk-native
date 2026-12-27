@@ -1,6 +1,6 @@
 {
   "name": "a run whose input fails to decrypt fails with a RuntimeDecryptionError",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > failRun; serialization/encryption.js > decrypt; classify-error.js > classifyRunError (RuntimeDecryptionError)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > failRun; serialization/encryption.js > decrypt; classify-error.js > classifyRunError (RuntimeDecryptionError)",
   "kind": "delivery",
   "host": {
     "registry": {

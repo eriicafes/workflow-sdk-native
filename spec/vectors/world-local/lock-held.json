@@ -1,6 +1,6 @@
 {
   "name": "a lock call that holds a slot at once commits lock_acquired",
-  "source": "@workflow/world-local 5.7.2 src/storage/locks.test.ts > locks on the Local World > commits lock_acquired in place of a call that holds a slot at once",
+  "source": "@workflow/world-local 5.7.3 src/storage/locks.test.ts > locks on the Local World > commits lock_acquired in place of a call that holds a slot at once",
   "kind": "world",
   "script": [
     {

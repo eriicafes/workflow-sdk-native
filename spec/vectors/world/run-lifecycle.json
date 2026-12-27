@@ -1,6 +1,6 @@
 {
   "name": "a run is created, started and completed",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: run_created, run_started, run_completed",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > create: run_created, run_started, run_completed",
   "kind": "world",
   "script": [
     {

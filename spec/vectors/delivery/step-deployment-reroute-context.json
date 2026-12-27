@@ -1,6 +1,6 @@
 {
   "name": "a step whose message names its run's deployment is re-routed there without reading the run, its resume's timing kept",
-  "source": "@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/step-handler.js > handleStepMessage (runContext); runtime/spec9/delivery.js > guardDeployment",
+  "source": "@workflow/core 5.13.2 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/step-handler.js > handleStepMessage (runContext); runtime/spec9/delivery.js > guardDeployment",
   "kind": "delivery",
   "host": {
     "registry": {

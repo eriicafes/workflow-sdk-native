@@ -1,6 +1,6 @@
 {
   "name": "a delivery past the end of its inline window hands the run to the next delivery once its inline step is done",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > Invocation deadline reached, handing the run to the next delivery; runSpec9Delivery (workflow.delivery.exit_reason, workflow.delivery.handoff)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > Invocation deadline reached, handing the run to the next delivery; runSpec9Delivery (workflow.delivery.exit_reason, workflow.delivery.handoff)",
   "kind": "delivery",
   "host": {
     "registry": {

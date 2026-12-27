@@ -1,6 +1,6 @@
 {
   "name": "an orchestrator whose run expired under the replay is acknowledged",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runEndedUnderReplay (readRunAgain)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runEndedUnderReplay (readRunAgain)",
   "kind": "delivery",
   "host": {
     "registry": {

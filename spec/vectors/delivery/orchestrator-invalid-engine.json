@@ -1,6 +1,6 @@
 {
   "name": "a run that records an engine no host runs fails in its setup",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > useQuickJSVm, recordWorkflowSetupFailure; runtime/delivery.js > recordFatalRunError",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > useQuickJSVm, recordWorkflowSetupFailure; runtime/delivery.js > recordFatalRunError",
   "kind": "delivery",
   "host": {
     "registry": {

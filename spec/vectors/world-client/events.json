@@ -1,6 +1,6 @@
 {
   "name": "a run's events are listed, and one correlation ID's",
-  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow 5740909) > events.list, events.listByCorrelationId",
+  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow ae9b029) > events.list, events.listByCorrelationId",
   "kind": "world-client",
   "script": [
     {

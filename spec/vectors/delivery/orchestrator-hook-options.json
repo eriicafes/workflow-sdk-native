@@ -1,6 +1,6 @@
 {
   "name": "the options createHook() refuses are rejected with the SDK's error, in its order, before the hook draws an ID",
-  "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; workflow/hook.js > createHook option checks",
+  "source": "@workflow/core 5.13.2 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; workflow/hook.js > createHook option checks",
   "kind": "delivery",
   "host": {
     "registry": {

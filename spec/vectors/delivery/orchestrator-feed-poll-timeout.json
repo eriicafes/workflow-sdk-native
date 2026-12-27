@@ -1,6 +1,6 @@
 {
   "name": "a poll of the run's log that doesn't answer within the read deadline is abandoned, its late answer dropped, and the next poll armed at the poll interval",
-  "source": "@workflow/core 5.13.0 runtime/spec9/live-feed.js > LiveLogFeed.pollNow; runtime/spec9/read-deadline.js > readWithDeadline",
+  "source": "@workflow/core 5.13.2 runtime/spec9/live-feed.js > LiveLogFeed.pollNow; runtime/spec9/read-deadline.js > readWithDeadline",
   "kind": "delivery",
   "host": {
     "registry": {

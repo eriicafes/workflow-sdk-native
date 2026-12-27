@@ -1,6 +1,6 @@
 {
   "name": "a hook payload recorded while an inline step runs is read and replayed without waiting for the step, which the workflow then abandons",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (awaitInlineProgress); inline-step-abort.runtime.test.ts (a hook wins a race against a running inline step)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (awaitInlineProgress); inline-step-abort.runtime.test.ts (a hook wins a race against a running inline step)",
   "kind": "delivery",
   "host": {
     "registry": {

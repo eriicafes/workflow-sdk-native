@@ -1,6 +1,6 @@
 {
   "name": "a value written as one unprotected frame",
-  "source": "@workflow/core 5.13.0 serialization.js > getSerializeStream, getDeserializeStream",
+  "source": "@workflow/core 5.13.2 serialization.js > getSerializeStream, getDeserializeStream",
   "kind": "pure",
   "call": {
     "type": "writeFrame",

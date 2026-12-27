@@ -1,6 +1,6 @@
 {
   "name": "a QuickJS run whose replay budget runs out while a step's outcome is written starts no other step: the next delivery does",
-  "source": "@workflow/core 5.13.0 runtime/quickjs-entrypoint.js > executeQuickJSWorkflow (the inline loop, budget_exhausted_requeue, deadline_handoff)",
+  "source": "@workflow/core 5.13.2 runtime/quickjs-entrypoint.js > executeQuickJSWorkflow (the inline loop, budget_exhausted_requeue, deadline_handoff)",
   "kind": "delivery",
   "host": {
     "registry": {

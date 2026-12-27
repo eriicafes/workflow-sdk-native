@@ -1,6 +1,6 @@
 {
   "name": "a run completes though the World failed to record the steps it never awaited",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > drainPendingQueueItems",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > drainPendingQueueItems",
   "kind": "delivery",
   "host": {
     "registry": {

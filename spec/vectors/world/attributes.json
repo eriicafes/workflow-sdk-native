@@ -1,6 +1,6 @@
 {
   "name": "attr_set changes a run's attributes",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > applyEvent: attr_set",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > applyEvent: attr_set",
   "kind": "world",
   "script": [
     {

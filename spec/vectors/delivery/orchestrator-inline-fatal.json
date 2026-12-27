@@ -1,6 +1,6 @@
 {
   "name": "a fatal inline failure is recorded and resolves the step as an error",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (isFatal); go-workflow worlds/core durable_step_test.go TestInlineStepTellsTheWorldItRanAndMarksItsFailure",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (isFatal); go-workflow worlds/core durable_step_test.go TestInlineStepTellsTheWorldItRanAndMarksItsFailure",
   "kind": "delivery",
   "host": {
     "registry": {

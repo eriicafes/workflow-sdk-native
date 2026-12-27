@@ -1,6 +1,6 @@
 {
   "name": "a refused outcome refuses the rate limit call in its batch, and the delivery ends as a refused outcome write ends it",
-  "source": "@workflow/core 5.13.0 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)",
   "kind": "delivery",
   "host": {
     "registry": {

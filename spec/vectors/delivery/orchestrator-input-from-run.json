@@ -1,6 +1,6 @@
 {
   "name": "a log without the run's creation replays with the run's input, read with all its data",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (runInputValue: world.runs.get(runId, { resolveData: 'all' }).input when the log holds no isRunCreationEvent)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (runInputValue: world.runs.get(runId, { resolveData: 'all' }).input when the log holds no isRunCreationEvent)",
   "kind": "delivery",
   "host": {
     "registry": {

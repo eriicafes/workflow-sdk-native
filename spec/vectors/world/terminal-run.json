@@ -1,6 +1,6 @@
 {
   "name": "writes to a run that ended are refused",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: terminal-run guards",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > create: terminal-run guards",
   "kind": "world",
   "script": [
     {

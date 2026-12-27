@@ -1,6 +1,6 @@
 {
   "name": "with a run-ahead depth of 0, an inline step's outcome is written before the workflow takes it",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); runtime/constants.js > getRunAheadDepth",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); runtime/constants.js > getRunAheadDepth",
   "kind": "delivery",
   "host": {
     "registry": {

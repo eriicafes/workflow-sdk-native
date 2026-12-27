@@ -1,6 +1,6 @@
 {
   "name": "a run of spec 4 takes no compression",
-  "source": "@workflow/core 5.13.0 serialization/compression.js > compress",
+  "source": "@workflow/core 5.13.2 serialization/compression.js > compress",
   "kind": "pure",
   "call": {
     "type": "wrap",

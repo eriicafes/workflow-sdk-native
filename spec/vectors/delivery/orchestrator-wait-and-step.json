@@ -1,6 +1,6 @@
 {
   "name": "a step and a wait declared together are recorded steps first",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js; runtime/spec9/step-wait-creation.js > planStepsAndWaits",
+  "source": "@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js; runtime/spec9/step-wait-creation.js > planStepsAndWaits",
   "kind": "delivery",
   "host": {
     "registry": {

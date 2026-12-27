@@ -1,6 +1,6 @@
 {
   "name": "a first delivery whose run_started reports only part of the log behind it reads the run and its log",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > absorbWrite (logBehind)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > absorbWrite (logBehind)",
   "kind": "delivery",
   "host": {
     "registry": {

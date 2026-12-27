@@ -305,7 +305,7 @@ fn read_vectors_are_current() {
             ("input", Cbor::Bytes(b"devl[[1],100]".to_vec())),
             (
                 "executionContext",
-                map(vec![("workflowCoreVersion", text("5.13.0"))]),
+                map(vec![("workflowCoreVersion", text("5.13.2"))]),
             ),
             ("createdAt", date(1_742_984_105_000)),
             ("updatedAt", date(1_742_984_105_076)),

@@ -1,6 +1,6 @@
 {
   "name": "a stream is written, read a page at a time and closed",
-  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow 5740909) > streams",
+  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow ae9b029) > streams",
   "kind": "world-client",
   "script": [
     {

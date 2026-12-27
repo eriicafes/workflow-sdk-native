@@ -1,6 +1,6 @@
 {
   "name": "a lock tick delivered more times than the limit still runs",
-  "source": "@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js > handleLockTick; runtime.js (lock ticks are handled before the max delivery check)",
+  "source": "@workflow/core 5.13.2 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js > handleLockTick; runtime.js (lock ticks are handled before the max delivery check)",
   "kind": "delivery",
   "host": {
     "capabilities": {

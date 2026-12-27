@@ -11,5 +11,5 @@
     }
   },
   "text": "[[\"FatalError\",1],{\"message\":2,\"stack\":3,\"cause\":4},\"Workflow exceeded maximum queue deliveries (49/48)\",\"FatalError: Workflow exceeded maximum queue deliveries (49/48)\",[\"Error\",5],{\"name\":6,\"message\":7,\"stack\":8},\"MaxDeliveriesExceededError\",\"workflow: max deliveries exceeded\",\"MaxDeliveriesExceededError: workflow: max deliveries exceeded\"]",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4"
 }

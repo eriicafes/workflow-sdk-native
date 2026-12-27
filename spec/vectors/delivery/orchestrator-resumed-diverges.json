@@ -1,6 +1,6 @@
 {
   "name": "a command of a resumed workflow that the log records otherwise diverges, and the workflow replays from its start",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runWorkflowDelivery (retained VM session: a full load drops it); @workflow/core 5.13.0 runtime/spec9/delivery.js > replay recovery",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runWorkflowDelivery (retained VM session: a full load drops it); @workflow/core 5.13.2 runtime/spec9/delivery.js > replay recovery",
   "kind": "delivery",
   "host": {
     "registry": {

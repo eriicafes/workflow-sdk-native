@@ -1,6 +1,6 @@
 {
   "name": "a write refused on a run that has not ended fails the run with the refusal",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runEndedUnderReplay, failRun",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runEndedUnderReplay, failRun",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "a World without keys answers runs.getEncryptionKey with no key",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > Storage",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > Storage",
   "kind": "world",
   "script": [
     {

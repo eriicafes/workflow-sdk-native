@@ -1,6 +1,6 @@
 {
   "name": "a turbo delivery on a host whose WORKFLOW_VM names no engine fails the run it started, as a write of the SDK's current spec version",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > useQuickJSVm, recordWorkflowSetupFailure; runtime/delivery.js > recordFatalRunError (turbo: no run read, so the write's spec version is specVersionForRunWrite(undefined), uncompressed)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > useQuickJSVm, recordWorkflowSetupFailure; runtime/delivery.js > recordFatalRunError (turbo: no run read, so the write's spec version is specVersionForRunWrite(undefined), uncompressed)",
   "kind": "delivery",
   "host": {
     "registry": {

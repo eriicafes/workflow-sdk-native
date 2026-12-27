@@ -1,6 +1,6 @@
 {
   "name": "a step whose arguments failed to serialize is created with the SDK's placeholder input and failed, and the workflow takes its error",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runWorkflowDelivery; runtime/spec9/step-wait-creation.js finalizeUnserializableStep; runtime/unserializable-step.js",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runWorkflowDelivery; runtime/spec9/step-wait-creation.js finalizeUnserializableStep; runtime/unserializable-step.js",
   "kind": "delivery",
   "host": {
     "registry": {

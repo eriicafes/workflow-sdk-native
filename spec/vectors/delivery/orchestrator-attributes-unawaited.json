@@ -1,6 +1,6 @@
 {
   "name": "an attribute write made as the run ends is recorded before the end",
-  "source": "@workflow/core 5.13.0 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set); runtime/spec9/suspension-handler.js (terminal drain)",
+  "source": "@workflow/core 5.13.2 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set); runtime/spec9/suspension-handler.js (terminal drain)",
   "kind": "delivery",
   "host": {
     "registry": {

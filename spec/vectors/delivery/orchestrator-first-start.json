@@ -1,6 +1,6 @@
 {
   "name": "the first delivery of a run's first message writes run_started without reading the run or its log, and replays from the run the World answers with",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > startTurbo, turboRunCreatedEvent (the log holds run_created at the first slot, rebuilt from runInput), absorbWrite",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > startTurbo, turboRunCreatedEvent (the log holds run_created at the first slot, rebuilt from runInput), absorbWrite",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "a health check of a host on Node.js that executes dynamic workflows names its Node.js version, the dynamic-workflow version and its World's spec version",
-  "source": "@workflow/core 5.13.0 runtime/helpers.js > handleHealthCheckMessage",
+  "source": "@workflow/core 5.13.2 runtime/helpers.js > handleHealthCheckMessage",
   "kind": "delivery",
   "host": {
     "registry": {
@@ -56,7 +56,7 @@
                 "runId": "wrun_hc_hc_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "name": "__health_check__hc_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "chunks": [
-                  "eyJoZWFsdGh5Ijp0cnVlLCJjb3JyZWxhdGlvbklkIjoiaGNfMDFKUThaNUszTTRONVA2UTdSOFM5VDBWV1giLCJzcGVjVmVyc2lvbiI6MTEsIndvcmtmbG93Q29yZVZlcnNpb24iOiI1LjEzLjAiLCJub2RlVmVyc2lvbiI6IjI0LjExLjAiLCJob29rUmVzdW1lSW5wdXRWZXJzaW9uIjoxLCJjaGlsZFJ1bkNvbXBsZXRpb25WZXJzaW9uIjoxLCJkeW5hbWljV29ya2Zsb3dWZXJzaW9uIjoxLCJjYXBhYmlsaXRpZXMiOnsiaW5CYW5kRmVuY2UiOnRydWV9LCJ0aW1lc3RhbXAiOjE3NDI5ODQxMTUwNzZ9"
+                  "eyJoZWFsdGh5Ijp0cnVlLCJjb3JyZWxhdGlvbklkIjoiaGNfMDFKUThaNUszTTRONVA2UTdSOFM5VDBWV1giLCJzcGVjVmVyc2lvbiI6MTEsIndvcmtmbG93Q29yZVZlcnNpb24iOiI1LjEzLjIiLCJub2RlVmVyc2lvbiI6IjI0LjExLjAiLCJob29rUmVzdW1lSW5wdXRWZXJzaW9uIjoxLCJjaGlsZFJ1bkNvbXBsZXRpb25WZXJzaW9uIjoxLCJkeW5hbWljV29ya2Zsb3dWZXJzaW9uIjoxLCJjYXBhYmlsaXRpZXMiOnsiaW5CYW5kRmVuY2UiOnRydWV9LCJ0aW1lc3RhbXAiOjE3NDI5ODQxMTUwNzZ9"
                 ]
               }
             }

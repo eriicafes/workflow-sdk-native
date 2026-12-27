@@ -1,6 +1,6 @@
 {
   "name": "a batch that refuses the outcome the workflow ran ahead of refuses the start it decided from it, and the delivery ends as a refused outcome write ends it",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); @workflow/core 5.13.0 runtime/spec9/delivery.js > runEndedUnderReplay; runtime/spec9/step-executor.js > BatchStartReports",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); @workflow/core 5.13.2 runtime/spec9/delivery.js > runEndedUnderReplay; runtime/spec9/step-executor.js > BatchStartReports",
   "kind": "delivery",
   "host": {
     "registry": {

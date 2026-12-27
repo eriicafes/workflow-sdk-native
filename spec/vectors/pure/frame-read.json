@@ -1,6 +1,6 @@
 {
   "name": "whole frames are read, and the start of the next is left",
-  "source": "@workflow/core 5.13.0 serialization.js > getSerializeStream, getDeserializeStream",
+  "source": "@workflow/core 5.13.2 serialization.js > getSerializeStream, getDeserializeStream",
   "kind": "pure",
   "call": {
     "type": "readFrames",

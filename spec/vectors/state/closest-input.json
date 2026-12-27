@@ -1,6 +1,6 @@
 {
   "name": "a value sharing no objects with a known one builds on the closest recent input",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4",
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4",
   "ops": [
     {
       "op": "context",

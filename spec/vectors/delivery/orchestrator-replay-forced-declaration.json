@@ -1,6 +1,6 @@
 {
   "name": "another writer's record of a call the workflow already made replays the workflow from its start",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runWorkflowDelivery (retained VM session: a full load drops it)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runWorkflowDelivery (retained VM session: a full load drops it)",
   "kind": "delivery",
   "host": {
     "registry": {

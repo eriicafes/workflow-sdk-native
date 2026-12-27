@@ -16,5 +16,5 @@
     }
   },
   "text": "[[\"Error\",1],{\"name\":2,\"message\":3,\"stack\":4,\"cause\":5},\"A\",\"a\",\"A: a\",[\"Error\",6],{\"name\":7,\"message\":8,\"stack\":9,\"cause\":10},\"B\",\"b\",\"B: b\",[\"FatalError\",11],{\"message\":12,\"stack\":13},\"c\",\"FatalError: c\"]",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4"
 }

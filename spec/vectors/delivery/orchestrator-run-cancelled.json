@@ -1,6 +1,6 @@
 {
   "name": "an orchestrator whose run was cancelled under it reads the run again and is acknowledged",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runEndedUnderReplay",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runEndedUnderReplay",
   "kind": "delivery",
   "host": {
     "registry": {

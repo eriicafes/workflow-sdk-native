@@ -1,6 +1,6 @@
 {
   "name": "a World that may commit a rate limit call behind an outcome it refuses gets the call once it answered the outcome",
-  "source": "@workflow/core 5.13.0 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)",
   "kind": "delivery",
   "host": {
     "registry": {

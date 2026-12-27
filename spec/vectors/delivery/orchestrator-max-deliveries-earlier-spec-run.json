@@ -1,6 +1,6 @@
 {
   "name": "an unstamped message past the most deliveries whose run is of an earlier spec version fails it as the spec 8 orchestrator does, without handing it on",
-  "source": "@workflow/core 5.13.0 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec (runs.get); runtime/spec8/delivery.js > writeMaxDeliveriesFailure",
+  "source": "@workflow/core 5.13.2 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec (runs.get); runtime/spec8/delivery.js > writeMaxDeliveriesFailure",
   "kind": "delivery",
   "host": {
     "registry": {

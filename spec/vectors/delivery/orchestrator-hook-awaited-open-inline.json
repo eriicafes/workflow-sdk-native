@@ -1,6 +1,6 @@
 {
   "name": "an inline step a stopped delivery left runs again only once the hook creation the workflow waits on is recorded",
-  "source": "workflow/hook.js > getConflict; runtime/hook-creation.js > createHookEvent (hasAwaitedHookCreation); @workflow/core 5.13.0 runtime/spec9/delivery.js > handleOrchestratorSuspension (hookAwaitingConflict); @workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (runnableInline)",
+  "source": "workflow/hook.js > getConflict; runtime/hook-creation.js > createHookEvent (hasAwaitedHookCreation); @workflow/core 5.13.2 runtime/spec9/delivery.js > handleOrchestratorSuspension (hookAwaitingConflict); @workflow/core 5.13.2 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (runnableInline)",
   "kind": "delivery",
   "host": {
     "registry": {

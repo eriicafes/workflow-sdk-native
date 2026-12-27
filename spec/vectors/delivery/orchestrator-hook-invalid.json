@@ -1,6 +1,6 @@
 {
   "name": "a hook the World finds invalid fails the run",
-  "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; runtime/hook-creation.js > createHookEvent (isWorldValidationFailure)",
+  "source": "@workflow/core 5.13.2 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; runtime/hook-creation.js > createHookEvent (isWorldValidationFailure)",
   "kind": "delivery",
   "host": {
     "registry": {

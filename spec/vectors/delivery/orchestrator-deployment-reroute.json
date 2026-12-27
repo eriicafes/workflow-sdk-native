@@ -1,6 +1,6 @@
 {
   "name": "an orchestrator delivered to a deployment other than its run's is queued again on the run's deployment before it writes",
-  "source": "@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/delivery.js > guardRunDeployment; go-workflow worlds/core runtime_test.go TestDeploymentAffinityReroutesDeliveriesToTheRunsDeployment",
+  "source": "@workflow/core 5.13.2 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/delivery.js > guardRunDeployment; go-workflow worlds/core runtime_test.go TestDeploymentAffinityReroutesDeliveriesToTheRunsDeployment",
   "kind": "delivery",
   "host": {
     "registry": {

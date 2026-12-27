@@ -1,6 +1,6 @@
 {
   "name": "a wait that falls due while an inline step runs is completed and replayed without waiting for the step",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (awaitInlineProgress: armTimers, then wake for a settled body, a due timer or another writer's event)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (awaitInlineProgress: armTimers, then wake for a settled body, a due timer or another writer's event)",
   "kind": "delivery",
   "host": {
     "registry": {

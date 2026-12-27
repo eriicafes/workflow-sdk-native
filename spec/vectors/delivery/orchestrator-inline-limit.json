@@ -1,6 +1,6 @@
 {
   "name": "steps past the inline limit are created and queued, and the orchestrator runs the rest",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (inlineSlots); go-workflow worlds/core runtime_test.go TestFlowRunsTheFirstStepsInlineAndQueuesTheRest",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (inlineSlots); go-workflow worlds/core runtime_test.go TestFlowRunsTheFirstStepsInlineAndQueuesTheRest",
   "kind": "delivery",
   "host": {
     "registry": {

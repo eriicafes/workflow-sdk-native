@@ -1,6 +1,6 @@
 {
   "name": "new hooks are recorded one event at a time, a webhook with its metadata",
-  "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; workflow/create-hook.js; runtime/seeded-nanoid.js",
+  "source": "@workflow/core 5.13.2 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; workflow/create-hook.js; runtime/seeded-nanoid.js",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "a coalesced re-run of an invocation that sent its messages again takes the check",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js; runtime/spec9/creator-rules.js > invocationResends",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js; runtime/spec9/creator-rules.js > invocationResends",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "world-local runs no lock ticks: a waiting call names no tick and locks.tick is not served",
-  "source": "@workflow/world-local 5.7.2 src/storage/locks.test.ts > locks on the Local World > runs no lock ticks: no capability, no World.locks, no lockTick on a wait",
+  "source": "@workflow/world-local 5.7.3 src/storage/locks.test.ts > locks on the Local World > runs no lock ticks: no capability, no World.locks, no lockTick on a wait",
   "kind": "world",
   "script": [
     {

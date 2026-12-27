@@ -1,6 +1,6 @@
 {
   "name": "a resent message's first delivery reads the log and finds the step finished",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage > readDeliveryDecision; runtime/spec9/step-delivery.js > stepDeliveryNeedsLogRead",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage > readDeliveryDecision; runtime/spec9/step-delivery.js > stepDeliveryNeedsLogRead",
   "kind": "delivery",
   "host": {
     "registry": {

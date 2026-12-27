@@ -1,6 +1,6 @@
 {
   "name": "hooks are read and listed",
-  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow 5740909) > hooks.get, hooks.list",
+  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow ae9b029) > hooks.get, hooks.list",
   "kind": "world-client",
   "script": [
     {

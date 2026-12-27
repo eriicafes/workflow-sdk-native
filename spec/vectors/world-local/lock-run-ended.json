@@ -1,6 +1,6 @@
 {
   "name": "a run that ends gives back its calls, handing its slot to another run's waiter",
-  "source": "@workflow/world-local 5.7.2 src/storage/locks.test.ts > locks on the Local World > reclaims a run that ends, handing its slot to a waiter of another run",
+  "source": "@workflow/world-local 5.7.3 src/storage/locks.test.ts > locks on the Local World > reclaims a run that ends, handing its slot to a waiter of another run",
   "kind": "world",
   "script": [
     {

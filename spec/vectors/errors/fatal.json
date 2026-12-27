@@ -6,5 +6,5 @@
     "message": "Step \"charge\" exceeded max retries (3 retries)"
   },
   "text": "[[\"FatalError\",1],{\"message\":2,\"stack\":3},\"Step \\\"charge\\\" exceeded max retries (3 retries)\",\"FatalError: Step \\\"charge\\\" exceeded max retries (3 retries)\"]",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4"
 }

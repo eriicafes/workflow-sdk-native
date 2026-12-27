@@ -1,6 +1,6 @@
 {
   "name": "a call that must wait commits rate_created, and its rate_acquired is accepted once, at its slot",
-  "source": "@workflow/world-local 5.7.2 src/storage/rate-limits.test.ts > rate limits on the Local World > accepts rate_acquired once, after acquireAt, for its own rate_created",
+  "source": "@workflow/world-local 5.7.3 src/storage/rate-limits.test.ts > rate limits on the Local World > accepts rate_acquired once, after acquireAt, for its own rate_created",
   "kind": "world",
   "script": [
     {

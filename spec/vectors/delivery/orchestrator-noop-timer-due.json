@@ -1,6 +1,6 @@
 {
   "name": "a wake after the recorded timer is due replays the run",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js",
   "kind": "delivery",
   "host": {
     "registry": {

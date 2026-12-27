@@ -1,6 +1,6 @@
 {
   "name": "the delivery limit comes from the limits",
-  "source": "@workflow/core 5.13.0 runtime.js > max delivery check (superseded)",
+  "source": "@workflow/core 5.13.2 runtime.js > max delivery check (superseded)",
   "kind": "delivery",
   "host": {
     "registry": {

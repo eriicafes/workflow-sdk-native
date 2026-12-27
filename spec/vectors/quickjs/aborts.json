@@ -1,5 +1,5 @@
 {
- "source": "@workflow/core 5.13.0",
+ "source": "@workflow/core 5.13.2",
  "workflow": "aborts",
  "args": [],
  "node": {
@@ -21,7 +21,7 @@
        "encryption": false
       },
       "hookResumeInputVersion": 1,
-      "workflowCoreVersion": "5.13.0",
+      "workflowCoreVersion": "5.13.2",
       "workflowVm": "node"
      },
      "input": "devl[[]]",
@@ -122,7 +122,7 @@
       "hookResumeInputVersion": 1,
       "quickjsClock": "delivery",
       "snapshotThreshold": 1000,
-      "workflowCoreVersion": "5.13.0",
+      "workflowCoreVersion": "5.13.2",
       "workflowVm": "quickjs"
      },
      "input": "devl[[]]",
@@ -212,7 +212,7 @@
        "encryption": false
       },
       "hookResumeInputVersion": 1,
-      "workflowCoreVersion": "5.13.0",
+      "workflowCoreVersion": "5.13.2",
       "workflowVm": "node"
      },
      "input": "devl[[]]",
@@ -230,7 +230,7 @@
       "hookResumeInputVersion": 1,
       "quickjsClock": "delivery",
       "snapshotThreshold": 1000,
-      "workflowCoreVersion": "5.13.0",
+      "workflowCoreVersion": "5.13.2",
       "workflowVm": "quickjs"
      },
      "input": "devl[[]]",

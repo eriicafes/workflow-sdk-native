@@ -1,6 +1,6 @@
 {
   "name": "a named stream, its name in base64url",
-  "source": "@workflow/core 5.13.0 util.js > getWorkflowRunStreamId",
+  "source": "@workflow/core 5.13.2 util.js > getWorkflowRunStreamId",
   "kind": "pure",
   "call": {
     "type": "streamName",

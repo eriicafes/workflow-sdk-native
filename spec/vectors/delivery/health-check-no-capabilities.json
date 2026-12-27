@@ -1,6 +1,6 @@
 {
   "name": "a health check of a World that declares neither capabilities nor a spec version answers without capabilities and with the current spec version",
-  "source": "@workflow/core 5.13.0 runtime/helpers.js > handleHealthCheckMessage",
+  "source": "@workflow/core 5.13.2 runtime/helpers.js > handleHealthCheckMessage",
   "kind": "delivery",
   "host": {
     "registry": {
@@ -50,7 +50,7 @@
                 "runId": "wrun_hc_hc_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "name": "__health_check__hc_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "chunks": [
-                  "eyJoZWFsdGh5Ijp0cnVlLCJjb3JyZWxhdGlvbklkIjoiaGNfMDFKUThaNUszTTRONVA2UTdSOFM5VDBWV1giLCJzcGVjVmVyc2lvbiI6OCwid29ya2Zsb3dDb3JlVmVyc2lvbiI6IjUuMTMuMCIsImhvb2tSZXN1bWVJbnB1dFZlcnNpb24iOjEsImNoaWxkUnVuQ29tcGxldGlvblZlcnNpb24iOjEsInRpbWVzdGFtcCI6MTc0Mjk4NDExNTA3Nn0="
+                  "eyJoZWFsdGh5Ijp0cnVlLCJjb3JyZWxhdGlvbklkIjoiaGNfMDFKUThaNUszTTRONVA2UTdSOFM5VDBWV1giLCJzcGVjVmVyc2lvbiI6OCwid29ya2Zsb3dDb3JlVmVyc2lvbiI6IjUuMTMuMiIsImhvb2tSZXN1bWVJbnB1dFZlcnNpb24iOjEsImNoaWxkUnVuQ29tcGxldGlvblZlcnNpb24iOjEsInRpbWVzdGFtcCI6MTc0Mjk4NDExNTA3Nn0="
                 ]
               }
             }

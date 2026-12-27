@@ -1,6 +1,6 @@
 {
   "name": "a lock tick wakes each run it handed a slot to once, and arms the next tick past the margin",
-  "source": "@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js > handleLockTick, lockTickRearmAt; runtime/lock-wake.js > publishLockHandoffWakes",
+  "source": "@workflow/core 5.13.2 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js > handleLockTick, lockTickRearmAt; runtime/lock-wake.js > publishLockHandoffWakes",
   "kind": "delivery",
   "host": {
     "capabilities": {

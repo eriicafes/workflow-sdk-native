@@ -1,6 +1,6 @@
 {
   "name": "a lock call the World answers with a tick, and no retry time, arms the tick instead of a timer",
-  "source": "@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js",
+  "source": "@workflow/core 5.13.2 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js",
   "kind": "delivery",
   "host": {
     "registry": {

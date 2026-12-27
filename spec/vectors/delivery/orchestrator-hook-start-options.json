@@ -1,6 +1,6 @@
 {
   "name": "a hook that opens the start hook with options only start() can set is rejected",
-  "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; workflow/hook.js > startHookOptionsError",
+  "source": "@workflow/core 5.13.2 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; workflow/hook.js > startHookOptionsError",
   "kind": "delivery",
   "host": {
     "registry": {

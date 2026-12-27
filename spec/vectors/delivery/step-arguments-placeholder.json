@@ -1,6 +1,6 @@
 {
   "name": "a step whose input is the placeholder of arguments that failed to serialize fails with a SerializationError without running",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-executor.js > isUnserializableStepInputPlaceholder",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-executor.js > isUnserializableStepInputPlaceholder",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "a lock call held at once is released, and the run the release hands the slot to is woken",
-  "source": "@workflow/core 5.13.0 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js > lockHandoffs",
+  "source": "@workflow/core 5.13.2 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js > lockHandoffs",
   "kind": "delivery",
   "host": {
     "registry": {

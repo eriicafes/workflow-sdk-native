@@ -145,7 +145,7 @@ class Vector {
   }
 }
 
-const SDK_SOURCE = '@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage';
+const SDK_SOURCE = '@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage';
 
 // An `events.list` page: more follows while it has a cursor, and the log's
 // counts are its in-band count.
@@ -457,7 +457,7 @@ const boom = await stepError(new Error('boom'));
 }
 
 // Deployment affinity.
-const GUARD_SOURCE = '@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/step-handler.js > handleStepMessage';
+const GUARD_SOURCE = '@workflow/core 5.13.2 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/step-handler.js > handleStepMessage';
 const pinned = (fields = {}) => deliveryStart({ deploymentId: 'dpl_b', capabilities: { deploymentAffinity: true }, ...fields });
 const runError = async (e) => b64(await ser.dehydrateRunError(noStack(e), RUN_ID, undefined, globalThis, true));
 const readPinnedRun = (v) => {

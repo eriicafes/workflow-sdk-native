@@ -1,6 +1,6 @@
 {
   "name": "under speculative decisions, an outcome made while an awaited write is unanswered goes behind that write, and its mark names it",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); runtime/spec9/delivery.js > awaitedWritesInFlight",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); runtime/spec9/delivery.js > awaitedWritesInFlight",
   "kind": "delivery",
   "host": {
     "registry": {

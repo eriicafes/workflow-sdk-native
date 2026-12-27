@@ -1,6 +1,6 @@
 {
   "name": "a pending run's run_started carries the creation data of the run's first message, redelivered",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runStartedRequest",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runStartedRequest",
   "kind": "delivery",
   "host": {
     "registry": {

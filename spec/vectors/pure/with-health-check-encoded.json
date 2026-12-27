@@ -1,6 +1,6 @@
 {
   "name": "the parameter name is read form-decoded",
-  "source": "@workflow/core 5.13.0 runtime/helpers.js > withHealthCheck",
+  "source": "@workflow/core 5.13.2 runtime/helpers.js > withHealthCheck",
   "kind": "pure",
   "call": {
     "type": "withHealthCheck",
@@ -30,7 +30,7 @@
           "value": "Content-Type"
         }
       ],
-      "body": "{\"healthy\":true,\"endpoint\":\"/api/flow\",\"specVersion\":9,\"workflowCoreVersion\":\"5.13.0\"}"
+      "body": "{\"healthy\":true,\"endpoint\":\"/api/flow\",\"specVersion\":9,\"workflowCoreVersion\":\"5.13.2\"}"
     }
   }
 }

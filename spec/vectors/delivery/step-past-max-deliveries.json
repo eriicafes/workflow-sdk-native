@@ -1,6 +1,6 @@
 {
   "name": "a step message past the most deliveries fails a step no delivery started for an hour",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage > readDeliveryDecision; runtime/spec9/step-delivery.js > stepDeliveryStalled",
+  "source": "@workflow/core 5.13.2 runtime/spec9/step-handler.js > handleStepMessage > readDeliveryDecision; runtime/spec9/step-delivery.js > stepDeliveryStalled",
   "kind": "delivery",
   "host": {
     "registry": {

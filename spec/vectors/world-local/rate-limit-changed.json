@@ -1,6 +1,6 @@
 {
   "name": "a new limit on a key applies after the slots reserved at the old one",
-  "source": "@workflow/world-local 5.7.2 src/storage/rate-limits.test.ts > rate limits on the Local World > one key used with different settings > a new limit applies after the slots already reserved at the old one",
+  "source": "@workflow/world-local 5.7.3 src/storage/rate-limits.test.ts > rate limits on the Local World > one key used with different settings > a new limit applies after the slots already reserved at the old one",
   "kind": "world",
   "script": [
     {

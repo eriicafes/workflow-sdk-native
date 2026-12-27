@@ -1,6 +1,6 @@
 {
   "name": "a linger that finds no new work ends the delivery when its window is over",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > lingerForExternalWork; runtime/spec9/live-feed.js > orchestratorLingerUntil",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > lingerForExternalWork; runtime/spec9/live-feed.js > orchestratorLingerUntil",
   "kind": "delivery",
   "host": {
     "registry": {

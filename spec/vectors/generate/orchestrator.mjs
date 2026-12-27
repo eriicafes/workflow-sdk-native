@@ -700,7 +700,7 @@ class Vector {
   }
 }
 
-const SPEC9 = '@workflow/core 5.13.0 runtime/spec9/delivery.js';
+const SPEC9 = '@workflow/core 5.13.2 runtime/spec9/delivery.js';
 const GW = 'go-workflow worlds/core';
 const ok = (value) => ({ ok: value });
 const err = (sentinel, message) => ({ err: { code: 'conflict', sentinel, message } });
@@ -918,7 +918,7 @@ const queue = (v, messages) => {
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run() }));
   v.done({ type: 'retry', message: 'Spec version 9 runs require the in-band writer fence (`capabilities.inBandFence`), which the configured World does not declare. A World that has not implemented the fence should declare `specVersion: mintedSpecVersion()`, which creates spec 8 runs. Once it returns `snapshot: { seq, seqInBand }` from `events.list` and refuses a stale in-band write with `InBandSupersededError` (412), it can declare `capabilities.inBandFence: true` and `specVersion: mintedSpecVersion(process.env, { inBandFence: true })`, which creates spec 9 runs by default (`WORKFLOW_SPEC_VERSION=8` opts out), or spec 10 runs once it also declares `capabilities.rateLimits` and passes `rateLimits: true`. See "Building a World" in the Workflow docs.' })
-    .write('@workflow/core 5.13.0 runtime/world-compatibility.js > assertWorldSupportsInBandFence; runtime/spec9/in-band-writer.js > InBandWriter');
+    .write('@workflow/core 5.13.2 runtime/world-compatibility.js > assertWorldSupportsInBandFence; runtime/spec9/in-band-writer.js > InBandWriter');
 }
 
 // 3. A step's result resolves and the workflow completes.
@@ -1123,7 +1123,7 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   const end = newEvent('run_failed', { error: await runError(new errs.FatalError('Workflow exceeded maximum queue deliveries (49/48)')), errorCode: 'MAX_DELIVERIES_EXCEEDED' });
   const [c] = v.calls(call.create(end, 2, 2));
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
-  v.maxDeliveries(49, 48).done({ type: 'ack' }).write('@workflow/core 5.13.0 runtime.js > max delivery check; runtime/spec9/delivery.js > writeMaxDeliveriesFailure');
+  v.maxDeliveries(49, 48).done({ type: 'ack' }).write('@workflow/core 5.13.2 runtime.js > max delivery check; runtime/spec9/delivery.js > writeMaxDeliveriesFailure');
 }
 {
   const v = new Vector('orchestrator-max-deliveries-limit', 'the delivery limit comes from the limits', deliveryStart({ meta: { attempt: 3, deliveryCount: 3 }, limits: { maxInlineSteps: 0, maxDeliveries: 2 } }));
@@ -1132,7 +1132,7 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   const [c] = v.calls(call.create(end, 2, 2));
   v.answer(c, { err: { code: 'conflict', message: 'in-band position moved', sentinel: 'in_band_superseded' } });
   v.maxDeliveries(3, 2).runLog('warn', 'Max-deliveries failure refused by the in-band fence; retrying via queue redelivery', { attempt: 3 });
-  v.done({ type: 'retry', message: `Max-deliveries failure of run "${RUN_ID}" was refused by the in-band fence; redelivering to retry it` }).write('@workflow/core 5.13.0 runtime.js > max delivery check (superseded)');
+  v.done({ type: 'retry', message: `Max-deliveries failure of run "${RUN_ID}" was refused by the in-band fence; redelivering to retry it` }).write('@workflow/core 5.13.2 runtime.js > max delivery check (superseded)');
 }
 
 // A run of an earlier spec version past the most deliveries fails as the
@@ -1150,14 +1150,14 @@ const earlierSpecFailure = async (v, attempt, max) => {
 {
   const v = new Vector('orchestrator-max-deliveries-earlier-spec', "a message stamped with an earlier spec version past the most deliveries fails its run as the spec 8 orchestrator does", deliveryStart({ meta: { attempt: 49, deliveryCount: 49 }, message: { runSpecVersion: 8 } }));
   await earlierSpecFailure(v, 49, 48);
-  v.write('@workflow/core 5.13.0 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec; runtime/spec8/delivery.js > writeMaxDeliveriesFailure');
+  v.write('@workflow/core 5.13.2 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec; runtime/spec8/delivery.js > writeMaxDeliveriesFailure');
 }
 {
   const v = new Vector('orchestrator-max-deliveries-earlier-spec-run', "an unstamped message past the most deliveries whose run is of an earlier spec version fails it as the spec 8 orchestrator does, without handing it on", deliveryStart({ meta: { attempt: 49, deliveryCount: 49 } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run({ specVersion: 8, deploymentId: 'dpl_a' }) }));
   await earlierSpecFailure(v, 49, 48);
-  v.write('@workflow/core 5.13.0 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec (runs.get); runtime/spec8/delivery.js > writeMaxDeliveriesFailure');
+  v.write('@workflow/core 5.13.2 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec (runs.get); runtime/spec8/delivery.js > writeMaxDeliveriesFailure');
 }
 
 // 11. A declaration the replay never reaches is a divergence.
@@ -1333,7 +1333,7 @@ function timerDelay(id, resumeAt, hopAt, notBefore, now) {
   return { delaySeconds: waitTimer.waitTimerDelaySeconds({ kind, remainingMs: resumeAt - now, windowMs: resumeAt - notBefore }) };
 }
 const queued = (v, ids) => { for (const id of ids) v.answer(id, ok({ queued: {} })); };
-const WAIT_SOURCE = '@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js';
+const WAIT_SOURCE = '@workflow/core 5.13.2 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js';
 // `recovered` is the events of the divergences the delivery recovered from,
 // which the run's completion reports as the SDK's ReplayRecoveryReporter does.
 const completeRun = (v, eventCount, seqInBand, recovered = []) => {
@@ -1596,7 +1596,7 @@ const drawsOf = (...kinds) => {
     return `${kind}_${ulid(CLOCK)}`;
   });
 };
-const HOOK_SOURCE = '@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js';
+const HOOK_SOURCE = '@workflow/core 5.13.2 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js';
 const createHook = (fields = {}) => ({ type: 'createHook', webhook: false, force: false, ...fields });
 const hookCreated = (hookId, token) => ({ type: 'hookCreated', hookId, token });
 const hookCreatedEvent = (id, data, at = T0 + 60) => event('hook_created', { isWebhook: false, ...data }, at, id);
@@ -1843,7 +1843,7 @@ for (const [name, reason] of [['orchestrator-hook-force-unsupported', undefined]
 
 
 // Inline steps.
-const INLINE_SOURCE = '@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js';
+const INLINE_SOURCE = '@workflow/core 5.13.2 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js';
 const inlineStart = (fields = {}) => deliveryStart({ limits: {}, ...fields });
 const inlineStarted = (id, at = NOW) => createdEvents[id] = event('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, at, id);
 // The host starts the step, and answers once it returns.
@@ -2165,7 +2165,7 @@ const suspensionHooks = (items) => new WorkflowSuspension(new Map(items.map((ite
 
 
 // Deployment affinity.
-const GUARD = '@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/delivery.js > guardRunDeployment';
+const GUARD = '@workflow/core 5.13.2 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/delivery.js > guardRunDeployment';
 const pinned = (fields = {}) => deliveryStart({ deploymentId: 'dpl_b', capabilities: { deploymentAffinity: true }, ...fields });
 const mismatchError = (attempts, cause) => runError(new errs.WorkflowDeploymentMismatchError(RUN_ID, 'dpl_a', 'dpl_b', { recoveryAttempts: attempts, ...(cause ? { cause } : {}) }));
 
@@ -2205,7 +2205,7 @@ const mismatchError = (attempts, cause) => runError(new errs.WorkflowDeploymentM
 
 
 // The event ceiling.
-const MAX_SOURCE = '@workflow/core 5.13.0 runtime/spec9/delivery.js (enforceEventLimit, logStoppedAtEventLimit), runtime/helpers.js > loadWorkflowRunEvents';
+const MAX_SOURCE = '@workflow/core 5.13.2 runtime/spec9/delivery.js (enforceEventLimit, logStoppedAtEventLimit), runtime/helpers.js > loadWorkflowRunEvents';
 const readPages = (v, runFields, pages) => {
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run(runFields) }));
@@ -2266,7 +2266,7 @@ const maxEventsFailure = async (v, count, limit, lowerBound, eventCount) => {
 
 
 // The replay budget.
-const BUDGET_SOURCE = '@workflow/core 5.13.0 runtime/replay-budget.js > ReplayBudget, handleReplayBudgetExhausted';
+const BUDGET_SOURCE = '@workflow/core 5.13.2 runtime/replay-budget.js > ReplayBudget, handleReplayBudgetExhausted';
 const readLate = (v, at, events) => {
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run() }));
@@ -2353,13 +2353,13 @@ const readLate = (v, at, events) => {
   const [q] = v.calls(queueCall({ runId: RUN_ID, runSpecVersion: 8, completeWaits: ['wait_01JQ8Z5K3M00000000000000AA'] }, { deploymentId: 'dpl_a', specVersion: 8 }));
   v.answer(q, ok({ queued: {} }));
   v.ofRun('warn', "Delivery reached the orchestrator of another spec version than its run's; handing it on", { runSpecVersion: 8, messageRunSpecVersion: 9 });
-  v.done({ type: 'ack' }).write('@workflow/core 5.13.0 runtime/delivery.js > handOffToRunOrchestrator; runtime/spec9/delivery.js');
+  v.done({ type: 'ack' }).write('@workflow/core 5.13.2 runtime/delivery.js > handOffToRunOrchestrator; runtime/spec9/delivery.js');
 }
 
 
 // Attributes.
 const attrv = await import(`${SDK}/@workflow/world/dist/attributes-validation.js`);
-const ATTR_SOURCE = '@workflow/core 5.13.0 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set)';
+const ATTR_SOURCE = '@workflow/core 5.13.2 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set)';
 const rejection = (fn) => { try { fn(); } catch (e) { return e.message; } throw new Error('no rejection'); };
 // The core's rejection of an attribute change the SDK's validation refuses,
 // which the SDK's attribute dispatcher throws as a FatalError. A reserved key
@@ -2774,7 +2774,7 @@ const runEndedLog = (read, message) => ({
 
 // A resume carried on the message, as older producers send it.
 const { decodeTime } = await import(`${SDK}/ulid/dist/node/index.js`).catch(() => import(`${SDK}/ulid/dist/index.esm.js`));
-const HOOK_INPUT_SOURCE = `${SPEC9} > orchestrate (legacy lazy hook resume); @workflow/world 5.13.0 queue.js (HookResumeInputSchema)`;
+const HOOK_INPUT_SOURCE = `${SPEC9} > orchestrate (legacy lazy hook resume); @workflow/world 5.13.2 queue.js (HookResumeInputSchema)`;
 const RESUME_ID = '01JQ8Z5K9M4N5P6Q7R8S9T0RES';
 const resumeInput = (h, t) => ({ resumeId: RESUME_ID, hookId: h, token: t, payload: b64('devl[5]'), payloadDigest: 'd5' });
 const resumeEvent = (h, t) => writtenAhead(newEvent('hook_received', { payload: b64('devl[5]'), token: t }, h), decodeTime(RESUME_ID));
@@ -2960,7 +2960,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
   const { resumeContext: _, ...bareHook } = hook;
   const parentRun = {
     runId: PARENT, workflowName: PARENT_WORKFLOW, status: 'running', specVersion: 9, deploymentId: 'dpl_1', createdAt: T0, updatedAt: T0,
-    executionContext: { workflowCoreVersion: '5.13.0', nodeVersion: '24.0.0', traceCarrier: { traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' } },
+    executionContext: { workflowCoreVersion: '5.13.2', nodeVersion: '24.0.0', traceCarrier: { traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' } },
   };
   const bareWake = await sdkWake('completed', bareHook, parentRun);
   // What the SDK's resumeHook does when the World refuses its hook_received
@@ -3151,7 +3151,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
 }
 
 // Rate limit and lock calls (spec 10 and 11).
-const LOCK_SOURCE = '@workflow/core 5.13.0 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js';
+const LOCK_SOURCE = '@workflow/core 5.13.2 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js';
 const callEvent = (eventType, data, correlationId, specVersion) => ({ ...newEvent(eventType, data, correlationId), specVersion });
 const rateCall = { type: 'rateLimit', key: 'api', limit: 5, periodMs: 60_000, expiresAt: NOW + HOUR };
 const rateData = { key: 'api', limit: 5, periodMs: 60_000, expiresAt: NOW + HOUR, creatorMessageId: MSG };
@@ -3352,7 +3352,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
 }
 
 // Lock ticks (a World that declares lockTicks).
-const TICK_SOURCE = '@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js';
+const TICK_SOURCE = '@workflow/core 5.13.2 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js';
 const tickStart = (fields = {}) => deliveryStart({ deploymentId: 'dpl_a', capabilities: { lockTicks: true }, ...fields });
 const gridOf = (at) => Math.ceil(at / 5000) * 5000;
 const tickArm = (id, at, deploymentId = 'dpl_a', now = NOW) => queueCall({ __lockTick: true, id, deploymentId }, { deploymentId, idempotencyKey: `lock-tick:${id}:${gridOf(at)}`, ...delayUntil(gridOf(at), now) }, LOCK_TICK_QUEUE);
@@ -3667,7 +3667,7 @@ const crossEnvironment = (creator, current, pinnedDeploymentId) => ({
   const v = new Vector('orchestrator-environment-mismatch', "a run's first message created in another environment is acknowledged without a write",
     deliveryStart({ environment: 'preview', message: { runInput: runInput({ environment: 'production' }) } }));
   v.log(crossEnvironment('production', 'preview', runInput().deploymentId)).done({ type: 'ack' });
-  v.write(`@workflow/core 5.13.0 runtime.js refuseCrossEnvironmentDelivery`);
+  v.write(`@workflow/core 5.13.2 runtime.js refuseCrossEnvironmentDelivery`);
 }
 for (const [file, name, environment, creator] of [
   ['orchestrator-environment-match', "a run's first message created in the host's environment runs", 'production', 'production'],
@@ -3678,7 +3678,7 @@ for (const [file, name, environment, creator] of [
   startFirst(v, input);
   v.replay(activation());
   v.replayed({ type: 'suspended' });
-  v.done({ type: 'ack' }).write(`@workflow/core 5.13.0 runtime.js refuseCrossEnvironmentDelivery`);
+  v.done({ type: 'ack' }).write(`@workflow/core 5.13.2 runtime.js refuseCrossEnvironmentDelivery`);
 }
 
 // The first delivery of a run's first message starts the run without
@@ -4236,7 +4236,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
 // reports with its outcome (computeResumeTtrAttributes); with no step inline, the first step message
 // carries the timing on (resumeTimingForMessage).
 {
-  const RESUME_SOURCE = '@workflow/core 5.13.0 runtime.js > resumeTrackingFromMessage; runtime/resume-latency.js; runtime/spec9/delivery.js > runWorkflowDelivery';
+  const RESUME_SOURCE = '@workflow/core 5.13.2 runtime.js > resumeTrackingFromMessage; runtime/resume-latency.js; runtime/spec9/delivery.js > runWorkflowDelivery';
   const { resumeTrackingFromMessage, resumeTimingForMessage, computeResumeTtrAttributes } = await import(`${SDK}/@workflow/core/dist/runtime/resume-latency.js`);
   const hookResumeTiming = { resumeRequestedAtMs: NOW - 300, queuePublishRequestedAtMs: NOW - 280, strategy: 'sequential' };
   // The tracking of the delivery the wake brings, with the boundaries it
@@ -4364,11 +4364,11 @@ hopVector('orchestrator-wait-hops-capped', "a wait's timer hops at the World's q
 // @workflow/builders' SWC transform gives `runtime/run.js`'s steps, and
 // their inputs are what `useStep` serializes, `{ args, closureVars,
 // thisVal, stateRefs }`, with the `Run` class or instance as `thisVal`.
-const RUN_MODULE = '@workflow/core/runtime/run@5.13.0';
+const RUN_MODULE = '@workflow/core/runtime/run@5.13.2';
 const RUN_CLASS_ID = `class//${RUN_MODULE}//Run`;
 const READ_FINISHED_RUNS = `step//${RUN_MODULE}//Run.readFinishedRunIds`;
 const READ_RETURN_VALUE = `step//${RUN_MODULE}//Run#readReturnValue`;
-const CHILD_SOURCE = '@workflow/core 5.13.0 runtime/run.js > Run#returnValue; runtime/child-run-completion.js';
+const CHILD_SOURCE = '@workflow/core 5.13.2 runtime/run.js > Run#returnValue; runtime/child-run-completion.js';
 const { Run } = await import(`${SDK}/@workflow/core/dist/runtime/run.js`);
 const { registerSerializationClass } = await import(`${SDK}/@workflow/core/dist/class-serialization.js`);
 registerSerializationClass(RUN_CLASS_ID, Run);
@@ -4432,7 +4432,7 @@ const runAwaited = (awaitId) => ({ type: 'childRunAwaited', awaitId });
 
 // Abort controllers. A controller is a system hook whose first payload is
 // the abort; the workflow sees it where the log holds it.
-const ABORT_SOURCE = '@workflow/core 5.13.0 workflow/abort-controller.js and runtime/suspension-hooks.js';
+const ABORT_SOURCE = '@workflow/core 5.13.2 workflow/abort-controller.js and runtime/suspension-hooks.js';
 const { frameAbortStreamPayload } = await import(`${SDK}/@workflow/core/dist/serialization/abort-stream.js`);
 const abortPayload = (reason) => reason === undefined ? '[{"aborted":1,"reason":-1},true]' : `[{"aborted":1,"reason":2},true${reason.slice(1, -1) ? ',' + reason.slice(1, -1) : ''}]`;
 const createController = () => ({ type: 'createAbortController' });
@@ -4799,7 +4799,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const { deriveRunKeyPair, bytesToBase64 } = await import(`${SDK}/@workflow/core/dist/sealed-box.js`);
   const { DYNAMIC_WORKFLOW_VERSION } = await import(`${SDK}/@workflow/core/dist/runtime/helpers.js`);
   const { SPEC_VERSION_CURRENT } = await import(`${SDK}/@workflow/world/dist/spec-version.js`);
-  const SOURCE = '@workflow/core 5.13.0 runtime/helpers.js > handleHealthCheckMessage';
+  const SOURCE = '@workflow/core 5.13.2 runtime/helpers.js > handleHealthCheckMessage';
   const CHECK = 'hc_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
   // A World of `capabilities`, or of none when it is null.
   const check = (probe, host = {}, capabilities = { inBandFence: true }) => {
@@ -4809,7 +4809,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   };
   const stream = { runId: `wrun_hc_${CHECK}`, name: `__health_check__${CHECK}` };
   const answerOf = (publicKey, nodeVersion, dynamic, specVersion = SPEC_VERSION_CURRENT, capabilities = { inBandFence: true }) => JSON.stringify({
-    healthy: true, correlationId: CHECK, specVersion, workflowCoreVersion: '5.13.0', nodeVersion, hookResumeInputVersion: 1, childRunCompletionVersion: 1,
+    healthy: true, correlationId: CHECK, specVersion, workflowCoreVersion: '5.13.2', nodeVersion, hookResumeInputVersion: 1, childRunCompletionVersion: 1,
     ...(dynamic ? { dynamicWorkflowVersion: DYNAMIC_WORKFLOW_VERSION } : {}),
     ...(publicKey ? { encryptionPublicKey: publicKey } : {}),
     ...(capabilities ? { capabilities } : {}),
@@ -4920,7 +4920,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     const end = newEvent('run_completed', { output: b64('devl[1]') });
     const [c] = v.calls(call.create(end, 4, 4));
     v.answer(c, eventResult(event('run_completed', end.data, NOW + 300)));
-    v.done({ type: 'ack' }, { lingered: { wait: 0, step: 300, hook: 0 } }).write('@workflow/core 5.13.0 runtime/helpers.js > loadWorkflowRunEvents (shouldRetryWithoutEventCursor)');
+    v.done({ type: 'ack' }, { lingered: { wait: 0, step: 300, hook: 0 } }).write('@workflow/core 5.13.2 runtime/helpers.js > loadWorkflowRunEvents (shouldRetryWithoutEventCursor)');
   }
 
   // The read of the log after another writer's event has the read deadline
@@ -4928,7 +4928,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   // as the last): an attempt that runs out is abandoned with the SDK's
   // warning, its late answer dropped, and the read sent again; past the last
   // the delivery fails with the SDK's TIMEOUT error, to be delivered again.
-  const LOAD_AFTER = '@workflow/core 5.13.0 runtime/spec9/delivery.js > loadAfter; runtime/spec9/read-deadline.js > readWithDeadline';
+  const LOAD_AFTER = '@workflow/core 5.13.2 runtime/spec9/delivery.js > loadAfter; runtime/spec9/read-deadline.js > readWithDeadline';
   const timedOut = (timeoutMs, attempt) => ({ level: 'warn', message: 'Event log read timed out', attributes: { workflowRunId: RUN_ID, read: 'Incremental event log read', timeoutMs, attempt, attempts: 3 } });
   for (const [file, title, attempts] of [
     ['orchestrator-read-after-timeout', "a read of the log after another writer's event that doesn't answer within the read deadline is sent again with twice the deadline, and its late answer dropped", 1],
@@ -5057,7 +5057,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
 // The read deadline of the feed's poll, as the SDK's LiveLogFeed polls with
 // readWithDeadline and one attempt.
 {
-  const READ_SOURCE = '@workflow/core 5.13.0 runtime/spec9/live-feed.js > LiveLogFeed.pollNow; runtime/spec9/read-deadline.js > readWithDeadline';
+  const READ_SOURCE = '@workflow/core 5.13.2 runtime/spec9/live-feed.js > LiveLogFeed.pollNow; runtime/spec9/read-deadline.js > readWithDeadline';
   const limits = { maxInlineSteps: 0, orchestratorPollInterval: 1_000, orchestratorFeedPollInterval: 1_000, orchestratorReadTimeout: 2_000 };
   const lingering = (name, title, extra = {}) => {
     const [s] = idsOf('step');
@@ -5131,7 +5131,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const [c] = v.calls(call.create(end, 9, 9));
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
   v.warned(...messages.map((warning, i) => once(keys[i], warning))).done({ type: 'ack' })
-    .write('@workflow/core 5.13.0 runtime/event-limit-warning.js > maybeWarnApproachingEventLimit; runtime/repeated-step-warning.js > maybeWarnRepeatedSteps; runtime/retry-exhaustion-warning.js > maybeWarnRepeatedRetryExhaustion');
+    .write('@workflow/core 5.13.2 runtime/event-limit-warning.js > maybeWarnApproachingEventLimit; runtime/repeated-step-warning.js > maybeWarnRepeatedSteps; runtime/retry-exhaustion-warning.js > maybeWarnRepeatedRetryExhaustion');
 }
 
 // A run on an engine the host doesn't run fails in its setup, out of
@@ -5395,13 +5395,13 @@ for (const [file, title, answersRun] of [
     const [get] = v.calls(call.runsGet());
     v.answer(get, ok({ run: run({ status: 'failed' }) }));
   }
-  v.maxDeliveries(49, 48).done({ type: 'ack' }).write('@workflow/core 5.13.0 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec (stamped); runtime/spec9/delivery.js > writeMaxDeliveriesFailure; runtime/child-run-completion-notify.js > notifyParentOfRunCompletion');
+  v.maxDeliveries(49, 48).done({ type: 'ack' }).write('@workflow/core 5.13.2 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec (stamped); runtime/spec9/delivery.js > writeMaxDeliveriesFailure; runtime/child-run-completion-notify.js > notifyParentOfRunCompletion');
 }
 
 // What the process remembers of a run ends a delivery with nothing to do
 // before it reads the run (`runtime/spec9/consumed-position.js`).
 {
-  const NOOP = '@workflow/core 5.13.0 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js';
+  const NOOP = '@workflow/core 5.13.2 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js';
   const [w] = idsOf('wait');
   const wake = (memory, fields = {}) => deliveryStart({ ...fields, memory, meta: { messageId: 'msg_2', ...fields.meta } });
   const tailRead = { method: 'events.list', input: { runId: RUN_ID, pagination: { limit: 1, sortOrder: 'desc' }, resolveData: 'none' } };
@@ -5497,7 +5497,7 @@ for (const [file, title, answersRun] of [
     queue(v, [stepMessage(ids[1], { resent: true, createdAt: NOW - 23 * HOUR + 1 })]);
     v.tooOld = 1;
     v.info('Not re-sending step messages whose last send is past the re-send age bound', { workflowRunId: RUN_ID, correlationIds: [ids[0]], count: 1 });
-    v.done({ type: 'ack' }, { memory: { consumed: { slot: 4 }, invocation: { messageId: 'msg_2', startedAt: NOW - 5, sent: [ids[1]], tooOld: [ids[0]] } } }).write('@workflow/core 5.13.0 runtime/spec9/creator-rules.js > stepsToReenqueue, invocationResends');
+    v.done({ type: 'ack' }, { memory: { consumed: { slot: 4 }, invocation: { messageId: 'msg_2', startedAt: NOW - 5, sent: [ids[1]], tooOld: [ids[0]] } } }).write('@workflow/core 5.13.2 runtime/spec9/creator-rules.js > stepsToReenqueue, invocationResends');
   }
 }
 
@@ -5747,7 +5747,7 @@ for (const [file, title, answersRun] of [
     const data = { output: b64('devl[1]') };
     const [c] = v.calls(call.create(newEvent('run_completed', data), 4, 4));
     v.answer(c, eventResult(event('run_completed', data, NOW)));
-    v.done({ type: 'ack' }).write('@workflow/core 5.13.0 runtime/quickjs-runtime.js > drainOperations; runtime/quickjs-pending-ops.js > processHookDisposeOp');
+    v.done({ type: 'ack' }).write('@workflow/core 5.13.2 runtime/quickjs-runtime.js > drainOperations; runtime/quickjs-pending-ops.js > processHookDisposeOp');
   }
 }
 
@@ -5756,7 +5756,7 @@ for (const [file, title, answersRun] of [
 // rate events in a batch and commits nothing behind an outcome it refuses.
 // On another World it waits for the outcome's answer.
 {
-  const RATE_SOURCE = '@workflow/core 5.13.0 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)';
+  const RATE_SOURCE = '@workflow/core 5.13.2 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)';
   const rateEvent = (r) => callEvent('rate_created', rateData, r, 10);
   const acquired = (r) => event('rate_acquired', { key: 'api', limit: 5, periodMs: 60_000, expiresAt: NOW + HOUR }, NOW, r);
   // The delivery up to the rate limit call: the first step's outcome is on
@@ -5855,7 +5855,7 @@ for (const [file, title, answersRun] of [
   v.answer(b, batchResult([acquired(r1), acquired(r2)]));
   v.replay(resumed({ type: 'rateAcquired', at: NOW, rateId: r1 }, { type: 'rateAcquired', at: NOW, rateId: r2 }));
   completeRun(v, 4, 4);
-  v.write('@workflow/core 5.13.0 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)');
+  v.write('@workflow/core 5.13.2 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)');
 }
 
 // The replay budget or the inline window runs out while a write is on the
@@ -5863,7 +5863,7 @@ for (const [file, title, answersRun] of [
 // its VM, and hands off before it decides more; its node orchestrator checks
 // them only before a replay, so a workflow that waits just suspends.
 {
-  const QJS_LOOP = '@workflow/core 5.13.0 runtime/quickjs-entrypoint.js > executeQuickJSWorkflow (the inline loop, budget_exhausted_requeue, deadline_handoff)';
+  const QJS_LOOP = '@workflow/core 5.13.2 runtime/quickjs-entrypoint.js > executeQuickJSWorkflow (the inline loop, budget_exhausted_requeue, deadline_handoff)';
   const quickjs = { executionContext: { workflowVm: 'quickjs' } };
   const qjsStart = () => deliveryStart({ limits: {}, workflowVms: ['node', 'quickjs'] });
   const log = [runCreated(), runStarted()];

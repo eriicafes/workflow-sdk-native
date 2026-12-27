@@ -1,6 +1,6 @@
 {
   "name": "a wake that finds the log at the recorded position is acknowledged after one read",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "a start hook candidate's first delivery starts the run without reading it, and a refusal of that start acknowledges its message",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > orchestrate (startHookFirstDelivery); runtime/start-hook-delivery.js ackRefusedStartHookCandidate",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > orchestrate (startHookFirstDelivery); runtime/start-hook-delivery.js ackRefusedStartHookCandidate",
   "kind": "delivery",
   "host": {
     "registry": {

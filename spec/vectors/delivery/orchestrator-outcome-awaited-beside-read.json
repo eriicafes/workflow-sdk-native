@@ -1,6 +1,6 @@
 {
   "name": "an awaited outcome made while the log's tail is read is written at once, and the workflow goes on once both are answered",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); runtime/spec9/delivery.js > loadAfter, foldReadIntoLog; runtime/spec9/speculative-placement.js > foldReadEvents",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead); runtime/spec9/delivery.js > loadAfter, foldReadIntoLog; runtime/spec9/speculative-placement.js > foldReadEvents",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "a write answered without its payloads takes the payloads it sent, and the workflow replays them",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js in-band-writer.js > withWrittenEventData",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js in-band-writer.js > withWrittenEventData",
   "kind": "delivery",
   "host": {
     "registry": {

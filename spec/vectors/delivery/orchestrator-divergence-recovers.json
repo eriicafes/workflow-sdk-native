@@ -1,6 +1,6 @@
 {
   "name": "a replay that diverges replays again from a fresh read",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > replay recovery (maxRecoveryReplays)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > replay recovery (maxRecoveryReplays)",
   "kind": "delivery",
   "host": {
     "registry": {

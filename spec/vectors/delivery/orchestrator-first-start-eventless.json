@@ -1,6 +1,6 @@
 {
   "name": "a first delivery whose run_started a World answers with the run alone replays from the creation it holds, the start joining no log",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > startTurbo, absorbWrite; the SDK's Postgres World answers a running run's run_started without its event",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > startTurbo, absorbWrite; the SDK's Postgres World answers a running run's run_started without its event",
   "kind": "delivery",
   "host": {
     "registry": {

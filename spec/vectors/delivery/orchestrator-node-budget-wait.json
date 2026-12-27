@@ -1,6 +1,6 @@
 {
   "name": "a node run whose replay budget runs out while its wait is recorded suspends: the budget is checked before a replay",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runSpec9Delivery (replayBudget.isExhausted); @workflow/core 5.13.0 runtime/replay-budget.js > ReplayBudget, handleReplayBudgetExhausted",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runSpec9Delivery (replayBudget.isExhausted); @workflow/core 5.13.2 runtime/replay-budget.js > ReplayBudget, handleReplayBudgetExhausted",
   "kind": "delivery",
   "host": {
     "registry": {

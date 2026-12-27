@@ -1,6 +1,6 @@
 {
   "name": "rate limit calls made at once go out in one batch, and the next write follows the slots it took",
-  "source": "@workflow/core 5.13.0 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/in-band-writer.js > InBandWriter (writeRate, sendGroup)",
   "kind": "delivery",
   "host": {
     "registry": {

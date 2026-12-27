@@ -1,6 +1,6 @@
 {
   "name": "a recorded attribute write that allowed reserved keys diverges from one that does not",
-  "source": "@workflow/core 5.13.0 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set) (allowReservedAttributes)",
+  "source": "@workflow/core 5.13.2 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set) (allowReservedAttributes)",
   "kind": "delivery",
   "host": {
     "registry": {

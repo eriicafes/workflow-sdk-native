@@ -1,6 +1,6 @@
 {
   "name": "a hook payload in a slot the declarations skipped is replayed before the delivery acknowledges",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runWorkflowDelivery (suspend: an event that landed after the VM decided is replayed now, rather than left to its own wake)",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runWorkflowDelivery (suspend: an event that landed after the VM decided is replayed now, rather than left to its own wake)",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "an oversized attribute write the log already holds still replays",
-  "source": "@workflow/core 5.13.0 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set) (persisted)",
+  "source": "@workflow/core 5.13.2 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set) (persisted)",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -1,6 +1,6 @@
 {
   "name": "an orchestrator of a finished run is acknowledged",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runWorkflowDelivery",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runWorkflowDelivery",
   "kind": "delivery",
   "host": {
     "registry": {

@@ -183,7 +183,7 @@ mod tests {
             }
         );
         assert_eq!(
-            run_formats("5.13.0", ""),
+            run_formats("5.13.2", ""),
             RunFormats {
                 encrypted: true,
                 gzip: true,
@@ -206,8 +206,8 @@ mod tests {
 
     #[test]
     fn chooses_the_compression_a_run_reads() {
-        let gzip = run_formats("5.13.0", "");
-        let zstd = run_formats("5.13.0", "24.0.0");
+        let gzip = run_formats("5.13.2", "");
+        let zstd = run_formats("5.13.2", "24.0.0");
         assert_eq!(compression_for(4, zstd, Codec::Zstd), Compression::None);
         assert_eq!(
             compression_for(9, RunFormats::default(), Codec::Zstd),

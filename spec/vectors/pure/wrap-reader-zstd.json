@@ -1,6 +1,6 @@
 {
   "name": "a run whose Node.js has zstd reads zstd",
-  "source": "@workflow/core 5.13.0 capabilities.js > getRunCapabilities, getCompressionMode; runtime/resume-hook.js > resumeHook",
+  "source": "@workflow/core 5.13.2 capabilities.js > getRunCapabilities, getCompressionMode; runtime/resume-hook.js > resumeHook",
   "kind": "pure",
   "call": {
     "type": "wrap",
@@ -9,7 +9,7 @@
     "codec": "zstd",
     "entropy": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
     "reader": {
-      "workflowCoreVersion": "5.13.0",
+      "workflowCoreVersion": "5.13.2",
       "nodeVersion": "24.12.0"
     }
   },

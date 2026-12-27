@@ -1,6 +1,6 @@
 {
   "name": "long strings a hook payload or the run input holds",
-  "source": "@workflow/core 5.13.0 and devalue 6.0.4",
+  "source": "@workflow/core 5.13.2 and devalue 6.0.4",
   "ops": [
     {
       "op": "context",

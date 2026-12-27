@@ -1,6 +1,6 @@
 {
   "name": "an orchestrator whose write the fence refuses waits for its message again",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runSpec9Delivery (exit superseded); go-workflow worlds/core runtime_test.go TestSupersededFlowAsksForItsMessageAgain, TestSupersededFlowReplaysInsteadOfDuplicatingDeclarations, TestConcurrentFlowsOfARunKeepOneWriter",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > runSpec9Delivery (exit superseded); go-workflow worlds/core runtime_test.go TestSupersededFlowAsksForItsMessageAgain, TestSupersededFlowReplaysInsteadOfDuplicatingDeclarations, TestConcurrentFlowsOfARunKeepOneWriter",
   "kind": "delivery",
   "host": {
     "registry": {

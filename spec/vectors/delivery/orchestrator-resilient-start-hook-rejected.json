@@ -1,6 +1,6 @@
 {
   "name": "a start hook candidate the World refuses never becomes a run, and its message is acknowledged",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > orchestrate; runtime/start-hook-delivery.js ackRefusedStartHookCandidate",
+  "source": "@workflow/core 5.13.2 runtime/spec9/delivery.js > orchestrate; runtime/start-hook-delivery.js ackRefusedStartHookCandidate",
   "kind": "delivery",
   "host": {
     "registry": {

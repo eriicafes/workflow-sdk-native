@@ -1,6 +1,6 @@
 {
   "name": "a step running when its run ended may still finish",
-  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: step ordering guards, terminal run",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow ae9b029) > create: step ordering guards, terminal run",
   "kind": "world",
   "script": [
     {
