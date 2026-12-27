@@ -463,6 +463,13 @@ impl World for LocalWorld {
 }
 
 impl crate::worlds::Queue for LocalWorld {
+    /// The deployment runs are recorded with, `dpl_local@<version>`. A run
+    /// whose creation was lost is created from its message only when that
+    /// names a deployment.
+    fn get_deployment_id(&self) -> String {
+        concat!("dpl_local@", env!("CARGO_PKG_VERSION")).to_owned()
+    }
+
     crate::worlds::queue_calls!();
 }
 

@@ -89,6 +89,58 @@ async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
     workflow::worlds::World::close(&world).await.unwrap();
 }
 
+/// A run whose creation failed while its message was queued is created from
+/// the message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_is_created_from_its_first_message() {
+    use workflow::worlds::{Queue, QueueInput, RunsGetInput, Storage};
+    use workflow_sdk_rs_core::protocol::ids::RunId;
+    use workflow_sdk_rs_core::protocol::queue::{QueueOptions, RunInput, WorkflowInvokePayload};
+
+    let dir = data_dir("resilient");
+    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
+    let client = Client::new(world.clone());
+    let started = client.start(greet, "eve".to_owned()).await.unwrap();
+    let run_id = RunId(started.run_id().to_owned());
+    let input = RunsGetInput {
+        run_id: run_id.clone(),
+        ..Default::default()
+    };
+    let run = world.runs().get(input).await.unwrap();
+
+    // The same start of a run the World doesn't have.
+    let run_id = RunId(format!("{}0000", &run_id.0[..run_id.0.len() - 4]));
+    let message = WorkflowInvokePayload {
+        run_id: run_id.clone(),
+        run_input: Some(RunInput {
+            input: run.input.unwrap(),
+            deployment_id: world.get_deployment_id(),
+            workflow_name: run.workflow_name.clone(),
+            spec_version: run.spec_version,
+            ..RunInput::default()
+        }),
+        ..WorkflowInvokePayload::default()
+    };
+    let queued = QueueInput {
+        queue_name: format!("__wkf_workflow_{}", run.workflow_name),
+        message: QueuePayload::Invoke(Box::new(message)),
+        opts: QueueOptions::default(),
+    };
+    world.queue(queued).await.unwrap();
+    let created = client.get_run::<String>(&run_id.0);
+    let output = async {
+        loop {
+            match created.return_value().await {
+                Ok(output) => break output,
+                Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    };
+    let output = tokio::time::timeout(Duration::from_secs(10), output).await;
+    assert_eq!(output.unwrap(), "HELLO EVE!");
+    workflow::worlds::World::close(&world).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn start_options_are_set_on_the_created_run() {
     use workflow::worlds::{HooksGetByTokenInput, RunsGetInput, Storage};
