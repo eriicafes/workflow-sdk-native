@@ -5808,6 +5808,17 @@ for (const [file, title, answersRun] of [
     v.answer(c, eventResult(acquired(r)));
     goesOn(v, r);
   }
+  // The World doesn't say how many slots the batch took: the refused call's
+  // counts, as the World seals it.
+  {
+    const { v, s2, r, start2, done2 } = upToCall('orchestrator-rate-behind-outcome-invalid', "a rate limit call the World refuses in an outcome's batch fails the run, in the slot after the refused one", true);
+    // At the slots the core placed them at ahead of the answer.
+    const at = (slot, e) => ({ ...e, eventId: `evnt_${String(slot).padStart(26, '0')}` });
+    const [b] = v.calls(call.batch([start2, done2, rateEvent(r)], 4, 4));
+    v.answer(b, ok({ eventBatch: { results: [ok({ event: at(5, inlineStarted(s2)) }), ok({ event: at(6, event('step_completed', done2.data, NOW, s2)) }), { err: { code: 'invalid_argument', sentinel: 'WorkflowWorldError', message: 'key too long', status: 400 } }] } }));
+    await failWith(v, fatalOf('experimental_rateLimit() failed World validation: key too long', worldError('key too long', 400)), 6, 7);
+    v.write(RATE_SOURCE);
+  }
   {
     const { v, s2, r, start2, done2 } = upToCall('orchestrator-rate-behind-outcome-refused', "a refused outcome refuses the rate limit call in its batch, and the delivery ends as a refused outcome write ends it", true);
     v.stopAhead({ disabled: false });

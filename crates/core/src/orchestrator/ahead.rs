@@ -1021,22 +1021,7 @@ impl OrchestratorDelivery {
             Ok(WorldResult::Event(result)) if sent == 1 => {
                 (vec![Ok(*result)], Vec::new(), false, None)
             }
-            Ok(WorldResult::EventBatch(mut batch)) if batch.results.len() == sent + joined => {
-                if joined > 0 {
-                    // The rate limit calls' part of the answer counts their
-                    // own slots; the rest is the group's.
-                    let total =
-                        (batch.allocated).unwrap_or_else(|| self.batch_allocated(&batch.results));
-                    let results = batch.results.split_off(sent);
-                    let allocated = self.batch_allocated(&results).min(total);
-                    batch.allocated = Some(total - allocated);
-                    self.channel.joined_answer = Some(EventBatchResult {
-                        results,
-                        events: Vec::new(),
-                        has_more: false,
-                        allocated: Some(allocated),
-                    });
-                }
+            Ok(WorldResult::EventBatch(batch)) if batch.results.len() == sent + joined => {
                 (batch.results, batch.events, batch.has_more, batch.allocated)
             }
             Ok(_) => {
@@ -1053,7 +1038,22 @@ impl OrchestratorDelivery {
         }
         let mut pending = self.log.take_last(sent + self.channel.pending());
         let rest = pending.split_off(sent);
-        self.in_band += allocated.unwrap_or_else(|| self.batch_allocated(&results));
+        // Counted once the log no longer holds the group's own events.
+        let mut allocated = allocated.unwrap_or_else(|| self.batch_allocated(&results));
+        if joined > 0 {
+            // The rate limit calls' part of the answer counts their own slots;
+            // the rest is the group's.
+            let results = results.split_off(sent);
+            let theirs = self.batch_allocated(&results).min(allocated);
+            allocated -= theirs;
+            self.channel.joined_answer = Some(EventBatchResult {
+                results,
+                events: Vec::new(),
+                has_more: false,
+                allocated: Some(theirs),
+            });
+        }
+        self.in_band += allocated;
         let failure = self.check_group(&group, &results, &reported, has_more);
         let own: HashSet<EventId> = results
             .iter()
