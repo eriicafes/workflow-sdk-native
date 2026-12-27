@@ -749,7 +749,7 @@ impl StepDelivery {
         }
         let attempt = starts + 1;
         if let Some(lost) =
-            crate::orchestrator::locks::lost_lock_at_retry(&self.events, &self.step_id.0, now)
+            crate::orchestrator::locks::lost_lock_at_retry(self.events.iter(), &self.step_id.0, now)
         {
             return Decision::Fail {
                 attempt,
@@ -1108,6 +1108,7 @@ impl StepDelivery {
         }
         let invocation = StepInvocation {
             awaits_run_start: false,
+            state_records: false,
             run,
             step_id: self.step_id.clone(),
             step_name: self.step_name.clone(),

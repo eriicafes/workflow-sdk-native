@@ -365,7 +365,14 @@ impl OrchestratorDelivery {
                         hook.id.0.clone(),
                         now,
                     );
-                    let call = self.create_event(event);
+                    let mut call = self.create_event(event);
+                    let creates = writes.pass.hooks.iter();
+                    if creates.filter(|hook| hook.create.is_some()).count() == 1
+                        && let WorldCall::EventsCreate(create) = &mut call
+                    {
+                        create.options.since_cursor = self.log.cursor.clone();
+                        self.since_cursor = self.log.cursor.clone();
+                    }
                     self.state = State::WriteHooks(Box::new(writes));
                     return Action::Effects(vec![call]);
                 }

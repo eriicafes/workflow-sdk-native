@@ -272,7 +272,10 @@ impl OrchestratorDelivery {
             } else if completion && pass.children.observes(&id) {
                 seen.observed_hooks += 1;
                 true
-            } else if token == self.completion_token() && !self.sandboxed() {
+            } else if token == self.completion_token()
+                && !self.sandboxed()
+                && !self.start.awaits_runs
+            {
                 false
             } else {
                 match observed {
@@ -334,7 +337,11 @@ impl OrchestratorDelivery {
                     data.token.clone(),
                     system(&data.token, data.is_system),
                 )),
-                EventKind::HookDisposed(_) | EventKind::HookConflict(_) => {
+                // Of one that ended under the replay, the workflow has yet
+                // to know.
+                EventKind::HookDisposed(_) | EventKind::HookConflict(_)
+                    if pass.seen.contains(&event.event_id) =>
+                {
                     open.retain(|(hook, ..)| hook != id);
                 }
                 // An abort controller's hook ends with its abort.
@@ -587,6 +594,8 @@ impl OrchestratorDelivery {
         run: InlineRun,
         outcome: StepOutcome,
     ) {
+        let decided = run.decided;
+        let now = decided.map_or(now, |(at, _)| at);
         let kind = match self.attempt_result(now, &run, outcome) {
             AttemptResult::Completed(output) => {
                 let output = self.write_inline_output(&run, output);
@@ -613,19 +622,22 @@ impl OrchestratorDelivery {
         };
         let event = self.new_event(kind, run.id.0.clone(), now);
         let context = run.ahead.unwrap_or_default();
-        self.write_ahead(now, vec![event], false, *context);
+        let mark = decided.and_then(|(_, mark)| mark);
+        self.write_ahead(now, vec![event], false, *context, mark);
     }
 
     /// Writes `events`, which the workflow or the delivery decided at a
-    /// boundary that observed `seen`, ahead of their commit.
+    /// boundary that observed `seen`, ahead of their commit. They carry the
+    /// mark `decided`, or that of the log as it is now.
     pub(super) fn write_ahead(
         &mut self,
         now: Timestamp,
         mut events: Vec<NewEvent>,
         creation: bool,
         seen: Observation,
+        decided: Option<u64>,
     ) {
-        let mark = self.consumed_through_now(&events, creation);
+        let mark = decided.or_else(|| self.consumed_through_now(&events, creation));
         if creation {
             for event in &events {
                 self.created_ahead.insert(event.correlation_id.clone());
@@ -772,6 +784,11 @@ impl OrchestratorDelivery {
         error: &WorldError,
         attempt: Attempt,
     ) -> Option<i64> {
+        // Past the most deliveries the SDK writes the run's end outside its
+        // in-band writer: a failure is the queue's to deliver again.
+        if self.past_max_deliveries.is_some() {
+            return None;
+        }
         if !resend::answers(error) {
             self.world_errors.errors += 1;
             self.world_errors.seen = true;
@@ -973,7 +990,7 @@ impl OrchestratorDelivery {
                     // A World that records the creating `run_started` as the
                     // creation wrote it at the slot the log holds the
                     // creation at: the two replay alike.
-                    if start && self.log.holds(&event) {
+                    if start && (event.event_id.0.is_empty() || self.log.holds(&event)) {
                         continue;
                     }
                 }
@@ -1501,19 +1518,25 @@ impl OrchestratorDelivery {
     /// the delivery created the step ahead. `None` without speculative
     /// decisions, when no write carries one.
     fn consumed_through_now(&mut self, events: &[NewEvent], creation: bool) -> Option<u64> {
+        let outcome = events.first().filter(|_| !creation);
+        self.consumed_through_of(outcome.map_or("", |event| &event.correlation_id))
+    }
+
+    /// The mark of the outcome of `step`, or of a creation when empty, as
+    /// [`Self::consumed_through_now`] has it.
+    pub(super) fn consumed_through_of(&mut self, step: &str) -> Option<u64> {
         if !self.speculative_decisions() {
             return None;
         }
-        let start = events
-            .first()
-            .filter(|event| !creation && !self.created_ahead.contains(&event.correlation_id))
-            .and_then(|event| {
+        let start = Some(step)
+            .filter(|step| !step.is_empty() && !self.created_ahead.contains(*step))
+            .and_then(|step| {
                 self.log
                     .events
                     .iter()
                     .rev()
                     .find(|known| {
-                        known.correlation_id == event.correlation_id
+                        known.correlation_id == step
                             && matches!(known.kind, EventKind::StepStarted(_))
                             && self.own.contains(&known.event_id)
                     })
@@ -1644,6 +1667,9 @@ impl OrchestratorDelivery {
             return None;
         }
         self.resume_budget(now);
+        if let Some(action) = self.settle_fan_out() {
+            return Some(action);
+        }
         Some(if blocked {
             self.write_next_outcome(now)
         } else if self.reload_log {

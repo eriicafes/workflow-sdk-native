@@ -14,6 +14,9 @@ pub(super) struct Conflicts {
     refused: BTreeMap<String, String>,
     /// Those a read did not find.
     open: BTreeMap<String, String>,
+    /// Those the pass's own read did not find, whose messages wait for the
+    /// next pass or the delivery's end.
+    missed: HashSet<String>,
     /// Where the log in hand ended when the first of them was refused.
     since: Option<Option<String>>,
     /// Whether the delivery read once more as it ends.
@@ -56,7 +59,15 @@ impl OrchestratorDelivery {
     /// Reports whether the step's creation was refused and its message is
     /// still owed.
     pub(super) fn conflict_open(&self, id: &str) -> bool {
-        self.conflicts.open.contains_key(id) && !self.queued.contains(id)
+        self.conflicts.open.contains_key(id)
+            && !self.conflicts.missed.contains(id)
+            && !self.queued.contains(id)
+    }
+
+    /// Has the next pass send the messages of the creations the log in hand
+    /// turns out to hold.
+    pub(super) fn retry_missed_creations(&mut self) {
+        self.conflicts.missed.clear();
     }
 
     /// Reads the log for the creations the pass's writes were refused.
@@ -208,6 +219,7 @@ impl OrchestratorDelivery {
         .with("correlationIds", JsonValue::Array(ids))
         .with("count", refused.len());
         self.log(record);
+        self.conflicts.missed.extend(refused.keys().cloned());
         self.conflicts.open.extend(refused);
     }
 

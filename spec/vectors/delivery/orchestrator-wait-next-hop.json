@@ -1,5 +1,5 @@
 {
-  "name": "the delivery of an intermediate hop only queues the next hop",
+  "name": "the delivery of an intermediate hop reads the run and queues the next hop",
   "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > continueWaitHop; go-workflow worlds/core timers.go continueWaitHop",
   "kind": "delivery",
   "start": {
@@ -52,6 +52,44 @@
             "type": "worldCall",
             "id": 1,
             "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "ok": {
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 9,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 2,
+            "call": {
               "method": "queue.queue",
               "input": {
                 "queueName": "__wkf_workflow_order",
@@ -82,7 +120,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 1,
+            "id": 2,
             "result": {
               "ok": {
                 "queued": {}
@@ -101,7 +139,19 @@
             "attributes": {
               "workflow.noop_delivery": true,
               "workflow.noop_delivery.reason": "hop"
-            }
+            },
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Wait timer hop; sending the next hop",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "delaySeconds": 3600,
+                  "intermediate": true
+                }
+              }
+            ]
           }
         ]
       }

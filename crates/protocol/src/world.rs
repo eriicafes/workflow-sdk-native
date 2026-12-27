@@ -175,6 +175,12 @@ pub struct EventsCreateOptions {
     /// in-band write, the events in the slots it skipped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_count: Option<u64>,
+    /// The cursor of a page of `events.list` the writer read up to. The
+    /// result then carries the events after it, the write's own among them,
+    /// and the cursor past them, so the writer reads nothing more. Advisory:
+    /// a World may answer without them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_cursor: Option<String>,
     /// Makes the write in-band: one the run's orchestrator makes, which the
     /// World fences with `expected_seq_in_band`. An out-of-band write is
     /// never refused.
@@ -332,6 +338,10 @@ pub struct EventResult {
     /// The writer reads the log before relying on it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub has_more: bool,
+    /// The cursor past the last of `events`, when they are a `run_started`'s
+    /// preload or the events after the writer's `since_cursor`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
     /// The run after the write, when the World answers with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Run>,

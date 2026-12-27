@@ -402,6 +402,29 @@
       "turn": {
         "actions": [
           {
+            "type": "log",
+            "records": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 4,
+                  "executionMode": "replay"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Waiting in process for a rate limit slot",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "waitMs": 3015
+                }
+              }
+            ]
+          },
+          {
             "type": "timer",
             "id": 7,
             "at": 1742984116076
@@ -421,6 +444,19 @@
       },
       "turn": {
         "actions": [
+          {
+            "type": "log",
+            "records": [
+              {
+                "level": "debug",
+                "message": "In-process rate limit wait ended early",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "waitedMs": 1000
+                }
+              }
+            ]
+          },
           {
             "type": "worldCall",
             "id": 8,
@@ -544,7 +580,7 @@
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000259",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000262",
                     "eventType": "run_completed",
                     "data": {
                       "output": "ZGV2bFsxXQ=="
@@ -583,16 +619,6 @@
               }
             ],
             "logs": [
-              {
-                "level": "debug",
-                "message": "Starting workflow execution",
-                "attributes": {
-                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "loopIteration": 1,
-                  "eventCount": 4,
-                  "executionMode": "replay"
-                }
-              },
               {
                 "level": "debug",
                 "message": "Starting workflow execution",

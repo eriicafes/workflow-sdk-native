@@ -194,6 +194,7 @@ impl OrchestratorDelivery {
             start_hook_bound: false,
             divergence: None,
             observed: None,
+            holds_hook: false,
             late: 0,
             taken: indexes
                 .iter()
@@ -360,6 +361,7 @@ impl OrchestratorDelivery {
         match &event.kind {
             EventKind::StepCompleted(_) | EventKind::StepFailed(_) => {
                 let read = match self.declared_step(&id) {
+                    _ if self.start.awaits_runs => ChildJob::None,
                     Some(READ_FINISHED_RUNS_STEP) => ChildJob::Own,
                     Some(READ_RETURN_VALUE_STEP) => match pass.children.job(&id) {
                         ChildJob::Value(await_id) => ChildJob::Value(await_id),
@@ -410,7 +412,7 @@ impl OrchestratorDelivery {
             | EventKind::HookReceived(_)
             | EventKind::HookDisposed(_) => {
                 let token = self.hook_token(&id).unwrap_or_default();
-                if token == self.completion_token() {
+                if token == self.completion_token() && !self.start.awaits_runs {
                     return Ok(Classified::Own(match &event.kind {
                         EventKind::HookCreated(_) => OwnJob::HookCreated,
                         EventKind::HookConflict(_) => OwnJob::HookConflict,
@@ -492,9 +494,12 @@ impl OrchestratorDelivery {
         })
     }
 
-    /// Reports whether the log holds the workflow's child-run completion
-    /// hook.
+    /// Reports whether the log holds the child-run completion hook the core
+    /// waits for runs with.
     fn holds_completion_hook(&self) -> bool {
+        if self.start.awaits_runs {
+            return false;
+        }
         let own = self.completion_token();
         self.log.events.iter().any(|event| match &event.kind {
             EventKind::HookCreated(data) => data.token == own,

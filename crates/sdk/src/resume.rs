@@ -468,6 +468,7 @@ mod world_tests {
                             }),
                             events: Vec::new(),
                             has_more: false,
+                            cursor: None,
                             run: None,
                             step: None,
                             hook: None,

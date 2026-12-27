@@ -683,6 +683,7 @@ fn event_result(event: Event) -> EventResult {
         event: Some(event),
         events: Vec::new(),
         has_more: false,
+        cursor: None,
         run: None,
         step: None,
         hook: None,

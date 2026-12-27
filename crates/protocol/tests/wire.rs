@@ -258,6 +258,7 @@ fn world_calls_name_their_rpc_method() {
         options: EventsCreateOptions {
             in_band: true,
             expected_seq_in_band: Some(3),
+            since_cursor: Some("evnt_00000000000000000000000003".into()),
             ..Default::default()
         },
     }));
@@ -388,6 +389,7 @@ fn worker_messages_round_trip() {
             ..Default::default()
         }),
         frozen_identity: true,
+        awaits_runs: true,
         capabilities: Default::default(),
         spec_version: Some(11),
         methods: vec!["events.createBatch".into()],
@@ -605,6 +607,7 @@ fn worker_messages_round_trip() {
                     ..Default::default()
                 })),
                 awaits_run_start: true,
+                state_records: true,
             }),
             Action::RunStarted,
             Action::CancelCall { id: ActionId(7) },
@@ -934,6 +937,7 @@ fn rate_limits_and_locks_round_trip() {
         event: Some(step_created_event()),
         events: Vec::new(),
         has_more: false,
+        cursor: Some("evnt_00000000000000000000000004".into()),
         run: None,
         step: None,
         hook: None,

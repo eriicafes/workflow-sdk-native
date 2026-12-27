@@ -28,7 +28,9 @@ use crate::protocol::ids::{EventId, HookId, StepId, WaitId};
 use crate::protocol::payload::Payload;
 use crate::protocol::sandbox::{SandboxOperation, SandboxResult, WorkflowVm};
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{InlinePolicy, LogLevel, LogRecord};
+use crate::protocol::worker::{
+    CHILD_RUN_COMPLETION_TOKEN_PREFIX, InlinePolicy, LogLevel, LogRecord,
+};
 use crate::seed::RunSeed;
 
 impl OrchestratorDelivery {
@@ -180,6 +182,10 @@ impl OrchestratorDelivery {
             ..
         } = &result
         {
+            pass.holds_hook = hooks.iter().any(|hook| {
+                !hook.disposed
+                    && (hook.observed || !hook.token.starts_with(CHILD_RUN_COMPLETION_TOKEN_PREFIX))
+            });
             pass.observed = Some(
                 hooks
                     .iter()
@@ -267,6 +273,7 @@ impl OrchestratorDelivery {
             start_hook_bound: false,
             divergence: None,
             observed: None,
+            holds_hook: false,
             late: 0,
             taken: Vec::new(),
             seen: self

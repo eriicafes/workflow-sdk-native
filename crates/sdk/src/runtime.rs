@@ -24,7 +24,7 @@ use workflow_sdk_rs_core::protocol::worker::{
     ReplayResult, RunEnded, RunMemory, StepInvocation, StepOutcome,
 };
 use workflow_sdk_rs_core::protocol::world::{
-    EventBatchResult, EventResult, WorldCall, WorldError, WorldResult,
+    EventBatchResult, EventResult, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use workflow_sdk_rs_core::session::Session as Machine;
 
@@ -298,6 +298,7 @@ fn committed(commit: StoreCommit) -> Vec<WorldResult> {
                 event: Some(event),
                 events: Vec::new(),
                 has_more: false,
+                cursor: None,
                 step: None,
                 hook: None,
                 wait: None,
@@ -377,6 +378,7 @@ impl Runtime {
             workflow_vm: None,
             quickjs: None,
             frozen_identity: true,
+            awaits_runs: false,
             capabilities: Some(self.capabilities()),
             spec_version: Some(self.world.spec_version()),
             methods: features.methods(),
@@ -716,11 +718,26 @@ impl Runtime {
         {
             return Ok(WorldResult::Queued(QueueResult::default()));
         }
-        let result = crate::worlds::call(&*self.world, call).await;
+        let result = crate::worlds::call(&*self.world, call)
+            .await
+            .map_err(contract_error);
         if let (Some(key), Err(_)) = (&once, &result) {
             lock(&self.sent_once).remove(key);
         }
         result
+    }
+}
+
+/// Names an answer the World's client couldn't read as the core knows it:
+/// the World answered, so the call isn't retried.
+fn contract_error(error: WorldError) -> WorldError {
+    match error.sentinel.as_str() {
+        "PARSE_ERROR" | "SCHEMA_VALIDATION" => WorldError {
+            code: WorldErrorCode::InvalidArgument,
+            sentinel: "world_contract".to_owned(),
+            ..error
+        },
+        _ => error,
     }
 }
 

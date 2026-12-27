@@ -472,6 +472,7 @@ impl Events for AppendOnlyWorld {
                 event: Some(event),
                 events: Vec::new(),
                 has_more: false,
+                cursor: None,
                 run: None,
                 step: None,
                 hook: None,

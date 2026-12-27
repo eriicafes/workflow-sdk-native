@@ -311,7 +311,7 @@ test("events.createBatch writes through the World's createBatch and answers its 
 
 test("events.create passes the event's time, consumed slots and options as parameters", async () => {
   let call;
-  const result = { event: { runId, eventId: "evnt_1", createdAt: new Date(createdAt) } };
+  const result = { event: { runId, eventId: "evnt_1", eventType: "wait_completed", createdAt: new Date(createdAt) } };
   const world = {
     events: {
       async create(id, event, params) {
@@ -325,6 +325,16 @@ test("events.create passes the event's time, consumed slots and options as param
   assert.equal(answer.ok.event, result);
   assert.deepEqual(call.event, { eventType: "wait_completed", correlationId: "wait_1", specVersion: 9, eventData: { resumeAt: new Date(createdAt) } });
   assert.deepEqual(call.params, { inBand: true, expectedSeqInBand: 4, occurredAt: new Date(createdAt), consumedThrough: 3 });
+});
+
+test("events.create answers an event the World names nothing of as the one sent", async () => {
+  const world = { events: { async create() { return { event: {} }; } } };
+  const event = { eventType: "wait_completed", correlationId: "wait_1", specVersion: 9, data: { resumeAt: new Date(createdAt) } };
+  const { event: answered } = (await callWorld(world, { method: "events.create", input: { runId, event, options: {} } })).ok.event;
+  assert.equal(answered.eventId, "");
+  assert.equal(answered.runId, runId);
+  assert.equal(answered.eventType, "wait_completed");
+  assert.equal(answered.correlationId, "wait_1");
 });
 
 test("events.create answers without the payloads the World answered as references", async () => {
@@ -348,14 +358,15 @@ test("runs.get answers a run the World doesn't return as not found", async () =>
 });
 
 test("a run_started of a running run passes to the core as the World answers it", async () => {
-  const run = { runId, status: "running", specVersion: 9 };
+  const run = { runId, status: "running", specVersion: 9, workflowName: "order", createdAt: new Date(createdAt), updatedAt: new Date(createdAt) };
   const world = { events: { async create() { return { run, maxEvents: 25000 }; } } };
   const event = { eventType: "run_started", specVersion: 9 };
   assert.deepEqual(await callWorld(world, { method: "events.create", input: { runId, event } }), { ok: { event: { run, maxEvents: 25000 } } });
-  // A run stored without a spec version is a legacy run, as the SDK reads it.
+  // A run stored without a spec version is on record with none, which hands
+  // its messages to no other orchestrator, as the SDK reads it.
   const { specVersion, ...legacy } = run;
   const unversioned = { events: { async create() { return { run: legacy }; } } };
-  assert.deepEqual(await callWorld(unversioned, { method: "events.create", input: { runId, event } }), { ok: { event: { run: { ...legacy, specVersion: 1 } } } });
+  assert.deepEqual(await callWorld(unversioned, { method: "events.create", input: { runId, event } }), { ok: { event: { run: { ...legacy, specVersion: 0 } } } });
   // A World that refuses it with the SDK's code names it.
   const refusing = {
     events: {

@@ -158,6 +158,13 @@ pub struct DeliveryStart {
     /// JavaScript workflow passes on the object it got back from a step.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub frozen_identity: bool,
+    /// Reports that the host's workflow code waits for the runs it started
+    /// itself, with the Workflow SDK's own `child-run-completion.ts`, and
+    /// never sends [`Command::AwaitChildRun`]. The core then hands it the
+    /// events of the completion hook, and of the steps and waits it reads
+    /// the runs with, like any other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaits_runs: bool,
     /// What the World supports: the Workflow SDK World's `capabilities`
     /// object as the World declares it, unset when it declares none. The
     /// core reads it as the SDK does, tolerantly: an unknown key is ignored
@@ -1793,6 +1800,11 @@ pub struct StepInvocation {
     /// resumes) until [`Action::RunStarted`].
     #[serde(default, skip_serializing_if = "is_false")]
     pub awaits_run_start: bool,
+    /// The input is as the run's log holds it, state records included, for
+    /// a run on a sandboxed engine, whose guest keeps the state the records
+    /// refer to: the host reads them, and writes the output's own.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub state_records: bool,
 }
 
 /// A command step code sends while its step runs, naming the step.

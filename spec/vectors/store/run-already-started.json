@@ -71,6 +71,7 @@
         "ok": {
           "event": {
             "allocated": 1,
+            "cursor": "key:evnt_00000000000000000000000002",
             "event": {
               "createdAt": 1742984105076,
               "data": null,
@@ -192,6 +193,7 @@
         "ok": {
           "event": {
             "allocated": 0,
+            "cursor": "key:evnt_00000000000000000000000003",
             "events": [
               {
                 "createdAt": 1742984105076,
@@ -264,6 +266,7 @@
         "ok": {
           "event": {
             "allocated": 0,
+            "cursor": "key:evnt_00000000000000000000000003",
             "events": [
               {
                 "createdAt": 1742984105076,

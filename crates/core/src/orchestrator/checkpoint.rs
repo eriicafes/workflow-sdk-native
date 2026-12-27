@@ -73,6 +73,8 @@ pub(super) struct Checkpoints {
     final_feed: Option<crate::protocol::worker::DeliveryOutcome>,
     /// The delivery handed the workflow its own writes before it ended.
     fed_final: bool,
+    /// The delivery ends on an error, so it captures nothing.
+    threw: bool,
     /// The engine couldn't restore the parked heap the delivery handed it.
     offered_parked: bool,
     /// The delivery loads the run's snapshot only as the SDK does, and
@@ -1098,6 +1100,14 @@ impl OrchestratorDelivery {
         now: Timestamp,
         outcome: &crate::protocol::worker::DeliveryOutcome,
     ) -> Option<Action> {
+        // A delivery that fails or loses the fence throws out of the SDK's
+        // QuickJS orchestrator, which captures nothing then: an earlier
+        // checkpoint of the run stays as it is.
+        self.checkpoint.threw = self.refused_by_fence
+            || matches!(
+                outcome,
+                crate::protocol::worker::DeliveryOutcome::Retry { .. }
+            );
         // The outcomes the workflow took ahead of their write hold the
         // positions the World gave them.
         self.rename_taken();
@@ -1149,6 +1159,7 @@ impl OrchestratorDelivery {
         self.run.as_ref()?;
         if self.engine() != Ok(WorkflowVm::Quickjs)
             || !self.checkpoint.suspended
+            || self.checkpoint.threw
             || self.checkpoint.off
             || self.checkpoint.found_ended
         {

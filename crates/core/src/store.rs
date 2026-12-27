@@ -451,6 +451,7 @@ impl StoreCall {
                 _ => (Vec::new(), false),
             };
             answer = Ok(WorldResult::Event(Box::new(EventResult {
+                cursor: rules::preload_cursor(&events),
                 events,
                 has_more,
                 run: Some(record.run.clone()),
@@ -1038,6 +1039,7 @@ fn empty_event_result() -> EventResult {
         event: None,
         events: Vec::new(),
         has_more: false,
+        cursor: None,
         run: None,
         step: None,
         hook: None,

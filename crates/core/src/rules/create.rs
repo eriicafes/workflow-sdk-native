@@ -76,6 +76,8 @@ pub(crate) struct Created {
     /// skipped over.
     events: Vec<Event>,
     has_more: bool,
+    /// The cursor past the events a `run_started` preloads.
+    cursor: Option<String>,
     /// The slots an in-band write allocated.
     allocated: Option<u64>,
 }
@@ -91,6 +93,7 @@ impl Created {
             event: Some(event),
             events: self.events,
             has_more: self.has_more,
+            cursor: self.cursor,
             run: self.run,
             step: self.step,
             hook: self.hook,
@@ -1101,8 +1104,15 @@ fn preload(tx: &Tx<'_>, created: &mut Created, run_id: &str, params: &Params) ->
     // The slots `preload_read` names.
     let before = u64::from(tx.limits.max_events) + 1;
     created.events = tx.events_between(run_id, 0, before)?;
+    created.cursor = preload_cursor(&created.events);
     created.has_more = tx.top_seq(run_id)? >= before;
     Ok(())
+}
+
+/// The cursor past a preload's events, as the Worlds' `events.list` names it.
+pub(crate) fn preload_cursor(events: &[Event]) -> Option<String> {
+    let last = events.last()?;
+    Some(format!("key:{}", last.event_id.0))
 }
 
 /// The read of a `run_started`'s preload: the run's first `maxEvents`

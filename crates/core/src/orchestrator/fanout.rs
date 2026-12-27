@@ -105,7 +105,13 @@ impl OrchestratorDelivery {
             Ok(()) => self.send_beside(now),
             Err(failure) => {
                 self.fan_out.chunks.clear();
-                self.fan_out.failure.get_or_insert(failure);
+                // As the SDK's delivery, which asks first whether its writer
+                // is superseded, whatever failed before.
+                if self.refused_by_fence {
+                    self.fan_out.failure = Some(failure);
+                } else {
+                    self.fan_out.failure.get_or_insert(failure);
+                }
             }
         }
     }
@@ -115,9 +121,24 @@ impl OrchestratorDelivery {
         self.fan_out.chunk.take()
     }
 
-    /// Takes the answer to a message sent beside the running steps.
-    pub(crate) fn sent_beside(&mut self, now: Timestamp, result: Result<WorldResult, WorldError>) {
+    /// Takes the answer to the messages of `steps` sent beside the running
+    /// steps. Those that failed are owed again.
+    pub(crate) fn sent_beside(
+        &mut self,
+        now: Timestamp,
+        steps: Vec<Option<StepId>>,
+        result: Result<WorldResult, WorldError>,
+    ) {
         self.fan_out.sending -= 1;
+        for (at, step) in steps.iter().enumerate() {
+            let failed = match &result {
+                Ok(WorldResult::QueuedBatch(items)) => items.get(at).is_none_or(Result::is_err),
+                result => result.is_err(),
+            };
+            if let Some(step) = step.as_ref().filter(|_| failed) {
+                self.queued.remove(&step.0);
+            }
+        }
         let sent = self.keeping_state(|this| this.queued(now, std::iter::once(result)));
         if let Err(failure) = sent {
             self.fan_out.failure.get_or_insert(failure);
@@ -150,6 +171,13 @@ impl OrchestratorDelivery {
     /// it.
     pub(super) fn creations_lost(&self) -> bool {
         self.fan_out.lost
+    }
+
+    /// Goes on without the inline outcome whose write waited behind a
+    /// creation batch that failed whole. `None` when the held calls go out.
+    pub(crate) fn drop_held_outcome(&mut self, now: Timestamp) -> Option<Action> {
+        let drops = self.creations_lost() && matches!(self.state, State::InlineOutcome { .. });
+        drops.then(|| self.write_next_outcome(now))
     }
 
     /// How the delivery ends since something it sent beside its inline steps

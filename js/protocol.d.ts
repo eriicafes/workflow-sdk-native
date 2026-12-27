@@ -2008,6 +2008,14 @@ export type DeliveryStart = {
    */
   frozenIdentity?: boolean;
   /**
+   * Reports that the host's workflow code waits for the runs it started
+   * itself, with the Workflow SDK's own `child-run-completion.ts`, and
+   * never sends [`Command::AwaitChildRun`]. The core then hands it the
+   * events of the completion hook, and of the steps and waits it reads
+   * the runs with, like any other.
+   */
+  awaitsRuns?: boolean;
+  /**
    * What the World supports: the Workflow SDK World's `capabilities`
    * object as the World declares it, unset when it declares none. The
    * core reads it as the SDK does, tolerantly: an unknown key is ignored
@@ -2287,6 +2295,11 @@ export type EventResult = {
    */
   hasMore?: boolean;
   /**
+   * The cursor past the last of `events`, when they are a `run_started`'s
+   * preload or the events after the writer's `since_cursor`.
+   */
+  cursor?: string | null;
+  /**
    * The run after the write, when the World answers with it.
    */
   run?: Run | null;
@@ -2389,6 +2402,13 @@ export type EventsCreateOptions = {
    * in-band write, the events in the slots it skipped.
    */
   eventCount?: number | null;
+  /**
+   * The cursor of a page of `events.list` the writer read up to. The
+   * result then carries the events after it, the write's own among them,
+   * and the cursor past them, so the writer reads nothing more. Advisory:
+   * a World may answer without them.
+   */
+  sinceCursor?: string | null;
   /**
    * Makes the write in-band: one the run's orchestrator makes, which the
    * World fences with `expected_seq_in_band`. An out-of-band write is
@@ -6659,6 +6679,12 @@ export type StepInvocation = {
    * resumes) until [`Action::RunStarted`].
    */
   awaitsRunStart?: boolean;
+  /**
+   * The input is as the run's log holds it, state records included, for
+   * a run on a sandboxed engine, whose guest keeps the state the records
+   * refer to: the host reads them, and writes the output's own.
+   */
+  stateRecords?: boolean;
 };
 
 /**

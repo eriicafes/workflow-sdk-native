@@ -1642,6 +1642,12 @@ type DeliveryStart struct {
 	// What the SDK has registered, so the core fails a run or step that
 	// names something unknown without activating the SDK.
 	Registry Registry `cbor:"registry"`
+	// Reports that the host's workflow code waits for the runs it started
+	// itself, with the Workflow SDK's own `child-run-completion.ts`, and
+	// never sends Command::AwaitChildRun. The core then hands it the
+	// events of the completion hook, and of the steps and waits it reads
+	// the runs with, like any other.
+	AwaitsRuns bool `cbor:"awaitsRuns,omitempty"`
 	// The app's absolute public URL, its origin and any base path, which
 	// the run's RunInfo::url is made from; empty when the host has
 	// none.
@@ -1814,6 +1820,9 @@ type EventResult struct {
 	// that converged on an event the log held. When absent, the writer
 	// infers it.
 	Allocated *uint64 `cbor:"allocated,omitempty"`
+	// The cursor past the last of `events`, when they are a `run_started`'s
+	// preload or the events after the writer's `since_cursor`.
+	Cursor *string `cbor:"cursor,omitempty"`
 	// The appended event, or the one already admitted for the same write.
 	// A `run_started` of a run that is already running appends none, and
 	// the World answers with the run, as the Workflow SDK's Worlds do.
@@ -1962,6 +1971,11 @@ type EventsCreateOptions struct {
 	ResumeID *string `cbor:"resumeId,omitempty"`
 	// The hex SHA-256 of the resume's payload.
 	ResumePayloadDigest *string `cbor:"resumePayloadDigest,omitempty"`
+	// The cursor of a page of `events.list` the writer read up to. The
+	// result then carries the events after it, the write's own among them,
+	// and the cursor past them, so the writer reads nothing more. Advisory:
+	// a World may answer without them.
+	SinceCursor *string `cbor:"sinceCursor,omitempty"`
 	// Asks a World that answers a `run_started` with the run's log not to:
 	// the writer reads no log from the answer. Set on the `run_started` a
 	// run's first delivery writes without reading the log, as the SDK's
@@ -4982,6 +4996,10 @@ type StepInvocation struct {
 	// `step.final_scheduling_replay_ms` and `step.latency_optimizations`
 	// before the step's code runs.
 	Latency *StepTelemetry `cbor:"latency,omitempty"`
+	// The input is as the run's log holds it, state records included, for
+	// a run on a sandboxed engine, whose guest keeps the state the records
+	// refer to: the host reads them, and writes the output's own.
+	StateRecords bool `cbor:"stateRecords,omitempty"`
 }
 
 // StepList is a page of a list of items.
@@ -14297,6 +14315,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.FrozenIdentity {
 		n++
 	}
+	if v.AwaitsRuns {
+		n++
+	}
 	if v.Capabilities != nil {
 		n++
 	}
@@ -14379,6 +14400,10 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	if v.FrozenIdentity {
 		e.text("frozenIdentity")
 		e.bool(bool(v.FrozenIdentity))
+	}
+	if v.AwaitsRuns {
+		e.text("awaitsRuns")
+		e.bool(bool(v.AwaitsRuns))
 	}
 	if v.Capabilities != nil {
 		e.text("capabilities")
@@ -14502,6 +14527,8 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 			}
 		case "frozenIdentity":
 			v.FrozenIdentity = d.boolean()
+		case "awaitsRuns":
+			v.AwaitsRuns = d.boolean()
 		case "capabilities":
 			if d.null() {
 				v.Capabilities = nil
@@ -14941,6 +14968,9 @@ func (v *EventResult) fieldCount() int {
 	if v.HasMore {
 		n++
 	}
+	if v.Cursor != nil {
+		n++
+	}
 	if v.Run != nil {
 		n++
 	}
@@ -14990,6 +15020,10 @@ func (v *EventResult) encodeFields(e *encoder) {
 	if v.HasMore {
 		e.text("hasMore")
 		e.bool(bool(v.HasMore))
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
 	}
 	if v.Run != nil {
 		e.text("run")
@@ -15082,6 +15116,14 @@ func (v *EventResult) decodeCBOR(d *decoder) {
 			}
 		case "hasMore":
 			v.HasMore = d.boolean()
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
 		case "run":
 			if d.null() {
 				v.Run = nil
@@ -15321,6 +15363,9 @@ func (v *EventsCreateOptions) fieldCount() int {
 	if v.EventCount != nil {
 		n++
 	}
+	if v.SinceCursor != nil {
+		n++
+	}
 	if v.InBand {
 		n++
 	}
@@ -15355,6 +15400,10 @@ func (v *EventsCreateOptions) encodeFields(e *encoder) {
 	if v.EventCount != nil {
 		e.text("eventCount")
 		e.uint(uint64((*v.EventCount)))
+	}
+	if v.SinceCursor != nil {
+		e.text("sinceCursor")
+		e.text((*v.SinceCursor))
 	}
 	if v.InBand {
 		e.text("inBand")
@@ -15413,6 +15462,14 @@ func (v *EventsCreateOptions) decodeCBOR(d *decoder) {
 				p0 := new(uint64)
 				(*p0) = uint64(d.uint64())
 				v.EventCount = p0
+			}
+		case "sinceCursor":
+			if d.null() {
+				v.SinceCursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.SinceCursor = p0
 			}
 		case "inBand":
 			v.InBand = d.boolean()
@@ -30027,6 +30084,9 @@ func (v *StepInvocation) fieldCount() int {
 	if v.AwaitsRunStart {
 		n++
 	}
+	if v.StateRecords {
+		n++
+	}
 	return n
 }
 
@@ -30058,6 +30118,10 @@ func (v *StepInvocation) encodeFields(e *encoder) {
 	if v.AwaitsRunStart {
 		e.text("awaitsRunStart")
 		e.bool(bool(v.AwaitsRunStart))
+	}
+	if v.StateRecords {
+		e.text("stateRecords")
+		e.bool(bool(v.StateRecords))
 	}
 }
 
@@ -30096,6 +30160,8 @@ func (v *StepInvocation) decodeCBOR(d *decoder) {
 			}
 		case "awaitsRunStart":
 			v.AwaitsRunStart = d.boolean()
+		case "stateRecords":
+			v.StateRecords = d.boolean()
 		default:
 			d.skip()
 		}

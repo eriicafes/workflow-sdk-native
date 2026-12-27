@@ -20,12 +20,17 @@ use super::{
     ENTITY_CONFLICT, OrchestratorDelivery, Pass, QUEUE_DELAY_UNSUPPORTED, State, USER_ERROR,
     fatal_validation, locks, retry_queue,
 };
-use crate::delivery::{Action, delay_seconds};
+use crate::delivery::{Action, delay_seconds, retry, retry_call};
+use crate::protocol::client::ResolveData;
 use crate::protocol::event::{EventKind, WaitCompletedData};
-use crate::protocol::queue::{QueueInput, QueueOptions, WaitContinuation, WorkflowInvokePayload};
+use crate::protocol::queue::{
+    QueueInput, QueueOptions, QueuePayload, WaitContinuation, WorkflowInvokePayload,
+};
 use crate::protocol::time::{Millis, Timestamp};
-use crate::protocol::worker::DeliveryOutcome;
-use crate::protocol::world::{WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldResult};
+use crate::protocol::worker::{DeliveryOutcome, LogLevel, LogRecord};
+use crate::protocol::world::{
+    RunsGetInput, WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldResult,
+};
 
 /// The outcome of a delivery that hands its run to the next delivery of
 /// its message at once.
@@ -84,6 +89,7 @@ impl OrchestratorDelivery {
         self.passes += 1;
         self.wrote_attributes = false;
         self.read_before_park = false;
+        self.retry_missed_creations();
         // The engine is chosen before the workflow is looked up, as the
         // SDK dispatches on it before its engine finds the workflow.
         if let Err(message) = self.engine() {
@@ -264,8 +270,11 @@ impl OrchestratorDelivery {
     /// the timers the delivery owns and acknowledges. A rate limit call due by now is
     /// left to its timer, as the SDK's suspend leaves it: its claim was refused as too early.
     pub(super) fn after_pass(&mut self, now: Timestamp) -> Action {
-        if self.channel_busy() {
+        if self.settles() {
             return self.drain_channel(State::DrainAfterPass);
+        }
+        if let Some(action) = self.fan_out_failed() {
+            return action;
         }
         if self.reload_log || std::mem::take(&mut self.displaced) {
             return self.after_drain(now);
@@ -286,12 +295,12 @@ impl OrchestratorDelivery {
         // A rate limit slot due in a moment is waited for here rather than a
         // whole-second queue delay later. Its timer goes out first, so the
         // run is woken all the same if the delivery stops while it waits.
-        if let Some(until) = self.rate_wait_until(now) {
+        if let Some((slot, until)) = self.rate_wait_until(now) {
             let timers = self.arm_timers(now);
             if timers.is_empty() {
-                return self.wait_until(now, until);
+                return self.wait_for_slot(now, slot, until);
             }
-            self.state = State::ArmBeforeWait { until };
+            self.state = State::ArmBeforeWait { slot, until };
             return Action::Effects(timers);
         }
         // The delivery stays for what the run waits on instead of leaving
@@ -354,6 +363,45 @@ impl OrchestratorDelivery {
         Action::Effects(timers)
     }
 
+    /// Waits in the delivery until `until` for the rate limit slot that is
+    /// free by `slot`.
+    pub(super) fn wait_for_slot(
+        &mut self,
+        now: Timestamp,
+        slot: Timestamp,
+        until: Timestamp,
+    ) -> Action {
+        self.slot_wait = Some((now, slot));
+        let wait = slot.0 - now.0;
+        let record = if self.sandboxed() {
+            LogRecord::new(LogLevel::Debug, "QUICKJS_VM_DIAG")
+                .with("checkpoint", "rate_slot_wait")
+                .with("runId", self.message.run_id.0.clone())
+        } else {
+            LogRecord::new(LogLevel::Debug, "Waiting in process for a rate limit slot")
+                .with("workflowRunId", self.message.run_id.0.clone())
+        };
+        self.log(record.with("waitMs", wait));
+        self.live_logs = true;
+        self.wait_until(now, until)
+    }
+
+    /// Notes that an in-delivery wait for a rate limit slot ended, which the
+    /// SDK's node orchestrator logs when it ends before the slot is free.
+    fn slot_wait_ended(&mut self, now: Timestamp) {
+        let Some((began, slot)) = self.slot_wait.take() else {
+            return;
+        };
+        if now.0 >= slot.0 || self.sandboxed() {
+            return;
+        }
+        let record = LogRecord::new(LogLevel::Debug, "In-process rate limit wait ended early")
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("waitedMs", now.0 - began.0);
+        self.log(record);
+        self.live_logs = true;
+    }
+
     /// Waits in the delivery until `until`. Waiting is not replay work.
     pub(super) fn wait_until(&mut self, now: Timestamp, until: Timestamp) -> Action {
         self.pause_budget(now);
@@ -369,11 +417,13 @@ impl OrchestratorDelivery {
             State::Waiting { until } => {
                 self.resume_budget(now);
                 if log_grew {
+                    self.slot_wait_ended(now);
                     return self.read_after();
                 }
                 if now.0 < until.0 {
                     return self.wait_until(now, until);
                 }
+                self.slot_wait_ended(now);
                 self.begin_pass(now)
             }
             State::RateRetry { wait, rest } => {
@@ -396,10 +446,11 @@ impl OrchestratorDelivery {
     /// nearest slot due within [`Limits::rate_wait`] and before the inline
     /// deadline, or sooner when another wait falls due first, which the run
     /// sees before the call goes ahead, as the SDK's `waitForNearRateSlot`
-    /// waits. `None` when no slot is near.
+    /// waits. Returned after the time the slot is free. `None` when no slot
+    /// is near.
     ///
     /// [`Limits::rate_wait`]: crate::protocol::worker::Limits::rate_wait
-    fn rate_wait_until(&self, now: Timestamp) -> Option<Timestamp> {
+    fn rate_wait_until(&self, now: Timestamp) -> Option<(Timestamp, Timestamp)> {
         let window = self.rate_wait_window();
         if window <= 0 {
             return None;
@@ -415,7 +466,8 @@ impl OrchestratorDelivery {
             })
             .map(|wait| wait.resume_at.0)
             .min()?;
-        let mut until = slot + RATE_SLOT_MARGIN;
+        let slot = slot + RATE_SLOT_MARGIN;
+        let mut until = slot;
         for wait in &open {
             let due = match wait.kind {
                 WaitKind::Rate => continue,
@@ -427,7 +479,7 @@ impl OrchestratorDelivery {
             };
             until = until.min(due.max(now.0));
         }
-        Some(Timestamp(until))
+        Some((Timestamp(slot), Timestamp(until)))
     }
 
     /// When the next of the run's waits falls due, for a delivery that
@@ -879,27 +931,64 @@ impl OrchestratorDelivery {
     }
 }
 
-/// Starts a delivery of an intermediate hop of a wait's timer, which only
-/// queues the next hop.
+/// Starts a delivery of an intermediate hop of a wait's timer, which reads
+/// nothing but the run's status and queues the next hop unless the run ended.
 pub(super) fn continue_hop(machine: &mut OrchestratorDelivery) -> Option<Action> {
-    let continuation = machine.message.wait_continuation.clone()?;
-    let (Some(resume_at), Some(hop_at)) = (continuation.resume_at_ms, continuation.hop_at_ms)
-    else {
-        return None;
-    };
-    let next = machine.wait_timer(
-        &continuation.correlation_id,
-        resume_at,
-        continuation.attempt,
-        Some(hop_at),
-        machine.start.now,
-    );
-    machine.mark_noop("hop");
-    machine.state = State::Hop;
-    Some(Action::Effects(vec![WorldCall::Queue(Box::new(next))]))
+    let continuation = machine.message.wait_continuation.as_ref()?;
+    continuation.resume_at_ms?;
+    continuation.hop_at_ms?;
+    machine.state = State::ReadHopRun;
+    Some(Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
+        run_id: machine.message.run_id.clone(),
+        resolve_data: ResolveData::None,
+    })]))
 }
 
 impl OrchestratorDelivery {
+    /// Queues the next hop of the delivered one's timer once its run is read:
+    /// none when the run ended or is gone.
+    pub(super) fn hop_run_read(
+        &mut self,
+        now: Timestamp,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        match result {
+            Some(Ok(WorldResult::Run(run))) if !run.status.is_terminal() => {}
+            Some(Ok(_)) => return Action::Done(DeliveryOutcome::Ack),
+            Some(Err(error)) if error.sentinel == "run_not_found" => {
+                return Action::Done(DeliveryOutcome::Ack);
+            }
+            Some(Err(error)) => return retry_call("runs.get", &error),
+            None => return retry("runs.get returned no run"),
+        }
+        let continuation = self
+            .message
+            .wait_continuation
+            .clone()
+            .expect("a hop carries its wait");
+        let next = self.wait_timer(
+            &continuation.correlation_id,
+            continuation.resume_at_ms.expect("a hop names its deadline"),
+            continuation.attempt,
+            continuation.hop_at_ms,
+            now,
+        );
+        let intermediate = matches!(
+            &next.message,
+            QueuePayload::Invoke(message)
+                if message.wait_continuation.as_ref().is_some_and(|wait| wait.hop_at_ms.is_some())
+        );
+        let record = LogRecord::new(LogLevel::Debug, "Wait timer hop; sending the next hop")
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("correlationId", continuation.correlation_id)
+            .with("delaySeconds", next.opts.delay_seconds.unwrap_or(0.0))
+            .with("intermediate", intermediate);
+        self.log(record);
+        self.mark_noop("hop");
+        self.state = State::Hop;
+        Action::Effects(vec![WorldCall::Queue(Box::new(next))])
+    }
+
     /// Takes the answers of queue calls. A refused message is retried, as
     /// the SDK retries a failed queue send, unless the World refused it as
     /// due further ahead than its queue reaches

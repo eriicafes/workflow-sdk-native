@@ -86,6 +86,11 @@ pub(super) struct InlineRun {
     pub(super) wrote_to_run: bool,
     /// The attempt's outcome waited for the run-ahead's depth.
     pub(super) capped: bool,
+    /// When the attempt returned while a call of the delivery held its
+    /// outcome's write, and the `consumedThrough` mark the outcome then
+    /// had. The SDK decides an outcome as its body returns, whatever the
+    /// writer waits for.
+    pub(super) decided: Option<(Timestamp, Option<u64>)>,
 }
 
 /// A step as the log records it.
@@ -194,6 +199,7 @@ impl OrchestratorDelivery {
                 ahead: None,
                 wrote_to_run: false,
                 capped: false,
+                decided: None,
             });
         }
         for run in open {
@@ -250,7 +256,12 @@ impl OrchestratorDelivery {
                 );
             }
             if run.attempt > 1 {
-                let lost = super::locks::lost_lock_at_retry(&self.log.events, &run.id.0, now);
+                if self.lacks_retry_locks() {
+                    self.inline_queue.push_front(run);
+                    return self.read_retry_locks(None, self.log.restored as usize);
+                }
+                let events = self.retry_locks.iter().flatten().chain(&self.log.events);
+                let lost = super::locks::lost_lock_at_retry(events, &run.id.0, now);
                 if let Some(lost) = lost {
                     let error = lost.error().to_devalue().into_bytes();
                     return self.write_inline_failure(now, &run, error, false);
@@ -444,6 +455,28 @@ impl OrchestratorDelivery {
         }
     }
 
+    /// Notes that the inline attempt of `step_id` returned. The workflow
+    /// takes no outcome while the host runs it, so one that returns then is
+    /// decided once the workflow yields.
+    pub(crate) fn attempt_returned(&mut self, now: Timestamp, step_id: &StepId) {
+        if matches!(self.state, State::Replaying | State::AwaitingInline { .. }) {
+            return;
+        }
+        let Some(index) = self.running.iter().position(|run| run.id == *step_id) else {
+            return;
+        };
+        let mark = self.consumed_through_of(&step_id.0);
+        self.running[index].decided = Some((now, mark));
+    }
+
+    /// Forgets when the attempts that returned were decided.
+    pub(super) fn undecide(&mut self) {
+        let returned = self.outcomes.iter_mut().map(|(run, _)| run);
+        for run in self.running.iter_mut().chain(returned) {
+            run.decided = None;
+        }
+    }
+
     /// Takes the inline attempts that returned and writes their outcomes.
     pub(crate) fn on_steps(&mut self, now: Timestamp, completed: Vec<StepCompletion>) -> Action {
         debug_assert!(matches!(self.state, State::AwaitingInline { .. }));
@@ -580,7 +613,8 @@ impl OrchestratorDelivery {
                 // A body whose creation was dropped ran outside the log.
                 continue;
             }
-            return self.write_outcome(now, run, outcome);
+            let decided = run.decided.map_or(now, |(at, _)| at);
+            return self.write_outcome(decided, run, outcome);
         }
         // As the SDK writes each attempt's outcome as it returns, behind the
         // writes before it, the outcomes of attempts that returned during
@@ -718,10 +752,14 @@ impl OrchestratorDelivery {
     /// Workflow SDK reads an inline step's input with the replay's: the SDK
     /// gets it without records, and the step's output is written against
     /// what the context then knew. Returns the error the attempt fails with
-    /// when the context lacks what the input refers to.
+    /// when the context lacks what the input refers to. A sandboxed
+    /// engine's guest keeps the state, so its host reads the input.
     pub(super) fn read_inline_input(&mut self, run: &mut InlineRun) -> Result<(), StepOutcome> {
         if let Some(error) = run.unopened.take() {
             return Err(thrown(error));
+        }
+        if self.sandboxed() {
+            return Ok(());
         }
         let Some(text) = run.input.devalue() else {
             return Ok(());
@@ -745,6 +783,9 @@ impl OrchestratorDelivery {
         run: &InlineRun,
         output: EncodedValue,
     ) -> EncodedValue {
+        if self.sandboxed() {
+            return output;
+        }
         let Some(text) = output.devalue() else {
             return output;
         };
@@ -846,6 +887,7 @@ impl OrchestratorDelivery {
             latency: Some(Box::new(step_telemetry(run)))
                 .filter(|telemetry| **telemetry != StepTelemetry::default()),
             awaits_run_start: self.channel.starts_run(),
+            state_records: self.sandboxed(),
         }
     }
 

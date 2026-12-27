@@ -44,8 +44,8 @@ use crate::protocol::world::{
     WorldResult,
 };
 
-pub(crate) use self::create::preload_read;
 use self::create::{Params, create};
+pub(crate) use self::create::{preload_cursor, preload_read};
 pub use self::locks::{has_waiters, next_tick_at};
 use self::tx::{Fail, Overlay, Tx};
 

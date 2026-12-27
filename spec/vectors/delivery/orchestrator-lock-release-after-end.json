@@ -340,6 +340,15 @@
                   "eventCount": 3,
                   "executionMode": "replay"
                 }
+              },
+              {
+                "level": "info",
+                "message": "experimental_lock() release came after the run ended, so its lock was already released",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "correlationId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "message": "lock not held"
+                }
               }
             ]
           }

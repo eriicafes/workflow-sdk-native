@@ -171,6 +171,16 @@ class Vector {
     this.logs = [];
     return this;
   }
+  // The in-delivery wait for a rate limit slot the SDK logs as it begins, and
+  // as it ends early.
+  slotWait(waitMs) { return this.rateLog('Waiting in process for a rate limit slot', { waitMs }); }
+  slotWaitEnded(waitedMs) { return this.rateLog('In-process rate limit wait ended early', { waitedMs }); }
+  rateLog(message, attributes) {
+    this.log({ level: 'debug', message, attributes: { workflowRunId: RUN_ID, ...attributes } });
+    this.turn.actions.push({ type: 'log', records: this.logs });
+    this.logs = [];
+    return this;
+  }
   // The warning the SDK's `recordDivergence` logs through the run's logger
   // as a replay that diverged replays again from a fresh load, its fields as
   // it builds them (`logFields`, undefined ones dropped). On node:vm its
@@ -1366,10 +1376,19 @@ const completeRun = (v, eventCount, seqInBand, recovered = []) => {
   const [w] = idsOf('wait');
   const resumeAt = NOW + 2 * HOUR;
   const hopAt = NOW;
-  const v = new Vector('orchestrator-wait-next-hop', 'the delivery of an intermediate hop only queues the next hop',
-    deliveryStart({ maxQueueDelayMs: HOUR, meta: { messageId: 'msg_hop', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: w, attempt: 0, resumeAtMs: resumeAt, hopAtMs: hopAt } } }));
+  const hop = () => deliveryStart({ maxQueueDelayMs: HOUR, meta: { messageId: 'msg_hop', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: w, attempt: 0, resumeAtMs: resumeAt, hopAtMs: hopAt } } });
+  const read = (name, title, status) => {
+    const v = new Vector(name, title, hop());
+    const [get] = v.calls(call.runsGet());
+    v.answer(get, ok({ run: run({ status }) }));
+    return v;
+  };
+  const v = read('orchestrator-wait-next-hop', 'the delivery of an intermediate hop reads the run and queues the next hop', 'running');
+  v.log({ level: 'debug', message: 'Wait timer hop; sending the next hop', attributes: { workflowRunId: RUN_ID, correlationId: w, delaySeconds: 3600, intermediate: true } });
   queued(v, v.calls(timer(w, resumeAt, { hopAt: hopAt + HOUR })));
   v.done({ type: 'ack' }).write(`${WAIT_SOURCE} > continueWaitHop; ${GW} timers.go continueWaitHop`);
+  read('orchestrator-wait-hop-run-ended', 'the delivery of an intermediate hop of a run that ended queues no other', 'completed')
+    .done({ type: 'ack' }, { attributes: undefined }).write(`${WAIT_SOURCE} > continueWaitHop`);
 }
 
 // A timer hops at the Workflow SDK's 23 h, or the host's
@@ -3047,6 +3066,26 @@ const lockCall = { type: 'lock', key: 'db', concurrency: 1, leaseTtlMs: HOUR };
 const lockData = { key: 'db', concurrency: 1, leaseTtlMs: HOUR, creatorMessageId: MSG };
 const R11 = { specVersion: 11 };
 const slotOf = (slot) => `evnt_${String(slot).padStart(26, '0')}`;
+
+// A hook created alone asks for the log after the cursor in hand: the answer
+// holds its creation and what landed before it, and the read before parking
+// starts after both.
+{
+  const [[h, t]] = drawsOf('hook');
+  const v = new Vector('orchestrator-hook-since-cursor', "a hook created alone asks for the log after the cursor in hand, and the log's next read starts after the answer's events", deliveryStart());
+  readHeld(v, {}, [runCreated(), runStarted()]);
+  v.replay(activation());
+  v.command(createHook(), hookCreated(h, t));
+  v.replayed({ type: 'suspended' });
+  const create = call.create(newEvent('hook_created', { token: t, isWebhook: false }, h), 2, 2);
+  create.input.options.sinceCursor = 'c1';
+  const [c] = v.calls(create);
+  const created = { ...hookCreatedEvent(h, { token: t }, NOW), eventId: slotOf(3) };
+  v.answer(c, ok({ event: { event: created, events: [created], cursor: 'c2' } }));
+  readAfter(v, [], 'c2');
+  v.done({ type: 'ack' }).write(`${HOOK_SOURCE} (hookDeltaCursor)`);
+}
+
 const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
 
 // A rate limit call the World lets through at once replays as acquired.
@@ -3192,6 +3231,8 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   v.answer(d, { err: { code: 'conflict', message: 'lock not held', sentinel: 'lock-not-held' } });
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run({ ...R11, status: 'cancelled' }) }));
+  const { RELEASE_AFTER_RUN_ENDED_MESSAGE } = await import(`${SDK}/@workflow/core/dist/runtime/lock-wake.js`);
+  v.info(RELEASE_AFTER_RUN_ENDED_MESSAGE, { workflowRunId: RUN_ID, correlationId: l, message: 'lock not held' });
   v.done({ type: 'ack' }).write(`${LOCK_SOURCE}; runtime/lock-wake.js > isReleaseAfterRunEnded`);
 }
 
@@ -3338,7 +3379,7 @@ const claimed = (v, r, at, eventCount, held = true) => {
   v.answer(c, eventResult({ ...event('rate_created', { ...rateData, acquireAt }, NOW, r), eventId: slotOf(3) }));
   v.parkRead();
   queued(v, v.calls(timer(r, acquireAt)));
-  v.wait(acquireAt + 15);
+  v.slotWait(acquireAt + 15 - NOW).wait(acquireAt + 15);
   v.woke(acquireAt + 15);
   claimed(v, r, acquireAt + 15, 3);
   v.write(RATE_WAIT_SOURCE);
@@ -3356,16 +3397,17 @@ const claimed = (v, r, at, eventCount, held = true) => {
   v.replayed({ type: 'suspended' });
   readAfter(v, []);
   queued(v, v.calls(timer(r, acquireAt, { attempt: 1 })));
-  v.wait(acquireAt + 15);
+  v.slotWait(3_015).wait(acquireAt + 15);
   v.woke(NOW + 1_000);
   v.wait(acquireAt + 15);
   // The World pushes an event the delivery does not know, but the log's
   // tail read again holds nothing new: the workflow stays blocked.
   v.pushed(NOW + 2_000, [{ ...created, eventId: slotOf(log.length + 1) }]);
+  v.slotWaitEnded(2_000);
   readAfter(v, [], 'c1+');
   v.pass();
   readAfter(v, [], 'c1++');
-  v.wait(acquireAt + 15);
+  v.slotWait(1_015).wait(acquireAt + 15);
   v.woke(acquireAt + 15);
   claimed(v, r, acquireAt + 15, 3);
   v.write(`${RATE_WAIT_SOURCE}; runtime/spec9/live-feed.js > LiveLogFeed`);
@@ -3383,8 +3425,8 @@ const claimed = (v, r, at, eventCount, held = true) => {
   v.replayed({ type: 'suspended' });
   v.parkRead();
   queued(v, v.calls(timer(w, resumeAt), timer(r, acquireAt)));
-  v.wait(resumeAt);
-  v.woke(resumeAt);
+  v.slotWait(3_015).wait(resumeAt);
+  v.woke(resumeAt).slotWaitEnded(1_000);
   const [c] = v.calls(call.create(newEvent('wait_completed', { resumeAt }, w, resumeAt), 4, 4));
   v.answer(c, eventResult({ ...waitCompleted(w, resumeAt, resumeAt), eventId: slotOf(5) }));
   v.replay(resumed({ type: 'waitCompleted', at: resumeAt, correlationId: w }));
@@ -3558,6 +3600,32 @@ for (const [file, name, environment, creator] of [
   v.replay(activation());
   completeRun(v, 3, 2);
   v.write(`${SPEC9} > absorbWrite (the run_started's report joins the log)`);
+}
+{
+  const input = runInput();
+  const v = new Vector('orchestrator-first-start-eventless', "a first delivery whose run_started a World answers with the run alone replays from the creation it holds, the start joining no log", deliveryStart({ message: { runInput: input } }));
+  const [s, k] = v.startCalls(input);
+  v.answer(s, ok({ event: { run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
+  v.replay(activation());
+  completeRun(v, 1, 2);
+  v.write(`${SPEC9} > startTurbo, absorbWrite; the SDK's Postgres World answers a running run's run_started without its event`);
+}
+{
+  const v = new Vector('orchestrator-running-without-start', "a running run whose log holds no run_started has one written before its workflow replays", deliveryStart());
+  read(v, {}, [runCreated()], 1);
+  const [s] = v.calls(call.create(newEvent('run_started'), 1, 1));
+  v.answer(s, ok({ event: { event: runStarted(), run: run(), allocated: 1 } }));
+  v.replay(activation());
+  completeRun(v, 2, 2);
+  v.write(`${SPEC9} > runSpec9Delivery (hasRunStarted reads the log, not the run's status)`);
+}
+{
+  const v = new Vector('orchestrator-key-unreadable', "a delivery whose run's key can't be read is retried, and writes nothing", deliveryStart());
+  const [get] = v.calls(call.runsGet());
+  v.answer(get, ok({ run: run() }));
+  const [list, k] = v.calls(call.list(), call.key());
+  v.answer(list, ok({ events: eventsPage({ data: [runCreated(), runStarted()], seqInBand: 2 }) })).answer(k, { err: { code: 'internal', message: 'key lookup failed' } });
+  v.done({ type: 'retry', message: 'runs.getEncryptionKey failed: key lookup failed', error: { code: 'internal', message: 'key lookup failed' } }).write(`${SPEC9} > encryptionKey.value (rejects the delivery where it is first awaited)`);
 }
 for (const [file, name, answer] of [
   ['orchestrator-first-start-started', "a first delivery whose run_started finds the run started reads the run and its log", { err: { code: 'conflict', sentinel: 'run_already_started', message: 'run already started' } }],

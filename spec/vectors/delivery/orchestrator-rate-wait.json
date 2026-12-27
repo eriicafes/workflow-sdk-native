@@ -386,6 +386,29 @@
       "turn": {
         "actions": [
           {
+            "type": "log",
+            "records": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Waiting in process for a rate limit slot",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "waitMs": 2015
+                }
+              }
+            ]
+          },
+          {
             "type": "timer",
             "id": 7,
             "at": 1742984117091
@@ -528,7 +551,7 @@
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000248",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000251",
                     "eventType": "run_completed",
                     "data": {
                       "output": "ZGV2bFsxXQ=="
@@ -567,16 +590,6 @@
               }
             ],
             "logs": [
-              {
-                "level": "debug",
-                "message": "Starting workflow execution",
-                "attributes": {
-                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "loopIteration": 1,
-                  "eventCount": 2,
-                  "executionMode": "replay"
-                }
-              },
               {
                 "level": "debug",
                 "message": "Starting workflow execution",

@@ -206,10 +206,13 @@ impl OrchestratorDelivery {
     /// isn't inline, or was retried), else an open hook. The child-run
     /// completion hook counts only while the workflow awaits a child.
     fn external_work(&self) -> Option<ExternalWork> {
-        let awaits_child = self
-            .pass
-            .as_ref()
-            .is_some_and(|pass| pass.children.awaits_child());
+        let awaits_child = |id: &str| {
+            self.pass.as_ref().is_some_and(|pass| {
+                pass.children.awaits_child()
+                    || pass.observed.as_ref().is_some_and(|ids| ids.contains(id))
+            })
+        };
+        let holds_hook = self.pass.as_ref().is_some_and(|pass| pass.holds_hook);
         let mut steps: HashMap<&str, (bool, bool)> = HashMap::new();
         let mut retried: HashSet<&str> = HashSet::new();
         let mut hooks: Vec<&str> = Vec::new();
@@ -238,8 +241,8 @@ impl OrchestratorDelivery {
                     }
                 }
                 EventKind::HookCreated(data) => {
-                    let idle =
-                        data.token.starts_with(CHILD_RUN_COMPLETION_TOKEN_PREFIX) && !awaits_child;
+                    let idle = data.token.starts_with(CHILD_RUN_COMPLETION_TOKEN_PREFIX)
+                        && !awaits_child(id);
                     if !idle {
                         hooks.push(id);
                     }
@@ -253,7 +256,7 @@ impl OrchestratorDelivery {
             .any(|(id, (inline, terminal))| !terminal && (!inline || retried.contains(id)));
         if background {
             Some(ExternalWork::Step)
-        } else if !hooks.is_empty() {
+        } else if !hooks.is_empty() || holds_hook {
             Some(ExternalWork::Hook)
         } else {
             None

@@ -150,6 +150,7 @@
                 "specVersion": 9
               }
             ],
+            "cursor": "2025-03-26T10:15:05.086Z|evnt_00000000000000000000000002",
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "workflowName": "refund",

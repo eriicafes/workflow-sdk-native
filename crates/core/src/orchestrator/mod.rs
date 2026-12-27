@@ -251,6 +251,11 @@ pub(crate) struct OrchestratorDelivery {
     /// The deadline of the read the delivery just asked for, until the
     /// delivery arms it.
     read_deadline: Option<Millis>,
+    /// The lock events the restored checkpoint consumed, once a step's
+    /// retry had them read.
+    retry_locks: Option<Vec<Event>>,
+    /// Those of the pages read so far.
+    retry_locks_pages: Vec<Event>,
     /// The last `consumedThrough` mark a write carried: marks never
     /// decrease.
     consumed_through: u64,
@@ -333,6 +338,11 @@ pub(crate) struct OrchestratorDelivery {
     /// The records logged so far go to the host now: the delivery goes on
     /// for long.
     live_logs: bool,
+    /// When the wait for a rate limit slot under way began, and when the
+    /// slot is free.
+    slot_wait: Option<(Timestamp, Timestamp)>,
+    /// The cursor of the log the write in flight asked for the log after.
+    since_cursor: Option<String>,
     /// The World gave a run-ahead write another slot than the workflow took
     /// it at, since the workflow last took the log.
     displaced: bool,
@@ -413,6 +423,8 @@ pub(crate) struct OrchestratorDelivery {
     started_clean: Option<bool>,
     /// When the answer to the `run_started` the delivery wrote arrived.
     run_started_at: Option<Timestamp>,
+    /// Why the run's key couldn't be read, until the delivery needs it.
+    key_error: Option<WorldError>,
     /// When the replay of the current pass began, and whether it resumed
     /// the workflow the SDK held rather than replaying it from its start.
     replay_began: Timestamp,
@@ -488,6 +500,8 @@ enum State {
     /// Waiting for the last event of the log, which tells whether the
     /// delivery has anything to do.
     ReadTail,
+    /// Waiting for the run a hop of a wait's timer was delivered for.
+    ReadHopRun,
     /// Waiting for the next hop of a wait's timer to queue.
     Hop,
     /// Waiting for the timers of the chains of the waits `due`, which
@@ -574,7 +588,7 @@ enum State {
     HandOffTimers,
     /// Waiting for the timers queued before the delivery waits for a rate
     /// limit slot until `until`.
-    ArmBeforeWait { until: Timestamp },
+    ArmBeforeWait { slot: Timestamp, until: Timestamp },
     /// Waiting in the delivery for a rate limit slot.
     Waiting { until: Timestamp },
     /// Waiting for the timers queued before the delivery lingers.
@@ -598,6 +612,9 @@ enum State {
     HandOn,
     /// Waiting for the message re-routed to the run's deployment.
     Reroute,
+    /// Waiting for a page of the `remaining` events the restored checkpoint
+    /// consumed, for the locks a step's retry needs.
+    ReadRetryLocks { remaining: usize },
     /// Waiting for the run with all its data, for the input of a log that
     /// holds no creation.
     ReadInput,
@@ -663,6 +680,9 @@ struct Pass {
     /// The hooks the workflow waits on the next payload of, where it last
     /// suspended. `None` when the host can't tell.
     observed: Option<HashSet<String>>,
+    /// The QuickJS VM holds a hook open that counts as external work, also
+    /// one created below the snapshot the log was loaded from.
+    holds_hook: bool,
     /// How many of the first queued jobs landed below those the workflow
     /// took.
     late: usize,
@@ -833,6 +853,8 @@ impl OrchestratorDelivery {
             inline_started: 0,
             read_attempt: None,
             read_deadline: None,
+            retry_locks: None,
+            retry_locks_pages: Vec::new(),
             consumed_through: 0,
             sandbox_fed: None,
             sandbox_booted: false,
@@ -873,6 +895,8 @@ impl OrchestratorDelivery {
             stopped_again: false,
             send_owed: false,
             live_logs: false,
+            slot_wait: None,
+            since_cursor: None,
             world_errors: Default::default(),
             displaced: false,
             renamed: Vec::new(),
@@ -904,6 +928,7 @@ impl OrchestratorDelivery {
             rate_retries: 0,
             started_clean: None,
             run_started_at: None,
+            key_error: None,
             replay_began: start.now,
             replay_retained: false,
             batch_tracking: None,
@@ -1166,9 +1191,8 @@ impl OrchestratorDelivery {
                                 return retry(message);
                             }
                         }
-                        Some(Err(error)) => {
-                            return crate::delivery::retry_call("runs.getEncryptionKey", &error);
-                        }
+                        // A delivery that hands the run on needs no key.
+                        Some(Err(error)) => self.key_error = Some(error),
                         _ => return retry("runs.getEncryptionKey returned no key"),
                     }
                 }
@@ -1185,6 +1209,12 @@ impl OrchestratorDelivery {
                     self.log.fence = page.snapshot;
                 }
                 if first && let Some(snapshot) = page.snapshot {
+                    if self.in_band != snapshot.seq_in_band {
+                        // Another orchestrator wrote: an outcome decided
+                        // before its writes would be refused, so it is
+                        // decided again from the log as it is.
+                        self.undecide();
+                    }
                     self.in_band = snapshot.seq_in_band;
                 }
                 if first {
@@ -1216,6 +1246,10 @@ impl OrchestratorDelivery {
                     return Action::Effects(vec![self.list_events(Some(cursor))]);
                 }
                 self.read_attempt = None;
+                let needs_key = self.past_max_deliveries.is_some() || self.log.base.is_some();
+                if let Some(error) = self.key_error.take_if(|_| needs_key) {
+                    return crate::delivery::retry_call("runs.getEncryptionKey", &error);
+                }
                 if let Some(max) = self.past_max_deliveries {
                     return self.fail_max_deliveries(now, max);
                 }
@@ -1238,7 +1272,13 @@ impl OrchestratorDelivery {
                         self.state = State::Reroute;
                         return Action::Effects(vec![WorldCall::Queue(message)]);
                     }
-                    Guard::Fail(error) => return self.fail_mismatch(now, error),
+                    Guard::Fail(error) if self.key_error.is_none() => {
+                        return self.fail_mismatch(now, error);
+                    }
+                    Guard::Fail(_) => {}
+                }
+                if let Some(error) = self.key_error.take() {
+                    return crate::delivery::retry_call("runs.getEncryptionKey", &error);
                 }
                 if self.stopped_at_limit {
                     return self.fail_max_events();
@@ -1246,7 +1286,7 @@ impl OrchestratorDelivery {
                 if self.started_clean.is_none() {
                     self.started_clean = Some(self.log.restored == 0 && self.log.started_clean());
                 }
-                if self.run().status == Status::Pending {
+                if !self.log.has_started() {
                     let event = self.run_started(now);
                     self.state = State::StartRun;
                     return Action::Effects(vec![self.create_event(event)]);
@@ -1327,6 +1367,7 @@ impl OrchestratorDelivery {
                 Err(action) => action,
             },
             State::ResumeHook => self.hook_resumed(now, results.next()),
+            State::ReadHopRun => self.hop_run_read(now, results.next()),
             State::Hop => match self.queued(now, results) {
                 Ok(()) => Action::Done(DeliveryOutcome::Ack),
                 Err(action) => action,
@@ -1342,8 +1383,8 @@ impl OrchestratorDelivery {
                 Ok(()) => Action::Done(timers::HANDOFF),
                 Err(action) => action,
             },
-            State::ArmBeforeWait { until } => match self.queued(now, results) {
-                Ok(()) => self.wait_until(now, until),
+            State::ArmBeforeWait { slot, until } => match self.queued(now, results) {
+                Ok(()) => self.wait_for_slot(now, slot, until),
                 Err(action) => action,
             },
             State::Waiting { .. }
@@ -1428,6 +1469,9 @@ impl OrchestratorDelivery {
                 Err(action) => action,
             },
             State::StartInline(run) => self.inline_started(now, *run, results.next()),
+            State::ReadRetryLocks { remaining } => {
+                self.retry_locks_read(now, remaining, results.next())
+            }
             State::ReadInlineInput(run) => self.inline_input_read(now, *run, results.next()),
             State::ArmBeforeAwait => match self.queued(now, results) {
                 Ok(()) => self.wait_inline(now),
@@ -1840,6 +1884,7 @@ impl OrchestratorDelivery {
         // The workflow yielded: the log takes what the World answered
         // meanwhile.
         self.take_background(now);
+        self.rename_taken();
         if let Some(action) = self.run_ahead_failed(now) {
             return Ok(action);
         }
@@ -2066,6 +2111,7 @@ impl OrchestratorDelivery {
                     ahead: None,
                     wrote_to_run: false,
                     capped: false,
+                    decided: None,
                 });
                 EventKind::StepStarted(StepStartedData {
                     step_name: step.name.clone(),
@@ -2126,7 +2172,7 @@ impl OrchestratorDelivery {
         self.pass = Some(pass);
         if speculative {
             let seen = self.boundary.as_deref().cloned().unwrap_or_default();
-            self.write_ahead(now, events, true, seen);
+            self.write_ahead(now, events, true, seen, None);
             return self.queue_steps(now);
         }
         let mut chunks = if self.sandboxed() && inline_count > 0 && !optimistic {
@@ -2183,6 +2229,7 @@ impl OrchestratorDelivery {
         let mut start = Vec::new();
         for mut run in queued {
             let readable = !run.preclaimed
+                || self.sandboxed()
                 || run
                     .input
                     .devalue()
@@ -3078,8 +3125,12 @@ impl OrchestratorDelivery {
             return self.read_earlier_spec_key(spec_version);
         }
         // A run of an earlier spec reached this orchestrator on a
-        // wrong routing hint: hand its message to the run's own.
-        if run.spec_version != 0 && run.spec_version < SINGLE_ORCHESTRATOR_SPEC {
+        // wrong routing hint: hand its message to the run's own. The first
+        // message holds the version the run was created with, no hint.
+        if self.message.run_input.is_none()
+            && run.spec_version != 0
+            && run.spec_version < SINGLE_ORCHESTRATOR_SPEC
+        {
             let message = self.queue_input(
                 &run.workflow_name,
                 WorkflowInvokePayload {
@@ -3736,11 +3787,36 @@ impl OrchestratorDelivery {
     /// Takes what a write's answer returned, without counting its slots.
     fn absorb(&mut self, mut result: EventResult) {
         let own = result.appended().event_id.clone();
+        self.take_delta(&result);
         let reported = std::mem::take(&mut result.events);
         self.merge_reported(reported, result.has_more, |id| *id == own);
         let event = self.absorb_answer(result);
+        if event.event_id.0.is_empty() {
+            return;
+        }
         self.own.insert(own);
         self.log.merge(event);
+    }
+
+    /// Moves the log's cursor past the events of an answer that holds the
+    /// log after it, when the write asked for them. A sandboxed engine an
+    /// answer leaves without the event it wrote reads the log next, as the
+    /// SDK's QuickJS orchestrator does.
+    fn take_delta(&mut self, result: &EventResult) {
+        let Some(since) = self.since_cursor.take() else {
+            return;
+        };
+        if result.has_more || self.log.cursor.as_ref() != Some(&since) {
+            return;
+        }
+        let own = &result.appended().event_id;
+        if result.events.iter().any(|event| event.event_id == *own) {
+            if result.cursor.is_some() {
+                self.log.cursor = result.cursor.clone();
+            }
+        } else if self.sandboxed() {
+            self.reload_log = true;
+        }
     }
 
     /// Takes what a write's answer tells besides events, and returns the
@@ -3942,6 +4018,16 @@ impl Log {
             EventKind::RunStarted(Some(data)) if first.event_id.slot() == Some(1) => Some(data),
             _ => None,
         }
+    }
+
+    /// Reports whether the log holds the run's `run_started`, or restored a
+    /// checkpoint of a run that has one.
+    fn has_started(&self) -> bool {
+        self.restored > 0
+            || self
+                .events
+                .iter()
+                .any(|event| matches!(event.kind, EventKind::RunStarted(_)))
     }
 
     /// Reports whether the log holds nothing but the run's creation and

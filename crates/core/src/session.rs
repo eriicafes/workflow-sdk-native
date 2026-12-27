@@ -298,6 +298,7 @@ impl Session {
                         });
                     }
                 }
+                self.delivery.step_returned(now, &step_id);
                 self.returned.push(StepCompletion {
                     step_id,
                     outcome,
@@ -768,6 +769,7 @@ mod tests {
             workflow_vm: None,
             quickjs: None,
             frozen_identity: false,
+            awaits_runs: false,
             capabilities: None,
             spec_version: None,
             methods: Vec::new(),

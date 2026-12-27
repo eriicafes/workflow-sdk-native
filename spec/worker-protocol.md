@@ -632,13 +632,22 @@ writer.
    waking the runs the write handed lock slots to.
 
 Every in-band write carries `inBand`, the fence (`expectedSeqInBand`) and
-the log's length, and each event its `occurredAt`, the host's `now`. An
+the log's length, and each event its `occurredAt`: the host's `now`, or,
+for the outcome of an inline attempt that returned while another call of the
+delivery held its write, when the attempt returned. An
 accepted write advances the fence by the slots it allocated: the World's
 `allocated`, or, when it reports none, one for each written event the log did
 not hold before the write, as the SDK's in-band writer infers it. A
 written event the World answers without a payload the write sent takes the
 sent one, as the SDK's in-band writer answers with the data it sent
-(`withWrittenEventData`). A write whose outcome the World left unknown (a
+(`withWrittenEventData`). A `run_started` the World answers with the run
+alone, as the SDK's Postgres World answers one of a running run, counts as
+written, but joins no log; any other write answered without its event
+failed. A `hook_created` written on its own by a delivery that is not turbo
+carries `sinceCursor`, the cursor of the log it holds, as the SDK's inline
+delta: a World that answers with every event after it, the written one
+included, and a `cursor`, moves the log's cursor past them, so the next read
+starts there. A write whose outcome the World left unknown (a
 transient failure, or no answer) is sent again as it was, as the SDK's
 writer does: from 250 ms after the failure, doubling up to 4 seconds, or
 after the wait the World asks for when that is longer, for 60 seconds from
@@ -1012,7 +1021,9 @@ still make it eventful. Every event of a write that carries outcomes taken
 ahead, the declarations the workflow made after taking them included,
 then carries `consumedThrough`: the highest slot the log held a committed
 event at, never lower than the delivery's last mark (the SDK's
-`consumedThroughNow`). A replay consumes another writer's event that
+`consumedThroughNow`). The outcome of an attempt that returned while a read
+or another write held it takes the mark of when it returned, so the events
+that call then reports come after it. A replay consumes another writer's event that
 lands below them after them, where this delivery did (see Replay). The
 World must echo each mark: a write answered with an event without it, as
 the SDK's `checkConsumedThrough` finds, has the delivery make no more marked
@@ -1185,6 +1196,10 @@ wait's, so a chain has one timer out at a time:
   near-elapsed threshold when larger, whatever its chain, and keys those
   and any last hop it arms
   `wait:<waitId>:<resumeAtMs>:s<second>` by the second of its `now`.
+
+A delivery of a hop of a run on spec version 9 or later reads the run and
+queues the next hop only while the run goes on: one that ended ends the
+chain with `Ack`.
 
 A delivery arms each wait once. The core keeps nothing between deliveries,
 so the re-runs of a busy run's deliveries each send their near-due timers.
@@ -1412,7 +1427,10 @@ stops, then arms a `Timer` for 15 ms past the nearest such slot, or for
 when another wait falls due first (a sleep's `resumeAt`, a lock call's retry
 time), which the run sees before the call goes ahead. Waiting doesn't count
 against the replay budget. When the timer fires, the orchestrator starts a
-new pass, which claims the slot. On a World with `events.subscribe` it
+new pass, which claims the slot. The delivery logs the wait at debug as it
+begins and as it ends early ("Waiting in process for a rate limit slot" with
+`waitMs`, "In-process rate limit wait ended early" with `waitedMs`), each
+with a `Log` action, since it holds the delivery open. On a World with `events.subscribe` it
 watches the run's log while it waits (`Watch`, with the poll above as its
 safety net): when the feed brings an event it does not know, it reads the
 run and its log again and replays, so another writer's event (a hook
@@ -1526,6 +1544,12 @@ outcome or an event of the hook is its own once the workflow sent the
 commands before it, so an activation ends before each such job. Every SDK
 registers both built-in steps under these names.
 
+A host whose workflow code runs the SDK's own dispatcher
+(`child-run-completion.ts`), as the JS port's does, sets
+`DeliveryStart.awaitsRuns` and never sends `AwaitChildRun`. The hook, the
+steps and the sleeps are then the workflow's: their jobs reach it like any
+other, and the hook is observed while its replay results name it.
+
 An orchestrator that writes its run's `run_completed` or `run_failed` (any
 of them: the workflow's result, a failure of the core's own, or a deployment
 mismatch) tells the parent, when the run names a non-empty
@@ -1619,6 +1643,10 @@ instead, answered with `SandboxReplayed{result}`:
 - The engine replays the workflow itself: it matches each operation the
   workflow makes against the events, draws the operation's ID from the
   run's seed, and keeps the run's clock. The core sends no command replies.
+- The engine keeps the run's state (see State references), so a step it runs
+  inline starts with `StepInvocation.stateRecords`: the core hands over the
+  input as the log holds it, records included, and the host reads them and
+  writes the output's own with the engine's context.
 - `result` is where the workflow stopped. `Suspended{operations}` lists
   the operations it holds open, in the order it made them, as the SDK's
   QuickJS VM reports its `PendingOperation`s: `step`, `wait`, `rate`,

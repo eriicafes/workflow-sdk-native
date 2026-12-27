@@ -384,7 +384,7 @@ async function answer(world, { method, input }, signal) {
       const run = await world.runs.get(input.runId, { resolveData: input.resolveData ?? "all" });
       // A World that answers no run has none, as the SDK reads it.
       if (!run) throw Object.assign(new Error(`Workflow run "${input.runId}" not found`), { name: "WorkflowRunNotFoundError" });
-      return { run: withSpecVersion(run) };
+      return { run: storedRun(run) };
     }
     case "events.list": {
       const pagination = { sortOrder: "asc", ...input.pagination };
@@ -421,7 +421,7 @@ async function answer(world, { method, input }, signal) {
       if (occurredAt) params.occurredAt = occurredAt;
       if (consumedThrough !== undefined) params.consumedThrough = consumedThrough;
       // An empty run ID asks the World to generate one for a run_created.
-      return { event: withWrittenEvent(withMaxEvents(await world.events.create(input.runId || null, event, params))) };
+      return { event: withWrittenEvent(withMaxEvents(await world.events.create(input.runId || null, event, params)), input.runId, event) };
     }
     case "events.createBatch":
       return { eventBatch: await createBatch(world, input) };
@@ -479,8 +479,8 @@ async function createBatch(world, input) {
   return {
     ...batch,
     events: withoutSealedData(batch.events),
-    results: batch.results.map((item) => {
-      if (item.event || (item.error === undefined && (item.status ?? 200) === 200)) return { ok: withWrittenEvent(withMaxEvents(item)) };
+    results: batch.results.map((item, i) => {
+      if (item.event || (item.error === undefined && (item.status ?? 200) === 200)) return { ok: withWrittenEvent(withMaxEvents(item), input.runId, requests[i].event) };
       return { err: worldError(Object.assign(new Error(item.message ?? item.error), { status: item.status, code: item.error })) };
     }),
   };
@@ -494,7 +494,8 @@ const UNBOUNDED_EVENTS = 0xffffffff;
 // (`Number.MAX_SAFE_INTEGER`), which reads as the protocol's own unbounded
 // ceiling.
 function withMaxEvents(result) {
-  for (const entity of ["run", "step", "hook"]) {
+  if (result?.run) result = { ...result, run: storedRun(result.run) };
+  for (const entity of ["step", "hook"]) {
     if (result?.[entity]) result = { ...result, [entity]: withSpecVersion(result[entity]) };
   }
   // A step's record without its name, as a World answers a start that found no
@@ -512,8 +513,13 @@ const PAYLOAD_FIELDS = ["input", "output", "result", "error", "metadata", "paylo
 
 // A write's result without the payloads its event's data holds as anything
 // but bytes, such as the references a World answers a create with in place
-// of the bytes: the core takes the payloads the write sent instead.
-function withWrittenEvent(result) {
+// of the bytes: the core takes the payloads the write sent instead. An event
+// the World answers without its ID, its run or its type is the one sent, and
+// joins no log.
+function withWrittenEvent(result, runId, sent) {
+  if (result?.event && !(result.event.eventId && result.event.runId && result.event.eventType)) {
+    result = { ...result, event: { ...sent, createdAt: new Date(), ...result.event, runId: result.event.runId ?? runId, eventId: result.event.eventId ?? "" } };
+  }
   const events = withoutSealedData(result?.events);
   if (events !== result?.events) result = { ...result, events };
   const data = result?.event?.eventData;
@@ -542,8 +548,17 @@ function withoutSealedData(events) {
   });
 }
 
-// A run, step or hook a World stores without a spec version is a legacy
-// one, as the SDK reads it (`run.specVersion ?? SPEC_VERSION_LEGACY`).
+// A run with the fields the protocol requires. One a World reads without a
+// spec version is on record with none (`0`), which tells nothing of the
+// orchestrator that runs it, as the SDK's `handOffToRunOrchestrator` has it.
+function storedRun(run) {
+  if (!run || (run.specVersion !== undefined && run.workflowName !== undefined && run.status !== undefined && run.createdAt && run.updatedAt)) return run;
+  const createdAt = run.createdAt ?? new Date();
+  return { specVersion: 0, workflowName: "", status: "running", ...run, createdAt, updatedAt: run.updatedAt ?? createdAt };
+}
+
+// A step or hook a World stores without a spec version is a legacy one,
+// as the SDK reads it (`run.specVersion ?? SPEC_VERSION_LEGACY`).
 function withSpecVersion(entity) {
   if (!entity || entity.specVersion !== undefined) return entity;
   return { ...entity, specVersion: SPEC_VERSION_LEGACY };

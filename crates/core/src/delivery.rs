@@ -80,8 +80,9 @@ pub(crate) struct Delivery {
     /// The World calls of the current [`Action::Effects`], and their
     /// results once answered.
     effects: Vec<CallState>,
-    /// The step messages on their way beside the running steps.
-    beside: Vec<ActionId>,
+    /// The step messages on their way beside the running steps, each call
+    /// with the step of each of its messages.
+    beside: Vec<(ActionId, Vec<Option<StepId>>)>,
     /// The run-ahead write on the wire, which the machine doesn't wait on.
     background: Option<(ActionId, WorldCall)>,
     /// The in-band writes that wait to be sent again.
@@ -379,7 +380,7 @@ impl Delivery {
         self.background
             .as_ref()
             .is_some_and(|(call, _)| *call == id)
-            || self.beside.contains(&id)
+            || self.beside.iter().any(|(call, _)| *call == id)
             || self
                 .effects
                 .iter()
@@ -398,6 +399,14 @@ impl Delivery {
     pub(crate) fn steps_returned(&mut self, count: usize) {
         if let Machine::Orchestrator(orchestrator) = &mut self.machine {
             orchestrator.returned_waiting = count;
+        }
+    }
+
+    /// Tells an orchestrator that its inline attempt of `step_id` returned
+    /// at `now`.
+    pub(crate) fn step_returned(&mut self, now: Timestamp, step_id: &StepId) {
+        if let Machine::Orchestrator(orchestrator) = &mut self.machine {
+            orchestrator.attempt_returned(now, step_id);
         }
     }
 
@@ -426,11 +435,11 @@ impl Delivery {
             self.background_result(&call, result);
             return Ok(());
         }
-        if let Some(at) = self.beside.iter().position(|call| *call == id) {
-            self.beside.swap_remove(at);
+        if let Some(at) = self.beside.iter().position(|(call, _)| *call == id) {
+            let (_, steps) = self.beside.swap_remove(at);
             let now = self.now;
             if let Machine::Orchestrator(orchestrator) = &mut self.machine {
-                orchestrator.sent_beside(now, result);
+                orchestrator.sent_beside(now, steps, result);
             }
             self.settled();
             return Ok(());
@@ -636,8 +645,8 @@ impl Delivery {
         };
         for (at, call) in orchestrator.take_sends().into_iter().enumerate() {
             let id = self.new_id();
+            self.beside.push((id, queued_steps(&call)));
             self.asked.insert(at, Asked::Call(id, call));
-            self.beside.push(id);
         }
     }
 
@@ -692,6 +701,9 @@ impl Delivery {
             }
             match self.held.take() {
                 Some(Held::Calls(mut calls)) => {
+                    if let Some(action) = orchestrator.drop_held_outcome(now) {
+                        return self.enter(action);
+                    }
                     orchestrator.refresh_calls(&mut calls);
                     self.enter(Action::Effects(calls));
                 }
@@ -1031,6 +1043,18 @@ impl Appended for EventResult {
     }
 }
 
+/// The step each message of a queue call is for.
+fn queued_steps(call: &WorldCall) -> Vec<Option<StepId>> {
+    let step = |message: &QueuePayload| message.invoke()?.step_id.clone();
+    match call {
+        WorldCall::QueueBatch(batch) => {
+            batch.items.iter().map(|item| step(&item.message)).collect()
+        }
+        WorldCall::Queue(send) => vec![step(&send.message)],
+        _ => Vec::new(),
+    }
+}
+
 /// The run ends a World call that succeeded with `result` wrote: its
 /// `run_completed` and `run_failed` events the World took.
 fn run_ends(call: &WorldCall, result: &WorldResult, workflow_name: &str) -> Vec<RunEnded> {
@@ -1200,9 +1224,9 @@ pub(crate) fn iso_8601(time: Timestamp) -> String {
 }
 
 /// Reads a World call's answer as the machines take it, the same from every
-/// World: a write answered without an event is a refusal, `run_already_started`
-/// for a `run_started` (the Workflow SDK's Worlds answer a run that is
-/// already running with the run alone), and a failure for any other write.
+/// World: a write answered without an event is a failure, but for a
+/// `run_started` answered with the run alone ([`unreported`]). One answered
+/// with neither is refused as `run_already_started`.
 fn answered(
     call: &WorldCall,
     result: Result<WorldResult, WorldError>,
@@ -1222,6 +1246,11 @@ fn answered(
         (WorldCall::EventsCreate(input), Ok(WorldResult::Event(mut result))) => {
             match &mut result.event {
                 Some(event) => with_written_payloads(event, &input.event.kind),
+                None if result.run.is_some()
+                    && input.event.kind.event_type() == EventType::RunStarted =>
+                {
+                    result.event = Some(unreported(input));
+                }
                 None => return Err(eventless(Some(input.event.kind.event_type()))),
             }
             Ok(WorldResult::Event(result))
@@ -1240,6 +1269,23 @@ fn answered(
         }
         (_, Ok(WorldResult::Event(result))) if result.event.is_none() => Err(eventless(None)),
         (_, result) => result,
+    }
+}
+
+/// The event of a `run_started` the World answered with the run alone. It
+/// has no ID, and no log takes it: the delivery goes on as the SDK's does,
+/// which folds an event only when the answer names one.
+fn unreported(input: &crate::protocol::world::EventsCreateInput) -> Event {
+    Event {
+        run_id: input.run_id.clone(),
+        event_id: crate::protocol::ids::EventId(String::new()),
+        kind: input.event.kind.clone(),
+        correlation_id: input.event.correlation_id.clone(),
+        created_at: input.event.occurred_at.unwrap_or(Timestamp(0)),
+        occurred_at: input.event.occurred_at,
+        resume_id: None,
+        spec_version: input.event.spec_version,
+        consumed_through: None,
     }
 }
 

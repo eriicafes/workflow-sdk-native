@@ -465,6 +465,11 @@ impl OrchestratorDelivery {
             Some(Ok(_)) | None => ends(retry("events.create returned no event")),
             Some(Err(error)) => {
                 let refusal = match write {
+                    CallWrite::Release(id, _) if error.sentinel == ENTITY_CONFLICT => {
+                        let attributes = self.release_attributes(id, &error);
+                        self.info("Lock release already recorded, continuing", attributes);
+                        None
+                    }
                     _ if error.sentinel == ENTITY_CONFLICT => None,
                     CallWrite::Attributes(..) if validation_failure(&error) => {
                         Some(super::fatal_validation("setAttributes", &error))
@@ -507,6 +512,63 @@ impl OrchestratorDelivery {
         }
     }
 
+    /// Reports whether a step's retry needs the lock events before the
+    /// restored checkpoint: a step's own history doesn't tell which slots
+    /// the run held when it was created.
+    pub(super) fn lacks_retry_locks(&self) -> bool {
+        self.retry_locks.is_none()
+            && self.log.restored > 0
+            && self.run().spec_version >= SPEC_VERSION_LOCKS
+    }
+
+    /// Reads a page of the `remaining` events the checkpoint consumed for
+    /// their lock events, without data, once per delivery, as the SDK's
+    /// `loadRetryLocks`.
+    pub(super) fn read_retry_locks(&mut self, cursor: Option<String>, remaining: usize) -> Action {
+        self.state = State::ReadRetryLocks { remaining };
+        Action::Effects(vec![WorldCall::EventsList(super::EventsListInput {
+            run_id: self.message.run_id.clone(),
+            pagination: super::Pagination {
+                cursor,
+                limit: Some(remaining.min(1000) as u32),
+                sort_order: Some(crate::protocol::client::SortOrder::Asc),
+            },
+            resolve_data: ResolveData::None,
+        })])
+    }
+
+    /// Takes a page of the read of [`Self::read_retry_locks`].
+    pub(super) fn retry_locks_read(
+        &mut self,
+        now: Timestamp,
+        remaining: usize,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        let page = match result {
+            Some(Ok(WorldResult::Events(page))) => page,
+            Some(Err(error)) => return self.refused(now, "events.list", &error),
+            _ => return retry("events.list returned no events"),
+        };
+        let left = remaining.saturating_sub(page.data.len());
+        self.retry_locks_pages
+            .extend(page.data.into_iter().take(remaining).filter(|event| {
+                matches!(
+                    event.kind,
+                    EventKind::LockCreated(_)
+                        | EventKind::LockAcquired(_)
+                        | EventKind::LockReleased(_)
+                )
+            }));
+        if left == 0 {
+            self.retry_locks = Some(std::mem::take(&mut self.retry_locks_pages));
+            return self.next_inline(now);
+        }
+        match page.cursor.filter(|_| page.has_more) {
+            Some(cursor) => self.read_retry_locks(Some(cursor), left),
+            None => retry("Incomplete lock history for inline step retry"),
+        }
+    }
+
     /// Takes the run read after the World refused a release as not held:
     /// the release is let go when the run has ended, and fails the run
     /// otherwise.
@@ -520,10 +582,31 @@ impl OrchestratorDelivery {
         // A run that can't be read counts as running.
         let ended = matches!(run, Some(Ok(WorldResult::Run(run))) if run.status.is_terminal());
         if ended {
+            // As the SDK's `RELEASE_AFTER_RUN_ENDED_MESSAGE`.
+            if let CallWrite::Release(id, _) = &writes.writes[writes.next - 1] {
+                self.info(
+                    "experimental_lock() release came after the run ended, so its lock was already released",
+                    self.release_attributes(id, &error),
+                );
+            }
             return self.write_calls(now, writes);
         }
         let error = self.lock_refused("release", &error);
         self.fail_run(Some(now), error, USER_ERROR)
+    }
+
+    /// The attributes of the log line of a release of `id` the World refused
+    /// with `error`.
+    fn release_attributes(
+        &self,
+        id: &str,
+        error: &WorldError,
+    ) -> Vec<(&'static str, crate::protocol::event::JsonValue)> {
+        vec![
+            ("workflowRunId", self.message.run_id.0.clone().into()),
+            ("correlationId", id.into()),
+            ("message", error.message.clone().into()),
+        ]
     }
 
     /// The `FatalError` of a lock call or release the World refused.
@@ -1025,8 +1108,8 @@ fn utf16_prefix(value: &str, units: usize) -> &str {
 /// The run's held-slot timeline as the SDK's `lockLostAtRetry` reads it for
 /// a step delivery: the slots held when `step_id` was created, in
 /// acquisition order, that are still held, with their key, token and lease.
-pub(crate) fn lost_lock_at_retry(
-    events: &[Event],
+pub(crate) fn lost_lock_at_retry<'a>(
+    events: impl Iterator<Item = &'a Event>,
     step_id: &str,
     now: Timestamp,
 ) -> Option<LostLock> {
