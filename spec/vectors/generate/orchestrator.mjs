@@ -5528,3 +5528,67 @@ for (const [file, title, answersRun] of [
   completeRun(v, 4, 4);
   v.write(`${INLINE_SOURCE} (turbo, runReadyBarrier)`);
 }
+
+// The disposals of a run's end: as the SDK's terminal drain, the run writes
+// the release of a hook whose token is retained, before its end, and leaves
+// the others to it. The start hook's retention is on its run's creation, or
+// on a later source of the start hook that records one.
+{
+  const startId = `hook_${RUN_ID.slice('wrun_'.length)}`;
+  const [h] = drawsOf('hook!');
+  const token = 'order-1';
+  const until = NOW + HOUR;
+  const DRAIN = `${HOOK_SOURCE} (terminalDrain); runtime/start-hook-binding.js > resolveRunStartHook`;
+  const created = (startHook) => event('run_created', { workflowName: WORKFLOW, input: b64('devl' + INPUT), startHook }, T0);
+  const finish = async (v, count, failed = false) => {
+    const thrown = failed ? await stepErrorText(new Error('order failed')) : undefined;
+    const end = failed ? newEvent('run_failed', { error: b64('devl' + thrown), errorCode: 'USER_ERROR' }) : newEvent('run_completed', { output: b64('devl[1]') });
+    v.replayed(failed ? { type: 'failed', error: val(thrown) } : { type: 'completed', output: val('[1]') });
+    return () => {
+      const [c] = v.calls(call.create(end, count, count));
+      v.answer(c, eventResult(event(end.eventType, end.data, NOW)));
+      v.done({ type: 'ack' }).write(DRAIN);
+    };
+  };
+  for (const [file, name, startHook, runFields, failed, written] of [
+    ['orchestrator-hook-start-disposed-at-end', "a start hook with a retention, disposed as its run completes, is released before the run ends", { token, tokenRetentionUntil: until }, {}, false, true],
+    ['orchestrator-hook-start-disposed-at-failure', "a start hook with a retention, disposed as its run fails, is released before the run ends", { token, tokenRetentionUntil: until }, {}, true, true],
+    ['orchestrator-hook-start-disposed-run-retention', "a start hook whose retention only the run records is released before the run ends", { token }, { startHook: { token, tokenRetentionUntil: until } }, false, true],
+    ['orchestrator-hook-start-disposed-unretained', "a start hook without a retention, disposed as its run completes, is left to the run's end", { token }, {}, false, false],
+  ]) {
+    const v = new Vector(file, name, deliveryStart({ capabilities: { hookRetention: { active: true } } }));
+    read(v, runFields, [created(startHook), hookReceived(startId, token, '[5]', T0 + 30), runStarted()], 3);
+    v.replay(activation({ type: 'hookReceived', at: T0 + 30, hookId: startId, payload: val('[5]') }));
+    v.command(createHook({ token }), hookCreated(startId, token));
+    v.command({ type: 'disposeHook', hookId: startId }, { type: 'ok' });
+    const end = await finish(v, written ? 4 : 3, failed);
+    if (written) writeHook(v, newEvent('hook_disposed', { token }, startId), 3, 3);
+    end();
+  }
+  // An ordinary hook the log holds.
+  for (const failed of [false, true]) {
+    const v = new Vector(`orchestrator-hook-disposed-at-${failed ? 'failure' : 'end'}`, `a recorded hook with a retention, disposed as its run ${failed ? 'fails' : 'completes'}, is released before the run ends`, deliveryStart({ capabilities: { hookRetention: { active: true } } }));
+    read(v, {}, [runCreated(), runStarted(), hookCreatedEvent(h, { token, tokenRetentionUntil: until }), hookReceived(h, token, '[5]', T0 + 70)], 4);
+    v.replay(activation(createdJob(h), { type: 'hookReceived', at: T0 + 70, hookId: h, payload: val('[5]') }));
+    v.command(createHook({ token, tokenRetentionUntil: until }), hookCreated(h, token));
+    v.command({ type: 'disposeHook', hookId: h }, { type: 'ok' });
+    const end = await finish(v, 5, failed);
+    writeHook(v, newEvent('hook_disposed', { token }, h), 4, 4);
+    end();
+  }
+  // The SDK's QuickJS VM lists only the disposals the run's end needs
+  // (`drainOperations`), so the core writes each.
+  {
+    const v = new Vector('orchestrator-hook-start-disposed-quickjs', "the disposals a QuickJS workflow lists as it completes are released before the run ends, its start hook's too", deliveryStart({ workflowVms: ['node', 'quickjs'], capabilities: { hookRetention: { active: true } } }));
+    const runFields = { executionContext: { workflowVm: 'quickjs' } };
+    const log = [created({ token, tokenRetentionUntil: until }), hookReceived(startId, token, '[5]', T0 + 30), runStarted()];
+    read(v, runFields, log, 3);
+    v.turn.actions.push({ type: 'sandboxReplay', engine: 'quickjs', run: run(runFields), events: log });
+    v.feed({ type: 'sandboxReplayed', result: { type: 'completed', output: val('[1]'), operations: [{ type: 'hookDispose', correlationId: startId, token, hasCreatedEvent: false }] } });
+    writeHook(v, newEvent('hook_disposed', { token }, startId), 3, 3);
+    const data = { output: b64('devl[1]') };
+    const [c] = v.calls(call.create(newEvent('run_completed', data), 4, 4));
+    v.answer(c, eventResult(event('run_completed', data, NOW)));
+    v.done({ type: 'ack' }).write('@workflow/core 5.13.0 runtime/quickjs-runtime.js > drainOperations; runtime/quickjs-pending-ops.js > processHookDisposeOp');
+  }
+}

@@ -18,7 +18,7 @@ use super::{
 use crate::delivery::{
     Action, Appended, delivery_prefix, devalue_text, retry, retry_call, run_queue_input,
 };
-use crate::protocol::entities::HookForceClaim;
+use crate::protocol::entities::{HookForceClaim, StartHook};
 use crate::protocol::event::JsonValue;
 use crate::protocol::event::{
     EventKind, HookCreatedData, HookDisposedData, HookReceivedData, NewEvent,
@@ -117,8 +117,8 @@ impl OrchestratorDelivery {
             .expect("a replaying orchestrator has a pass");
         // A hook with the start hook's token, before any other, opens the
         // start hook, which the run's creation claimed.
-        if let Some((start_id, start_token)) = start.as_ref().filter(|(_, token)| {
-            !pass.start_hook_bound && options.token.as_deref() == Some(token.as_str())
+        if let Some((start_id, start_hook)) = start.as_ref().filter(|(_, hook)| {
+            !pass.start_hook_bound && options.token.as_deref() == Some(hook.token.as_str())
         }) {
             // As the SDK's `createHook()` throws: nothing is written for the
             // start hook, so these options could not take effect.
@@ -144,16 +144,16 @@ impl OrchestratorDelivery {
             pass.start_hook_bound = true;
             pass.hooks.push(PassHook {
                 id: start_id.clone(),
-                token: start_token.clone(),
+                token: start_hook.token.clone(),
                 create: None,
                 dispose: false,
-                retained: false,
+                retained: start_hook.token_retention_until.is_some(),
                 awaited: false,
                 abort: None,
             });
             return Ok(CommandReply::HookCreated {
                 hook_id: start_id.clone(),
-                token: start_token.clone(),
+                token: start_hook.token.clone(),
             });
         }
         // The options and the World's capabilities, checked as the SDK
@@ -607,21 +607,31 @@ impl OrchestratorDelivery {
         Some(self.diverge(at, message))
     }
 
-    /// Returns the run's start hook, which its creation claimed: its ID and
-    /// token. A log read after a checkpoint lacks the run's creation, whose
-    /// start hook the run carries.
-    pub(super) fn start_hook(&self) -> Option<(HookId, String)> {
-        let hook = if self.log.restored > 0 {
-            self.run().start_hook.as_ref()?
-        } else {
-            self.log.creation()?.start_hook.as_ref()?
-        };
+    /// Returns the run's start hook, which its creation claimed, with its
+    /// ID: as the SDK's `resolveRunStartHook`, the first of the log's
+    /// creation of the run, the message's run input and the run that has
+    /// it, with a retention only a later one records. A log read after a
+    /// checkpoint lacks the run's creation.
+    pub(super) fn start_hook(&self) -> Option<(HookId, StartHook)> {
+        let input = self.message.run_input.as_ref();
+        let mut sources = [
+            self.log.creation().and_then(|run| run.start_hook.as_ref()),
+            input.and_then(|input| input.start_hook.as_ref()),
+            self.run().start_hook.as_ref(),
+        ]
+        .into_iter()
+        .flatten();
+        let mut hook = sources.next()?.clone();
+        for source in sources.filter(|source| source.token == hook.token) {
+            hook.token_retention_until =
+                hook.token_retention_until.or(source.token_retention_until);
+        }
         let run_id = &self.run().run_id.0;
         let id = HookId(format!(
             "hook_{}",
             run_id.strip_prefix("wrun_").unwrap_or(run_id)
         ));
-        Some((id, hook.token.clone()))
+        Some((id, hook))
     }
 }
 

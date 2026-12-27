@@ -173,7 +173,8 @@ impl OrchestratorDelivery {
             | SandboxResult::Completed { operations, .. }
             | SandboxResult::Failed { operations, .. } => operations,
         };
-        let mut pass = self.sandbox_pass(operations)?;
+        let ended = !matches!(result, SandboxResult::Suspended { .. });
+        let mut pass = self.sandbox_pass(operations, ended)?;
         if let SandboxResult::Suspended {
             open_hooks: Some(hooks),
             ..
@@ -251,8 +252,13 @@ impl OrchestratorDelivery {
     }
 
     /// The pass of what the workflow holds open: the operations the log
-    /// does not hold yet, to record, and the hooks it holds.
-    fn sandbox_pass(&mut self, operations: &[SandboxOperation]) -> Result<Pass, String> {
+    /// does not hold yet, to record, and the hooks it holds. The engine of a
+    /// workflow that `ended` lists only the disposals its run's end needs.
+    fn sandbox_pass(
+        &mut self,
+        operations: &[SandboxOperation],
+        ended: bool,
+    ) -> Result<Pass, String> {
         let run = self.run();
         let seed = RunSeed::new(&run.run_id.0, &run.workflow_name, &run.deployment_id)
             .map_err(|error| format!("run {}: {error}", run.run_id.0))?;
@@ -432,13 +438,16 @@ impl OrchestratorDelivery {
                         .iter_mut()
                         .find(|hook| hook.id.0 == *correlation_id)
                     {
-                        Some(hook) => hook.dispose = true,
+                        Some(hook) => {
+                            hook.dispose = true;
+                            hook.retained |= ended;
+                        }
                         None => pass.hooks.push(PassHook {
                             id: HookId(correlation_id.clone()),
                             token: token.clone().unwrap_or_default(),
                             create: None,
                             dispose: true,
-                            retained: self.recorded_retention(correlation_id),
+                            retained: ended,
                             awaited: false,
                             abort: None,
                         }),

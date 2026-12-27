@@ -1280,7 +1280,9 @@ first.
 
 An orchestrator whose replay completed or failed records its new hooks too,
 but only the disposals a later hook with the same token needs, or of a hook
-whose token is retained; the run's end releases the rest.
+whose token is retained, the start hook's too; the run's end releases the
+rest. The start hook's retention is the one the run's creation, the message's
+run input or the run records.
 
 `force` takes the token from the run that holds it, and needs the World's
 `hookForceClaim` capability; retention needs `hookRetention`.
@@ -1669,7 +1671,8 @@ instead, answered with `SandboxReplayed{result}`:
   its correlation ID and `hasCreatedEvent`, whether the log holds the
   event that declares it. `Completed{output, operations}` and
   `Failed{error, errorCode, operations}` list the operations it left open,
-  whose events the run records before it ends; a failure's `error` and
+  whose events the run records before it ends, with only the disposals it
+  needs (the SDK's `drainOperations`); a failure's `error` and
   `errorCode` are as the SDK's QuickJS orchestrator records them
   (`classifyRunError`). With `report`, the core logs the failure as that
   orchestrator does: `QuickJS runtime: workflow failed` at error, with

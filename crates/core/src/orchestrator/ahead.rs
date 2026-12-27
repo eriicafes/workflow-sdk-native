@@ -335,9 +335,9 @@ impl OrchestratorDelivery {
         };
         let mut open: Vec<(String, String, bool)> = Vec::new();
         if pass.start_hook_bound
-            && let Some((id, token)) = self.start_hook()
+            && let Some((id, hook)) = self.start_hook()
         {
-            open.push((id.0, token, false));
+            open.push((id.0, hook.token, false));
         }
         for event in &self.log.events {
             let id = &event.correlation_id;
