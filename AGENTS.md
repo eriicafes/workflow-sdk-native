@@ -129,10 +129,8 @@ The crates and the JavaScript packages share one version. A tag `vX.Y.Z` at
 a commit where all have version `X.Y.Z` releases the core
 (`.github/workflows/release.yml`): it tags the Go module `go/vX.Y.Z` on a
 commit that adds its wasm module, publishes the JavaScript packages to npm
-(when the `NPM_TOKEN` secret is set), publishes the crates to crates.io
-(when the `CARGO_REGISTRY_TOKEN` secret is set; ffi and wasm aren't
-published), and publishes a GitHub release of the
-module, the JavaScript packages' tarballs, the C header and the schema. SDKs
+and the crates to crates.io (ffi and wasm aren't published), both as a
+trusted publisher over OIDC, and publishes a GitHub release of the module, the JavaScript packages' tarballs, the C header and the schema. SDKs
 consume these, never build the core.
 
 ## Rules

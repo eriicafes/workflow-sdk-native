@@ -5,13 +5,14 @@ name: Release
 # - the Go module, tagged go/vX.Y.Z on a commit that adds the wasm module it
 #   embeds;
 # - the JavaScript packages, @eriicafes/workflow-native with the wasm module
-#   and @eriicafes/workflow-world-remote, published to npm when the NPM_TOKEN
-#   secret is set;
-# - the Rust crates, the Rust SDK among them, published to crates.io when
-#   the CARGO_REGISTRY_TOKEN secret is set (the C ABI and wasm crates stay
-#   unpublished);
+#   and @eriicafes/workflow-world-remote, published to npm;
+# - the Rust crates, the Rust SDK among them, published to crates.io (the C
+#   ABI and wasm crates stay unpublished);
 # - a GitHub release of the wasm module, the JavaScript packages' tarballs,
 #   the C header and the protocol's schema.
+#
+# npm and crates.io trust this workflow over OIDC: each package and crate names
+# it as a trusted publisher, which takes a first version published by hand.
 
 on:
   push:
@@ -19,6 +20,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -42,7 +44,7 @@ jobs:
           package_json_file: js/package.json
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
       - name: The tag names the release's version
         run: |
@@ -84,24 +86,16 @@ jobs:
           git push origin "go/$GITHUB_REF_NAME"
       - name: Publish the JavaScript packages
         working-directory: js
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "NPM_TOKEN is not set: the packages are only attached to the release"
-            exit 0
-          fi
           for package in ./*.tgz; do
-            pnpm publish "$package" --access public --no-git-checks
+            npm publish "$package" --access public
           done
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: crates-io
       - name: Publish the crates
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
         run: |
-          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
-            echo "CARGO_REGISTRY_TOKEN is not set: the crates are not published"
-            exit 0
-          fi
           # Each after the crates it depends on.
           for crate in workflow-sdk-rs-protocol workflow-sdk-rs-core workflow-sdk-rs-macros workflow-sdk-rs; do
             cargo publish -p "$crate" --locked
