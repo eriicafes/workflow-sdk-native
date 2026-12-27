@@ -844,10 +844,13 @@ fn millis<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u6
 
 /// Reads an [`EventKind`] whose data is under `eventData`, as the Workflow
 /// SDK's World writes it, as one under `data`: it renames the key on the
-/// way to the derived reader.
+/// way to the derived reader. An event without data, as a World answers one
+/// it read without its payloads, reads as one with empty data.
 mod event_data_alias {
     use std::fmt;
+    use std::marker::PhantomData;
 
+    use serde::de::value::MapDeserializer;
     use serde::de::{self, DeserializeSeed, IntoDeserializer, MapAccess, Visitor};
     use serde::{Deserialize, Deserializer, forward_to_deserialize_any};
 
@@ -898,11 +901,26 @@ mod event_data_alias {
         }
 
         fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<V::Value, A::Error> {
-            self.0.visit_map(RenamedKeys(map))
+            self.0.visit_map(RenamedKeys {
+                map,
+                data: Data::Unread,
+            })
         }
     }
 
-    struct RenamedKeys<A>(A);
+    struct RenamedKeys<A> {
+        map: A,
+        data: Data,
+    }
+
+    /// Whether the event's data was read.
+    #[derive(PartialEq)]
+    enum Data {
+        Unread,
+        Read,
+        /// The event has none: the reader gets [`NoData`] in its place.
+        Absent,
+    }
 
     impl<'de, A: MapAccess<'de>> MapAccess<'de> for RenamedKeys<A> {
         type Error = A::Error;
@@ -911,10 +929,18 @@ mod event_data_alias {
             &mut self,
             seed: K,
         ) -> Result<Option<K::Value>, A::Error> {
-            let Some(key) = self.0.next_key::<Key>()? else {
-                return Ok(None);
+            let key = match self.map.next_key::<Key>()? {
+                Some(key) => key,
+                None if self.data == Data::Unread => {
+                    self.data = Data::Absent;
+                    return seed.deserialize("data".into_deserializer()).map(Some);
+                }
+                None => return Ok(None),
             };
             let key = if key.0 == "eventData" { "data" } else { &key.0 };
+            if key == "data" {
+                self.data = Data::Read;
+            }
             seed.deserialize(key.into_deserializer()).map(Some)
         }
 
@@ -922,11 +948,49 @@ mod event_data_alias {
             &mut self,
             seed: T,
         ) -> Result<T::Value, A::Error> {
-            self.0.next_value_seed(seed)
+            if self.data == Data::Absent {
+                return seed.deserialize(NoData(PhantomData));
+            }
+            self.map.next_value_seed(seed)
         }
 
         fn size_hint(&self) -> Option<usize> {
-            self.0.size_hint()
+            None
+        }
+    }
+
+    /// The data of an event without any: a map without fields where the data
+    /// has some, and none otherwise.
+    struct NoData<E>(PhantomData<E>);
+
+    impl<'de, E: de::Error> Deserializer<'de> for NoData<E> {
+        type Error = E;
+
+        fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
+            visitor.visit_unit()
+        }
+
+        fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
+            visitor.visit_map(MapDeserializer::new(std::iter::empty::<((), ())>()))
+        }
+
+        fn deserialize_struct<V: Visitor<'de>>(
+            self,
+            _name: &'static str,
+            _fields: &'static [&'static str],
+            visitor: V,
+        ) -> Result<V::Value, E> {
+            self.deserialize_map(visitor)
+        }
+
+        fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
+            visitor.visit_none()
+        }
+
+        forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf unit unit_struct newtype_struct seq tuple
+            tuple_struct enum identifier ignored_any
         }
     }
 

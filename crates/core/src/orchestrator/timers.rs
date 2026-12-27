@@ -97,7 +97,7 @@ impl OrchestratorDelivery {
         // Past the end of the inline window, with no inline step in flight,
         // the next delivery continues from the log, as the SDK hands off.
         if now.0 >= self.inline_deadline() && self.running.is_empty() {
-            let elapsed = now.0.saturating_sub(self.start.now.0);
+            let elapsed = now.0.saturating_sub(self.invocation_started_at().0);
             let run = ("workflowRunId", self.message.run_id.0.clone().into());
             // The SDK's QuickJS orchestrator continues the run in the next
             // delivery (`continueInNextDelivery`) and logs what it ran.
@@ -283,7 +283,8 @@ impl OrchestratorDelivery {
     pub(super) fn end_pass(&mut self, now: Timestamp) -> Action {
         let timers = self.arm_timers(now);
         if timers.is_empty() {
-            return Action::Done(crate::protocol::worker::DeliveryOutcome::Ack);
+            self.suspended_cleanly();
+            return Action::Done(DeliveryOutcome::Ack);
         }
         self.state = State::ArmTimers;
         Action::Effects(timers)
@@ -469,7 +470,17 @@ impl OrchestratorDelivery {
             .limits
             .max_inline_steps_duration
             .unwrap_or(super::inline::DEFAULT_MAX_INLINE_STEPS_DURATION);
-        self.start.now.0 + window.0 as i64
+        self.invocation_started_at().0 + window.0 as i64
+    }
+
+    /// When the function invocation that runs the delivery began: every
+    /// coalesced re-run of a delivery shares it, so a late re-run hands off
+    /// on time.
+    fn invocation_started_at(&self) -> Timestamp {
+        self.start
+            .meta
+            .invocation_started_at
+            .unwrap_or(self.start.now)
     }
 
     /// When the delivery stops starting steps inline and waiting in process:
@@ -818,6 +829,7 @@ pub(super) fn continue_hop(machine: &mut OrchestratorDelivery) -> Option<Action>
         Some(hop_at),
         machine.start.now,
     );
+    machine.mark_noop("hop");
     machine.state = State::Hop;
     Some(Action::Effects(vec![WorldCall::Queue(Box::new(next))]))
 }

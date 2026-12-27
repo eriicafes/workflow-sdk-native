@@ -390,6 +390,8 @@ impl VercelWorld {
         let single = message
             .invoke()
             .is_some_and(|run| queue::is_single_orchestrator(run) && queue::is_orchestrator(run));
+        // Every coalesced re-run shares the invocation's start.
+        let started_at = crate::runtime::now();
         let mut rerun = 0;
         let mut coalesced = 0;
         loop {
@@ -401,6 +403,7 @@ impl VercelWorld {
                 created_at: delivery.created_at,
                 deployment_id: deployment_id.clone(),
                 request_id: request_id.clone(),
+                invocation_started_at: Some(started_at),
             };
             match executor.execute(message.clone(), meta).await {
                 Ok(QueueHandlerResult {

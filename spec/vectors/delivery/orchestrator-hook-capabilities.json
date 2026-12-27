@@ -362,6 +362,11 @@
             "type": "done",
             "outcome": {
               "type": "ack"
+            },
+            "memory": {
+              "consumed": {
+                "slot": 0
+              }
             }
           }
         ]

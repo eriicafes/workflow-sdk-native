@@ -1173,6 +1173,7 @@ impl Queue {
                 created_at: Some(now),
                 deployment_id: opts.deployment_id,
                 request_id: None,
+                invocation_started_at: None,
             },
             delay: Duration::from_secs_f64(opts.delay_seconds.unwrap_or_default().max(0.0)),
             key: (!opts.idempotency_key.is_empty()).then_some(opts.idempotency_key),

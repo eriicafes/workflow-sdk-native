@@ -314,6 +314,15 @@
             "type": "done",
             "outcome": {
               "type": "ack"
+            },
+            "memory": {
+              "consumed": {
+                "slot": 0
+              }
+            },
+            "attributes": {
+              "workflow.reenqueue.count": 1,
+              "workflow.reenqueue.skipped_too_old": 0
             }
           }
         ]

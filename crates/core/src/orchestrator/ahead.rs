@@ -264,6 +264,7 @@ impl OrchestratorDelivery {
         self.reload_log = true;
         self.drop_starting = true;
         self.run_ahead_restarts += 1;
+        self.forget_consumed();
         let reason = "the World does not return the consumedThrough of an in-band write";
         self.info(
             "Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load",
@@ -598,6 +599,7 @@ impl OrchestratorDelivery {
     pub(super) fn restart_after_displacement(&mut self, reason: String) {
         self.reload_log = true;
         self.run_ahead_restarts += 1;
+        self.forget_consumed();
         self.info(
             "Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load",
             vec![

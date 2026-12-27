@@ -10,7 +10,7 @@
 
 use crate::protocol::pure::Codec;
 use crate::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 pub(crate) mod attributes;
 pub use attributes::check_changes as check_attribute_changes;
@@ -18,6 +18,7 @@ pub(crate) mod aborts;
 mod ahead;
 mod checkpoint;
 mod children;
+mod consumed;
 mod engine;
 mod first;
 mod hooks;
@@ -198,8 +199,10 @@ pub(crate) struct OrchestratorDelivery {
     /// What the process remembers of the run's steps for the repeated-step
     /// warning, from its earlier deliveries and this one's counts.
     repeated: Option<RepeatedSteps>,
-    /// Whether this delivery changed what the process remembers of the run.
-    remembered: bool,
+    /// What the process remembers of the run's orchestrator.
+    remembered: consumed::Remembered,
+    /// The attributes the delivery's span gains.
+    attributes: BTreeMap<String, JsonValue>,
     log: Log,
     /// The run's in-band count as of the last read or write, which fences
     /// the orchestrator's writes.
@@ -416,6 +419,9 @@ enum State {
     /// first message, written without reading the run, and for the run's
     /// key.
     FirstStart,
+    /// Waiting for the last event of the log, which tells whether the
+    /// delivery has anything to do.
+    ReadTail,
     /// Waiting for the next hop of a wait's timer to queue.
     Hop,
     /// Waiting for the timers of the chains of the waits `due`, which
@@ -696,7 +702,8 @@ impl OrchestratorDelivery {
             unopened: std::cell::Cell::new(None),
             run_input: None,
             repeated: start.memory.repeated_steps.clone(),
-            remembered: false,
+            remembered: consumed::Remembered::new(&start.memory, &start.meta),
+            attributes: BTreeMap::new(),
             log: Log::default(),
             in_band: 0,
             pass: None,
@@ -826,11 +833,20 @@ impl OrchestratorDelivery {
             return Ok((machine, action));
         }
         let now = machine.start.now;
-        let action = match machine.start_first(now) {
+        let action = match machine.check_noop() {
             Some(action) => action,
-            None => machine.read_run(),
+            None => machine.begin(now),
         };
         Ok((machine, action))
+    }
+
+    /// Begins the delivery's work: starts the run on the turbo path, or
+    /// reads it.
+    fn begin(&mut self, now: Timestamp) -> Action {
+        match self.start_first(now) {
+            Some(action) => action,
+            None => self.read_run(),
+        }
     }
 
     /// Returns the run, once the delivery has read or been told it.
@@ -856,6 +872,7 @@ impl OrchestratorDelivery {
             return crate::delivery::retry_call("events.create", error);
         }
         self.start_conflict_restarted = true;
+        self.forget_consumed();
         let mut attributes = vec![
             ("workflowRunId", self.message.run_id.0.clone().into()),
             ("turbo", self.turbo.into()),
@@ -879,6 +896,7 @@ impl OrchestratorDelivery {
     /// redelivery of its message, as the SDK's exit `superseded`.
     pub(super) fn superseded(&mut self) -> Action {
         self.exit = Some("superseded".into());
+        self.forget_consumed();
         self.handoff = false;
         Action::Done(DeliveryOutcome::Redeliver {
             after: FENCE_REFUSAL_REDELIVERY,
@@ -1023,8 +1041,10 @@ impl OrchestratorDelivery {
                     self.state = State::StartRun;
                     return Action::Effects(vec![self.create_event(event)]);
                 }
+                self.note_replayed_first();
                 self.resume_hook(now)
             }
+            State::ReadTail => self.tail_checked(now, results.next()),
             State::ReadAfter { events } => self.read_after_page(now, events, results.next()),
             State::StartRun => match results.next() {
                 // Another delivery started the run: continue from a fresh
@@ -1091,7 +1111,10 @@ impl OrchestratorDelivery {
                 Err(action) => action,
             },
             State::ArmTimers => match self.queued(now, results) {
-                Ok(()) => Action::Done(DeliveryOutcome::Ack),
+                Ok(()) => {
+                    self.suspended_cleanly();
+                    Action::Done(DeliveryOutcome::Ack)
+                }
                 Err(action) => action,
             },
             State::HandOffTimers => match self.queued(now, results) {
@@ -1223,10 +1246,12 @@ impl OrchestratorDelivery {
                         Status::Failed => "failed",
                         _ => "cancelled",
                     };
+                    self.record_ended();
                     self.log_run_ended(("status", status.into()), &error);
                     Action::Done(DeliveryOutcome::Ack)
                 }
                 Some(Err(read)) if read.sentinel == RUN_EXPIRED => {
+                    self.record_ended();
                     self.log_run_ended(("runExpired", true.into()), &error);
                     Action::Done(DeliveryOutcome::Ack)
                 }
@@ -2034,22 +2059,23 @@ impl OrchestratorDelivery {
     /// and on a recovery, every step without a result that runs from its own
     /// message. Every send of a step's message has the same key, so a World
     /// that deduplicates stores one.
-    fn owed_messages(&self, now: Timestamp) -> Vec<QueueBatchItem> {
-        let message_id = self.message_id();
+    fn owed_messages(&mut self, now: Timestamp) -> Vec<QueueBatchItem> {
         let recovery = self.message.recovery;
-        let redelivery = recovery || self.start.meta.delivery_count != 1;
+        let redelivery = self.passes_resend_gate();
         let run = self.run();
-        inline::log_steps(&self.log.events)
+        let mut sent = Vec::new();
+        let mut too_old = Vec::new();
+        let items = inline::log_steps(&self.log.events)
             .into_iter()
             .filter_map(|step| {
                 if step.terminal {
                     return None;
                 }
-                let own = !step.inline
-                    && step.starts == 0
-                    && !message_id.is_empty()
-                    && self.own_creation(step.id, &message_id);
-                let resent = if recovery {
+                let own =
+                    !step.inline && step.starts == 0 && self.own_creation(step.created_event_id);
+                let resent = if own || self.resend_decided(step.id) {
+                    false
+                } else if recovery {
                     !step.inline || step.retried
                 } else if !redelivery {
                     false
@@ -2061,10 +2087,17 @@ impl OrchestratorDelivery {
                             .filter(|(_, creator)| !creator.is_empty())
                             .map(|(at, _)| at)
                     };
-                    sent_at.is_some_and(|at| now.0 - at.0 < RESEND_MAX_AGE)
+                    let young = sent_at.map(|at| now.0 - at.0 < RESEND_MAX_AGE);
+                    if young == Some(false) {
+                        too_old.push(StepId(step.id.to_owned()));
+                    }
+                    young == Some(true)
                 };
                 if !own && !resent {
                     return None;
+                }
+                if !own && !self.queued.contains(step.id) {
+                    sent.push(StepId(step.id.to_owned()));
                 }
                 let attempt = step.starts + 1;
                 Some(QueueBatchItem {
@@ -2096,15 +2129,16 @@ impl OrchestratorDelivery {
                     },
                 })
             })
-            .collect()
+            .collect();
+        if redelivery {
+            self.note_resends(sent, too_old);
+        }
+        items
     }
 
-    /// Reports whether this orchestrator's message created a step.
-    fn own_creation(&self, id: &str, message_id: &str) -> bool {
-        self.log.events.iter().any(|event| {
-            event.correlation_id == id
-                && matches!(&event.kind, EventKind::StepCreated(data) if data.creator_message_id == message_id)
-        })
+    /// Reports whether this delivery wrote the creation of a step.
+    fn own_creation(&self, created: &EventId) -> bool {
+        self.own.contains(created)
     }
 
     /// Ends the run with `end`, recording first the hooks, steps and waits
@@ -2619,6 +2653,7 @@ impl OrchestratorDelivery {
             );
             self.log(record);
             self.divergence_report = Some((report, false));
+            self.forget_consumed();
             self.full_loads();
             return self.read_run();
         }
@@ -3181,6 +3216,7 @@ impl OrchestratorDelivery {
         let event = result.appended().clone();
         let own = event.event_id.clone();
         self.merge_reported(result.events, result.has_more, |id| *id == own);
+        self.note_committed(&event);
         self.own.insert(own);
         self.log.merge(event);
     }

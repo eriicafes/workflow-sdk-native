@@ -252,6 +252,16 @@
             "outcome": {
               "type": "ack"
             },
+            "memory": {
+              "consumed": {
+                "slot": 2
+              }
+            },
+            "attributes": {
+              "workflow.replayed_first_delivery": true,
+              "workflow.reenqueue.count": 0,
+              "workflow.reenqueue.skipped_too_old": 0
+            },
             "exitReason": "start-conflict-restart",
             "logs": [
               {
@@ -261,6 +271,13 @@
                   "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                   "turbo": true,
                   "deliveryCount": 1
+                }
+              },
+              {
+                "level": "info",
+                "message": "First delivery found the run already started by an earlier delivery of its message; re-sending what that delivery may have left unsent",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
                 }
               }
             ],

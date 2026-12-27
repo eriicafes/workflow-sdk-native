@@ -507,6 +507,11 @@ mod imp {
             }
         }
 
+        /// Sets the attributes the core reports for the delivery.
+        pub(crate) fn attributes(&self, attributes: &BTreeMap<String, JsonValue>) {
+            set_attributes(&self.cx, attributes);
+        }
+
         /// Records why an orchestrator delivery ended early or restarted
         /// in place, and whether it handed its run to the next delivery,
         /// as the SDK's `workflow.delivery.exit_reason` and
@@ -543,6 +548,21 @@ mod imp {
                 DeliveryOutcome::Retry { message, .. } => fail(&self.cx, message),
             }
             span.end();
+        }
+    }
+
+    /// Sets attributes the core reports on the span of `cx`.
+    fn set_attributes(cx: &Context, attributes: &BTreeMap<String, JsonValue>) {
+        let span = cx.span();
+        for (name, value) in attributes {
+            let value = match value {
+                JsonValue::Integer(value) => Value::I64(*value),
+                JsonValue::Float(value) => Value::F64(*value),
+                JsonValue::String(value) => Value::String(value.clone().into()),
+                JsonValue::Bool(value) => Value::Bool(*value),
+                _ => continue,
+            };
+            span.set_attribute(KeyValue::new(name.clone(), value));
         }
     }
 
@@ -708,17 +728,7 @@ mod imp {
         /// returned: the time to resume of the hook resume it reports, as
         /// the SDK's step executor sets it.
         pub(crate) fn set_attributes(&self, attributes: &BTreeMap<String, JsonValue>) {
-            let span = self.cx.span();
-            for (name, value) in attributes {
-                let value = match value {
-                    JsonValue::Integer(value) => Value::I64(*value),
-                    JsonValue::Float(value) => Value::F64(*value),
-                    JsonValue::String(value) => Value::String(value.clone().into()),
-                    JsonValue::Bool(value) => Value::Bool(*value),
-                    _ => continue,
-                };
-                span.set_attribute(KeyValue::new(name.clone(), value));
-            }
+            set_attributes(&self.cx, attributes);
         }
 
         /// Ends the span with how the attempt ended, as the Workflow SDK
@@ -959,6 +969,12 @@ mod imp {
         pub(crate) fn turbo(&self, _: bool, _: Option<u64>) {}
 
         pub(crate) fn exit(&self, _: Option<&str>, _: bool) {}
+
+        pub(crate) fn attributes(
+            &self,
+            _: &std::collections::BTreeMap<String, workflow_sdk_rs_core::protocol::value::Value>,
+        ) {
+        }
 
         pub(crate) fn end(self, _: &DeliveryOutcome) {}
     }

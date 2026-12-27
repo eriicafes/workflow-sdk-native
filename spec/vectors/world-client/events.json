@@ -536,7 +536,6 @@
                 "eventType": "run_created",
                 "data": {
                   "workflowName": "order",
-                  "input": "ZGV2bFtbMV0sMTAwXQ==",
                   "deploymentId": "dpl_1"
                 },
                 "createdAt": 1742984105076,
@@ -556,7 +555,6 @@
                 "eventType": "step_created",
                 "data": {
                   "stepName": "charge",
-                  "input": "ZGV2bFtbN11d",
                   "inline": false
                 },
                 "correlationId": "step_1",
@@ -578,9 +576,7 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000005",
                 "eventType": "step_completed",
-                "data": {
-                  "result": "ZGV2bFs4XQ=="
-                },
+                "data": {},
                 "correlationId": "step_1",
                 "createdAt": 1742984105079,
                 "specVersion": 9

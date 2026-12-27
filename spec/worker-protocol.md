@@ -154,8 +154,8 @@ loop:
   reports a host that runs it.
 - `Done.memory` is what the process remembers of an orchestrator
   delivery's run from now on, as the SDK keeps it in module state: the
-  host keeps it by run, for each World, for at most 1,000 runs (the SDK's
-  `MAX_TRACKED_RUNS`, least recently used forgotten), in place of what it
+  host keeps it by run, for each World, for at most 10,000 runs (the SDK's
+  `MAX_ENTRIES`, least recently used forgotten), in place of what it
   kept, and hands it to the run's next orchestrator delivery as
   `DeliveryStart.memory`. Unset leaves what the host keeps; empty forgets
   it. It holds the run's step counts for the repeated-step warning (the
@@ -165,7 +165,28 @@ loop:
   after the last event they hold, or whole when they hold none of it. The
   core hands counts back only for a run on QuickJS that created a step: a
   run on `node` replays its whole log, whose counts come out the same
-  afresh.
+  afresh. It also holds:
+  - `consumed`, the position of the run's log up to which the process
+    replayed it (the SDK's `consumed-position`): the highest slot, the
+    earliest open wait, whether a lock call waits, and whether the run
+    ended. The core records it once a delivery suspended with nothing left
+    to do ends acknowledged, and at the writes that complete a wait or end
+    the run, and forgets it when the fence refuses a write, a run-ahead
+    stops, a start conflicts or a replay diverges. A wake of a run already
+    seen to end is acknowledged without a call. A first delivery of a wake
+    of a run with a position reads the log's last event alone
+    (`events.list`, descending, `limit` 1, `resolveData: none`), and is
+    acknowledged when it is still the recorded one.
+  - `completedWaits`, the waits whose completion the process wrote, whose
+    timers take that check even though they name a due wait.
+  - `invocation`, the step messages a redelivery already sent again or
+    left as too old, for the other re-runs of its message and
+    `QueueMeta.invocationStartedAt`: the start of the function invocation,
+    which a World that runs coalesced wakes in one invocation reports, and
+    from which the time for inline steps is counted.
+- `Done.attributes` are the attributes the core decides for the delivery's
+  span, by the SDK's names (`workflow.noop_delivery`,
+  `workflow.reenqueue.count`). The host sets them as they are.
 - The push's `Events` carry only the events' IDs, which hold their slots:
   the core reads the events it does not know from the log.
 - `DeliveryStart.registry` lists the workflows and steps the SDK registered,

@@ -522,6 +522,12 @@
             "outcome": {
               "type": "ack"
             },
+            "memory": {
+              "consumed": {
+                "slot": 0,
+                "terminal": true
+              }
+            },
             "logs": [
               {
                 "level": "info",

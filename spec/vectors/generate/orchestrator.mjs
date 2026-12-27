@@ -133,6 +133,13 @@ class Vector {
     this.knownSlot = 0;
     this.sent = new Map();
     this.runEnded = [];
+    // The run's events the answers named, by ID, and what the process
+    // remembers of the run (`runtime/spec9/consumed-position.js`).
+    this.events = new Map();
+    this.consumed = start.memory?.consumed;
+    this.completedWaits = [...(start.memory?.completedWaits ?? [])];
+    // What the delivery's span gains.
+    this.attributes = {};
     // What the delivery logs, in order; a first message too old for the
     // turbo path logs so first.
     this.logs = [];
@@ -184,6 +191,7 @@ class Vector {
   // The SDK's error that a message past the most deliveries logs before
   // anything else (`runtime.js` > max delivery check).
   maxDeliveries(attempt, max) {
+    this.pastMaxDeliveries = true;
     const { errorCode, attribution } = describeError(undefined, 'MAX_DELIVERIES_EXCEEDED');
     return this.runLog('error', `Workflow handler exceeded max deliveries (${attempt}/${max})`, { attempt, errorCode, errorAttribution: attribution });
   }
@@ -228,7 +236,11 @@ class Vector {
     // A lone write goes out as an events.create (see `call.batch`), so the
     // World answers its one item as it answers a create.
     if (call?.method === 'events.create' && result.ok?.eventBatch) result = loneAnswer(result.ok.eventBatch);
+    if (result.err) (this.refused ??= new Set()).add(call);
     this.ended(call, result);
+    this.committed(call, result);
+    // A read of the whole log replaces the log in hand.
+    if (call?.method === 'events.list' && !call.input.pagination?.cursor && call.input.runId === RUN_ID && call.input.pagination?.sortOrder !== 'desc') this.events.clear();
     return this.feed({ type: 'worldResult', id, result });
   }
   // The run ends a write the World took records, which the delivery's end
@@ -248,6 +260,84 @@ class Vector {
     if (call?.method === 'events.createBatch' && result.ok?.eventBatch) {
       call.input.events.forEach((e, i) => { if (result.ok.eventBatch.results?.[i]?.ok) end(e); });
     }
+  }
+  // Records what the delivery's own committed events settle, as the SDK's
+  // `noteCommitted`: the run's end (`recordTerminalRun`), and the waits
+  // whose own timers have nothing left to do (`recordCompletedWait`).
+  committed(call, result) {
+    // Not the writes the SDK makes outside its delivery's writer: a setup
+    // failure's and an earlier spec's.
+    if (!(call?.input?.inBand ?? call?.input?.options?.inBand)) return;
+    const own = call?.method === 'events.create' ? [result.ok?.event?.event] : call?.method === 'events.createBatch' ? (result.ok?.eventBatch?.results ?? []).map((r) => r.ok?.event) : [];
+    for (const e of own.filter(Boolean)) {
+      if (e.eventType === 'run_completed' || e.eventType === 'run_failed') this.consumed = { slot: 0, terminal: true };
+      if (['wait_completed', 'rate_acquired', 'lock_acquired'].includes(e.eventType)) this.completedWaits = [...this.completedWaits.filter((id) => id !== e.correlationId), e.correlationId];
+    }
+  }
+  // The position a clean suspension records, as the SDK's delivery does
+  // once it armed its timers: the highest slot of the log, the earliest
+  // open wait and whether a lock call waits (`openWaits`, `nextTimerAt`).
+  position() {
+    const events = [...this.events.values()].sort((a, b) => (a.eventId < b.eventId ? -1 : 1));
+    if (events.some((e) => ['run_completed', 'run_failed', 'run_cancelled'].includes(e.eventType))) return { slot: 0, terminal: true };
+    const over = new Set(events.filter((e) => ['wait_completed', 'rate_acquired', 'rate_failed', 'lock_acquired', 'lock_failed'].includes(e.eventType)).map((e) => e.correlationId));
+    const open = new Map();
+    for (const e of events) {
+      if (!e.correlationId || over.has(e.correlationId)) continue;
+      if (e.eventType === 'wait_created') open.set(e.correlationId, e.data.resumeAt);
+      if (e.eventType === 'rate_created' && e.data.acquireAt !== undefined) open.set(e.correlationId, e.data.acquireAt);
+      if (e.eventType === 'lock_created') open.set(e.correlationId, e.data.retryAt ?? Infinity);
+    }
+    const slots = events.map((e) => (/^evnt_\d{26}$/.test(e.eventId) ? Number(e.eventId.slice(5)) : 0));
+    const at = Math.min(...[...open.values()].filter(Number.isFinite));
+    return {
+      slot: Math.max(0, ...slots),
+      ...(Number.isFinite(at) ? { nextTimerAt: at } : {}),
+      ...([...open.keys()].some((id) => id.startsWith('lock_')) ? { waitsOnLock: true } : {}),
+    };
+  }
+  // What the process remembers of the run as the delivery ends with
+  // `outcome`, when that changed: a clean suspension records its position,
+  // and an ended run found under the replay is recorded as ended.
+  remembered(outcome, fields) {
+    // As `writeMaxDeliveriesFailure`, which records nothing.
+    if (this.pastMaxDeliveries) return {};
+    const logged = (message) => this.logs.some((record) => record.message === message);
+    if (fields.exitReason !== undefined || logged('Workflow replay diverged; replaying again from a fresh load before declaring the event log corrupted')) {
+      if (!this.consumed?.terminal) this.consumed = undefined;
+    }
+    if (logged('Run already finished during replay, skipping') || logged('Run reached terminal event, exiting')) this.consumed = { slot: 0, terminal: true };
+    const replays = this.script.flatMap((step) => step.feed?.answers ?? []).filter((a) => a.type === 'replayed');
+    if (outcome.type === 'ack' && !this.consumed?.terminal && replays.at(-1)?.result.type === 'suspended') this.consumed = this.position();
+    const memory = {
+      ...(this.start.memory?.repeatedSteps ? { repeatedSteps: this.start.memory.repeatedSteps } : {}),
+      ...(this.consumed ? { consumed: this.consumed } : {}),
+      ...(this.completedWaits.length > 0 ? { completedWaits: this.completedWaits } : {}),
+      ...(this.start.memory?.invocation ? { invocation: this.start.memory.invocation } : {}),
+    };
+    return JSON.stringify(memory) === JSON.stringify(this.start.memory ?? {}) ? {} : { memory };
+  }
+  // What the delivery's span gains (`spanAttributes` in the SDK's
+  // `runtime/spec9/delivery.js`): what a delivery with nothing to do was,
+  // and, once a delivery that may owe earlier messages suspended, how many
+  // it sent again (`reportResends`).
+  spanAttributes() {
+    const { meta, message } = this.start;
+    const attributes = { ...this.attributes };
+    if (message.waitContinuation?.resumeAtMs !== undefined) Object.assign(attributes, { 'workflow.noop_delivery': true, 'workflow.noop_delivery.reason': 'hop' });
+    const events = [...this.events.values()];
+    const calls = [...this.sent.values()];
+    const starts = calls.some((c) => c.method === 'events.create' && c.input.event.eventType === 'run_started' && !this.refused?.has(c));
+    const replayedFirst = message.runInput !== undefined && meta.deliveryCount === 1 && !starts && events.some((e) => e.eventType === 'run_started');
+    if (replayedFirst) attributes['workflow.replayed_first_delivery'] = true;
+    const suspended = this.script.some((step) => step.feed?.answers.some((a) => a.type === 'replayed' && a.result.type === 'suspended'));
+    if (suspended && (message.recovery || meta.deliveryCount !== 1 || replayedFirst)) {
+      const resent = calls.flatMap((c) => (c.method === 'queue.queueBatch' ? c.input.items : [])).filter((item) => item.message.stepResent);
+      attributes['workflow.reenqueue.count'] = resent.length;
+      attributes['workflow.reenqueue.skipped_too_old'] = this.tooOld ?? 0;
+      if (message.recovery) attributes['workflow.reenqueue.recovery'] = true;
+    }
+    return Object.keys(attributes).length > 0 ? { attributes } : {};
   }
   replay(jobs) { this.turn.actions.push({ type: 'replay', jobs }); return this; }
   replayed(result) { return this.feed({ type: 'replayed', result }); }
@@ -281,8 +371,10 @@ class Vector {
   pushed(now, events) { this.now = now; return this.feed({ type: 'events', eventIds: events.map((e) => e.eventId) }); }
   done(outcome, fields = {}) {
     const runEnded = this.runEnded.length > 0 ? { runEnded: this.runEnded } : {};
+    const span = this.spanAttributes();
+    if (span.attributes?.['workflow.replayed_first_delivery']) this.info('First delivery found the run already started by an earlier delivery of its message; re-sending what that delivery may have left unsent', { workflowRunId: RUN_ID, ...(this.start.meta.requestId ? { requestId: this.start.meta.requestId } : {}) });
     const logs = this.logs.length > 0 ? { logs: this.logs } : {};
-    this.turn.actions.push({ type: 'done', outcome, ...fields, ...runEnded, ...logs, ...this.turboReport() });
+    this.turn.actions.push({ type: 'done', outcome, ...this.remembered(outcome, fields), ...span, ...fields, ...runEnded, ...logs, ...this.turboReport() });
     return this;
   }
   // What the delivery's span records of the SDK's turbo path: whether it
@@ -355,6 +447,7 @@ class Vector {
     if (value === null || typeof value !== 'object') return;
     const slot = typeof value.eventId === 'string' && value.runId === RUN_ID && /^evnt_\d{26}$/.test(value.eventId) ? Number(value.eventId.slice(5)) : 0;
     this.knownSlot = Math.max(this.knownSlot, slot);
+    if (typeof value.eventId === 'string' && value.runId === RUN_ID && value.eventType) this.events.set(value.eventId, value);
     Object.values(value).forEach((item) => this.know(item));
   }
   write(source) {
@@ -4772,4 +4865,107 @@ for (const [file, title, answersRun] of [
     v.answer(get, ok({ run: run({ status: 'failed' }) }));
   }
   v.maxDeliveries(49, 48).done({ type: 'ack' }).write('@workflow/core 5.13.0 runtime.js > max delivery check; runtime/run-spec-routing.js > resolveRunSpec (stamped); runtime/spec9/delivery.js > writeMaxDeliveriesFailure; runtime/child-run-completion-notify.js > notifyParentOfRunCompletion');
+}
+
+// What the process remembers of a run ends a delivery with nothing to do
+// before it reads the run (`runtime/spec9/consumed-position.js`).
+{
+  const NOOP = '@workflow/core 5.13.0 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js';
+  const [w] = idsOf('wait');
+  const wake = (memory, fields = {}) => deliveryStart({ ...fields, memory, meta: { messageId: 'msg_2', ...fields.meta } });
+  const tailRead = { method: 'events.list', input: { runId: RUN_ID, pagination: { limit: 1, sortOrder: 'desc' }, resolveData: 'none' } };
+  const slotRun = () => slotted([runCreated(), runStarted()]);
+  // The tail read, answered with the log's last event.
+  const tail = (v, last) => {
+    const [list] = v.calls(tailRead);
+    v.answer(list, ok({ events: eventsPage({ data: [last], hasMore: true, cursor: 'c1' }) }));
+  };
+  const noop = (v, reason) => Object.assign(v.attributes, { 'workflow.noop_delivery': true, 'workflow.noop_delivery.reason': reason });
+  const upToDate = (v, tailSlot) => {
+    noop(v, 'tail');
+    return v.log({ level: 'debug', message: 'Nothing new since the last consumed position; acknowledging without a replay', attributes: { workflowRunId: RUN_ID, tailSlot } });
+  };
+  // A delivery that replays the run to a wait due at `resumeAt`.
+  const waits = (v, log, resumeAt) => {
+    read(v, {}, log, log.length);
+    v.replay(activation());
+    v.command(sleep(resumeAt), waitScheduled(w));
+    v.replayed({ type: 'suspended' });
+  };
+  const waiting = (resumeAt) => slotted([runCreated(), runStarted(), waitCreated(w, resumeAt, MSG)]);
+  {
+    const v = new Vector('orchestrator-noop-terminal', 'a wake of a run the process saw end is acknowledged without a read', wake({ consumed: { slot: 0, terminal: true } }, { meta: { deliveryCount: 2 } }));
+    noop(v, 'terminal');
+    v.log({ level: 'debug', message: 'Run already ended in this process; acknowledging without a read', attributes: { workflowRunId: RUN_ID } });
+    v.done({ type: 'ack' }).write(NOOP);
+  }
+  {
+    const v = new Vector('orchestrator-noop-tail', 'a wake that finds the log at the recorded position is acknowledged after one read', wake({ consumed: { slot: 3, nextTimerAt: NOW + HOUR } }));
+    tail(v, waiting(NOW + HOUR).at(-1));
+    upToDate(v, 3).done({ type: 'ack' }).write(NOOP);
+  }
+  {
+    const v = new Vector('orchestrator-noop-completed-wait', 'the timer of a wait the process completed is acknowledged after one read', wake({ consumed: { slot: 4 }, completedWaits: [w] }, { message: { waitContinuation: { correlationId: w } } }));
+    tail(v, slotted([runCreated(), runStarted(), waitCreated(w, NOW, MSG), waitCompleted(w, NOW, NOW)]).at(-1));
+    upToDate(v, 4).done({ type: 'ack' }).write(`${NOOP} > isCompletedWaitTimer`);
+  }
+  {
+    const v = new Vector('orchestrator-noop-swept', "a coalesced re-run of an invocation that sent its messages again takes the check", wake({ consumed: { slot: 3 }, invocation: { messageId: 'msg_2', startedAt: NOW - 5, sent: [ids[0]] } }, { meta: { deliveryCount: 2, invocationStartedAt: NOW - 5 } }));
+    tail(v, slotted([runCreated(), runStarted(), stepCreated(ids[0])]).at(-1));
+    upToDate(v, 3).done({ type: 'ack' }).write(`${NOOP}; runtime/spec9/creator-rules.js > invocationResends`);
+  }
+  {
+    const v = new Vector('orchestrator-noop-tail-moved', 'a wake that finds a new event replays the run and records its new position', wake({ consumed: { slot: 2 } }));
+    const log = waiting(NOW + HOUR);
+    tail(v, log.at(-1));
+    waits(v, log, NOW + HOUR);
+    v.done({ type: 'ack' }).write(NOOP);
+  }
+  {
+    const v = new Vector('orchestrator-noop-timer-due', 'a wake after the recorded timer is due replays the run', wake({ consumed: { slot: 3, nextTimerAt: NOW - 1 } }));
+    const log = waiting(NOW - 1);
+    tail(v, log.at(-1));
+    read(v, {}, log, 3);
+    const done = newEvent('wait_completed', { resumeAt: NOW - 1 }, w);
+    const [c] = v.calls(call.create(done, 3, 3));
+    v.answer(c, eventResult({ ...waitCompleted(w, NOW - 1, NOW), eventId: slotOf(4) }));
+    v.replay(activation({ type: 'waitCompleted', at: NOW, correlationId: w }));
+    v.command(sleep(NOW - 1), waitScheduled(w));
+    completeRun(v, 4, 4);
+    v.write(NOOP);
+  }
+  {
+    const v = new Vector('orchestrator-noop-skipped', 'a wake that names an event past the recorded position replays without reading the tail', wake({ consumed: { slot: 2 } }, { message: { wakeEventId: slotOf(3) } }));
+    v.attributes['workflow.noop_check_skipped'] = true;
+    waits(v, waiting(NOW + HOUR), NOW + HOUR);
+    v.done({ type: 'ack' }).write(`${NOOP} > isAboveConsumedPosition`);
+  }
+  {
+    const v = new Vector('orchestrator-noop-superseded', 'a delivery the fence refuses forgets the recorded position', wake({ consumed: { slot: 1 } }));
+    tail(v, slotRun().at(-1));
+    read(v, {}, slotRun());
+    v.replay(activation());
+    v.command(schedule(), scheduled(ids[0]));
+    v.replayed({ type: 'suspended' });
+    const [b] = v.calls(call.batch([newEvent('step_created', { ...stepCreatedData(), creatorMessageId: 'msg_2' }, ids[0])], 2, 2));
+    v.answer(b, err('in_band_superseded', 'stale'));
+    v.done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded', memory: {} }).write(`${NOOP} > forgetConsumedPosition`);
+  }
+  // A redelivery sends again a step's message whose creation is young, and
+  // leaves alone one past the age bound, once per invocation.
+  {
+    const meta = { messageId: 'msg_2', deliveryCount: 2, invocationStartedAt: NOW - 5 };
+    const v = new Vector('orchestrator-resend-too-old', "a redelivery leaves alone a step whose message may no longer be deduplicated, and remembers both for its invocation's re-runs", deliveryStart({ meta }));
+    const log = slotted([runCreated(), runStarted(), stepCreated(ids[0], NOW - 23 * HOUR), stepCreated(ids[1], NOW - 23 * HOUR + 1)]);
+    for (const e of log.slice(2)) createdEvents[e.correlationId] = e;
+    read(v, {}, log, 4);
+    v.replay(activation());
+    v.command(schedule(), scheduled(ids[0]));
+    v.command(schedule(), scheduled(ids[1]));
+    v.replayed({ type: 'suspended' });
+    queue(v, [stepMessage(ids[1], { resent: true, createdAt: NOW - 23 * HOUR + 1 })]);
+    v.tooOld = 1;
+    v.info('Not re-sending step messages whose last send is past the re-send age bound', { workflowRunId: RUN_ID, correlationIds: [ids[0]], count: 1 });
+    v.done({ type: 'ack' }, { memory: { consumed: { slot: 4 }, invocation: { messageId: 'msg_2', startedAt: NOW - 5, sent: [ids[1]], tooOld: [ids[0]] } } }).write('@workflow/core 5.13.0 runtime/spec9/creator-rules.js > stepsToReenqueue, invocationResends');
+  }
 }

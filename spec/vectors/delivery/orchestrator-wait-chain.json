@@ -346,6 +346,15 @@
             "type": "done",
             "outcome": {
               "type": "ack"
+            },
+            "memory": {
+              "consumed": {
+                "slot": 0,
+                "nextTimerAt": 1742987715076
+              },
+              "completedWaits": [
+                "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+              ]
             }
           }
         ]

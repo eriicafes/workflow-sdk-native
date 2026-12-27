@@ -374,6 +374,12 @@
             "outcome": {
               "type": "ack"
             },
+            "memory": {
+              "consumed": {
+                "slot": 0,
+                "terminal": true
+              }
+            },
             "runEnded": [
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",

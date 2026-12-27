@@ -750,6 +750,7 @@ impl Delivery {
     ) -> Result<Settled, String> {
         let job_id = *claimed.job.id();
         let worker_id = claimed.worker_id.as_str();
+        let started_at = crate::runtime::now();
         let mut rerun = 0u32;
         let result = loop {
             let meta = QueueMeta {
@@ -767,6 +768,7 @@ impl Delivery {
                     .map(Timestamp),
                 deployment_id: String::new(),
                 request_id: None,
+                invocation_started_at: Some(started_at),
             };
             let result = self.execute(data, message, meta).await;
             let Some(run_id) = lease_run else {

@@ -340,6 +340,16 @@
             "type": "done",
             "outcome": {
               "type": "ack"
+            },
+            "memory": {
+              "consumed": {
+                "slot": 0,
+                "nextTimerAt": 1742984117076
+              }
+            },
+            "attributes": {
+              "workflow.reenqueue.count": 0,
+              "workflow.reenqueue.skipped_too_old": 0
             }
           }
         ]

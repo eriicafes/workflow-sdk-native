@@ -146,6 +146,10 @@ type ActionWatch struct {
 type ActionDone struct {
 	// What to do with the message.
 	Outcome DeliveryOutcome `cbor:"outcome"`
+	// More attributes of the delivery's span, by the names the Workflow
+	// SDK gives them: what a delivery with nothing to do was, and how
+	// many step messages it sent again.
+	Attributes map[string]Value `cbor:"attributes,omitempty"`
 	// What the host does with the checkpoints of a run on a sandboxed
 	// engine as the delivery ends: capture the suspended workflow it
 	// holds, drop its parked heap, delete its stored snapshot, and
@@ -1484,6 +1488,22 @@ type CommandReplyDiverged struct {
 	Reason string `cbor:"reason"`
 }
 
+// ConsumedPosition is the position in a run's log its orchestrator had consumed when it last
+// suspended with nothing left to do, as the Workflow SDK's
+// `ConsumedPosition`: a wake that finds the log's tail there, with no
+// recorded timer due, is acknowledged without a replay.
+type ConsumedPosition struct {
+	// The highest slot the orchestrator had consumed; 0 for an ended run.
+	Slot uint64 `cbor:"slot"`
+	// The earliest time one of the run's open waits is due.
+	NextTimerAt *Timestamp `cbor:"nextTimerAt,omitempty"`
+	// Whether the run ended: no later delivery has anything to do.
+	Terminal bool `cbor:"terminal,omitempty"`
+	// Whether the run waits for a lock slot, which no event of its log
+	// brings: no delivery of such a run is a no-op.
+	WaitsOnLock bool `cbor:"waitsOnLock,omitempty"`
+}
+
 // DeleteDataOutcome is the outcome of deleting one run's data. Deleting data never deletes the
 // run's metadata.
 type DeleteDataOutcome string
@@ -2324,6 +2344,21 @@ const (
 	// Always a step delivery.
 	InlinePolicyNever InlinePolicy = "never"
 )
+
+// InvocationResends is the step messages one function invocation sent again for a message, as
+// the Workflow SDK's `InvocationResends`: the re-runs a World coalesces
+// into the invocation share it and send none of them again.
+type InvocationResends struct {
+	// The delivered message.
+	MessageID string `cbor:"messageId"`
+	// When the invocation began (`QueueMeta.invocationStartedAt`).
+	StartedAt Timestamp `cbor:"startedAt"`
+	// The steps whose messages it sent again.
+	Sent []StepID `cbor:"sent,omitempty"`
+	// The steps it left alone because their last send is past the age
+	// bound of a resend.
+	TooOld []StepID `cbor:"tooOld,omitempty"`
+}
 
 // Job is one thing that happened to the workflow. Each job carries `at`, the replay
 // clock: workflow code that reads the time after the job sees `at`, so every
@@ -3346,6 +3381,10 @@ type QueueMeta struct {
 	// The deployment the message was addressed to, when the sender named
 	// one.
 	DeploymentID string `cbor:"deploymentId,omitempty"`
+	// When the function invocation that handles the message began, when
+	// the World reports it: every coalesced re-run of a delivery reports
+	// the same time, so its inline window counts from it.
+	InvocationStartedAt *Timestamp `cbor:"invocationStartedAt,omitempty"`
 	// The platform's ID of the request that delivers the message, when it
 	// has one, as the SDK's queue metadata `requestId`: the orchestrator's
 	// logs carry it where the SDK's do.
@@ -4391,9 +4430,18 @@ type RunList struct {
 
 // RunMemory is what a process remembers of a run between its deliveries, as the
 // Workflow SDK keeps it in module state. The host keeps it by run, for
-// each World, for at most 1,000 runs (the SDK's `MAX_TRACKED_RUNS`),
-// forgetting the least recently used.
+// each World, for at most 10,000 runs (the `MAX_ENTRIES` of the SDK's
+// consumed positions), forgetting the least recently used.
 type RunMemory struct {
+	// The waits an orchestrator of this process completed or claimed, the
+	// newest last, so a wait's own timer that comes after can be
+	// acknowledged without a replay.
+	CompletedWaits []string `cbor:"completedWaits,omitempty"`
+	// The position the run's orchestrator last consumed.
+	Consumed *ConsumedPosition `cbor:"consumed,omitempty"`
+	// The step messages the function invocation that delivers the run's
+	// message already sent again, which its coalesced re-runs share.
+	Invocation *InvocationResends `cbor:"invocation,omitempty"`
 	// The run's step counts for the repeated-step warning, as the SDK's
 	// `RunTracker`.
 	RepeatedSteps *RepeatedSteps `cbor:"repeatedSteps,omitempty"`
@@ -5569,6 +5617,7 @@ var FieldKinds = map[string]map[string]string{
 	"CommandSetAttributes":                         {"changes": "array:object:AttributeChange"},
 	"CommandSleep":                                 {"until": "time"},
 	"CommandStep":                                  {"input": "bytes", "inputError": "bytes"},
+	"ConsumedPosition":                             {"nextTimerAt": "time"},
 	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
 	"DeliveryOutcomeRetry":                         {"error": "object:WorldError"},
 	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "memory": "object:RunMemory", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "quickjs": "object:QuickJsSettings", "registry": "object:Registry", "store": "object:StoreConfig"},
@@ -5592,6 +5641,7 @@ var FieldKinds = map[string]map[string]string{
 	"HookResumeInput":                              {"payload": "bytes"},
 	"HooksListInput":                               {"pagination": "object:Pagination"},
 	"HttpResponse":                                 {"headers": "array:object:HttpHeader"},
+	"InvocationResends":                            {"startedAt": "time"},
 	"JobAborted":                                   {"at": "time", "reason": "bytes"},
 	"JobChildRunCompleted":                         {"at": "time", "output": "bytes"},
 	"JobChildRunFailed":                            {"at": "time", "error": "bytes"},
@@ -5634,7 +5684,7 @@ var FieldKinds = map[string]map[string]string{
 	"QueueBatchInput":                              {"items": "array:object:QueueBatchItem"},
 	"QueueBatchItem":                               {"opts": "object:QueueOptions"},
 	"QueueInput":                                   {"opts": "object:QueueOptions"},
-	"QueueMeta":                                    {"createdAt": "time"},
+	"QueueMeta":                                    {"createdAt": "time", "invocationStartedAt": "time"},
 	"QuickJsSettings":                              {"parked": "object:ParkedCheckpoint"},
 	"RateAcquiredData":                             {"acquireAt": "time", "expiresAt": "time"},
 	"RateCreatedData":                              {"acquireAt": "time", "expiresAt": "time"},
@@ -5686,7 +5736,7 @@ var FieldKinds = map[string]map[string]string{
 	"RunInfo":                                      {"startedAt": "time"},
 	"RunInput":                                     {"input": "bytes", "startHook": "object:StartHook"},
 	"RunList":                                      {"data": "array:object:Run", "pageInfo": "object:PageInfo"},
-	"RunMemory":                                    {"repeatedSteps": "object:RepeatedSteps"},
+	"RunMemory":                                    {"consumed": "object:ConsumedPosition", "invocation": "object:InvocationResends", "repeatedSteps": "object:RepeatedSteps"},
 	"RunRecord":                                    {"run": "object:Run"},
 	"RunsListInput":                                {"pagination": "object:Pagination"},
 	"RunsSetAttributesInput":                       {"changes": "array:object:AttributeChange"},
@@ -6383,6 +6433,9 @@ func (v *ActionDone) fieldCount() int {
 	if v.Memory != nil {
 		n++
 	}
+	if len(v.Attributes) != 0 {
+		n++
+	}
 	return n
 }
 
@@ -6450,6 +6503,10 @@ func (v *ActionDone) encodeFields(e *encoder) {
 		} else {
 			v.Memory.encodeCBOR(e)
 		}
+	}
+	if len(v.Attributes) != 0 {
+		e.text("attributes")
+		e.anyMap(v.Attributes)
 	}
 }
 
@@ -6534,6 +6591,8 @@ func (v *ActionDone) decodeCBOR(d *decoder) {
 				p0.decodeCBOR(d)
 				v.Memory = p0
 			}
+		case "attributes":
+			v.Attributes = d.anyMap()
 		default:
 			d.skip()
 		}
@@ -13510,6 +13569,75 @@ func (v *CommandReplyDiverged) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *ConsumedPosition) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ConsumedPosition) fieldCount() int {
+	n := 1
+	if v.NextTimerAt != nil {
+		n++
+	}
+	if v.WaitsOnLock {
+		n++
+	}
+	if v.Terminal {
+		n++
+	}
+	return n
+}
+
+func (v *ConsumedPosition) encodeFields(e *encoder) {
+	e.text("slot")
+	e.uint(uint64(v.Slot))
+	if v.NextTimerAt != nil {
+		e.text("nextTimerAt")
+		e.time(int64((*v.NextTimerAt)))
+	}
+	if v.WaitsOnLock {
+		e.text("waitsOnLock")
+		e.bool(bool(v.WaitsOnLock))
+	}
+	if v.Terminal {
+		e.text("terminal")
+		e.bool(bool(v.Terminal))
+	}
+}
+
+func (v *ConsumedPosition) decodeCBOR(d *decoder) {
+	*v = ConsumedPosition{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "slot":
+			v.Slot = uint64(d.uint64())
+		case "nextTimerAt":
+			if d.null() {
+				v.NextTimerAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.time())
+				v.NextTimerAt = p0
+			}
+		case "waitsOnLock":
+			v.WaitsOnLock = d.boolean()
+		case "terminal":
+			v.Terminal = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ConsumedPosition", key)
+			return
+		}
+	}
+}
+
 func (v *DeleteDataResult) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -17089,6 +17217,90 @@ func (v *HttpResponse) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("HttpResponse", key)
+			return
+		}
+	}
+}
+
+func (v *InvocationResends) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *InvocationResends) fieldCount() int {
+	n := 2
+	if len(v.Sent) != 0 {
+		n++
+	}
+	if len(v.TooOld) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *InvocationResends) encodeFields(e *encoder) {
+	e.text("messageId")
+	e.text(v.MessageID)
+	e.text("startedAt")
+	e.time(int64(v.StartedAt))
+	if len(v.Sent) != 0 {
+		e.text("sent")
+		e.arrayHeader(len(v.Sent))
+		for i0 := range v.Sent {
+			e.text(string(v.Sent[i0]))
+		}
+	}
+	if len(v.TooOld) != 0 {
+		e.text("tooOld")
+		e.arrayHeader(len(v.TooOld))
+		for i0 := range v.TooOld {
+			e.text(string(v.TooOld[i0]))
+		}
+	}
+}
+
+func (v *InvocationResends) decodeCBOR(d *decoder) {
+	*v = InvocationResends{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "messageId":
+			v.MessageID = d.text()
+		case "startedAt":
+			v.StartedAt = Timestamp(d.time())
+		case "sent":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]StepID, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 StepID
+					value0 = StepID(d.text())
+					list0 = append(list0, value0)
+				}
+				v.Sent = list0
+			} else {
+				v.Sent = nil
+			}
+		case "tooOld":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]StepID, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 StepID
+					value0 = StepID(d.text())
+					list0 = append(list0, value0)
+				}
+				v.TooOld = list0
+			} else {
+				v.TooOld = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("InvocationResends", key)
 			return
 		}
 	}
@@ -21621,6 +21833,9 @@ func (v *QueueMeta) fieldCount() int {
 	if v.RequestID != nil {
 		n++
 	}
+	if v.InvocationStartedAt != nil {
+		n++
+	}
 	return n
 }
 
@@ -21646,6 +21861,10 @@ func (v *QueueMeta) encodeFields(e *encoder) {
 	if v.RequestID != nil {
 		e.text("requestId")
 		e.text((*v.RequestID))
+	}
+	if v.InvocationStartedAt != nil {
+		e.text("invocationStartedAt")
+		e.time(int64((*v.InvocationStartedAt)))
 	}
 }
 
@@ -21683,6 +21902,14 @@ func (v *QueueMeta) decodeCBOR(d *decoder) {
 				p0 := new(string)
 				(*p0) = d.text()
 				v.RequestID = p0
+			}
+		case "invocationStartedAt":
+			if d.null() {
+				v.InvocationStartedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.time())
+				v.InvocationStartedAt = p0
 			}
 		default:
 			d.skip()
@@ -27242,6 +27469,15 @@ func (v *RunMemory) fieldCount() int {
 	if v.RepeatedSteps != nil {
 		n++
 	}
+	if v.Consumed != nil {
+		n++
+	}
+	if len(v.CompletedWaits) != 0 {
+		n++
+	}
+	if v.Invocation != nil {
+		n++
+	}
 	return n
 }
 
@@ -27252,6 +27488,29 @@ func (v *RunMemory) encodeFields(e *encoder) {
 			e.null()
 		} else {
 			v.RepeatedSteps.encodeCBOR(e)
+		}
+	}
+	if v.Consumed != nil {
+		e.text("consumed")
+		if v.Consumed == nil {
+			e.null()
+		} else {
+			v.Consumed.encodeCBOR(e)
+		}
+	}
+	if len(v.CompletedWaits) != 0 {
+		e.text("completedWaits")
+		e.arrayHeader(len(v.CompletedWaits))
+		for _, item := range v.CompletedWaits {
+			e.text(item)
+		}
+	}
+	if v.Invocation != nil {
+		e.text("invocation")
+		if v.Invocation == nil {
+			e.null()
+		} else {
+			v.Invocation.encodeCBOR(e)
 		}
 	}
 }
@@ -27272,6 +27531,34 @@ func (v *RunMemory) decodeCBOR(d *decoder) {
 				p0 := new(RepeatedSteps)
 				p0.decodeCBOR(d)
 				v.RepeatedSteps = p0
+			}
+		case "consumed":
+			if d.null() {
+				v.Consumed = nil
+			} else {
+				p0 := new(ConsumedPosition)
+				p0.decodeCBOR(d)
+				v.Consumed = p0
+			}
+		case "completedWaits":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]string, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 string
+					value0 = d.text()
+					list0 = append(list0, value0)
+				}
+				v.CompletedWaits = list0
+			} else {
+				v.CompletedWaits = nil
+			}
+		case "invocation":
+			if d.null() {
+				v.Invocation = nil
+			} else {
+				p0 := new(InvocationResends)
+				p0.decodeCBOR(d)
+				v.Invocation = p0
 			}
 		default:
 			d.skip()
@@ -33791,6 +34078,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case ConsumedPosition:
+		v.encodeCBOR(e)
+	case *ConsumedPosition:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case DeleteDataOutcome:
 		e.text(string(v))
 	case DeleteDataResult:
@@ -34143,6 +34438,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		}
 	case InlinePolicy:
 		e.text(string(v))
+	case InvocationResends:
+		v.encodeCBOR(e)
+	case *InvocationResends:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case Job:
 		v.encodeCBOR(e)
 	case *Job:
@@ -36489,6 +36792,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *CommandUUID:
 		v.decodeCBOR(d)
+	case *ConsumedPosition:
+		v.decodeCBOR(d)
 	case *DeleteDataOutcome:
 		*v = DeleteDataOutcome(d.text())
 	case *DeleteDataResult:
@@ -36589,6 +36894,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *InlinePolicy:
 		*v = InlinePolicy(d.text())
+	case *InvocationResends:
+		v.decodeCBOR(d)
 	case *Job:
 		v.decodeCBOR(d)
 	case *JobAborted:
@@ -38620,6 +38927,18 @@ func (v *CommandReplyDiverged) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ConsumedPosition) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ConsumedPosition) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v DeleteDataResult) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -39120,6 +39439,18 @@ func (v HttpResponse) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *HttpResponse) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v InvocationResends) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *InvocationResends) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

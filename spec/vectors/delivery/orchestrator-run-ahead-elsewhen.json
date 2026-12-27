@@ -975,6 +975,12 @@
             "outcome": {
               "type": "ack"
             },
+            "memory": {
+              "consumed": {
+                "slot": 0,
+                "terminal": true
+              }
+            },
             "exitReason": "run-ahead-restart:the World does not record an in-band write at its occurredAt",
             "disableRunAhead": true,
             "runEnded": [

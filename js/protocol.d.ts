@@ -193,6 +193,12 @@ export type Action = {
    * leaves what it remembers; empty forgets it.
    */
   memory?: RunMemory | null;
+  /**
+   * More attributes of the delivery's span, by the names the Workflow
+   * SDK gives them: what a delivery with nothing to do was, and how
+   * many step messages it sent again.
+   */
+  attributes?: { [key: string]: Value };
 };
 
 /**
@@ -1754,6 +1760,32 @@ export type CommandReply = {
 };
 
 /**
+ * The position in a run's log its orchestrator had consumed when it last
+ * suspended with nothing left to do, as the Workflow SDK's
+ * `ConsumedPosition`: a wake that finds the log's tail there, with no
+ * recorded timer due, is acknowledged without a replay.
+ */
+export type ConsumedPosition = {
+  /**
+   * The highest slot the orchestrator had consumed; 0 for an ended run.
+   */
+  slot: number;
+  /**
+   * The earliest time one of the run's open waits is due.
+   */
+  nextTimerAt?: Timestamp | null;
+  /**
+   * Whether the run waits for a lock slot, which no event of its log
+   * brings: no delivery of such a run is a no-op.
+   */
+  waitsOnLock?: boolean;
+  /**
+   * Whether the run ended: no later delivery has anything to do.
+   */
+  terminal?: boolean;
+};
+
+/**
  * The outcome of deleting one run's data. Deleting data never deletes the
  * run's metadata.
  */
@@ -3064,6 +3096,31 @@ export type HttpResponse = {
  * Whether an orchestrator may run a step's attempts itself.
  */
 export type InlinePolicy = "auto" | "always" | "never";
+
+/**
+ * The step messages one function invocation sent again for a message, as
+ * the Workflow SDK's `InvocationResends`: the re-runs a World coalesces
+ * into the invocation share it and send none of them again.
+ */
+export type InvocationResends = {
+  /**
+   * The delivered message.
+   */
+  messageId: string;
+  /**
+   * When the invocation began (`QueueMeta.invocationStartedAt`).
+   */
+  startedAt: Timestamp;
+  /**
+   * The steps whose messages it sent again.
+   */
+  sent?: StepId[];
+  /**
+   * The steps it left alone because their last send is past the age
+   * bound of a resend.
+   */
+  tooOld?: StepId[];
+};
 
 /**
  * One thing that happened to the workflow. Each job carries `at`, the replay
@@ -4500,6 +4557,12 @@ export type QueueMeta = {
    * logs carry it where the SDK's do.
    */
   requestId?: string | null;
+  /**
+   * When the function invocation that handles the message began, when
+   * the World reports it: every coalesced re-run of a delivery reports
+   * the same time, so its inline window counts from it.
+   */
+  invocationStartedAt?: Timestamp | null;
 };
 
 /**
@@ -5785,8 +5848,8 @@ export type RunList = {
 /**
  * What a process remembers of a run between its deliveries, as the
  * Workflow SDK keeps it in module state. The host keeps it by run, for
- * each World, for at most 1,000 runs (the SDK's `MAX_TRACKED_RUNS`),
- * forgetting the least recently used.
+ * each World, for at most 10,000 runs (the `MAX_ENTRIES` of the SDK's
+ * consumed positions), forgetting the least recently used.
  */
 export type RunMemory = {
   /**
@@ -5794,6 +5857,21 @@ export type RunMemory = {
    * `RunTracker`.
    */
   repeatedSteps?: RepeatedSteps | null;
+  /**
+   * The position the run's orchestrator last consumed.
+   */
+  consumed?: ConsumedPosition | null;
+  /**
+   * The waits an orchestrator of this process completed or claimed, the
+   * newest last, so a wait's own timer that comes after can be
+   * acknowledged without a replay.
+   */
+  completedWaits?: string[];
+  /**
+   * The step messages the function invocation that delivers the run's
+   * message already sent again, which its coalesced re-runs share.
+   */
+  invocation?: InvocationResends | null;
 };
 
 /**

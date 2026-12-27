@@ -253,6 +253,11 @@
             "outcome": {
               "type": "ack"
             },
+            "memory": {
+              "consumed": {
+                "slot": 0
+              }
+            },
             "lingered": {
               "wait": 0,
               "step": 5000,

@@ -344,6 +344,9 @@ const KNOWN_ERRORS = {
 // The spec version of a run stored without one, the SDK's
 // `SPEC_VERSION_LEGACY`.
 const SPEC_VERSION_LEGACY = 1;
+// The first spec version whose runs the core orchestrates, the SDK's
+// `SPEC_VERSION_SINGLE_ORCHESTRATOR`.
+const SINGLE_ORCHESTRATOR_SPEC = 9;
 
 // The SDK's error codes the core branches on, by their sentinels.
 const SDK_CODES = { "run-already-started": "run_already_started" };
@@ -358,7 +361,14 @@ async function answer(world, { method, input }) {
     }
     case "events.list": {
       const pagination = { sortOrder: "asc", ...input.pagination };
-      const page = await world.events.list({ runId: input.runId, pagination, resolveData: "all" });
+      const page = await world.events.list({
+        runId: input.runId,
+        pagination,
+        resolveData: input.resolveData ?? "all",
+        // The core reads only the logs of runs of its own orchestrator, whose
+        // `snapshot` a World may report for their spec version alone.
+        specVersion: SINGLE_ORCHESTRATOR_SPEC,
+      });
       return { events: withMaxEvents(page) };
     }
     case "events.listByCorrelationId": {

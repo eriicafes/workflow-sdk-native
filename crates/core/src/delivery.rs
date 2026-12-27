@@ -67,6 +67,8 @@ pub(crate) struct Delivery {
     checkpoint: Option<CheckpointDone>,
     /// What the process remembers of the orchestrator's run from now on.
     memory: Option<RunMemory>,
+    /// The attributes of the delivery's span the orchestrator adds.
+    attributes: BTreeMap<String, JsonValue>,
     /// The ID the next World call or timer of the delivery takes.
     next_id: u32,
     /// The timer of the deadline of the orchestrator's read in flight.
@@ -215,6 +217,7 @@ impl Delivery {
             disable_run_ahead: false,
             checkpoint: None,
             memory: None,
+            attributes: BTreeMap::new(),
             next_id: 1,
             deadline: None,
             abandoned: HashSet::new(),
@@ -263,6 +266,7 @@ impl Delivery {
             disable_run_ahead: self.disable_run_ahead,
             checkpoint: self.checkpoint.take(),
             memory: self.memory.take(),
+            attributes: std::mem::take(&mut self.attributes),
         }
     }
 
@@ -624,7 +628,8 @@ impl Delivery {
                     self.disable_live_order = orchestrator.live_order_disabled();
                     self.disable_run_ahead = orchestrator.run_ahead_disabled();
                     self.checkpoint = orchestrator.take_checkpoint();
-                    self.memory = orchestrator.take_memory();
+                    self.memory = orchestrator.take_memory(outcome);
+                    self.attributes = orchestrator.take_attributes();
                 }
                 self.machine = Machine::Done;
             }
@@ -1048,6 +1053,8 @@ pub(crate) struct Report {
     pub(crate) checkpoint: Option<CheckpointDone>,
     /// What the process remembers of the run from now on.
     pub(crate) memory: Option<RunMemory>,
+    /// The attributes of the delivery's span the orchestrator adds.
+    pub(crate) attributes: BTreeMap<String, JsonValue>,
 }
 
 #[cfg(test)]

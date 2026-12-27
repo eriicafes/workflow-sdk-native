@@ -313,6 +313,13 @@
             "type": "done",
             "outcome": {
               "type": "ack"
+            },
+            "memory": {
+              "consumed": {
+                "slot": 3,
+                "nextTimerAt": 1742984705136,
+                "waitsOnLock": true
+              }
             }
           }
         ]

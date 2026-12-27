@@ -434,6 +434,15 @@
             "outcome": {
               "type": "ack"
             },
+            "memory": {
+              "consumed": {
+                "slot": 0,
+                "terminal": true
+              },
+              "completedWaits": [
+                "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+              ]
+            },
             "lingered": {
               "wait": 3000,
               "step": 0,

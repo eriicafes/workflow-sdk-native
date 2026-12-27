@@ -15,7 +15,7 @@ use super::OrchestratorDelivery;
 use crate::protocol::event::JsonValue;
 use crate::protocol::event::{Event, EventKind, EventType};
 use crate::protocol::sandbox::WorkflowVm;
-use crate::protocol::worker::{LogLevel, LogRecord, RepeatedSteps, RunMemory, StepNameCount};
+use crate::protocol::worker::{LogLevel, LogRecord, RepeatedSteps, StepNameCount};
 
 /// The step count at which the repeated-step warning is first logged, as
 /// the SDK's `DEFAULT_REPEATED_STEP_WARNING_THRESHOLD`.
@@ -151,7 +151,6 @@ impl OrchestratorDelivery {
             Vec::new()
         };
         self.repeated = Some(tracker);
-        self.remembered = true;
         let tracker = self.repeated.as_ref().expect("the tracker was kept");
         let run_id = &self.message.run_id.0;
         let event_count = self.workflow_events();
@@ -187,26 +186,6 @@ impl OrchestratorDelivery {
                 ))
             })
             .collect()
-    }
-
-    /// Takes what the process remembers of the run from now on, when the
-    /// delivery changed it. Only the counts of a run on the SDK's QuickJS
-    /// VM are kept: a run on any other engine replays its whole log, whose
-    /// counts come out the same afresh, so what it would keep changes no
-    /// warning.
-    pub(crate) fn take_memory(&mut self) -> Option<RunMemory> {
-        if !std::mem::take(&mut self.remembered)
-            || self.start.quickjs.is_none()
-            || self.engine() != Ok(WorkflowVm::Quickjs)
-        {
-            return None;
-        }
-        let repeated_steps = self
-            .repeated
-            .clone()
-            .filter(|tracker| !tracker.by_name.is_empty());
-        repeated_steps.as_ref()?;
-        Some(RunMemory { repeated_steps })
     }
 
     /// The exhaustions of one step at which the run warns; 0 turns the

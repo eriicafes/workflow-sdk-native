@@ -210,8 +210,8 @@ pub struct DeliveryStart {
 
 /// What a process remembers of a run between its deliveries, as the
 /// Workflow SDK keeps it in module state. The host keeps it by run, for
-/// each World, for at most 1,000 runs (the SDK's `MAX_TRACKED_RUNS`),
-/// forgetting the least recently used.
+/// each World, for at most 10,000 runs (the `MAX_ENTRIES` of the SDK's
+/// consumed positions), forgetting the least recently used.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -220,6 +220,60 @@ pub struct RunMemory {
     /// `RunTracker`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeated_steps: Option<RepeatedSteps>,
+    /// The position the run's orchestrator last consumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumed: Option<ConsumedPosition>,
+    /// The waits an orchestrator of this process completed or claimed, the
+    /// newest last, so a wait's own timer that comes after can be
+    /// acknowledged without a replay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub completed_waits: Vec<String>,
+    /// The step messages the function invocation that delivers the run's
+    /// message already sent again, which its coalesced re-runs share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invocation: Option<InvocationResends>,
+}
+
+/// The position in a run's log its orchestrator had consumed when it last
+/// suspended with nothing left to do, as the Workflow SDK's
+/// `ConsumedPosition`: a wake that finds the log's tail there, with no
+/// recorded timer due, is acknowledged without a replay.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ConsumedPosition {
+    /// The highest slot the orchestrator had consumed; 0 for an ended run.
+    pub slot: u64,
+    /// The earliest time one of the run's open waits is due.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_timer_at: Option<Timestamp>,
+    /// Whether the run waits for a lock slot, which no event of its log
+    /// brings: no delivery of such a run is a no-op.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits_on_lock: bool,
+    /// Whether the run ended: no later delivery has anything to do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal: bool,
+}
+
+/// The step messages one function invocation sent again for a message, as
+/// the Workflow SDK's `InvocationResends`: the re-runs a World coalesces
+/// into the invocation share it and send none of them again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct InvocationResends {
+    /// The delivered message.
+    pub message_id: String,
+    /// When the invocation began (`QueueMeta.invocationStartedAt`).
+    pub started_at: Timestamp,
+    /// The steps whose messages it sent again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<StepId>,
+    /// The steps it left alone because their last send is past the age
+    /// bound of a resend.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub too_old: Vec<StepId>,
 }
 
 impl RunMemory {
@@ -714,7 +768,12 @@ pub enum Action {
         /// the run's next delivery as [`DeliveryStart::memory`]. Unset
         /// leaves what it remembers; empty forgets it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        memory: Option<RunMemory>,
+        memory: Option<Box<RunMemory>>,
+        /// More attributes of the delivery's span, by the names the Workflow
+        /// SDK gives them: what a delivery with nothing to do was, and how
+        /// many step messages it sent again.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        attributes: BTreeMap<String, JsonValue>,
     },
 }
 

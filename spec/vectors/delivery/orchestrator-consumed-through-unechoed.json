@@ -652,6 +652,11 @@
             "outcome": {
               "type": "ack"
             },
+            "memory": {
+              "consumed": {
+                "slot": 0
+              }
+            },
             "exitReason": "run-ahead-restart:the World does not return the consumedThrough of an in-band write",
             "disableRunAheadLiveOrder": true,
             "logs": [

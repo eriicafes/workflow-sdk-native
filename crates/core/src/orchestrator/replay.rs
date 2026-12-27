@@ -74,6 +74,7 @@ impl OrchestratorDelivery {
                 .with("eventId", event.event_id.0.clone());
             self.log(record);
             self.found_ended();
+            self.record_ended();
             return Action::Done(DeliveryOutcome::Ack);
         }
         if self

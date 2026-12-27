@@ -145,6 +145,11 @@ pub struct QueueMeta {
     /// logs carry it where the SDK's do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    /// When the function invocation that handles the message began, when
+    /// the World reports it: every coalesced re-run of a delivery reports
+    /// the same time, so its inline window counts from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invocation_started_at: Option<Timestamp>,
 }
 
 /// What a queue handler answers: empty to acknowledge the message, or

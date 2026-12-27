@@ -269,6 +269,11 @@
             "outcome": {
               "type": "ack"
             },
+            "memory": {
+              "consumed": {
+                "slot": 2
+              }
+            },
             "turbo": true
           }
         ]

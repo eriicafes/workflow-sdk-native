@@ -369,6 +369,7 @@ fn worker_messages_round_trip() {
             created_at: Some(Timestamp(18)),
             deployment_id: "dpl_a".into(),
             request_id: Some("req_1".into()),
+            invocation_started_at: Some(Timestamp(5)),
         },
         now: Timestamp(20),
         entropy: Payload::from(vec![7; 32]),
@@ -422,6 +423,19 @@ fn worker_messages_round_trip() {
                 }],
                 open_names: [("step_01J2".to_owned(), "poll".to_owned())].into(),
                 recently_closed: vec!["step_01J1".into()],
+            }),
+            consumed: Some(workflow_sdk_rs_protocol::worker::ConsumedPosition {
+                slot: 7,
+                next_timer_at: Some(Timestamp(60_000)),
+                waits_on_lock: true,
+                terminal: false,
+            }),
+            completed_waits: vec!["wait_01J3".into()],
+            invocation: Some(workflow_sdk_rs_protocol::worker::InvocationResends {
+                message_id: "msg_1".into(),
+                started_at: Timestamp(5),
+                sent: vec![StepId::from("step_01J2")],
+                too_old: vec![StepId::from("step_01J1")],
             }),
         },
     });
@@ -641,6 +655,7 @@ fn worker_messages_round_trip() {
         disable_run_ahead: true,
         checkpoint: None,
         memory: None,
+        attributes: [("workflow.noop_delivery".to_owned(), true.into())].into(),
     });
     round_trip(&Action::Done {
         outcome: DeliveryOutcome::Ack,
@@ -683,6 +698,7 @@ fn worker_messages_round_trip() {
             }),
         }),
         memory: Some(Default::default()),
+        attributes: Default::default(),
     });
     round_trip(&Action::WorldCall {
         id: ActionId(5),
@@ -1373,6 +1389,24 @@ fn stripped_events_leave_out_their_payloads() {
         serde_json::to_value(&event).unwrap()["data"],
         json!({"stepName": "sendEmail", "inline": false})
     );
+}
+
+#[test]
+fn an_event_read_without_its_payload_has_empty_data() {
+    let event = |event_type: &str| {
+        let read = json!({
+            "runId": "wrun_1", "eventId": "evnt_00000000000000000000000004",
+            "eventType": event_type, "correlationId": "step_1",
+            "createdAt": 1_760_000_000_000_i64, "specVersion": 9
+        });
+        serde_json::from_value::<Event>(read).unwrap().kind
+    };
+    assert_eq!(
+        event("step_completed"),
+        EventKind::StepCompleted(Default::default())
+    );
+    assert_eq!(event("wait_completed"), EventKind::WaitCompleted(None));
+    assert_eq!(event("noop"), EventKind::Noop);
 }
 
 #[test]

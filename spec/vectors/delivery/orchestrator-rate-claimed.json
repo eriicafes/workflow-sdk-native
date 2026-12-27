@@ -349,6 +349,15 @@
             "outcome": {
               "type": "ack"
             },
+            "memory": {
+              "consumed": {
+                "slot": 0,
+                "terminal": true
+              },
+              "completedWaits": [
+                "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+              ]
+            },
             "runEnded": [
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",

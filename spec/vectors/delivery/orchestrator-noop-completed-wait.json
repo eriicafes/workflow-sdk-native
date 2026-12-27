@@ -1,0 +1,130 @@
+{
+  "name": "the timer of a wait the process completed is acknowledged after one read",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > isNoopDelivery; runtime/spec9/consumed-position.js > isCompletedWaitTimer",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "waitContinuation": {
+        "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+      }
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_2",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "limits": {
+      "maxInlineSteps": 0
+    },
+    "memory": {
+      "consumed": {
+        "slot": 4
+      },
+      "completedWaits": [
+        "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+      ]
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
+  "script": [
+    {
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 1,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "pagination": {
+                  "limit": 1,
+                  "sortOrder": "desc"
+                },
+                "resolveData": "none"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "ok": {
+                "events": {
+                  "data": [
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000004",
+                      "eventType": "wait_completed",
+                      "data": {
+                        "resumeAt": 1742984115076
+                      },
+                      "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                      "createdAt": 1742984115076,
+                      "specVersion": 9
+                    }
+                  ],
+                  "cursor": "c1",
+                  "hasMore": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "ack"
+            },
+            "attributes": {
+              "workflow.noop_delivery": true,
+              "workflow.noop_delivery.reason": "tail"
+            },
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Nothing new since the last consumed position; acknowledging without a replay",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "tailSlot": 4
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

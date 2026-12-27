@@ -205,6 +205,7 @@ impl MemoryQueue {
                 created_at: Some(created),
                 deployment_id: opts.deployment_id,
                 request_id: None,
+                invocation_started_at: None,
             },
             due: created.0 + (delay * 1000.0).ceil() as i64,
             key,
@@ -293,16 +294,19 @@ impl MemoryQueue {
         let mut hold = Hold::default();
         let (mut deliveries, mut handoffs, mut reruns, mut failed, mut reruns_this_hold) =
             (0u32, 0u32, 0u32, 0u32, 0u32);
+        // When the hold of the run's gate began, which its re-runs share.
+        let mut held_at = now();
         while deliveries - handoffs - reruns < MAX_DELIVERIES {
             if hold.slot.is_none() {
                 match self.acquire(gate.as_deref(), coalescible, &mut hold).await {
-                    Acquired::Held => reruns_this_hold = 0,
+                    Acquired::Held => (reruns_this_hold, held_at) = (0, now()),
                     Acquired::Coalesced | Acquired::Closed => return,
                 }
             }
             deliveries += 1;
             let mut meta = message.meta.clone();
             meta.delivery_count = deliveries;
+            meta.invocation_started_at = Some(held_at);
             meta.attempt = deliveries - handoffs - reruns;
             let result = executor.execute(message.message.clone(), meta).await;
             if *self.inner.closed.borrow() {
@@ -336,7 +340,7 @@ impl MemoryQueue {
                         handoffs += 1;
                         match &hold.lease {
                             Some(lease) => {
-                                reruns_this_hold = 0;
+                                (reruns_this_hold, held_at) = (0, now());
                                 lease.take_waiting();
                             }
                             None => hold = Hold::default(),

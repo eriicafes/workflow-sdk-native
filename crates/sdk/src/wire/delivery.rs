@@ -348,6 +348,7 @@ pub(crate) async fn run_delivery(
         created_at: delivery.created_at,
         deployment_id: String::new(),
         request_id: None,
+        invocation_started_at: None,
     };
     let message = decode_message(&meta.queue_name, delivery.message).map_err(Error::new)?;
     executor.execute(message, meta).await

@@ -1,7 +1,7 @@
 //! The host: executors and the runtime that runs deliveries through the
 //! core.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -523,9 +523,10 @@ impl Runtime {
                         // checkpoints.
                         checkpoint: _,
                         memory,
+                        attributes,
                     } => {
                         if let Some(memory) = memory.filter(|_| orchestrator) {
-                            lock(&self.memories).set(&run_id, memory);
+                            lock(&self.memories).set(&run_id, *memory);
                         }
                         for (_, (span, outcome)) in lock(&open_steps).drain() {
                             span.end(&outcome);
@@ -546,6 +547,7 @@ impl Runtime {
                         if let Some(lingered) = lingered {
                             watch.trace.lingered(&lingered);
                         }
+                        watch.trace.attributes(&attributes);
                         if orchestrator {
                             watch.trace.turbo(turbo, turbo_skipped_message_age_ms);
                         }
@@ -729,40 +731,47 @@ async fn push(
 /// [`Memories::LIMIT`].
 #[derive(Default)]
 struct Memories {
-    runs: HashMap<RunId, RunMemory>,
-    order: VecDeque<RunId>,
+    runs: HashMap<RunId, (u64, RunMemory)>,
+    /// The runs by when each was last used, on the clock `used`.
+    order: BTreeMap<u64, RunId>,
+    used: u64,
 }
 
 impl Memories {
-    /// The most runs remembered, the Workflow SDK's `MAX_TRACKED_RUNS`.
-    const LIMIT: usize = 1_000;
+    /// The most runs remembered, the `MAX_ENTRIES` of the Workflow SDK's
+    /// consumed positions.
+    const LIMIT: usize = 10_000;
 
     /// What the process remembers of `run_id`, marking it the most
     /// recently used.
     fn get(&mut self, run_id: &RunId) -> RunMemory {
-        let Some(memory) = self.runs.get(run_id) else {
+        let Some((at, memory)) = self.runs.get_mut(run_id) else {
             return RunMemory::default();
         };
-        let memory = memory.clone();
-        self.order.retain(|run| run != run_id);
-        self.order.push_back(run_id.clone());
-        memory
+        self.used += 1;
+        if let Some(run) = self.order.remove(at) {
+            self.order.insert(self.used, run);
+        }
+        *at = self.used;
+        memory.clone()
     }
 
     /// Keeps `memory` as what the process remembers of `run_id`; an empty
     /// one forgets the run.
     fn set(&mut self, run_id: &RunId, memory: RunMemory) {
-        self.order.retain(|run| run != run_id);
-        self.runs.remove(run_id);
+        if let Some((at, _)) = self.runs.remove(run_id) {
+            self.order.remove(&at);
+        }
         if memory.is_empty() {
             return;
         }
-        self.runs.insert(run_id.clone(), memory);
-        self.order.push_back(run_id.clone());
-        while self.runs.len() > Self::LIMIT {
-            if let Some(oldest) = self.order.pop_front() {
-                self.runs.remove(&oldest);
-            }
+        self.used += 1;
+        self.runs.insert(run_id.clone(), (self.used, memory));
+        self.order.insert(self.used, run_id.clone());
+        if self.runs.len() > Self::LIMIT
+            && let Some((_, oldest)) = self.order.pop_first()
+        {
+            self.runs.remove(&oldest);
         }
     }
 }

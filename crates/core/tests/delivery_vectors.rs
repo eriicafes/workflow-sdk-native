@@ -95,14 +95,18 @@ fn resilient_start_answered_without_the_run() {
 
 fn play_dir(dir: &str) {
     let mut count = 0;
+    let mut failed = Vec::new();
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let vector: Vector = serde_json::from_slice(&fs::read(&path).unwrap())
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        play(&vector);
+        if std::panic::catch_unwind(|| play(&vector)).is_err() {
+            failed.push(path.file_name().unwrap().to_owned());
+        }
         count += 1;
     }
     assert!(count > 0);
+    assert!(failed.is_empty(), "failed vectors: {failed:?}");
 }
 
 fn play(vector: &Vector) {
