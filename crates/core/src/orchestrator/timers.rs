@@ -17,7 +17,7 @@
 use std::collections::HashSet;
 
 use super::{
-    ENTITY_CONFLICT, OrchestratorDelivery, QUEUE_DELAY_UNSUPPORTED, State, USER_ERROR,
+    ENTITY_CONFLICT, OrchestratorDelivery, Pass, QUEUE_DELAY_UNSUPPORTED, State, USER_ERROR,
     fatal_validation, locks, retry_queue,
 };
 use crate::delivery::{Action, delay_seconds};
@@ -25,11 +25,11 @@ use crate::protocol::event::{EventKind, WaitCompletedData};
 use crate::protocol::queue::{QueueInput, QueueOptions, WaitContinuation, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::DeliveryOutcome;
+use crate::protocol::world::{WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldResult};
 
 /// The outcome of a delivery that hands its run to the next delivery of
 /// its message at once.
 pub(super) const HANDOFF: DeliveryOutcome = DeliveryOutcome::Redeliver { after: Millis(0) };
-use crate::protocol::world::{WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldResult};
 
 /// How close to due an open wait is, at least, when a delivery that may hold
 /// a coalesced timer arms it, whatever chain it is in, as the SDK's
@@ -83,6 +83,7 @@ impl OrchestratorDelivery {
     pub(super) fn begin_pass(&mut self, now: Timestamp) -> Action {
         self.passes += 1;
         self.wrote_attributes = false;
+        self.read_before_park = false;
         // The engine is chosen before the workflow is looked up, as the
         // SDK dispatches on it before its engine finds the workflow.
         if let Err(message) = self.engine() {
@@ -114,6 +115,9 @@ impl OrchestratorDelivery {
             );
             self.exit = Some(exit.into());
             return self.hand_off(now);
+        }
+        if !self.channel_busy() {
+            self.drains_writes(now);
         }
         let due = self.due_waits(now);
         if due.is_empty() {
@@ -147,6 +151,15 @@ impl OrchestratorDelivery {
     pub(super) fn complete_waits(&mut self, now: Timestamp, mut due: Vec<OpenWait>) -> Action {
         if due.is_empty() {
             return self.replay(now);
+        }
+        let beside = due
+            .iter()
+            .take_while(|wait| wait.kind == WaitKind::Rate && wait.slot.is_some())
+            .take(super::MAX_BATCH_EVENTS)
+            .count();
+        if beside > 1 && self.batches_rates() {
+            let rest = due.split_off(beside);
+            return self.claim_rates(now, due, rest);
         }
         let wait = due.remove(0);
         self.wake_up.remove(&wait.id);
@@ -186,6 +199,13 @@ impl OrchestratorDelivery {
             Some(Err(error)) if wait.kind != WaitKind::Wait => error,
             result => {
                 return match self.written(now, result) {
+                    // The answer left out an event that landed before the
+                    // write: the workflow takes the write once the whole log
+                    // is read again, as the SDK's `consumeOwnResolvingWrite`.
+                    Ok(()) if self.reload_log => {
+                        self.reload_log = false;
+                        self.read_log()
+                    }
                     Ok(()) => self.complete_waits(now, rest),
                     Err(action) => action,
                 };
@@ -207,9 +227,7 @@ impl OrchestratorDelivery {
         // A World whose clock is a little behind this one: the claim is
         // made again in a moment rather than a whole-second timer later.
         if wait.kind == WaitKind::Rate
-            && self.rate_wait_window() > 0
-            && let Some(&backoff) = RATE_TOO_EARLY_RETRY.get(self.rate_retries)
-            && now.0 + backoff <= self.inline_cutoff()
+            && let Some(backoff) = self.claims_again(self.rate_retries, now)
         {
             self.rate_retries += 1;
             self.state = State::RateRetry {
@@ -224,11 +242,9 @@ impl OrchestratorDelivery {
                 self.lock_claim_refused(&wait.id, anchor, &error, now)
             }
             _ => {
-                let after = error
-                    .retry_after
-                    .map_or(1000, |after| after.0 as i64)
-                    .max(1000);
-                Some(Timestamp(wait.resume_at.0.max(now.0 + after)))
+                let timer = self.early_claim_timer(&wait, &error, now);
+                self.state = State::RearmClaim { rest };
+                return Action::Effects(vec![timer]);
             }
         };
         let Some(timer_at) = timer_at else {
@@ -245,12 +261,14 @@ impl OrchestratorDelivery {
     /// attributes, a write reported another writer's event, or a wait is
     /// due by now, such as one the pass created already due, waits in the
     /// delivery for a rate limit slot due in a moment, and otherwise arms
-    /// the timers the delivery owns and acknowledges. A rate limit call due by now is left to its timer, as
-    /// the SDK's suspend leaves it: its claim was refused as too early.
+    /// the timers the delivery owns and acknowledges. A rate limit call due by now is
+    /// left to its timer, as the SDK's suspend leaves it: its claim was refused as too early.
     pub(super) fn after_pass(&mut self, now: Timestamp) -> Action {
-        if std::mem::take(&mut self.reload_log) {
-            self.restart = true;
-            return self.read_run();
+        if self.channel_busy() {
+            return self.drain_channel(State::DrainAfterPass);
+        }
+        if self.reload_log || std::mem::take(&mut self.displaced) {
+            return self.after_drain(now);
         }
         let due = self
             .due_waits(now)
@@ -258,6 +276,12 @@ impl OrchestratorDelivery {
             .any(|wait| wait.kind != WaitKind::Rate);
         if self.wrote_attributes || self.unseen_events || due {
             return self.begin_pass(now);
+        }
+        // An event that landed after the workflow decided, a hook's payload or
+        // a step's outcome, is replayed now rather than by its own wake.
+        if std::mem::take(&mut self.read_before_park) && !self.sandboxed() {
+            self.parking = true;
+            return self.read_after();
         }
         // A rate limit slot due in a moment is waited for here rather than a
         // whole-second queue delay later. Its timer goes out first, so the
@@ -361,6 +385,7 @@ impl OrchestratorDelivery {
                 };
                 Action::Effects(vec![call])
             }
+            State::RetryClaims(claims) => self.send_claims(now, *claims),
             State::AwaitingInline { until } => self.woke_inline(now, until, log_grew),
             State::Lingering(linger) => self.lingered(now, linger, log_grew),
             _ => unreachable!("only a waiting orchestrator is woken"),
@@ -425,6 +450,30 @@ impl OrchestratorDelivery {
             })
             .filter(|at| at.0 > now.0)
             .min_by_key(|at| at.0)
+    }
+
+    /// How long after now a claim the World found too early `early` times
+    /// before is made again in the delivery, if it is.
+    pub(super) fn claims_again(&self, early: usize, now: Timestamp) -> Option<i64> {
+        let backoff = *RATE_TOO_EARLY_RETRY.get(early)?;
+        (self.rate_wait_window() > 0 && now.0 + backoff <= self.inline_cutoff()).then_some(backoff)
+    }
+
+    /// The timer that claims the slot of `wait` once the World, which found
+    /// it too early, has it due.
+    pub(super) fn early_claim_timer(
+        &mut self,
+        wait: &OpenWait,
+        error: &WorldError,
+        now: Timestamp,
+    ) -> WorldCall {
+        let after = error
+            .retry_after
+            .map_or(1000, |after| after.0 as i64)
+            .max(1000);
+        let at = Timestamp(wait.resume_at.0.max(now.0 + after));
+        self.armed.insert(wait.id.clone());
+        WorldCall::Queue(Box::new(self.wait_timer(&wait.id, at, 0, None, now)))
     }
 
     /// How far ahead a rate limit slot may be to wait for it in the
@@ -738,6 +787,22 @@ impl OrchestratorDelivery {
                 WaitKind::Lock => self.lock_due(&wait.id, now),
             })
             .collect()
+    }
+
+    /// Reports whether the delivery reads the log once more before it parks
+    /// on `pass`, as the SDK's `wroteSomething` does: the pass created steps
+    /// or waits, or the workflow holds a hook, a rate limit call or a lock
+    /// call open, whether the pass made it or an earlier one.
+    pub(super) fn pass_writes(&self, pass: &Pass) -> bool {
+        !pass.steps.is_empty()
+            || !pass.waits.is_empty()
+            || !pass.hooks.is_empty()
+            || Self::has_call_writes(pass)
+            || !self.open_hooks(pass).is_empty()
+            || self
+                .open_waits()
+                .iter()
+                .any(|wait| wait.kind != WaitKind::Wait)
     }
 
     /// Returns the waits the log records that have not completed, in the

@@ -325,6 +325,58 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "runStarted"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The World answered the run's `run_started`: the attempts that await\nit ([`StepInvocation::awaits_run_start`]) write to the run from now\non. It is not answered."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "cancelCall"
+            },
+            "id": {
+              "$ref": "#/$defs/ActionId",
+              "description": "The call."
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "description": "A World call whose answer the core no longer takes: a read of the\nrun's log that outlived its deadline. The host may cancel it, and\nneed not answer it."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "log"
+            },
+            "records": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LogRecord"
+              },
+              "description": "The records, in order."
+            }
+          },
+          "required": [
+            "type",
+            "records"
+          ],
+          "description": "What the delivery logs before it goes on for long: as it starts over\nin place, or waits to send a write again. [`Action::Done`] carries\nthe rest. It is not answered."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "done"
             },
             "outcome": {
@@ -1677,6 +1729,10 @@
                 }
               ],
               "description": "When the attempt's code started, just before the host called the\nstep function: the end of a hook resume's time to resume, which\nthe core reports with [`Action::StepAttributes`]."
+            },
+            "wroteToRun": {
+              "type": "boolean",
+              "description": "The attempt wrote to its own run (an abort or a hook's resume), so\nthe core writes its outcome before the workflow\ntakes it, as the Workflow SDK's `onOwnRunWrite` has it."
             }
           },
           "required": [
@@ -1711,17 +1767,17 @@
               "type": "string",
               "const": "events"
             },
-            "eventIds": {
+            "events": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/EventId"
+                "$ref": "#/$defs/PushedEvent"
               },
-              "description": "Their IDs, which hold their slots."
+              "description": "What the core tells its own writes by from other writers'."
             }
           },
           "required": [
             "type",
-            "eventIds"
+            "events"
           ],
           "description": "The events the World's push brought after an [`Action::Watch`], as\nit brought them: the core reads those it doesn't know."
         },
@@ -4167,6 +4223,17 @@
             }
           ],
           "description": "The furthest ahead the World's queue takes a message, when it has a\nlimit, which caps the hops a wait's timer takes. Unset, the World's\nqueue takes a message due any time ahead."
+        },
+        "runtimeDeadline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the host's invocation ends, as the World's `getRuntimeDeadline`\nanswers it. An in-band write whose outcome the World left unknown is\nsent again only until `inlineStepDeadlineMargin` before it."
         },
         "store": {
           "anyOf": [
@@ -6865,6 +6932,17 @@
           ],
           "description": "How far ahead its run's next wait may be due for it to linger until\nthe wait is, as `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`:\n`orchestrator_linger` by default, and never more than it. `0` turns\nit off."
         },
+        "openWaitClockSkew": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long after now an open wait counts as about to fall due, so the\ndelivery stops running ahead of its own writes, as the Workflow SDK's\n`WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS`: 30 seconds by default, and never\nless than 1 second."
+        },
         "repeatedStepWarningThreshold": {
           "type": [
             "integer",
@@ -8204,6 +8282,39 @@
       ],
       "x-flatten": ""
     },
+    "OpenHook": {
+      "type": "object",
+      "properties": {
+        "correlationId": {
+          "type": "string",
+          "description": "The hook's ID."
+        },
+        "token": {
+          "type": "string",
+          "description": "The hook's token."
+        },
+        "observed": {
+          "type": "boolean",
+          "description": "The workflow waits on the hook's next payload.",
+          "default": false
+        },
+        "isSystem": {
+          "type": "boolean",
+          "description": "The SDK made the hook for itself.",
+          "default": false
+        },
+        "disposed": {
+          "type": "boolean",
+          "description": "The workflow disposed of it.",
+          "default": false
+        }
+      },
+      "required": [
+        "correlationId",
+        "token"
+      ],
+      "description": "A hook a workflow on a sandboxed engine holds open."
+    },
     "Optimizations": {
       "type": "object",
       "properties": {
@@ -8962,6 +9073,28 @@
       ],
       "description": "The answer to a [`PureCall`]."
     },
+    "PushedEvent": {
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "$ref": "#/$defs/EventId",
+          "description": "Its ID, which holds its slot."
+        },
+        "eventType": {
+          "type": "string",
+          "description": "Its type, such as `step_completed`."
+        },
+        "correlationId": {
+          "type": "string",
+          "description": "The entity it is about."
+        }
+      },
+      "required": [
+        "eventId",
+        "eventType"
+      ],
+      "description": "An event the World's push brought, without its data."
+    },
     "QueueBatchInput": {
       "type": "object",
       "properties": {
@@ -9555,6 +9688,16 @@
             "type": {
               "type": "string",
               "const": "suspended"
+            },
+            "observedHooks": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/HookId"
+              },
+              "description": "The open hooks whose next payload the workflow waits on, as the\nWorkflow SDK's `WorkflowSuspension.observedHookIds`. Unset, the\nSDK can't tell: the core takes every open hook as one the\nworkflow may wait on."
             }
           },
           "required": [
@@ -9640,6 +9783,11 @@
           "type": "string",
           "const": "none",
           "description": "Payloads are left out; everything else is returned."
+        },
+        {
+          "type": "string",
+          "const": "skip-step-inputs",
+          "description": "On a page of a run's log, payloads are returned, but the World may\nleave out the inputs step creations record, which a replay never\nreads. Elsewhere the same as `all`."
         }
       ],
       "description": "The payloads a read returns."
@@ -11721,6 +11869,12 @@
             }
           ],
           "description": "The step messages the function invocation that delivers the run's\nmessage already sent again, which its coalesced re-runs share."
+        },
+        "fenceRefusals": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many of the run's deliveries in a row the World's in-band fence\nrefused, as the Workflow SDK's `noteFenceRefusal` counts them."
         }
       },
       "description": "What a process remembers of a run between its deliveries, as the\nWorkflow SDK keeps it in module state. The host keeps it by run, for\neach World, for at most 10,000 runs (the `MAX_ENTRIES` of the SDK's\nconsumed positions), forgetting the least recently used."
@@ -12373,6 +12527,20 @@
                 "$ref": "#/$defs/SandboxOperation"
               },
               "description": "The operations it holds open, in the order it made them."
+            },
+            "openHooks": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/OpenHook"
+              },
+              "description": "Its open hooks, as the engine's `openHooks` lists them. Unset,\nthe engine can't tell what the workflow waits on, and the core\ntakes every open hook as one it may wait on."
+            },
+            "readClock": {
+              "type": "boolean",
+              "description": "The workflow read the clock in this replay, as the engine's\n`clockReads` counts: what it does next may hang on the time of\nthe last event it took."
             }
           },
           "required": [
@@ -12871,6 +13039,10 @@
             }
           ],
           "description": "The step latency telemetry the attempt's outcome records, when the\nattempt measures it. The host sets it on the attempt's span, as the\nWorkflow SDK sets `step.ttfs_ms`, `step.stso_ms`, `step.rsfs_ms`,\n`step.final_scheduling_replay_ms` and `step.latency_optimizations`\nbefore the step's code runs."
+        },
+        "awaitsRunStart": {
+          "type": "boolean",
+          "description": "The attempt runs while the run's `run_started` is written: the World\ntakes nothing else for the run before it, so the host holds what the\nstep's code writes to the run (attributes, stream chunks, hook\nresumes) until [`Action::RunStarted`]."
         }
       },
       "required": [
@@ -13014,6 +13186,24 @@
             "error"
           ],
           "description": "The step threw or returned an error."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "notRun"
+            },
+            "after": {
+              "$ref": "#/$defs/Millis",
+              "description": "How long until the delivery comes back."
+            }
+          },
+          "required": [
+            "type",
+            "after"
+          ],
+          "description": "The host ran no step code, since another delivery in its process was\nrunning this step, or a write the attempt starts behind failed. The\ncore records nothing, and the message is delivered again."
         }
       ],
       "description": "How a step attempt ended."
@@ -14467,6 +14657,15 @@
           "format": "uint64",
           "minimum": 0,
           "description": "With `in_band_superseded`: the run's in-band count when the write\nwas refused."
+        },
+        "status": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The HTTP status the World answered with, when it answered with one."
         }
       },
       "required": [

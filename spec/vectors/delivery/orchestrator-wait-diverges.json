@@ -85,7 +85,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -241,6 +242,17 @@
                 "resolveData": "none"
               }
             }
+          },
+          {
+            "type": "worldCall",
+            "id": 5,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
+              }
+            }
           }
         ]
       }
@@ -264,28 +276,7 @@
                 }
               }
             }
-          }
-        ]
-      },
-      "turn": {
-        "actions": [
-          {
-            "type": "worldCall",
-            "id": 5,
-            "call": {
-              "method": "events.list",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "feed": {
-        "now": 1742984115076,
-        "answers": [
+          },
           {
             "type": "worldResult",
             "id": 5,
@@ -481,6 +472,16 @@
             ],
             "logs": [
               {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 4,
+                  "executionMode": "replay"
+                }
+              },
+              {
                 "level": "warn",
                 "message": "Workflow replay diverged; replaying again from a fresh load before declaring the event log corrupted",
                 "attributes": {
@@ -501,6 +502,16 @@
                   "hasHookInput": false,
                   "hasWaitContinuation": false,
                   "errorMessage": "Replay divergence: wait_completed event for wait_01JQ8Z5K3M6G4WXDR51YHYTE1C has resumeAt \"2025-03-26T10:15:14.077Z\", but the current wait consumer expects \"2025-03-26T10:15:14.076Z\"\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 2,
+                  "eventCount": 4,
+                  "executionMode": "replay"
                 }
               }
             ]

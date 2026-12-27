@@ -34,6 +34,7 @@ use crate::protocol::worker::{
     StepOutcome,
 };
 use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
+use crate::resend::{self, Attempt, Resend};
 use crate::step::StepDelivery;
 
 /// A World call of the delivery, and its result once answered.
@@ -79,10 +80,29 @@ pub(crate) struct Delivery {
     /// The World calls of the current [`Action::Effects`], and their
     /// results once answered.
     effects: Vec<CallState>,
+    /// The step messages on their way beside the running steps.
+    beside: Vec<ActionId>,
+    /// The run-ahead write on the wire, which the machine doesn't wait on.
+    background: Option<(ActionId, WorldCall)>,
+    /// The in-band writes that wait to be sent again.
+    resends: Vec<Resend>,
+    /// The writes sent again that the World has not answered.
+    resent: Vec<(ActionId, Attempt)>,
+    /// What the machine asked for that waits until the run-ahead writes are
+    /// answered.
+    held: Option<Held>,
     /// The steps the host runs for the machine.
     running: Vec<StepInvocation>,
     /// What the delivery asks of the host since the session last took it.
     asked: Vec<Asked>,
+}
+
+/// What waits behind the run-ahead writes.
+enum Held {
+    /// World calls that write in-band or read the log.
+    Calls(Vec<WorldCall>),
+    /// The delivery's end.
+    Done(DeliveryOutcome),
 }
 
 /// Something new the delivery asks of the host.
@@ -97,6 +117,12 @@ pub(crate) enum Asked {
     LoadCheckpoint(WorkflowVm, Box<Run>),
     /// A step to start.
     Step(StepInvocation),
+    /// The World answered the run's `run_started`.
+    RunStarted,
+    /// A World call to cancel.
+    Cancel(ActionId),
+    /// Records to log.
+    Log(Vec<LogRecord>),
     /// A timer: the deadline of a read the orchestrator makes.
     Timer(ActionId, Timestamp),
 }
@@ -136,6 +162,8 @@ pub(crate) enum Action {
     /// or the World's push of the run's events going down.
     Linger(Timestamp),
     Done(DeliveryOutcome),
+    /// The answers to the orchestrator's run-ahead writes.
+    Settle,
     /// World calls, as [`Action::Effects`], with steps the host starts
     /// beside them. The machine takes the calls' results first, and the
     /// steps' completions once it next awaits steps.
@@ -160,6 +188,8 @@ pub(crate) struct SandboxAsk {
 pub(crate) struct StepCompletion {
     pub(crate) step_id: StepId,
     pub(crate) outcome: StepOutcome,
+    /// The attempt wrote to its own run.
+    pub(crate) wrote_to_run: bool,
 }
 
 enum Machine {
@@ -222,6 +252,11 @@ impl Delivery {
             deadline: None,
             abandoned: HashSet::new(),
             effects: Vec::new(),
+            background: None,
+            beside: Vec::new(),
+            resends: Vec::new(),
+            resent: Vec::new(),
+            held: None,
             running: Vec::new(),
             asked: Vec::new(),
         };
@@ -236,6 +271,19 @@ impl Delivery {
 
     /// Takes what the delivery asked of the host since the last take.
     pub(crate) fn take_asked(&mut self) -> Vec<Asked> {
+        if let Machine::Orchestrator(orchestrator) = &mut self.machine
+            && orchestrator.take_run_started()
+        {
+            self.asked.insert(0, Asked::RunStarted);
+        }
+        self.send_beside();
+        self.send_background();
+        if let Machine::Orchestrator(orchestrator) = &mut self.machine
+            && let records = orchestrator.take_live_logs()
+            && !records.is_empty()
+        {
+            self.asked.push(Asked::Log(records));
+        }
         std::mem::take(&mut self.asked)
     }
 
@@ -321,15 +369,21 @@ impl Delivery {
         };
         for (id, _, _) in self.effects.drain(..) {
             self.abandoned.insert(id);
+            self.asked.push(Asked::Cancel(id));
         }
         self.enter(action);
     }
 
     /// Reports whether `id` is a World call the delivery waits on.
     pub(crate) fn awaits_call(&self, id: ActionId) -> bool {
-        self.effects
-            .iter()
-            .any(|(effect, _, result)| *effect == id && result.is_none())
+        self.background
+            .as_ref()
+            .is_some_and(|(call, _)| *call == id)
+            || self.beside.contains(&id)
+            || self
+                .effects
+                .iter()
+                .any(|(effect, _, result)| *effect == id && result.is_none())
     }
 
     /// Reports whether the host runs `step_id` for the machine.
@@ -356,6 +410,31 @@ impl Delivery {
         result: Result<WorldResult, WorldError>,
     ) -> Result<(), ProtocolError> {
         self.now = self.now.max(now);
+        let Some(result) = self.send_again(id, result) else {
+            return Ok(());
+        };
+        self.take_result(id, result)
+    }
+
+    /// Takes the final result of a World call.
+    fn take_result(
+        &mut self,
+        id: ActionId,
+        result: Result<WorldResult, WorldError>,
+    ) -> Result<(), ProtocolError> {
+        if let Some((_, call)) = self.background.take_if(|(call, _)| *call == id) {
+            self.background_result(&call, result);
+            return Ok(());
+        }
+        if let Some(at) = self.beside.iter().position(|call| *call == id) {
+            self.beside.swap_remove(at);
+            let now = self.now;
+            if let Machine::Orchestrator(orchestrator) = &mut self.machine {
+                orchestrator.sent_beside(now, result);
+            }
+            self.settled();
+            return Ok(());
+        }
         let Some(slot) = self
             .effects
             .iter_mut()
@@ -384,6 +463,13 @@ impl Delivery {
             .map(|(_, _, result)| result.expect("every effect is answered"))
             .collect();
         let now = self.now;
+        // A run-ahead that stopped meanwhile takes the delivery over.
+        if let Machine::Orchestrator(orchestrator) = &mut self.machine
+            && let Some(action) = orchestrator.run_ahead_failed(now)
+        {
+            self.enter(action);
+            return Ok(());
+        }
         let action = match &mut self.machine {
             Machine::Step(step) => step.on_effects(now, results),
             Machine::Orchestrator(orchestrator) => orchestrator.on_effects(now, results),
@@ -392,6 +478,236 @@ impl Delivery {
         };
         self.enter(action);
         Ok(())
+    }
+
+    /// Has an in-band write of an orchestrator the World failed without an
+    /// answer sent again after a delay. Returns the result otherwise.
+    fn send_again(
+        &mut self,
+        id: ActionId,
+        result: Result<WorldResult, WorldError>,
+    ) -> Option<Result<WorldResult, WorldError>> {
+        let before = self
+            .resent
+            .iter()
+            .position(|(resent, _)| *resent == id)
+            .map(|at| self.resent.swap_remove(at).1);
+        let now = self.now;
+        let Machine::Orchestrator(orchestrator) = &mut self.machine else {
+            return Some(result);
+        };
+        let error = match result {
+            Ok(result) => {
+                if let Some(before) = before {
+                    orchestrator.write_recovered(now, before);
+                }
+                return Some(Ok(result));
+            }
+            Err(error) => error,
+        };
+        let ahead = self.background.as_ref().filter(|(call, _)| *call == id);
+        let background = ahead.is_some();
+        let call = ahead
+            .map(|(_, call)| call)
+            .or_else(|| {
+                let mut effects = self.effects.iter();
+                effects
+                    .find(|(effect, _, _)| *effect == id)
+                    .map(|(_, call, _)| call)
+            })
+            .filter(|call| resend::in_band(call))
+            .cloned();
+        let Some(call) = call else {
+            return Some(Err(error));
+        };
+        let attempt = Attempt {
+            failed: before.map_or(0, |before| before.failed) + 1,
+            first_failure: before.map_or(now, |before| before.first_failure),
+        };
+        let Some(delay) = orchestrator.write_failed_unanswered(now, &error, attempt) else {
+            return Some(Err(error));
+        };
+        let timer = self.new_id();
+        self.readdress(id, timer);
+        self.asked
+            .push(Asked::Timer(timer, Timestamp(now.0 + delay)));
+        self.resends.push(Resend {
+            timer,
+            call,
+            background,
+            attempt,
+            error,
+        });
+        None
+    }
+
+    /// Gives the write `from` waits for the ID `to`.
+    fn readdress(&mut self, from: ActionId, to: ActionId) {
+        let background = self.background.iter_mut().map(|(id, _)| id);
+        let effects = self.effects.iter_mut().map(|(id, _, _)| id);
+        for id in background.chain(effects) {
+            if *id == from {
+                *id = to;
+            }
+        }
+    }
+
+    /// Reports whether `id` is the timer of a write to send again.
+    pub(crate) fn owns_resend(&self, id: ActionId) -> bool {
+        self.resends.iter().any(|resend| resend.timer == id)
+    }
+
+    /// Sends the write whose timer `timer` fired again, unless it is too
+    /// late for it.
+    pub(crate) fn resend(&mut self, now: Timestamp, timer: ActionId) -> Result<(), ProtocolError> {
+        self.now = self.now.max(now);
+        let at = self
+            .resends
+            .iter()
+            .position(|resend| resend.timer == timer)
+            .expect("a write waits on its timer");
+        let resend = self.resends.swap_remove(at);
+        let deadline = match &self.machine {
+            Machine::Orchestrator(orchestrator) => orchestrator.resend_deadline(),
+            _ => None,
+        };
+        if !resend::may_send(self.now.0, resend.attempt, deadline) {
+            return self.take_result(timer, Err(resend.error));
+        }
+        let id = self.new_id();
+        self.readdress(timer, id);
+        self.resent.push((id, resend.attempt));
+        let ask = Asked::Call(id, resend.call);
+        if resend.background {
+            self.asked.insert(0, ask);
+        } else {
+            self.asked.push(ask);
+        }
+        Ok(())
+    }
+
+    /// Reports whether the delivery decides nothing more until the writes
+    /// behind one the World failed are answered.
+    pub(crate) fn drains_writes(&mut self) -> bool {
+        let now = self.now;
+        match &mut self.machine {
+            Machine::Orchestrator(orchestrator) => orchestrator.drains_writes(now),
+            _ => false,
+        }
+    }
+
+    /// Reports whether `event` is one of the delivery's own writes, which
+    /// the World pushed before it answered it.
+    pub(crate) fn awaits_own(&self, event: &crate::protocol::worker::PushedEvent) -> bool {
+        match &self.machine {
+            Machine::Orchestrator(orchestrator) => orchestrator.awaits_own(event),
+            _ => false,
+        }
+    }
+
+    /// Reports whether the World call `id` is a run-ahead write, which the
+    /// delivery doesn't wait on.
+    pub(crate) fn runs_beside(&self, id: ActionId) -> bool {
+        self.background
+            .as_ref()
+            .is_some_and(|(call, _)| *call == id)
+    }
+
+    /// Puts the orchestrator's next run-ahead write on the wire, before what
+    /// it asked for since: one is at a time.
+    fn send_background(&mut self) {
+        if self.background.is_some() {
+            return;
+        }
+        let Machine::Orchestrator(orchestrator) = &mut self.machine else {
+            return;
+        };
+        if let Some(call) = orchestrator.next_background() {
+            let id = self.new_id();
+            self.asked.insert(0, Asked::Call(id, call.clone()));
+            self.background = Some((id, call));
+        }
+    }
+
+    /// Sends the messages the orchestrator has go out beside its steps.
+    fn send_beside(&mut self) {
+        let Machine::Orchestrator(orchestrator) = &mut self.machine else {
+            return;
+        };
+        for (at, call) in orchestrator.take_sends().into_iter().enumerate() {
+            let id = self.new_id();
+            self.asked.insert(at, Asked::Call(id, call));
+            self.beside.push(id);
+        }
+    }
+
+    /// Takes the answer to the run-ahead write on the wire: at once, unless
+    /// the workflow runs, which takes it once it yields.
+    fn background_result(&mut self, call: &WorldCall, result: Result<WorldResult, WorldError>) {
+        let result = answered(call, result);
+        if let Ok(result) = &result {
+            self.run_ended.extend(run_ends(
+                call,
+                result,
+                delivery_workflow_name(&self.machine),
+            ));
+        }
+        let now = self.now;
+        let Machine::Orchestrator(orchestrator) = &mut self.machine else {
+            unreachable!("only an orchestrator runs ahead")
+        };
+        orchestrator.background_answered(result);
+        if matches!(
+            self.action,
+            Action::Replay(_) | Action::SandboxReplay(_) | Action::LoadCheckpoint(_)
+        ) {
+            return;
+        }
+        orchestrator.take_background(now);
+        self.settled();
+    }
+
+    /// Goes on, once no World call is in flight that the delivery waits on,
+    /// after something it sent beside its work was answered.
+    fn settled(&mut self) {
+        let now = self.now;
+        let Machine::Orchestrator(orchestrator) = &mut self.machine else {
+            return;
+        };
+        // World calls in flight are answered before the delivery goes on.
+        if !self.effects.is_empty() {
+            return;
+        }
+        if let Some(action) = orchestrator.run_ahead_failed(now) {
+            self.held = None;
+            return self.enter(action);
+        }
+        if self.held.is_some() {
+            let waits = match &self.held {
+                Some(Held::Done(_)) => orchestrator.settles(),
+                _ => orchestrator.channel_busy(),
+            };
+            if waits {
+                return;
+            }
+            match self.held.take() {
+                Some(Held::Calls(mut calls)) => {
+                    orchestrator.refresh_calls(&mut calls);
+                    self.enter(Action::Effects(calls));
+                }
+                Some(Held::Done(outcome)) => self.enter(Action::Done(outcome)),
+                None => {}
+            }
+            return;
+        }
+        let action = match &self.action {
+            Action::Settle if !orchestrator.settles() => Some(orchestrator.channel_empty(now)),
+            Action::AwaitSteps { .. } => orchestrator.background_settled(now),
+            _ => None,
+        };
+        if let Some(action) = action {
+            self.enter(action);
+        }
     }
 
     /// Answers a replay with where the workflow stopped.
@@ -566,6 +882,14 @@ impl Delivery {
         match &action {
             Action::Effects(calls) => {
                 debug_assert!(!calls.is_empty(), "an effects action holds calls");
+                if let Machine::Orchestrator(orchestrator) = &self.machine
+                    && orchestrator.channel_busy()
+                    && calls.iter().any(waits_for_writes)
+                {
+                    self.held = Some(Held::Calls(calls.clone()));
+                    self.action = action;
+                    return;
+                }
                 for call in calls {
                     let id = self.new_id();
                     self.effects.push((id, call.clone(), None));
@@ -592,7 +916,15 @@ impl Delivery {
             Action::AwaitSteps { start, .. } => {
                 self.running.extend(start.iter().cloned());
                 self.asked.extend(start.iter().cloned().map(Asked::Step));
-                debug_assert!(!self.running.is_empty(), "a machine awaits running steps");
+            }
+            Action::Settle => {
+                let Machine::Orchestrator(orchestrator) = &mut self.machine else {
+                    unreachable!("only an orchestrator runs ahead")
+                };
+                if !orchestrator.settles() {
+                    let action = orchestrator.channel_empty(self.now);
+                    return self.enter(action);
+                }
             }
             Action::Wait(_) | Action::Linger(_) => {}
             Action::EffectsAndSteps { calls, start } => {
@@ -601,6 +933,11 @@ impl Delivery {
                 return self.enter(Action::Effects(calls.clone()));
             }
             Action::Done(outcome) => {
+                if let Machine::Orchestrator(orchestrator) = &mut self.machine
+                    && let Some(action) = orchestrator.run_ahead_failed(self.now)
+                {
+                    return self.enter(action);
+                }
                 if !self.running.is_empty() {
                     // Every step the host runs returns before the delivery
                     // ends, and its outcome is written, as the SDK settles
@@ -608,10 +945,27 @@ impl Delivery {
                     let Machine::Orchestrator(orchestrator) = &mut self.machine else {
                         unreachable!("only an orchestrator ends with steps running")
                     };
-                    let action = orchestrator.drain_inline(outcome.clone());
+                    let action =
+                        orchestrator.drain_inline(crate::orchestrator::Then::End(outcome.clone()));
                     return self.enter(action);
                 }
+                if let Machine::Orchestrator(orchestrator) = &self.machine
+                    && orchestrator.settles()
+                {
+                    self.held = Some(Held::Done(outcome.clone()));
+                    self.action = Action::Settle;
+                    return;
+                }
+                if let Machine::Orchestrator(orchestrator) = &mut self.machine
+                    && let Some(failed) = orchestrator.fan_out_failed()
+                    && *outcome == DeliveryOutcome::Ack
+                {
+                    return self.enter(failed);
+                }
                 if let Machine::Orchestrator(orchestrator) = &mut self.machine {
+                    if let Some(read) = orchestrator.confirm_at_exit(outcome) {
+                        return self.enter(read);
+                    }
                     // However the orchestrator ends, it first sends what it
                     // owes.
                     if let Some(owed) = orchestrator.owed_sends(self.now, outcome) {
@@ -629,12 +983,30 @@ impl Delivery {
                     self.disable_run_ahead = orchestrator.run_ahead_disabled();
                     self.checkpoint = orchestrator.take_checkpoint();
                     self.memory = orchestrator.take_memory(outcome);
+                    orchestrator.record_run_ahead();
                     self.attributes = orchestrator.take_attributes();
+                }
+                if let Machine::Step(step) = &mut self.machine {
+                    let (attributes, logs) = step.take_report();
+                    self.attributes = attributes;
+                    self.logs.extend(logs);
                 }
                 self.machine = Machine::Done;
             }
         }
         self.action = action;
+    }
+}
+
+/// Reports whether a World call waits until the delivery's run-ahead writes
+/// are answered: an in-band write, which carries the fence they move, and a
+/// read of the run or its log.
+fn waits_for_writes(call: &WorldCall) -> bool {
+    match call {
+        WorldCall::EventsCreate(input) => input.options.in_band,
+        WorldCall::EventsCreateBatch(input) => input.in_band,
+        WorldCall::EventsList(_) | WorldCall::RunsGet(_) => true,
+        _ => false,
     }
 }
 

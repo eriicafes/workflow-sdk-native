@@ -49,12 +49,16 @@ loop:
                                                          // (see QuickJS runs)
     StartStep(step)      -> start the step function;     later StepDone{stepId, outcome,
                                                          codeStartedAt}
+    RunStarted           -> let the attempts that await the run's start
+                            write to the run
+    CancelCall{id}       -> cancel the call; its answer is dropped
+    Log{records}         -> log the records now
     StepAttributes{stepId, attributes}
                          -> set them on the returned step's span, then end it
     Timer{id, at}        -> arm a timer;                 later Fired{id}
     Watch{runId, afterSlot}
                          -> subscribe to the World's push of the run's
-                            events after the slot;       later Events{eventIds},
+                            events after the slot;       later Events{events},
                                                          Watched{live}
     Done{outcome, runEnded, lingered, logs, exitReason, handoff}
                          -> log the log records not logged yet; call the lifecycle hooks of
@@ -67,13 +71,28 @@ loop:
 
 - A turn holds any number of actions, which are independent: the host may
   carry them out concurrently and in any order, and feeds their answers as
-  they come, any number at a time and in any order. While a Store
+  they come, any number at a time and in any order. A turn may hold a
+  replay and a write of the delivery's together (see Running ahead): the
+  host feeds the write's answer as it comes, also between the replay's
+  commands, and the core keeps it until the workflow yields. While a Store
   transaction is open, the turns that answer its reads hold only its next
   read or its commit.
 - The core decides everything else: it keeps the steps that returned until
   it takes them, compares the events the push brings with those it knows,
   polls the run's log itself (`events.list`) on its own timers, and replays
   when it decides. A host without a push ignores `Watch`.
+- `RunStarted`, `CancelCall` and `Log` are not answered. `RunStarted` comes
+  once the World answered the `run_started` of a turbo delivery: the World
+  takes nothing else for the run before it, so an attempt with
+  `awaitsRunStart` holds what its step's code writes to the run until then,
+  as the SDK's `runReadyBarrier`. `CancelCall` names a read the core gave up
+  on: the host may cancel it. `Log` carries the records a delivery makes
+  before it goes on for long (it starts over in place, or waits to send a
+  write again), and `Done.logs` those after them.
+- A World's error carries the HTTP `status` it answered with, when it has
+  one, which the core's messages name as the SDK's do. An answer that breaks
+  the World's contract, such as one the host can't decode, is an error with
+  the sentinel `world_contract`: it is an answer, not a failure to retry.
 - Every `Feed` carries the host's `now`. That is the core's only clock.
 - `DeliveryStart.entropy` is 32 random bytes from the host. The core seeds
   the nonces and ephemeral keys of the payloads it encrypts from it, which
@@ -113,12 +132,13 @@ loop:
 - `Done.exitReason` is why an orchestrator delivery ended early or
   restarted in place, as the SDK's exit reasons: `deadline` (a handoff at
   the end of the inline window), `quickjs-continue` (the same, or a spent
-  replay budget, for a run on QuickJS), `superseded` (a write the fence refused),
+  replay budget, for a run on QuickJS), `superseded:<message>` (a write the fence refused),
   `start-conflict-restart` (a `run_started` that conflicted with an earlier
   start; once per delivery, as the SDK: a second conflict ends the delivery
-  with `Retry`), `run-ahead-restart:<reason>` (a World that answered a marked write
-  without its mark, or on a sandboxed engine another writer's event that
-  displaced an outcome written ahead). `Done.handoff` reports a delivery that handed its run to the next
+  with `Retry`), `run-ahead-restart:<reason>` (a write sent ahead that the
+  World refused or answered in a way that breaks what the workflow took, or
+  on a sandboxed engine another writer's event that displaced one). The span
+  carries the reason up to its first `:`, and a debug log the whole. `Done.handoff` reports a delivery that handed its run to the next
   delivery of its message (`Redeliver{after: 0}`). Whenever either is set,
   the host sets `workflow.delivery.exit_reason` and
   `workflow.delivery.handoff` on the delivery's span, as the SDK's
@@ -177,6 +197,9 @@ loop:
     of a run with a position reads the log's last event alone
     (`events.list`, descending, `limit` 1, `resolveData: none`), and is
     acknowledged when it is still the recorded one.
+  - `fenceRefusals`, how many of the run's deliveries in a row the fence
+    refused, as the SDK's `noteFenceRefusal` counts them: a warning at 3 and
+    at each power of two above it.
   - `completedWaits`, the waits whose completion the process wrote, whose
     timers take that check even though they name a due wait.
   - `invocation`, the step messages a redelivery already sent again or
@@ -187,8 +210,12 @@ loop:
 - `Done.attributes` are the attributes the core decides for the delivery's
   span, by the SDK's names (`workflow.noop_delivery`,
   `workflow.reenqueue.count`). The host sets them as they are.
-- The push's `Events` carry only the events' IDs, which hold their slots:
-  the core reads the events it does not know from the log.
+- The push's `Events` carry each event's ID, which holds its slot, its type
+  and the entity it is about, by which the core tells its own writes from
+  other writers': it reads the events it does not know from the log.
+- `DeliveryStart.runtimeDeadline` is when the host's invocation ends, as the
+  World's `getRuntimeDeadline` answers. No write is sent again within
+  `inlineStepDeadlineMargin` of it.
 - `DeliveryStart.registry` lists the workflows and steps the SDK registered,
   with each step's `maxRetries`. The core fails a run of an unregistered
   workflow, or a step of an unregistered name, without replaying it.
@@ -501,15 +528,18 @@ writer.
    only its `run_created`, so it writes the `run_started` of step 4 with
    `runInput`'s creation data first, fenced at the in-band count right
    after the run's creation (1) and `eventCount` 1, and reads the run's key
-   beside it. The World answers with the run and reports the events another
-   writer appended after `run_created`, and the delivery holds the log as
-   `run_created` at slot 1, rebuilt from `runInput` as the SDK's
-   `turboRunCreatedEvent` rebuilds it, then the report and its own event,
-   and goes on to step 5. An answer without the run, with an incomplete
-   report (`hasMore`), or whose event's slot leaves a gap, and a refusal
-   with `run_already_started` or `in_band_superseded`, have the delivery
-   read the run from step 1 with the key it read; a refusal because the
-   run ended ends with `Ack`.
+   beside it. A turbo delivery does not wait for the World's answer: the run,
+   as `runInput` creates it and started at the delivery's `now`, and the log
+   with `run_created` at slot 1, rebuilt from `runInput` as the SDK's
+   `turboRunCreatedEvent` rebuilds it, are what the workflow replays. Its
+   other in-band writes follow the start's, and the events the answer
+   reports join the log like any write's; an incomplete report has the log
+   read again before the delivery decides more. A start hook candidate waits
+   for the answer, and reads the run from step 1 when it holds less than the
+   whole log. A refusal with `run_already_started` has the delivery start
+   over from step 1, off this path; one with `in_band_superseded` ends a
+   turbo delivery as any refused write, and has a start hook candidate start
+   over; one because the run ended ends with `Ack`.
 2. Read the whole log and the run's key, the first page and the key
    together. The run's creation data is the log's first event: its
    `run_created`, or a `run_started` at the first slot carrying it, which
@@ -520,7 +550,11 @@ writer.
    a sandboxed engine is given the events alone. The first page's `snapshot.seqInBand` fences the
    orchestrator's writes. The read
    stops early once it holds as many events as the run's ceiling (see Event
-   ceiling).
+   ceiling). A replay runs the workflow's code for each step's arguments, so
+   every read of the log asks for `resolveData: "skip-step-inputs"`, and a
+   World may leave the inputs out of `step_created` and creating
+   `step_started` events. The delivery reads the creation of a step it runs
+   inline without its input back with `events.get` before the step starts.
 3. Check the run's deployment (see Deployment affinity), before the
    orchestrator writes anything. Then fail a run whose read stopped at its
    ceiling.
@@ -604,7 +638,13 @@ accepted write advances the fence by the slots it allocated: the World's
 not hold before the write, as the SDK's in-band writer infers it. A
 written event the World answers without a payload the write sent takes the
 sent one, as the SDK's in-band writer answers with the data it sent
-(`withWrittenEventData`). The
+(`withWrittenEventData`). A write whose outcome the World left unknown (a
+transient failure, or no answer) is sent again as it was, as the SDK's
+writer does: from 250 ms after the failure, doubling up to 4 seconds, or
+after the wait the World asks for when that is longer, for 60 seconds from
+its first failure and only before the runtime deadline. The delivery decides
+nothing more until it is answered, and its span counts them
+(`workflow.world_errors.*`). The
 events a write reports from the slots it skipped (`events`) are other
 writers': the core adds those the log lacks, and since the workflow hasn't
 seen them, it replays before it waits on its inline steps or ends, as the
@@ -614,9 +654,11 @@ World refuses during the replay (steps 6 to 9) ends the delivery as the
 SDK's replay does:
 
 - Another orchestrator wrote first (`in_band_superseded`): `Redeliver{after:
-  1000}`, without retrying the write.
+  1000}`, without retrying the write, once the delivery sent the messages of
+  the background steps its own writes created.
 - A transient failure (`throttled`, or the codes `resource_exhausted`,
-  `internal`, `deadline_exceeded` and `cancelled`): `Retry`.
+  `internal`, `deadline_exceeded` and `cancelled`) that outlived the resends:
+  `Retry`.
 - A refusal that may mean the run ended under the delivery
   (`entity_conflict` or `run_expired`): the orchestrator reads the run again
   (`runs.get`). A run that ended, or a read the World refuses with
@@ -733,6 +775,17 @@ delivery as above.
 Lock ticks have no delivery limit: the SDK runs a tick before it checks
 the limit.
 
+### Reading before parking
+
+A pass that ends with nothing left to run reads the log's tail once more
+before it waits, lingers or ends the delivery, as the SDK's `loadAfter` after
+a pass that wrote something (`wroteSomething`): when the pass created steps
+or waits, or the workflow holds a hook, a rate limit call or a lock call
+open. An event of another writer that landed since the workflow decided is
+replayed now, as its own wake would find this position consumed. A log with
+no cursor is read from the start. A sandboxed engine makes no such read: it
+feeds its events in order, and its recorded position covers only what it fed.
+
 ### Lingering
 
 A pass that ends with nothing left to run, and no rate limit slot to wait
@@ -806,7 +859,12 @@ declarations; there is no `step_created`. A pass's inline steps run in
 parallel, as the SDK runs them: the core asks the host to start each with
 `StartStep` (`inline: true`), and the host feeds each outcome with
 `StepDone` as the step returns; the core keeps the outcomes it is not ready
-to take. While they run the workflow still reacts to the rest of the run, as
+to take. `StepDone.wroteToRun` tells that the attempt wrote to its own run
+(an abort, or a hook's resume), whose outcome the core then writes before the
+workflow takes it. An outcome `NotRun{after}` tells that the host ran no
+step code, as another delivery of its process runs the step or a write the
+attempt starts behind failed: the core records nothing, and the message is
+delivered again. While they run the workflow still reacts to the rest of the run, as
 the SDK's `awaitInlineProgress` does: before it waits the core arms the
 timers it owns, as it would were the delivery ending, and a `Timer` for when
 the run's next wait falls due. It watches the run's log for another
@@ -872,7 +930,9 @@ host to start them in the turn that sends the batch
 (`turboOptimistic`). It does so for a pass whose new steps all allow
 retries, with no new wait, no failed declaration, nothing run ahead and
 any inline step, and stops for the rest of the delivery once a pass
-declares anything but steps (a hook, wait, rate limit or lock call).
+declares anything but steps and attributes (a hook, wait, rate limit or lock
+call). The messages of the background steps beside them go out as each
+batch of creations commits.
 `DeliveryStart.optimizations.optimisticInlineStart` false
 (`WORKFLOW_OPTIMISTIC_INLINE_START=0`) turns it off, and so does a World
 that runs ahead (`batchOutcomeBarrier` or a Store), where the SDK creates
@@ -895,45 +955,50 @@ again, `run_expired` acknowledges it).
 
 #### Running ahead
 
-The SDK pipelines its run-ahead writes: it keeps several in flight,
-coalesces outcomes into one batch behind a write in flight, observes which
-hooks the workflow awaits, and records `workflow.run_ahead.*` span
-attributes. The core makes one write at a time and reports no run-ahead
-span attributes, so where the SDK has several writes in flight the core's
-log holds the same events in fewer, later batches.
+As the SDK's run-ahead, the core hands an inline attempt's result to the
+workflow before its `step_completed` (or, for an attempt that failed for
+good, `step_failed`) is written: the write and the replay go out in one
+turn, and the log holds the outcome at the slot the write will take. What
+the workflow then decides is written behind it, and a next inline step's body
+starts before its own `step_started` is written (`preclaimedStart`). A
+sequence of inline steps then waits on no write.
 
-On a World whose batches stop at a refused outcome, with `createBatch` (one
-that declares `batchOutcomeBarrier`, and every Store World, whose writes the
-core decides), the core hands an inline attempt's result to the workflow before its
-`step_completed` (or, for an attempt that failed for good, `step_failed`)
-is written, as the SDK's run-ahead does, and writes the outcome first in
-the delivery's next write:
-in one batch with the declarations the workflow then makes, such as the
-next step's `step_started`, or with the run's `run_completed` or
-`run_failed`. A sequence of inline steps then costs one write per step
-instead of two. The log holds the same events in the same order as when
-each outcome is written before the replay.
+The delivery has one in-band write on the wire at a time, as each carries
+the fence the one before it moved. On a World whose batches stop at a
+refused outcome, with `createBatch` (one that declares
+`batchOutcomeBarrier`, and every Store World, whose writes the core
+decides), the writes that wait behind it join one batch, of at most 64
+events and 512 KiB; elsewhere each goes out alone. Every other write of the
+delivery, a read of its log, and its end wait until none is left.
 
 It runs ahead of at most `Limits.runAheadDepth` outcomes at once (10 by
 default, at most 16, `0` for never), as the SDK's `WORKFLOW_RUN_AHEAD_DEPTH`
 bounds its unconfirmed outcomes, and not again in a delivery whose replay
-diverged, as the SDK stops running ahead once a delivery restarts. The core
-makes one write at a time, so on a World without the barrier running ahead
-would save no write, and the core doesn't. It runs ahead only when no
+diverged. It runs ahead only when no
 attempt that returned is to be retried, the workflow the SDK holds is in step with
-the log (no write reported another
-writer's events since, none was reported incompletely), the replay budget
-and the event ceiling allow the pass, the inline window has not ended (past
-it the next pass hands off, so the outcomes are written first), and the
-boundary is inert: every step
-the log leaves open runs in this delivery, and the run has no open hook
-(its start hook included, until disposed), wait, rate limit call or lock
-call, every open wait counted (the SDK counts only a wait due by its
-run-ahead wait window's end, `getRunAheadWaitWindowEndMs`). No other writer can then commit an event that gives the workflow a
-job, so an event that lands before the batch, such as an attribute write or
-the run's cancellation, changes nothing the workflow took, and a replay of
-the log in slot order takes the same jobs in the same order. Elsewhere the
-outcome is written before the workflow takes it.
+the log, the replay budget and the event ceiling allow the pass, the inline
+window has not ended, the attempt didn't write to its own run, and the
+boundary is inert, as the SDK's `observeOutOfBandWriters` finds it: every
+step the log leaves open runs in this delivery, no wait falls due within
+`Limits.openWaitClockSkew` (30 seconds by default) of the end of the
+steps the delivery runs, and the workflow waits on no open hook. The SDK
+says which hooks it waits on as it suspends (`Suspended.observedHooks`,
+or a sandboxed engine's `openHooks`), the hooks whose next payload its code
+awaits; when it leaves them out, the core takes every open hook as one. No
+other writer can then commit an event that gives the workflow a job, so an
+event that lands before the write changes nothing the workflow took.
+Elsewhere the outcome is written before the workflow takes it.
+
+The World may give a write another slot than the one the workflow took it
+at, when another writer's event landed first. The log takes the slots the
+World gave, and the workflow the SDK holds goes on when it took the same
+events in the same order, or starts over from the log. A sandboxed engine
+can't take an event back: its delivery starts over from a fresh load, ahead
+of nothing more. So does any delivery whose write ahead the World refused,
+other than with the fence, or answered at another `occurredAt`, once; the
+second time it hands the run to the next delivery of its message. The span
+carries what the SDK's records of it (`workflow.run_ahead.*`,
+`workflow.out_of_band.*`).
 
 With speculative decisions, open steps run elsewhere, hooks and waits
 leave the boundary inert too, as the SDK's `speculativeDecisions` does: the
@@ -959,36 +1024,22 @@ hosts' starts stamp the run's setting, from their start option or
 `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS`, and `workflowVm: "node"` with it
 when it allows them, as the SDK's `start` does.
 
-The outcome stays the first event of the next write, so nothing the
-workflow decided from it commits before it, and the World refuses every
-later event of a batch whose outcome it refused, as the World rules do
-(see `spec/world-rules.md`). A refused outcome ends the delivery as a
-refused outcome write does. A write that is not a batch of declarations
-takes the outcome before its event when the event is a step's, a wait's or
-the run's end; a hook, attribute, rate limit or lock write, a read of the
-run after a divergence, or a batch the outcome does not fit in (64 events
-and 512 KiB together), goes once the outcome is written alone. Its batch
-goes out like the one it runs ahead of, fenced by the in-band count and
-holding the log's length without the outcome, and the events the World
-reports from the slots it skipped are merged as for any write.
-
-Nothing the workflow does becomes visible before the outcome commits: the
-steps it starts run, their messages and the delivery's end go out, only
-after the batch's answer, except the inline steps it creates
-speculatively. A pass that declares only inline steps that allow retries,
-at most 16 of them and 512 KiB with their allowances, within the depth,
-while outcomes are written ahead and optimistic inline starts are on,
-starts their bodies while the batch that writes the outcomes and creates
-them goes out, as the SDK's speculative creation does
-(`writeCreationAhead`), with the `preclaimedStart` latency. When the World
-refuses the batch or another writer's event displaces it, the core drops
-their outcomes, logs the SDK's `START_REFUSED_WARNING` as a warning for a
-start the log doesn't hold, and runs them again from the fresh load. The timer of a wait the workflow creates goes
-before it, as a new wait's timer always does, and a timer that finds no
-wait does nothing. A delivery that stops before the batch commits leaves
-the step started inline without a result, which the next orchestrator runs
-again, as when it stops after the step returns and before its outcome is
-written.
+Nothing the workflow does becomes visible before the outcomes it ran ahead
+of commit: the messages of the steps it queues and the delivery's end go out
+after their answer, and the World refuses every event of a batch that
+follows a refused outcome (see `spec/world-rules.md`). The inline steps are
+the exception. A pass that declares only inline steps that allow retries, at
+most 64 events and 512 KiB with their allowances, all but the first within
+the depth, starts their bodies before the write that creates them, unless
+optimistic inline starts are off, as the SDK's speculative creation does
+(`writeCreationAhead`). When the World refuses that write, or the delivery
+stops before it, the core drops their outcomes, logs the SDK's
+`START_REFUSED_WARNING` as a warning for a start the log doesn't hold, and
+runs them again from the fresh load. The timer of a wait the workflow
+creates goes before it, as a new wait's timer always does, and a timer that
+finds no wait does nothing. A delivery that stops before an outcome commits
+leaves the step started inline without a result, which the next orchestrator
+runs again.
 
 A step the log shows started inline, without a result and never retried (a
 stopped delivery left it), runs again in the next orchestrator: the core
@@ -1386,13 +1437,16 @@ The orchestrator then marks its `lock_created` and `lock_acquired` claims
 that serves its queue (`lockTick{id, at}`, on an event's result or a
 too-early claim's refusal) instead of a retry time: the call then has no
 timer, and is not asked again in the delivery. Before the delivery ends,
-however it ends, it arms every tick it was named, after its wakes:
+however it ends, it arms the tick of every answer that named one, also when
+two answers name the same tick, after its wakes:
 `queue.queue` with a `LockTickPayload` `{id, deploymentId}` (its own
 deployment) on its lock tick queue, due at the tick's time rounded up to a
 5-second grid and keyed `lock-tick:<id>:<gridMs>`, so every waiter's arm of
 one tick is one message.
 A tick that fails to arm fails the delivery (`Retry`), as nothing else would
-wake those calls; its redelivery asks again and arms again. A tick ID
+wake those calls; its redelivery asks again and arms again. The orchestrator
+logs it as "Could not arm a lock tick; the delivery will be retried to arm it
+again". A tick ID
 outside `[A-Za-z0-9:_-]{1,256}` is dropped, as if the World named none.
 
 The lock tick queue is the SDK's `getLockTickQueueName`, and the host
@@ -1967,7 +2021,8 @@ as the SDK does. Those the core reads:
 | `deploymentAffinity` | Runs replay only on their deployment (see Deployment affinity). |
 | `hookRetention`, `hookForceClaim` | Hooks may retain their token and take it from another run (see Hooks). |
 | `lockTicks` | Lock calls may wait for a tick (see Rate limits and locks). |
-| `batchOutcomeBarrier` | With `createBatch`, an orchestrator runs ahead of an inline step's outcome (see Running ahead). |
+| `batchOutcomeBarrier` | With `createBatch`, the writes an orchestrator sends ahead join batches (see Running ahead). |
+| `consumedThrough` | Runs that allow it run ahead beside other writers (see Running ahead). |
 
 `DeliveryStart.methods` lists the World's methods by their dotted names
 in the SDK's World, such as `events.createBatch` or `analytics.runs.list`,
@@ -1987,9 +2042,8 @@ World's `capabilities` and its methods, and the Rust SDK's and
 go-workflow's Worlds declare their own (Vercel's through
 `workflow::worlds::vercel::VercelWorld`).
 The SDK's other capabilities govern what the core doesn't do: `start()`
-with a hook, rate limit and lock admission at `start()`, run-ahead
-beside other writers (`consumedThrough`), rate events in batches, and the
-queue's concurrency.
+with a hook, rate limit and lock admission at `start()`, and the queue's
+concurrency.
 
 ## Pure functions
 

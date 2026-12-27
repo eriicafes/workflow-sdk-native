@@ -41,25 +41,23 @@ use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::sandbox::WorkflowVm;
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{
-    ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, DeliveryOutcome, Job, LogLevel,
-    LogRecord, READ_FINISHED_RUNS_STEP, READ_RETURN_VALUE_STEP, ReplayResult,
+    ABORT_TOKEN_PREFIX, DeliveryOutcome, Job, LogLevel, LogRecord, READ_FINISHED_RUNS_STEP,
+    READ_RETURN_VALUE_STEP, ReplayResult,
 };
 use crate::protocol::world::{RunsGetInput, WorldCall};
 use crate::seed::{RunSeed, run_created_at};
 use crate::state::state_source_id;
 
 impl OrchestratorDelivery {
-    /// Activates the workflow with what the log holds for it: the jobs it
-    /// has not taken, when the workflow the SDK holds is in step with the
-    /// log, and otherwise a replay from the start.
-    pub(super) fn replay(&mut self, now: Timestamp) -> Action {
-        // As the SDK's node orchestrator checks before each pass: a terminal
-        // event of the run in the log, such as a `run_cancelled` a write's
-        // report brought in, ends the delivery before it writes anything
-        // more. Its QuickJS orchestrator goes on to the write the World
-        // refuses.
-        let node = matches!(self.engine(), Ok(WorkflowVm::Node));
-        if let Some(event) = self.log.events.iter().filter(|_| node).find(|event| {
+    /// Ends the delivery when the log holds a terminal event of the run, such
+    /// as a `run_cancelled` a write's report brought in, before it writes
+    /// anything more, as the SDK's node orchestrator checks before each pass.
+    /// Its QuickJS orchestrator goes on to the write the World refuses.
+    pub(super) fn run_end_found(&mut self) -> Option<Action> {
+        if !matches!(self.engine(), Ok(WorkflowVm::Node)) {
+            return None;
+        }
+        let event = self.log.events.iter().find(|event| {
             event.run_id == self.message.run_id
                 && matches!(
                     event.kind,
@@ -67,16 +65,25 @@ impl OrchestratorDelivery {
                         | EventKind::RunFailed(_)
                         | EventKind::RunCancelled(_)
                 )
-        }) {
-            let record = LogRecord::new(LogLevel::Debug, "Run reached terminal event, exiting")
-                .with("workflowRunId", self.message.run_id.0.clone())
-                .with("eventType", event.kind.event_type().as_str())
-                .with("eventId", event.event_id.0.clone());
-            self.log(record);
-            self.found_ended();
-            self.record_ended();
-            return Action::Done(DeliveryOutcome::Ack);
+        })?;
+        let record = LogRecord::new(LogLevel::Debug, "Run reached terminal event, exiting")
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("eventType", event.kind.event_type().as_str())
+            .with("eventId", event.event_id.0.clone());
+        self.log(record);
+        self.found_ended();
+        self.record_ended();
+        Some(Action::Done(DeliveryOutcome::Ack))
+    }
+
+    /// Activates the workflow with what the log holds for it: the jobs it
+    /// has not taken, when the workflow the SDK holds is in step with the
+    /// log, and otherwise a replay from the start.
+    pub(super) fn replay(&mut self, now: Timestamp) -> Action {
+        if let Some(action) = self.run_end_found() {
+            return action;
         }
+        let node = matches!(self.engine(), Ok(WorkflowVm::Node));
         if self
             .event_limit()
             .is_some_and(|limit| self.workflow_events() >= limit as usize)
@@ -99,7 +106,7 @@ impl OrchestratorDelivery {
             })]);
         }
         self.warn();
-        self.rename_ahead();
+        self.rename_taken();
         match self.engine() {
             Ok(WorkflowVm::Node) => {}
             Ok(engine) => return self.sandbox_replay(now, engine),
@@ -111,16 +118,27 @@ impl OrchestratorDelivery {
         if let Some(resume) = &mut self.resume {
             resume.replay_started(now);
         }
-        match self.pass.take() {
-            Some(pass)
-                if !restart
-                    && self.start.optimizations.retains_workflow()
-                    && self.in_step(&pass, &jobs) =>
-            {
+        let retains = !restart && self.start.optimizations.retains_workflow();
+        let pass = self.pass.take().filter(|_| retains).and_then(|pass| {
+            let late = self.in_step(&pass, &jobs)?;
+            Some((pass, late))
+        });
+        self.repaired(now, pass.is_some());
+        let record = LogRecord::new(LogLevel::Debug, "Starting workflow execution")
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("loopIteration", self.passes)
+            .with("eventCount", self.log.events.len() as u64)
+            .with(
+                "executionMode",
+                if pass.is_some() { "retained" } else { "replay" },
+            );
+        self.log(record);
+        match pass {
+            Some((pass, late)) => {
                 self.replay_retained = true;
-                self.resume(now, pass, &jobs)
+                self.resume(now, pass, &jobs, &late)
             }
-            _ => {
+            None => {
                 self.replay_retained = false;
                 self.start_over(&jobs)
             }
@@ -175,6 +193,8 @@ impl OrchestratorDelivery {
             hooks: Vec::new(),
             start_hook_bound: false,
             divergence: None,
+            observed: None,
+            late: 0,
             taken: indexes
                 .iter()
                 .map(|&index| self.log.events[index].event_id.clone())
@@ -208,21 +228,35 @@ impl OrchestratorDelivery {
     /// Activates the workflow the SDK holds with the jobs it has not taken.
     /// With none, the workflow stays blocked where it is, so the delivery
     /// goes on as if it yielded, without activating it.
-    fn resume(&mut self, now: Timestamp, mut pass: Pass, indexes: &[usize]) -> Action {
-        for &index in &indexes[pass.taken.len()..] {
-            pass.queued.push_back(index);
-            pass.taken.push(self.log.events[index].event_id.clone());
-        }
+    fn resume(
+        &mut self,
+        now: Timestamp,
+        mut pass: Pass,
+        indexes: &[usize],
+        late: &[usize],
+    ) -> Action {
+        pass.late = late.len();
+        pass.queued.extend(late);
+        pass.queued
+            .extend(&indexes[pass.taken.len() + late.len()..]);
+        pass.taken = indexes
+            .iter()
+            .map(|&index| self.log.events[index].event_id.clone())
+            .collect();
         for event in &self.log.events {
             if !pass.seen.contains(&event.event_id) {
                 pass.seen.insert(event.event_id.clone());
             }
         }
         pass.serial = pass.serial || self.holds_completion_hook();
+        let observed_hooks = pass
+            .observed
+            .as_ref()
+            .map(|hooks| hooks.iter().cloned().map(HookId).collect());
         self.pass = Some(pass);
         self.unseen_events = false;
         self.state = State::Replaying;
-        self.on_replayed(now, ReplayResult::Suspended)
+        self.on_replayed(now, ReplayResult::Suspended { observed_hooks })
             .unwrap_or_else(|message| self.retry_or_fail(message))
     }
 
@@ -280,9 +314,21 @@ impl OrchestratorDelivery {
                 .as_mut()
                 .expect("a replaying orchestrator has a pass");
             pass.queued.pop_front();
-            pass.clock = self.log.events[index].created_at;
+            // A job that lands below those the workflow took leaves its clock.
+            let late = pass.late > 0;
+            if late {
+                pass.late -= 1;
+            } else {
+                pass.clock = self.log.events[index].created_at;
+            }
+            let clock = pass.clock;
             match job {
-                Classified::Job(job) => jobs.push(job),
+                Classified::Job(mut job) => {
+                    if let (true, Some(at)) = (late, job_time(&mut job)) {
+                        *at = clock;
+                    }
+                    jobs.push(job);
+                }
                 Classified::Own(job) => {
                     self.children_job(job)?;
                     return Ok(jobs);
@@ -364,7 +410,7 @@ impl OrchestratorDelivery {
             | EventKind::HookReceived(_)
             | EventKind::HookDisposed(_) => {
                 let token = self.hook_token(&id).unwrap_or_default();
-                if token.starts_with(CHILD_RUN_COMPLETION_TOKEN_PREFIX) {
+                if token == self.completion_token() {
                     return Ok(Classified::Own(match &event.kind {
                         EventKind::HookCreated(_) => OwnJob::HookCreated,
                         EventKind::HookConflict(_) => OwnJob::HookConflict,
@@ -432,7 +478,7 @@ impl OrchestratorDelivery {
             | EventKind::HookReceived(_)
             | EventKind::HookDisposed(_) => self
                 .hook_token(&event.correlation_id)
-                .is_some_and(|token| token.starts_with(CHILD_RUN_COMPLETION_TOKEN_PREFIX)),
+                .is_some_and(|token| token == self.completion_token()),
             _ => false,
         }
     }
@@ -449,13 +495,10 @@ impl OrchestratorDelivery {
     /// Reports whether the log holds the workflow's child-run completion
     /// hook.
     fn holds_completion_hook(&self) -> bool {
+        let own = self.completion_token();
         self.log.events.iter().any(|event| match &event.kind {
-            EventKind::HookCreated(data) => {
-                data.token.starts_with(CHILD_RUN_COMPLETION_TOKEN_PREFIX)
-            }
-            EventKind::HookConflict(data) => {
-                data.token.starts_with(CHILD_RUN_COMPLETION_TOKEN_PREFIX)
-            }
+            EventKind::HookCreated(data) => data.token == own,
+            EventKind::HookConflict(data) => data.token == own,
             _ => false,
         })
     }
@@ -463,17 +506,29 @@ impl OrchestratorDelivery {
     /// Reports whether the workflow the pass holds is the one a replay from
     /// the start would hold: the jobs it took, by event, are the first of
     /// `indexes`, and every event the log gained since it last took jobs
-    /// would have left its commands' replies as they were.
-    fn in_step(&self, pass: &Pass, indexes: &[usize]) -> bool {
+    /// would have left its commands' replies as they were. Returns the jobs
+    /// among them it has yet to take: another writer's events that landed
+    /// below those the workflow took ahead, where they change nothing it did,
+    /// as the SDK's `admitBelowSpeculation` admits them.
+    fn in_step(&self, pass: &Pass, indexes: &[usize]) -> Option<Vec<usize>> {
         if pass.divergence.is_some() || indexes.len() < pass.taken.len() {
-            return false;
+            return None;
         }
-        let taken = indexes
-            .iter()
-            .zip(&pass.taken)
-            .all(|(&index, id)| self.log.events[index].event_id == *id);
-        if !taken {
-            return false;
+        let mut late = Vec::new();
+        let mut taken = pass.taken.iter().peekable();
+        for &index in indexes {
+            let Some(id) = taken.peek() else { break };
+            let event = &self.log.events[index];
+            if event.event_id == **id {
+                taken.next();
+            } else if pass.admits_below(event) {
+                late.push(index);
+            } else {
+                return None;
+            }
+        }
+        if taken.peek().is_some() {
+            return None;
         }
         let tokens: HashMap<&str, &str> = pass
             .hooks
@@ -485,13 +540,13 @@ impl OrchestratorDelivery {
             if !pass.seen.contains(&event.event_id)
                 && !self.leaves_replies(pass, &tokens, &disposed, index, event)
             {
-                return false;
+                return None;
             }
             if matches!(event.kind, EventKind::HookDisposed(_)) {
                 disposed.insert(event.correlation_id.as_str());
             }
         }
-        true
+        Some(late)
     }
 
     /// Reports whether an event the workflow has not been checked against
@@ -701,18 +756,20 @@ fn job_error(action: Action) -> String {
 }
 
 /// Reports whether an event activates the workflow, walking the log in the
-/// order the workflow takes it. `disposed` holds the hooks whose disposal
-/// the walk passed, which take nothing after it, and `resumes` the resumes
+/// order the workflow takes it. `over` holds the hooks whose disposal
+/// and the steps whose outcome the walk passed, which take nothing after it, and `resumes` the resumes
 /// it passed, each taken once.
 fn activates(
     event: &Event,
-    disposed: &mut HashSet<String>,
+    over: &mut HashSet<String>,
     resumes: &mut HashSet<(String, String)>,
 ) -> bool {
     match &event.kind {
-        EventKind::StepCompleted(_)
-        | EventKind::StepFailed(_)
-        | EventKind::WaitCompleted(_)
+        // A step's first outcome is the one the workflow takes.
+        EventKind::StepCompleted(_) | EventKind::StepFailed(_) => {
+            over.insert(event.correlation_id.clone())
+        }
+        EventKind::WaitCompleted(_)
         | EventKind::RateAcquired(_)
         | EventKind::RateFailed(_)
         | EventKind::LockFailed(_)
@@ -726,7 +783,7 @@ fn activates(
         | EventKind::HookConflict(_)
         | EventKind::HookDisposed(_) => {
             let hook = &event.correlation_id;
-            if disposed.contains(hook) {
+            if over.contains(hook) {
                 return false;
             }
             match &event.kind {
@@ -735,7 +792,7 @@ fn activates(
                     .as_ref()
                     .is_none_or(|resume| resumes.insert((hook.clone(), resume.clone()))),
                 EventKind::HookDisposed(data) => {
-                    disposed.insert(hook.clone());
+                    over.insert(hook.clone());
                     data.as_ref()
                         .is_some_and(|data| data.force_claimed_by.is_some())
                 }
@@ -800,4 +857,12 @@ pub(super) fn consumption_order(events: &[Event]) -> Vec<usize> {
     ordered.extend(pending);
     ordered.extend(last_marked + 1..events.len());
     ordered
+}
+
+/// The time a job sets the workflow's clock to.
+fn job_time(job: &mut Job) -> Option<&mut Timestamp> {
+    match job {
+        Job::HookReceived { at, .. } | Job::HookConflict { at, .. } => Some(at),
+        _ => None,
+    }
 }

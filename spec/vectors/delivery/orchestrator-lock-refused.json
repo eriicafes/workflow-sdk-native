@@ -85,7 +85,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -329,6 +330,18 @@
                 "status": "failed",
                 "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwiZXhwZXJpbWVudGFsX2xvY2soKSBjYWxsIHdhcyByZWZ1c2VkIGJ5IHRoZSBXb3JsZDogbG9jayBjYWxsIHdhcyBhbHJlYWR5IGFza2VkIGZvciB3aXRoIGFub3RoZXIga2V5IiwiRmF0YWxFcnJvcjogZXhwZXJpbWVudGFsX2xvY2soKSBjYWxsIHdhcyByZWZ1c2VkIGJ5IHRoZSBXb3JsZDogbG9jayBjYWxsIHdhcyBhbHJlYWR5IGFza2VkIGZvciB3aXRoIGFub3RoZXIga2V5IixbIkVycm9yIiw1XSx7Im5hbWUiOjYsIm1lc3NhZ2UiOjcsInN0YWNrIjo4LCJjYXVzZSI6LTF9LCJXb3JrZmxvd1dvcmxkRXJyb3IiLCJsb2NrIGNhbGwgd2FzIGFscmVhZHkgYXNrZWQgZm9yIHdpdGggYW5vdGhlciBrZXkiLCJXb3JrZmxvd1dvcmxkRXJyb3I6IGxvY2sgY2FsbCB3YXMgYWxyZWFkeSBhc2tlZCBmb3Igd2l0aCBhbm90aGVyIGtleSJd",
                 "errorCode": "USER_ERROR"
+              }
+            ],
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
+                }
               }
             ]
           }

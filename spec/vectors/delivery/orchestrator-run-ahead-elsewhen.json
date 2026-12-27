@@ -84,7 +84,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -230,44 +231,7 @@
                 }
               }
             }
-          }
-        ]
-      }
-    },
-    {
-      "feed": {
-        "now": 1742984115076,
-        "answers": [
-          {
-            "type": "worldResult",
-            "id": 4,
-            "result": {
-              "ok": {
-                "event": {
-                  "event": {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000129",
-                    "eventType": "step_started",
-                    "data": {
-                      "stepName": "charge",
-                      "attempt": 1,
-                      "workflowName": "order",
-                      "input": "ZGV2bFtbN11d",
-                      "inline": true
-                    },
-                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                    "createdAt": 1742984115076,
-                    "specVersion": 9
-                  },
-                  "allocated": 1
-                }
-              }
-            }
-          }
-        ]
-      },
-      "turn": {
-        "actions": [
+          },
           {
             "type": "startStep",
             "run": {
@@ -309,6 +273,42 @@
         "now": 1742984115076,
         "answers": [
           {
+            "type": "worldResult",
+            "id": 4,
+            "result": {
+              "ok": {
+                "event": {
+                  "event": {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000129",
+                    "eventType": "step_started",
+                    "data": {
+                      "stepName": "charge",
+                      "attempt": 1,
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "inline": true
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "createdAt": 1742984115076,
+                    "specVersion": 9
+                  },
+                  "allocated": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": []
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
             "type": "stepDone",
             "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
             "outcome": {
@@ -320,6 +320,37 @@
       },
       "turn": {
         "actions": [
+          {
+            "type": "worldCall",
+            "id": 6,
+            "call": {
+              "method": "events.create",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "event": {
+                  "eventType": "step_completed",
+                  "data": {
+                    "stepName": "charge",
+                    "workflowName": "order",
+                    "result": "ZGV2bFsxXQ==",
+                    "ttfs": 10000,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart"
+                    ]
+                  },
+                  "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "occurredAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "options": {
+                  "eventCount": 3,
+                  "inBand": true,
+                  "expectedSeqInBand": 3
+                }
+              }
+            }
+          },
           {
             "type": "replay",
             "jobs": [
@@ -389,50 +420,6 @@
                 "retained"
               ]
             }
-          },
-          {
-            "type": "worldCall",
-            "id": 6,
-            "call": {
-              "method": "events.createBatch",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "inBand": true,
-                "expectedSeqInBand": 3,
-                "eventCount": 3,
-                "events": [
-                  {
-                    "eventType": "step_completed",
-                    "data": {
-                      "stepName": "charge",
-                      "workflowName": "order",
-                      "result": "ZGV2bFsxXQ==",
-                      "ttfs": 10000,
-                      "finalSchedulingReplay": 0,
-                      "optimizations": [
-                        "preclaimedStart"
-                      ]
-                    },
-                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                    "occurredAt": 1742984115076,
-                    "specVersion": 9
-                  },
-                  {
-                    "eventType": "step_started",
-                    "data": {
-                      "stepName": "charge",
-                      "attempt": 1,
-                      "workflowName": "order",
-                      "input": "ZGV2bFtbN11d",
-                      "inline": true
-                    },
-                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                    "occurredAt": 1742984115076,
-                    "specVersion": 9
-                  }
-                ]
-              }
-            }
           }
         ]
       }
@@ -452,7 +439,19 @@
         ]
       },
       "turn": {
-        "actions": []
+        "actions": [
+          {
+            "type": "replay",
+            "jobs": [
+              {
+                "type": "stepCompleted",
+                "at": 1742984115076,
+                "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                "output": "ZGV2bFsyXQ=="
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -464,52 +463,26 @@
             "id": 6,
             "result": {
               "ok": {
-                "eventBatch": {
-                  "results": [
-                    {
-                      "ok": {
-                        "event": {
-                          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                          "eventId": "evnt_01JQ8Z5K3M00000000000000130",
-                          "eventType": "step_completed",
-                          "data": {
-                            "stepName": "charge",
-                            "workflowName": "order",
-                            "result": "ZGV2bFsxXQ==",
-                            "ttfs": 10000,
-                            "finalSchedulingReplay": 0,
-                            "optimizations": [
-                              "preclaimedStart"
-                            ]
-                          },
-                          "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                          "createdAt": 1742984115077,
-                          "specVersion": 9
-                        },
-                        "allocated": 1
-                      }
+                "event": {
+                  "event": {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000130",
+                    "eventType": "step_completed",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "result": "ZGV2bFsxXQ==",
+                      "ttfs": 10000,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart"
+                      ]
                     },
-                    {
-                      "ok": {
-                        "event": {
-                          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                          "eventId": "evnt_01JQ8Z5K3M00000000000000131",
-                          "eventType": "step_started",
-                          "data": {
-                            "stepName": "charge",
-                            "attempt": 1,
-                            "workflowName": "order",
-                            "input": "ZGV2bFtbN11d",
-                            "inline": true
-                          },
-                          "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                          "createdAt": 1742984115076,
-                          "specVersion": 9
-                        },
-                        "allocated": 1
-                      }
-                    }
-                  ]
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "createdAt": 1742984115077,
+                    "specVersion": 9
+                  },
+                  "allocated": 1
                 }
               }
             }
@@ -517,19 +490,7 @@
         ]
       },
       "turn": {
-        "actions": [
-          {
-            "type": "worldCall",
-            "id": 7,
-            "call": {
-              "method": "runs.get",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "resolveData": "none"
-              }
-            }
-          }
-        ]
+        "actions": []
       }
     },
     {
@@ -537,19 +498,10 @@
         "now": 1742984115076,
         "answers": [
           {
-            "type": "worldResult",
-            "id": 7,
+            "type": "replayed",
             "result": {
-              "ok": {
-                "run": {
-                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "workflowName": "order",
-                  "status": "running",
-                  "specVersion": 9,
-                  "createdAt": 1742984105076,
-                  "updatedAt": 1742984105076
-                }
-              }
+              "type": "completed",
+              "output": "ZGV2bFsxXQ=="
             }
           }
         ]
@@ -557,12 +509,67 @@
       "turn": {
         "actions": [
           {
+            "type": "log",
+            "records": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 2,
+                  "eventCount": 4,
+                  "executionMode": "retained"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 3,
+                  "eventCount": 6,
+                  "executionMode": "retained"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                  "stepName": "charge",
+                  "attempt": 1
+                }
+              },
+              {
+                "level": "info",
+                "message": "Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "reason": "the World does not record an in-band write at its occurredAt",
+                  "runAheadRestarts": 1
+                }
+              }
+            ]
+          },
+          {
             "type": "worldCall",
-            "id": 8,
+            "id": 7,
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           }
@@ -575,7 +582,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 8,
+            "id": 7,
             "result": {
               "ok": {
                 "events": {
@@ -630,27 +637,12 @@
                       "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                       "createdAt": 1742984115077,
                       "specVersion": 9
-                    },
-                    {
-                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000131",
-                      "eventType": "step_started",
-                      "data": {
-                        "stepName": "charge",
-                        "attempt": 1,
-                        "workflowName": "order",
-                        "input": "ZGV2bFtbN11d",
-                        "inline": true
-                      },
-                      "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                      "createdAt": 1742984115076,
-                      "specVersion": 9
                     }
                   ],
                   "hasMore": false,
                   "snapshot": {
-                    "seq": 5,
-                    "seqInBand": 5
+                    "seq": 4,
+                    "seqInBand": 4
                   }
                 }
               }
@@ -728,7 +720,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 9,
+            "id": 8,
             "call": {
               "method": "events.create",
               "input": {
@@ -737,16 +729,19 @@
                   "eventType": "step_started",
                   "data": {
                     "stepName": "charge",
-                    "attempt": 2
+                    "attempt": 1,
+                    "workflowName": "order",
+                    "input": "ZGV2bFtbN11d",
+                    "inline": true
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
                   "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
-                  "eventCount": 5,
+                  "eventCount": 4,
                   "inBand": true,
-                  "expectedSeqInBand": 5
+                  "expectedSeqInBand": 4
                 }
               }
             }
@@ -760,17 +755,20 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 9,
+            "id": 8,
             "result": {
               "ok": {
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000132",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000131",
                     "eventType": "step_started",
                     "data": {
                       "stepName": "charge",
-                      "attempt": 2
+                      "attempt": 1,
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "inline": true
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
                     "createdAt": 1742984115076,
@@ -801,10 +799,19 @@
             "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
             "stepName": "charge",
             "input": "ZGV2bFtbN11d",
-            "attempt": 2,
+            "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115076,
-            "inline": true
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 1,
+              "eventCount": 4,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart"
+              ]
+            }
           }
         ]
       }
@@ -827,7 +834,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 10,
+            "id": 9,
             "call": {
               "method": "events.create",
               "input": {
@@ -837,16 +844,23 @@
                   "data": {
                     "stepName": "charge",
                     "workflowName": "order",
-                    "result": "ZGV2bFsyXQ=="
+                    "result": "ZGV2bFsyXQ==",
+                    "stso": 0,
+                    "stepCount": 1,
+                    "eventCount": 4,
+                    "finalSchedulingReplay": 0,
+                    "optimizations": [
+                      "preclaimedStart"
+                    ]
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
                   "occurredAt": 1742984115076,
                   "specVersion": 9
                 },
                 "options": {
-                  "eventCount": 6,
+                  "eventCount": 5,
                   "inBand": true,
-                  "expectedSeqInBand": 6
+                  "expectedSeqInBand": 5
                 }
               }
             }
@@ -860,18 +874,25 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 10,
+            "id": 9,
             "result": {
               "ok": {
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000133",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000132",
                     "eventType": "step_completed",
                     "data": {
                       "stepName": "charge",
                       "workflowName": "order",
-                      "result": "ZGV2bFsyXQ=="
+                      "result": "ZGV2bFsyXQ==",
+                      "stso": 0,
+                      "stepCount": 1,
+                      "eventCount": 4,
+                      "finalSchedulingReplay": 0,
+                      "optimizations": [
+                        "preclaimedStart"
+                      ]
                     },
                     "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
                     "createdAt": 1742984115076,
@@ -917,7 +938,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 11,
+            "id": 10,
             "call": {
               "method": "events.create",
               "input": {
@@ -931,9 +952,9 @@
                   "specVersion": 9
                 },
                 "options": {
-                  "eventCount": 7,
+                  "eventCount": 6,
                   "inBand": true,
-                  "expectedSeqInBand": 7
+                  "expectedSeqInBand": 6
                 }
               }
             }
@@ -947,13 +968,13 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 11,
+            "id": 10,
             "result": {
               "ok": {
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000134",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000133",
                     "eventType": "run_completed",
                     "data": {
                       "output": "ZGV2bFsxXQ=="
@@ -981,6 +1002,33 @@
                 "terminal": true
               }
             },
+            "attributes": {
+              "workflow.out_of_band.observed_hook_boundaries": 0,
+              "workflow.out_of_band.abort_signal_boundaries": 0,
+              "workflow.out_of_band.system_hook_boundaries": 0,
+              "workflow.run_ahead.depth_cap_steps": 0,
+              "workflow.run_ahead.failure_stops": 0,
+              "workflow.run_ahead.hazard_stops": 0,
+              "workflow.run_ahead.repairs": 0,
+              "workflow.run_ahead.repairs.feed": 0,
+              "workflow.run_ahead.repairs.outcome": 0,
+              "workflow.run_ahead.repairs.creation": 0,
+              "workflow.run_ahead.repairs.response": 0,
+              "workflow.run_ahead.repairs.read": 0,
+              "workflow.run_ahead.repair_ms": 0,
+              "workflow.run_ahead.repairs_retained": 0,
+              "workflow.run_ahead.repair_reads": 0,
+              "workflow.out_of_band.inert_boundaries": 1,
+              "workflow.out_of_band.speculative_boundaries": 0,
+              "workflow.out_of_band.unknown_hook_boundaries": 0,
+              "workflow.out_of_band.external_step_boundaries": 0,
+              "workflow.out_of_band.wait_due_boundaries": 0,
+              "workflow.run_ahead.speculative_decisions": false,
+              "workflow.run_ahead.depth": 0,
+              "workflow.run_ahead.boundaries": 0,
+              "workflow.run_ahead.drained_boundaries": 0,
+              "workflow.run_ahead.contexts_max": 0
+            },
             "exitReason": "run-ahead-restart:the World does not record an in-band write at its occurredAt",
             "disableRunAhead": true,
             "runEnded": [
@@ -992,12 +1040,23 @@
             ],
             "logs": [
               {
-                "level": "info",
-                "message": "Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load",
+                "level": "debug",
+                "message": "Starting workflow execution",
                 "attributes": {
                   "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "reason": "the World does not record an in-band write at its occurredAt",
-                  "runAheadRestarts": 1
+                  "loopIteration": 4,
+                  "eventCount": 4,
+                  "executionMode": "replay"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 5,
+                  "eventCount": 6,
+                  "executionMode": "retained"
                 }
               }
             ]

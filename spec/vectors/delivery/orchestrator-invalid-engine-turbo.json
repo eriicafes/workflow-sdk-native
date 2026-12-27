@@ -54,7 +54,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 1,
+            "id": 2,
             "call": {
               "method": "events.create",
               "input": {
@@ -80,7 +80,7 @@
           },
           {
             "type": "worldCall",
-            "id": 2,
+            "id": 1,
             "call": {
               "method": "runs.getEncryptionKey",
               "input": {
@@ -98,7 +98,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 1,
+            "id": 2,
             "result": {
               "ok": {
                 "event": {
@@ -125,7 +125,7 @@
           },
           {
             "type": "worldResult",
-            "id": 2,
+            "id": 1,
             "result": {
               "ok": {
                 "encryptionKey": null
@@ -136,6 +136,9 @@
       },
       "turn": {
         "actions": [
+          {
+            "type": "runStarted"
+          },
           {
             "type": "worldCall",
             "id": 3,

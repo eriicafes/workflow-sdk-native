@@ -449,7 +449,6 @@ impl OrchestratorDelivery {
         };
         // A carried resume is written before the replay, so before any
         // outcome the workflow takes ahead of its write.
-        debug_assert!(self.ahead.is_empty());
         let mut call = self.event_call(event);
         if let WorldCall::EventsCreate(create) = &mut call {
             create.options.resume_id = Some(input.resume_id.clone());
@@ -477,7 +476,7 @@ impl OrchestratorDelivery {
             {
                 Action::Done(DeliveryOutcome::Ack)
             }
-            Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(),
+            Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(&error),
             Some(Err(error)) => retry_call("events.create", &error),
             _ => retry("events.create returned no event"),
         }

@@ -215,7 +215,7 @@ fn ended(result: &ReplayResult) -> &'static str {
     match result {
         ReplayResult::Completed { .. } => "completed",
         ReplayResult::Failed { .. } => "failed",
-        ReplayResult::Suspended => "waited",
+        ReplayResult::Suspended { .. } => "waited",
         _ => "stopped",
     }
 }

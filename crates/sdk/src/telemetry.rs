@@ -515,7 +515,8 @@ mod imp {
         /// Records why an orchestrator delivery ended early or restarted
         /// in place, and whether it handed its run to the next delivery,
         /// as the SDK's `workflow.delivery.exit_reason` and
-        /// `workflow.delivery.handoff`, when either is known.
+        /// `workflow.delivery.handoff`, when either is known. The span has
+        /// the reason up to its first colon, so its values are bounded.
         pub(crate) fn exit(&self, reason: Option<&str>, handoff: bool) {
             if reason.is_none() && !handoff {
                 return;
@@ -524,7 +525,7 @@ mod imp {
             if let Some(reason) = reason {
                 span.set_attribute(KeyValue::new(
                     "workflow.delivery.exit_reason",
-                    reason.to_owned(),
+                    reason.split(':').next().unwrap_or(reason).to_owned(),
                 ));
             }
             span.set_attribute(KeyValue::new("workflow.delivery.handoff", handoff));
@@ -702,7 +703,7 @@ mod imp {
                     span.set_attribute(KeyValue::new("workflow.run.status", "running"));
                     span.set_attribute(KeyValue::new("workflow.suspension.state", "stopped"));
                 }
-                Some(ReplayResult::Suspended) | None => {
+                Some(ReplayResult::Suspended { .. }) | None => {
                     span.set_attribute(KeyValue::new("workflow.run.status", "running"));
                     span.set_attribute(KeyValue::new("workflow.suspension.state", "suspended"));
                 }
@@ -737,6 +738,7 @@ mod imp {
         pub(crate) fn end(self, outcome: &StepOutcome) {
             let span = self.cx.span();
             match outcome {
+                StepOutcome::NotRun { .. } => {}
                 StepOutcome::Completed { .. } => {
                     span.set_attribute(KeyValue::new("step.status", "completed"));
                 }

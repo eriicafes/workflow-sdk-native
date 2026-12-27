@@ -269,7 +269,7 @@ test("queue.queueBatch queues one message at a time on a World without queueBatc
   };
   const input = { queueName: "__wkf_workflow_order", items: [{ message: { runId } }, { message: { runId } }] };
   assert.deepEqual(await callWorld(world, { method: "queue.queueBatch", input }), {
-    ok: { queuedBatch: [{ ok: { messageId: "msg_1" } }, { err: { code: "resource_exhausted", message: "throttled" } }] },
+    ok: { queuedBatch: [{ ok: { messageId: "msg_1" } }, { err: { code: "resource_exhausted", message: "throttled", status: 429 } }] },
   });
 });
 
@@ -300,7 +300,7 @@ test("events.createBatch writes through the World's createBatch and answers its 
   });
   const batch = answer.ok.eventBatch;
   assert.equal(batch.results[0].ok, results[0]);
-  assert.deepEqual(batch.results[1].err, { code: "conflict", message: "taken", sentinel: "entity_conflict" });
+  assert.deepEqual(batch.results[1].err, { code: "conflict", message: "taken", sentinel: "entity_conflict", status: 409 });
   assert.equal(batch.events[0].eventId, "evnt_0");
   assert.equal(batch.hasMore, true);
   assert.equal(batch.allocated, 2);

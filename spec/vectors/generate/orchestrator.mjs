@@ -112,6 +112,9 @@ const delayUntil = (at, now = NOW) => (at > now ? { delaySeconds: (at - now) / 1
 // ORCHESTRATOR_FEED_POLL_INTERVAL_MS.
 const POLL_INTERVAL = 2_000;
 const FEED_POLL_INTERVAL = 10_000;
+// How many outcomes a delivery runs ahead of when the limits leave it unset.
+const { getRunAheadDepth: defaultRunAheadDepth } = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
+const RUN_AHEAD_DEPTH = defaultRunAheadDepth();
 // How long a page of the poll may take when the limits leave it unset, as
 // the SDK's DEFAULT_ORCHESTRATOR_READ_TIMEOUT_MS.
 const { DEFAULT_ORCHESTRATOR_READ_TIMEOUT_MS: READ_TIMEOUT } = await import(`${SDK}/@workflow/core/dist/runtime/spec9/read-deadline.js`);
@@ -138,6 +141,15 @@ class Vector {
     this.events = new Map();
     this.consumed = start.memory?.consumed;
     this.completedWaits = [...(start.memory?.completedWaits ?? [])];
+    // The boundaries that ran steps inline, as `recordRunAheadSpan` counts
+    // them by what they observed.
+    this.boundaries = undefined;
+    // The passes over the log, the first and those after each new event.
+    this.passCount = 0;
+    this.taken = new Set();
+    // The steps the delivery started ahead of their own start's write, whose
+    // outcomes the workflow takes ahead of theirs.
+    this.ahead = new Set();
     // What the delivery's span gains.
     this.attributes = {};
     // What the delivery logs, in order; a first message too old for the
@@ -149,6 +161,16 @@ class Vector {
   }
   // A record the delivery logs, as the SDK's runtime logger logs it.
   log(...records) { this.logs.push(...records); return this; }
+  // Records of what the delivery warned of before its last replay began.
+  warned(...records) { this.logs.splice(this.logs.findLastIndex((record) => record.message === 'Starting workflow execution'), 0, ...records); return this; }
+  // A record the host logs at once, with those before it, as a delivery that
+  // restarts after an earlier start of its run logs it.
+  live(message, attributes) {
+    this.info(message, attributes);
+    this.turn.actions.push({ type: 'log', records: this.logs });
+    this.logs = [];
+    return this;
+  }
   // The warning the SDK's `recordDivergence` logs through the run's logger
   // as a replay that diverged replays again from a fresh load, its fields as
   // it builds them (`logFields`, undefined ones dropped). On node:vm its
@@ -180,10 +202,21 @@ class Vector {
     });
   }
   // The passes over the log the delivery began: its replays so far.
-  passes() {
-    return this.script.flatMap((step) => step.turn?.actions ?? []).filter((action) => action.type === 'replay').length;
+  passes() { return this.passCount; }
+  // The events of the steps the workflow took ahead that no answer wrote.
+  unwritten() {
+    const known = [...this.events.values()];
+    const has = (id, ...types) => known.some((e) => e.correlationId === id && types.includes(e.eventType));
+    return [...this.ahead].filter((id) => this.taken.has(id)).reduce((count, id) => count + Number(!has(id, 'step_started')) + Number(!has(id, 'step_completed', 'step_failed')), 0);
+  }
+  // A pass that finds nothing for the workflow, or its first replay.
+  pass(executionMode = 'retained') {
+    this.passCount++;
+    return this.log({ level: 'debug', message: 'Starting workflow execution', attributes: { workflowRunId: RUN_ID, loopIteration: this.passes(), eventCount: this.events.size + this.unwritten(), executionMode } });
   }
   // An info record of how the delivery went, as the SDK's runtime.info.
+  // A record of the delivery's setup, before its passes.
+  first(message, attributes) { this.logs.unshift({ level: 'info', message, attributes }); return this; }
   info(message, attributes) { return this.log({ level: 'info', message, attributes }); }
   // A record of the SDK's run logger (`runtimeLogger.forRun`): with the
   // run and its workflow.
@@ -197,6 +230,17 @@ class Vector {
   }
   // The SDK's warning about a body that ran ahead of a step_started the
   // World refused (`warnStartNotConfirmed`).
+  // What the span records of a refused start hook candidate.
+  hookRefused(error) {
+    this.attributes = {
+      'workflow.start_hook': true,
+      ...(this.turbo === false ? { 'workflow.start_hook.first_delivery': true } : {}),
+      'workflow.start_hook.trigger': 'run_started',
+      'workflow.start_hook.outcome': error.err.sentinel === 'hook_conflict' ? 'rejected' : 'failed',
+      ...(error.err.sentinel === 'hook_conflict' ? { 'workflow.start_hook.conflicting_run_id': error.err.conflictingRunId } : { 'workflow.start_hook.error_code': error.err.sentinel }),
+    };
+    return this;
+  }
   startRefused(stepId, attempt, message) {
     return this.log({ level: 'warn', message: START_REFUSED_WARNING, attributes: { workflowRunId: RUN_ID, stepId, stepName: STEP, attempt, message } });
   }
@@ -204,26 +248,48 @@ class Vector {
   // it was sent, is made once per process, as the SDK's
   // sendNearDueTimerOnce sends it: the core names its key as `once`.
   calls(...calls) {
+    const ids = this.sends(...calls);
+    if (this.starting) {
+      const start = this.starting;
+      this.starting = undefined;
+      this.steps(start);
+      start.forEach((step) => this.ahead.add(step.stepId));
+    }
+    return ids;
+  }
+  sends(...calls) {
     return calls.map((call) => {
       const id = ++this.id;
       // A delivery whose first call writes run_started takes the turbo
       // path, unless the run's creation carries a start hook.
-      if (id === 1 && call.method === 'events.create' && call.input.event.eventType === 'run_started') {
+      if (id <= 2 && call.method === 'events.create' && call.input.event.eventType === 'run_started') {
         this.turbo = this.start.message.runInput?.startHook === undefined;
+        // It holds the run's creation, which no answer reports.
+        if (this.turbo) this.know({ type: 'worldResult', result: ok({ event: { event: slotEvent(1, 'run_created', creationData(this.start.message.runInput), T0) } }) });
       }
       const key = call.method === 'queue.queue' ? call.input.opts?.idempotencyKey : undefined;
       const once = typeof key === 'string' && /^wait:.*:s\d+$/.test(key) ? { once: key } : {};
       this.turn.actions.push({ type: 'worldCall', id, call, ...once });
       this.sent.set(id, call);
+      this.expected = call.input.expectedSeqInBand ?? call.input.options?.expectedSeqInBand ?? this.expected;
       return id;
     });
+  }
+  // The first delivery's own start, beside the read of the run's key, which
+  // the core asks for first and lists last.
+  startCalls(input) {
+    // A start hook candidate's start waits for no step to run beside it.
+    if (input.startHook) return this.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
+    const [k, s] = this.calls(call.key(input.deploymentId), call.firstStart(newEvent('run_started', creationData(input))));
+    this.turn.actions.push(this.turn.actions.shift());
+    return [s, k];
   }
   // Feeds an answer. World results in a row go in one feed, as a host that
   // makes the calls together feeds them.
   feed(answer) {
     const last = this.script.at(-1);
     const results = (feed) => feed.answers.every((a) => a.type === 'worldResult');
-    if (answer.type === 'worldResult' && last.feed?.now === this.now && results(last.feed) && last.turn.actions.length === 0) last.feed.answers.push(answer);
+    if (answer.type === 'worldResult' && last.feed?.now === this.now && results(last.feed) && last.turn.actions.every((action) => action.type === 'runStarted')) last.feed.answers.push(answer);
     else {
       this.turn = { actions: [] };
       this.script.push({ feed: { now: this.now, answers: [answer] }, turn: this.turn });
@@ -241,7 +307,20 @@ class Vector {
     this.committed(call, result);
     // A read of the whole log replaces the log in hand.
     if (call?.method === 'events.list' && !call.input.pagination?.cursor && call.input.runId === RUN_ID && call.input.pagination?.sortOrder !== 'desc') this.events.clear();
-    return this.feed({ type: 'worldResult', id, result });
+    this.feed({ type: 'worldResult', id, result });
+    // The attempts that waited for the run's own start may write to it once
+    // it is there, as the SDK's `runReadyBarrier`.
+    const started = this.turbo && call?.method === 'events.create' && call.input.event.eventType === 'run_started' && call.input.options?.skipPreload;
+    if (started && result.err?.sentinel !== 'in_band_superseded') this.turn.actions.push({ type: 'runStarted' });
+    return this;
+  }
+  // The read of the log a pass that created steps or waits, or that holds a
+  // hook or a rate limit or lock call open, makes before it parks, as the
+  // SDK's `loadAfter` (`wroteSomething`): `landed` holds what
+  // another writer wrote since.
+  parkRead(landed = []) {
+    const [r] = this.calls(call.list());
+    return this.answer(r, ok({ events: eventsPage({ data: [...this.events.values(), ...landed] }) }));
   }
   // The run ends a write the World took records, which the delivery's end
   // reports for the host's lifecycle hooks.
@@ -309,7 +388,9 @@ class Vector {
     if (logged('Run already finished during replay, skipping') || logged('Run reached terminal event, exiting')) this.consumed = { slot: 0, terminal: true };
     const replays = this.script.flatMap((step) => step.feed?.answers ?? []).filter((a) => a.type === 'replayed');
     if (outcome.type === 'ack' && !this.consumed?.terminal && replays.at(-1)?.result.type === 'suspended') this.consumed = this.position();
+    const refused = fields.exitReason?.startsWith('superseded:') ? { fenceRefusals: (this.start.memory?.fenceRefusals ?? 0) + 1 } : {};
     const memory = {
+      ...refused,
       ...(this.start.memory?.repeatedSteps ? { repeatedSteps: this.start.memory.repeatedSteps } : {}),
       ...(this.consumed ? { consumed: this.consumed } : {}),
       ...(this.completedWaits.length > 0 ? { completedWaits: this.completedWaits } : {}),
@@ -321,9 +402,11 @@ class Vector {
   // `runtime/spec9/delivery.js`): what a delivery with nothing to do was,
   // and, once a delivery that may owe earlier messages suspended, how many
   // it sent again (`reportResends`).
-  spanAttributes() {
+  spanAttributes(exitReason) {
     const { meta, message } = this.start;
-    const attributes = { ...this.attributes };
+    const attributes = { ...this.runAheadAttributes(), ...this.attributes };
+    if (exitReason?.startsWith('superseded:')) attributes['workflow.superseded'] = true;
+    if (exitReason === 'start-conflict-restart') attributes['workflow.start_conflict_restart'] = true;
     if (message.waitContinuation?.resumeAtMs !== undefined) Object.assign(attributes, { 'workflow.noop_delivery': true, 'workflow.noop_delivery.reason': 'hop' });
     const events = [...this.events.values()];
     const calls = [...this.sent.values()];
@@ -339,15 +422,126 @@ class Vector {
     }
     return Object.keys(attributes).length > 0 ? { attributes } : {};
   }
-  replay(jobs) { this.turn.actions.push({ type: 'replay', jobs }); return this; }
+  // A replay, beside the write of the outcome it takes when the delivery ran
+  // the step ahead. `inPass` is one more activation in the pass, for what
+  // the core settled in it.
+  replay(jobs, { inPass = false } = {}) {
+    if (jobs.at(-1)?.correlationId) this.taken.add(jobs.at(-1).correlationId);
+    const outcome = (e) => (e?.eventType === 'step_completed' || e?.eventType === 'step_failed') && e.correlationId === jobs.at(-1)?.correlationId && this.ahead.has(e.correlationId);
+    const beside = this.script.map((entry) => entry.turn).findLast((turn) => turn?.actions.some(({ type, call }) => type === 'worldCall' && [call.input.event, ...(call.input.events ?? [])].some(outcome)));
+    (beside ?? this.turn).actions.push({ type: 'replay', jobs });
+    return inPass ? this : this.pass(jobs[0]?.type === 'startWorkflow' ? 'replay' : 'retained');
+  }
   replayed(result) { return this.feed({ type: 'replayed', result }); }
   command(command, reply) { this.script.push({ command, reply }); return this; }
   // Steps the host starts, while the orchestrator waits on them until
   // `until`.
   steps(start = [], until) {
+    if (start.length > 0) this.boundary();
+    const written = this.turn;
+    const beside = this.besideWrite(start);
+    if (beside) start.forEach((step) => this.ahead.add(step.stepId));
+    const now = this.now;
+    this.turn = beside ?? written;
+    if (beside) this.now = this.script.find((entry) => entry.turn === beside)?.feed?.now ?? now;
     this.turn.actions.push(...start);
     this.watch();
-    return this.waitUntil(until);
+    this.waitUntil(until);
+    this.turn = written;
+    this.now = now;
+    return this;
+  }
+  // Steps of a boundary that start before the write of their creation,
+  // which waits for the writer.
+  startEarly(...steps) {
+    this.boundary();
+    this.turn.actions.push(...steps);
+    steps.forEach((step) => this.ahead.add(step.stepId));
+    this.contexts = 2;
+    return this;
+  }
+  // The run-ahead of the delivery stops for good, and the span says why the
+  // writes behind it were refused.
+  stopAhead({ disabled = true } = {}) {
+    this.runAhead = { 'workflow.run_ahead.failure_stops': 1 };
+    this.contexts ??= 1;
+    if (disabled) {
+      // The span keeps what the delivery recorded, unless a boundary after
+      // it starts over records its own.
+      this.beforeStop = this.runAheadAttributes();
+      this.stopped = true;
+      this.speculative = false;
+      this.boundaries = this.runAhead = this.contexts = undefined;
+      this.ahead.clear();
+    }
+    return this;
+  }
+  // Counts a boundary that runs steps inline by what it observed: open hooks
+  // (a host that doesn't say which the workflow waits on leaves them unknown), steps their own deliveries run and waits due soon, none
+  // of them for an inert one.
+  boundary() {
+    if (this.start.limits?.maxInlineSteps === 0) return;
+    const events = [...this.events.values()];
+    const over = (types) => new Set(events.filter((e) => types.includes(e.eventType)).map((e) => e.correlationId));
+    const open = (type, ends) => events.filter((e) => e.eventType === type && !over(ends).has(e.correlationId));
+    const hook = open('hook_created', ['hook_disposed', 'hook_conflict']).length > 0;
+    const externalStep = open('step_created', ['step_completed', 'step_failed', 'step_started']).some((e) => !e.data.inline);
+    const waitDue = open('wait_created', ['wait_completed']).some((e) => e.data.resumeAt <= this.now + 30_000);
+    const counts = (this.boundaries ??= { inert: 0, speculative: 0, unknownHook: 0, externalStep: 0, waitDue: 0, ahead: 0, drained: 0 });
+    const inert = !hook && !externalStep && !waitDue;
+    if (inert) counts.inert++;
+    counts.speculative += Number(Boolean(this.speculative));
+    counts.unknownHook += Number(hook);
+    counts.externalStep += Number(externalStep);
+    counts.waitDue += Number(waitDue);
+    if (this.start.limits?.runAheadDepth === 0 || this.stopped) return;
+    if (inert || this.speculative) counts.ahead++;
+    else counts.drained++;
+  }
+  // What the span records of them, and of the writes sent ahead.
+  runAheadAttributes() {
+    const counts = this.boundaries;
+    if (!counts) return this.beforeStop ?? {};
+    const depth = this.stopped ? 0 : (this.start.limits?.runAheadDepth ?? RUN_AHEAD_DEPTH);
+    const zero = (...names) => Object.fromEntries(names.map((name) => [`workflow.${name}`, 0]));
+    return {
+      ...zero('out_of_band.observed_hook_boundaries', 'out_of_band.abort_signal_boundaries', 'out_of_band.system_hook_boundaries',
+        'run_ahead.depth_cap_steps', 'run_ahead.failure_stops', 'run_ahead.hazard_stops', 'run_ahead.repairs',
+        ...['feed', 'outcome', 'creation', 'response', 'read'].map((cause) => `run_ahead.repairs.${cause}`),
+        'run_ahead.repair_ms', 'run_ahead.repairs_retained', 'run_ahead.repair_reads'),
+      'workflow.out_of_band.inert_boundaries': counts.inert,
+      'workflow.out_of_band.speculative_boundaries': counts.speculative,
+      'workflow.out_of_band.unknown_hook_boundaries': counts.unknownHook,
+      'workflow.out_of_band.external_step_boundaries': counts.externalStep,
+      'workflow.out_of_band.wait_due_boundaries': counts.waitDue,
+      'workflow.run_ahead.speculative_decisions': Boolean(this.speculative),
+      'workflow.run_ahead.depth': depth,
+      'workflow.run_ahead.boundaries': counts.ahead,
+      'workflow.run_ahead.drained_boundaries': counts.drained,
+      'workflow.run_ahead.contexts_max': this.contexts ?? (this.ahead.size > 0 ? 1 : 0),
+      ...this.runAhead,
+    };
+  }
+  // The turn whose write starts these steps, when they start beside it: the
+  // SDK creates the steps of a boundary ahead (`runAhead.create`) when it
+  // writes nothing else there, no hook is open unless the run's decisions
+  // may be speculative, and the delivery still runs steps ahead.
+  besideWrite(start) {
+    const limits = this.start.limits ?? {};
+    if (start.length === 0 || limits.runAheadDepth === 0 || limits.maxInlineSteps === 0 || this.stopped) return undefined;
+    const written = ({ type, call }) => (type === 'worldCall' ? [call.input.event ?? [], call.input.events ?? []].flat() : []);
+    const starting = (e) => e.eventType === 'step_started' && e.data.attempt === 1;
+    const turn = this.script.map((entry) => entry.turn).findLast((turn) => turn?.actions.some((action) => written(action).some((e) => starting(e) && e.correlationId === start[0].stepId)));
+    if (!turn?.actions.flatMap(written).every(starting)) return undefined;
+    const events = [...this.events.values()];
+    const disposed = new Set(events.filter((e) => e.eventType === 'hook_disposed').map((e) => e.correlationId));
+    const open = events.some((e) => e.eventType === 'hook_created' && !disposed.has(e.correlationId));
+    if (this.start.optimizations?.optimisticInlineStart === false) {
+      // The start waits for its write, and its outcome still runs ahead.
+      start.forEach((step) => this.ahead.add(step.stepId));
+      return undefined;
+    }
+    return open && !this.speculative ? undefined : turn;
   }
   stepDone(stepId, outcome, codeStartedAt) { return this.feed({ type: 'stepDone', stepId, outcome, ...(codeStartedAt === undefined ? {} : { codeStartedAt }) }); }
   // The span attributes of a step whose outcome the feed brought.
@@ -368,11 +562,13 @@ class Vector {
     return this;
   }
   // The World pushes another writer's events at `now`.
-  pushed(now, events) { this.now = now; return this.feed({ type: 'events', eventIds: events.map((e) => e.eventId) }); }
+  pushed(now, events) { this.now = now; return this.feed({ type: 'events', events: events.map(({ eventId, eventType, correlationId }) => ({ eventId, eventType, correlationId })) }); }
   done(outcome, fields = {}) {
     const runEnded = this.runEnded.length > 0 ? { runEnded: this.runEnded } : {};
-    const span = this.spanAttributes();
-    if (span.attributes?.['workflow.replayed_first_delivery']) this.info('First delivery found the run already started by an earlier delivery of its message; re-sending what that delivery may have left unsent', { workflowRunId: RUN_ID, ...(this.start.meta.requestId ? { requestId: this.start.meta.requestId } : {}) });
+    if (fields.exitReason?.startsWith('superseded:')) this.info('Orchestrator write refused by the in-band fence; sending the messages its own writes owe and redelivering the message', { workflowRunId: RUN_ID, loopIteration: this.passes(), unsentStepMessages: 0, expectedSeqInBand: this.expected });
+    if (this.drained) this.log({ level: 'debug', message: 'World error; draining queued in-band writes before deciding more', attributes: { workflowRunId: RUN_ID, ...this.drained } });
+    const span = this.spanAttributes(fields.exitReason);
+    if (span.attributes?.['workflow.replayed_first_delivery']) this.first('First delivery found the run already started by an earlier delivery of its message; re-sending what that delivery may have left unsent', { workflowRunId: RUN_ID, ...(this.start.meta.requestId ? { requestId: this.start.meta.requestId } : {}) });
     const logs = this.logs.length > 0 ? { logs: this.logs } : {};
     this.turn.actions.push({ type: 'done', outcome, ...this.remembered(outcome, fields), ...span, ...fields, ...runEnded, ...logs, ...this.turboReport() });
     return this;
@@ -414,10 +610,11 @@ class Vector {
   }
   // The poll's read deadline passes: the poll is abandoned, and the next
   // is armed at the poll interval.
-  pollTimedOut() {
+  pollTimedOut(read) {
     this.now = this.deadline.at;
     this.feed({ type: 'fired', id: this.deadline.id });
     this.deadline = undefined;
+    this.turn.actions.push({ type: 'cancelCall', id: read });
     this.armPoll(this.now + (this.start.limits?.orchestratorPollInterval ?? POLL_INTERVAL));
     return this;
   }
@@ -451,6 +648,13 @@ class Vector {
     Object.values(value).forEach((item) => this.know(item));
   }
   write(source) {
+    // A turbo delivery's run starts, for its workflow and its steps, when the
+    // delivery does, unless it read the run after its start was refused.
+    if (this.turbo && ![...this.refused ?? []].some((call) => call.input.event?.eventType === 'run_started')) {
+      for (const action of this.script.flatMap((entry) => entry.turn?.actions ?? [])) {
+        for (const job of action.type === 'startStep' ? [action] : action.jobs ?? []) if (job.run) job.run = { ...job.run, startedAt: this.start.now };
+      }
+    }
     writeFileSync(`${OUT}/${this.file}.json`, JSON.stringify({ name: this.name, source, kind: 'delivery', start: this.start, script: this.script }, null, 2) + '\n');
   }
 }
@@ -474,9 +678,9 @@ const call = {
   // The run's metadata, without its payloads, as the SDK's delivery reads
   // it (`runs.get(runId, { resolveData: 'none' })`).
   runsGet: () => ({ method: 'runs.get', input: { runId: RUN_ID, resolveData: 'none' } }),
-  list: () => ({ method: 'events.list', input: { runId: RUN_ID } }),
+  list: () => ({ method: 'events.list', input: { runId: RUN_ID, resolveData: 'skip-step-inputs' } }),
   // The log's events after `cursor`.
-  listAfter: (cursor) => ({ method: 'events.list', input: { runId: RUN_ID, pagination: { cursor } } }),
+  listAfter: (cursor) => ({ method: 'events.list', input: { runId: RUN_ID, pagination: { cursor }, resolveData: 'skip-step-inputs' } }),
   key: (deploymentId = '') => ({ method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId } }),
   create: (newEvent, eventCount, seqInBand) => ({ method: 'events.create', input: { runId: RUN_ID, event: newEvent, options: { eventCount, inBand: true, expectedSeqInBand: seqInBand } } }),
   // The run_started a run's first delivery writes without reading the log,
@@ -554,14 +758,12 @@ const scheduled = (correlationId) => ({ type: 'stepScheduled', correlationId });
 
 // Reads the run and its log in one page.
 const read = (v, runFields, events, seqInBand = 2, key = true) => {
+  if (!key) return readAgain(v, runFields, events, seqInBand);
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run(runFields) }));
-  if (key) {
+  {
     const [list, k] = v.calls(call.list(), call.key(runFields.deploymentId));
     v.answer(list, ok({ events: eventsPage({ data: events, seqInBand }) })).answer(k, ok({ encryptionKey: null }));
-  } else {
-    const [list] = v.calls(call.list());
-    v.answer(list, ok({ events: eventsPage({ data: events, seqInBand }) }));
   }
 };
 // Reads the run and its log in one page whose cursor, `c1`, a read of the
@@ -586,8 +788,12 @@ const readAfter = (v, events, cursor = 'c1') => {
 // the log in hand has no cursor, as the SDK's loadAfter falls back to a full
 // load, which has no read deadline.
 const readAgain = (v, runFields, events, seqInBand) => {
-  const [get] = v.calls(call.runsGet());
-  v.answer(get, ok({ run: run(runFields) }));
+  const [get, list] = v.calls(call.runsGet(), call.list());
+  v.answer(get, ok({ run: run(runFields) })).answer(list, ok({ events: eventsPage({ data: events, seqInBand }) }));
+};
+// Reads the log again as a delivery starts over in place: it keeps the run it
+// read when its message names no spec version, as the SDK does.
+const readInPlace = (v, events, seqInBand) => {
   const [list] = v.calls(call.list());
   v.answer(list, ok({ events: eventsPage({ data: events, seqInBand }) }));
 };
@@ -615,7 +821,21 @@ const queue = (v, messages) => {
   v.replayed({ type: 'suspended' });
   declare(v, [ids[0]], 2, 2);
   queue(v, [stepMessage(ids[0])]);
-  v.done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery; ${GW} messages_test.go TestStepMessageCarriesTheStepsCreationOnItsFirstAttemptOnly`);
+  v.parkRead().done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery; ${GW} messages_test.go TestStepMessageCarriesTheStepsCreationOnItsFirstAttemptOnly`);
+}
+
+// The log is read once more before a delivery that created steps or waits
+// parks: what landed since the workflow decided is acted on now.
+{
+  const v = new Vector('orchestrator-landed-before-park', 'an event that landed after the workflow decided is taken before the delivery parks', deliveryStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.replay(activation());
+  v.command(schedule(), scheduled(ids[0]));
+  v.replayed({ type: 'suspended' });
+  declare(v, [ids[0]], 2, 2);
+  queue(v, [stepMessage(ids[0])]);
+  const cancelled = event('run_cancelled', {}, NOW);
+  v.parkRead([cancelled]).log({ level: 'debug', message: 'Run reached terminal event, exiting', attributes: { workflowRunId: RUN_ID, eventId: cancelled.eventId, eventType: 'run_cancelled' } }).done({ type: 'ack' }).write(`${SPEC9} > handleOrchestratorSuspension (wroteSomething)`);
 }
 
 // 2. Two steps scheduled together are declared in one batch and queued together.
@@ -628,7 +848,7 @@ const queue = (v, messages) => {
   v.replayed({ type: 'suspended' });
   declare(v, [ids[0], ids[1]], 2, 2);
   queue(v, [stepMessage(ids[0]), stepMessage(ids[1])]);
-  v.done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery; ${GW} execution_test.go TestBatchChunksKeepsABatchWithinItsEventAndByteLimits`);
+  v.parkRead().done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery; ${GW} execution_test.go TestBatchChunksKeepsABatchWithinItsEventAndByteLimits`);
 }
 
 // 2a. On a World without batches, the events are written one at a time.
@@ -644,7 +864,7 @@ const queue = (v, messages) => {
   const [b] = v.calls(call.create(newEvent('step_created', stepCreatedData(STEP, true), ids[1]), 3, 3));
   v.answer(b, eventResult(stepCreated(ids[1], NOW, STEP, true)));
   queue(v, [stepMessage(ids[0]), stepMessage(ids[1])]);
-  v.done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery; runtime/spec9/in-band-writer.js > InBandWriter (supportsBatch)`);
+  v.parkRead().done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery; runtime/spec9/in-band-writer.js > InBandWriter (supportsBatch)`);
 }
 
 // 2b. A World without the in-band fence gets no writes.
@@ -725,7 +945,7 @@ const queue = (v, messages) => {
   v.replayed({ type: 'suspended' });
   const [b] = v.calls(call.batch([newEvent('step_created', stepCreatedData(STEP, true), ids[0])], 2, 2));
   v.answer(b, ok({ eventBatch: { results: [err('in_band_superseded', 'in-band count 2 is behind 3')] } }));
-  v.done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded' }).write(`${SPEC9} > runSpec9Delivery (exit superseded); ${GW} runtime_test.go TestSupersededFlowAsksForItsMessageAgain, TestSupersededFlowReplaysInsteadOfDuplicatingDeclarations, TestConcurrentFlowsOfARunKeepOneWriter`);
+  v.done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded:in-band count 2 is behind 3' }).write(`${SPEC9} > runSpec9Delivery (exit superseded); ${GW} runtime_test.go TestSupersededFlowAsksForItsMessageAgain, TestSupersededFlowReplaysInsteadOfDuplicatingDeclarations, TestConcurrentFlowsOfARunKeepOneWriter`);
 }
 
 // 8. A write to a run that expired is acknowledged.
@@ -1058,7 +1278,7 @@ const completeRun = (v, eventCount, seqInBand, recovered = []) => {
   const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
   const [b] = v.calls(call.batch([created], 2, 2));
   v.answer(b, batchResult([event('wait_created', created.data, NOW, w)]));
-  v.done({ type: 'ack' }).write(`${WAIT_SOURCE}; ${GW} timers_test.go TestDeliveryArmsTheWaitItCreatesBeforeItCommitsWhenItIsItsChainsEarliest`);
+  v.parkRead().done({ type: 'ack' }).write(`${WAIT_SOURCE}; ${GW} timers_test.go TestDeliveryArmsTheWaitItCreatesBeforeItCommitsWhenItIsItsChainsEarliest`);
 }
 
 // Steps are recorded before waits, and both go out.
@@ -1076,7 +1296,7 @@ const completeRun = (v, eventCount, seqInBand, recovered = []) => {
   const [b] = v.calls(call.batch(events, 2, 2));
   v.answer(b, batchResult([stepCreated(s1, NOW, STEP, true), event('wait_created', events[1].data, NOW, w)]));
   queue(v, [stepMessage(s1)]);
-  v.done({ type: 'ack' }).write(`${WAIT_SOURCE}; runtime/spec9/step-wait-creation.js > planStepsAndWaits`);
+  v.parkRead().done({ type: 'ack' }).write(`${WAIT_SOURCE}; runtime/spec9/step-wait-creation.js > planStepsAndWaits`);
 }
 
 // The timer delivery of a due wait completes it, and the workflow resumes.
@@ -1140,7 +1360,7 @@ const completeRun = (v, eventCount, seqInBand, recovered = []) => {
   const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
   const [b] = v.calls(call.batch([created], 2, 2));
   v.answer(b, batchResult([event('wait_created', created.data, NOW, w)]));
-  v.done({ type: 'ack' }).write(`${WAIT_SOURCE} > waitTimerHopAtMs; ${GW} timers_test.go TestHopDeadlineAnchorsHopsOnTheWaitsDeadline`);
+  v.parkRead().done({ type: 'ack' }).write(`${WAIT_SOURCE} > waitTimerHopAtMs; ${GW} timers_test.go TestHopDeadlineAnchorsHopsOnTheWaitsDeadline`);
 }
 {
   const [w] = idsOf('wait');
@@ -1167,7 +1387,7 @@ const hopVector = (name, title, start, resumeAt, max, source) => {
   const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
   const [b] = v.calls(call.batch([created], 2, 2));
   v.answer(b, batchResult([event('wait_created', created.data, NOW, w)]));
-  v.done({ type: 'ack' }).write(source);
+  v.parkRead().done({ type: 'ack' }).write(source);
 };
 hopVector('orchestrator-wait-hops-sdk', "a wait further away than the SDK's 23 h is armed with its first hop on a World that declares no queue limit",
   {}, NOW + 50 * HOUR, 23 * HOUR,
@@ -1310,7 +1530,7 @@ const writeHook = (v, e, eventCount, seqInBand, answer) => {
   v.replayed({ type: 'suspended' });
   writeHook(v, newEvent('hook_created', { token: t1, isWebhook: false }, h1), 2, 2);
   writeHook(v, newEvent('hook_created', { token: t2, metadata: b64('devl' + meta), isWebhook: true }, h2), 3, 3);
-  v.done({ type: 'ack' }).write(`${HOOK_SOURCE}; workflow/create-hook.js; runtime/seeded-nanoid.js`);
+  v.parkRead().done({ type: 'ack' }).write(`${HOOK_SOURCE}; workflow/create-hook.js; runtime/seeded-nanoid.js`);
 }
 
 // A hook's payloads are activated in log order, a resume once.
@@ -1385,7 +1605,7 @@ const OTHER_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH';
   v.replayed({ type: 'suspended' });
   declare(v, [s], 3, 3);
   queue(v, [stepMessage(s)]);
-  v.done({ type: 'ack' }).write(`${HOOK_SOURCE}; ${SPEC9} (hookConflictCorrelationIds); ${GW} durable_hook_test.go TestDurableHookConflictRecordsTheOwningRun`);
+  v.parkRead().done({ type: 'ack' }).write(`${HOOK_SOURCE}; ${SPEC9} (hookConflictCorrelationIds); ${GW} durable_hook_test.go TestDurableHookConflictRecordsTheOwningRun`);
 }
 
 // A disposal is recorded before a new hook claims the token again.
@@ -1401,7 +1621,7 @@ const OTHER_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH';
   v.replayed({ type: 'suspended' });
   writeHook(v, newEvent('hook_disposed', { token }, h1), 3, 3);
   writeHook(v, newEvent('hook_created', { token, isWebhook: false }, h2), 4, 4);
-  v.done({ type: 'ack' }).write(`${HOOK_SOURCE} > processHookGroup; ${GW} durable_hook_test.go TestSameRunTakeoverPreservesPayloadShapeAndExplicitDisposalStopsBufferedValues`);
+  v.parkRead().done({ type: 'ack' }).write(`${HOOK_SOURCE} > processHookGroup; ${GW} durable_hook_test.go TestSameRunTakeoverPreservesPayloadShapeAndExplicitDisposalStopsBufferedValues`);
 }
 
 // A hook that lost its token to a forced claim receives nothing after it.
@@ -1415,7 +1635,7 @@ const OTHER_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH';
   v.command(createHook({ token }), hookCreated(h, token));
   v.command({ type: 'disposeHook', hookId: h }, { type: 'ok' });
   v.replayed({ type: 'suspended' });
-  v.done({ type: 'ack' }).write(`${HOOK_SOURCE} (forceClaimedBy); ${GW} durable_hook_test.go TestDurableHookForceClaimWakesTheDisplacedRun`);
+  v.parkRead().done({ type: 'ack' }).write(`${HOOK_SOURCE} (forceClaimedBy); ${GW} durable_hook_test.go TestDurableHookForceClaimWakesTheDisplacedRun`);
 }
 
 // A forced claim wakes the run it took the token from.
@@ -1431,7 +1651,7 @@ const OTHER_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH';
   const created = newEvent('hook_created', { token: 'order-1', isWebhook: false, force: true }, h1);
   writeHook(v, created, 2, 2, event('hook_created', { ...created.data, forceClaimedFrom: from }, NOW, h1));
   queued(v, v.calls(wake));
-  v.done({ type: 'ack' });
+  v.parkRead().done({ type: 'ack' });
   v.write(`${HOOK_SOURCE}; runtime/hook-creation.js and runtime/hook-wake.js > publishForceClaimVictimWake; ${GW} durable_hook_test.go TestDurableHookForceClaimWakesTheDisplacedRun`);
   const w = new Vector('orchestrator-hook-force-wake-again', 'an orchestrator that writes hooks wakes again the runs its forced claims of the last day took tokens from', deliveryStart({ capabilities: { hookForceClaim: true } }));
   read(w, {}, [runCreated(), runStarted(), hookCreatedEvent(h1, { token: 'order-1', force: true, forceClaimedFrom: from })], 3);
@@ -1441,7 +1661,7 @@ const OTHER_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH';
   w.replayed({ type: 'suspended' });
   queued(w, w.calls(wake));
   writeHook(w, newEvent('hook_created', { token: 'order-2', isWebhook: false }, h2), 3, 3);
-  w.done({ type: 'ack' }).write(`${HOOK_SOURCE}; runtime/hook-wake.js > republishOwedForceClaimVictimWakes`);
+  w.parkRead().done({ type: 'ack' }).write(`${HOOK_SOURCE}; runtime/hook-wake.js > republishOwedForceClaimVictimWakes`);
 }
 
 // A forced claim the World refuses: without a reason the World does not
@@ -1459,7 +1679,7 @@ for (const [name, reason] of [['orchestrator-hook-force-unsupported', undefined]
   writeHook(v, newEvent('hook_created', { token, isWebhook: false, force: true }, h), 2, 2, conflict);
   v.replay(resumed({ type: 'hookConflict', at: NOW, hookId: h, conflictingRunId: OTHER_RUN, ...(reason ? {} : { forceUnsupported: await sdkForceUnsupported(token, OTHER_RUN) }) }));
   v.replayed({ type: 'suspended' });
-  v.done({ type: 'ack' }).write(`${HOOK_SOURCE} (hook_conflict, forceRefusedReason)`);
+  v.parkRead().done({ type: 'ack' }).write(`${HOOK_SOURCE} (hook_conflict, forceRefusedReason)`);
 }
 
 // A hook event for another token diverges.
@@ -1479,7 +1699,7 @@ for (const [name, reason] of [['orchestrator-hook-force-unsupported', undefined]
   v.replay(activation(createdJob(h)));
   v.command(createHook({ token: 'order-2' }), hookCreated(h, 'order-2'));
   v.replayed({ type: 'suspended' });
-  v.done({ type: 'ack' }).write(`${HOOK_SOURCE} (token divergence)`);
+  v.parkRead().done({ type: 'ack' }).write(`${HOOK_SOURCE} (token divergence)`);
 }
 
 // Hooks the workflow created as it ended are recorded, without releases.
@@ -1514,7 +1734,7 @@ for (const [name, reason] of [['orchestrator-hook-force-unsupported', undefined]
   v.command(createHook({ token: 'order-1' }), hookCreated(h, 'order-1'));
   v.replayed({ type: 'suspended' });
   writeHook(v, newEvent('hook_created', { token: 'order-1', isWebhook: false }, h), 3, 3);
-  v.done({ type: 'ack' }).write(`${HOOK_SOURCE}; runtime/start-hook-binding.js`);
+  v.parkRead().done({ type: 'ack' }).write(`${HOOK_SOURCE}; runtime/start-hook-binding.js`);
 }
 
 // Options on a hook that opens the start hook are rejected, as createHook() throws.
@@ -1547,14 +1767,18 @@ const stepOutcome = (v, outcome) => {
 };
 // The host starts steps whose start the batch in flight writes, as turbo
 // does, before the orchestrator waits on them.
-const startAhead = (v, start) => { v.turn.actions.push(...start); };
+const startAhead = (v, start) => { v.starting = start; };
 // Writes the inline batch of `steps`: inline ones started, the rest created.
 const declareInline = (v, steps, eventCount, seqInBand) => {
   const events = steps.map(([id, inline]) => inline
     ? newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, id)
     : newEvent('step_created', stepCreatedData(STEP, true), id));
+  // Under speculative decisions each names the log's position it was decided
+  // from, which the World returns.
+  const mark = v.speculative ? { consumedThrough: eventCount } : {};
+  events.forEach((e) => Object.assign(e, mark));
   const [b] = v.calls(call.batch(events, eventCount, seqInBand));
-  v.answer(b, batchResult(steps.map(([id, inline]) => inline ? inlineStarted(id) : stepCreated(id, NOW, STEP, true))));
+  v.answer(b, batchResult(steps.map(([id, inline]) => ({ ...(inline ? inlineStarted(id) : stepCreated(id, NOW, STEP, true)), ...mark }))));
 };
 const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: e, options: { eventCount, inBand: true, expectedSeqInBand: seqInBand, ...options } } });
@@ -1615,8 +1839,12 @@ const suspensionHooks = (items) => new WorkflowSuspension(new Map(items.map((ite
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
   declareInline(v, [[s1, true], [s2, false]], 2, 2);
-  queue(v, [stepMessage(s2)]);
-  v.steps(runStep(s1, 1, NOW));
+  // The step starts and the other's message goes out together.
+  v.boundary();
+  v.turn.actions.push(...runStep(s1, 1, NOW));
+  const [q] = v.calls(call.queueBatch([stepMessage(s2)]));
+  v.watch();
+  v.answer(q, ok({ queuedBatch: [{ ok: {} }] }));
   stepOutcome(v, { type: 'completed', output: val('[9]') });
   writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...latency({ events: log }) }, s1), 4, 4);
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[9]') }));
@@ -1778,6 +2006,7 @@ const suspensionHooks = (items) => new WorkflowSuspension(new Map(items.map((ite
   queued(v, v.calls(handoff));
   // The retry gives the workflow nothing new: it stays blocked, and the
   // delivery ends without activating it.
+  v.pass();
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (result.type === 'retry'); runtime/spec9/creator-rules.js > withRetryCreator; ${GW} durable_step_test.go TestInlineStepHandsItsRetryOverOnceItIsRecorded`);
 }
 
@@ -1810,6 +2039,7 @@ const suspensionHooks = (items) => new WorkflowSuspension(new Map(items.map((ite
   v.replayed({ type: 'suspended' });
   writeOutcome(v, newEvent('step_started', { stepName: STEP, attempt: 2 }, s), 3, 3);
   v.steps(runStep(s, 2, T0 + 60));
+  v.ahead.add(s);
   stepOutcome(v, { type: 'completed', output: val('[9]') });
   writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s), 4, 4);
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
@@ -1879,7 +2109,7 @@ const readPages = (v, runFields, pages) => {
       const [list, k] = v.calls(call.list(), call.key());
       v.answer(list, ok({ events: eventsPage(page) })).answer(k, ok({ encryptionKey: null }));
     } else {
-      const [list] = v.calls({ method: 'events.list', input: { runId: RUN_ID, pagination: { cursor: `p${i}` } } });
+      const [list] = v.calls({ method: 'events.list', input: { runId: RUN_ID, pagination: { cursor: `p${i}` }, resolveData: 'skip-step-inputs' } });
       v.answer(list, ok({ events: eventsPage(page) }));
     }
   });
@@ -1906,7 +2136,7 @@ const maxEventsFailure = async (v, count, limit, lowerBound, eventCount) => {
   const [warning] = eventLimitWarning(2, 3);
   const message = warning.message.replace(` ${errs.QUICKJS_SNAPSHOT_REMEDIATION}`, '');
   if (message === warning.message) throw new Error('the warning ends with the remediation');
-  v.log(once(`events:${RUN_ID}:0.5`, { ...warning, message }));
+  v.warned(once(`events:${RUN_ID}:0.5`, { ...warning, message }));
   completeRun(v, 3, 3);
   v.write(`${MAX_SOURCE} (countWorkflowEvents)`);
 }
@@ -2053,7 +2283,7 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   v.replayed({ type: 'suspended' });
   declare(v, [s1], 2, 2);
   queue(v, [stepMessage(s1)]);
-  v.done({ type: 'ack' }).write(`${ATTR_SOURCE}; world attributes-validation.js > validateAttributeChanges`);
+  v.parkRead().done({ type: 'ack' }).write(`${ATTR_SOURCE}; world attributes-validation.js > validateAttributeChanges`);
 }
 {
   const [, s2] = idsOf('attr', 'step');
@@ -2068,7 +2298,7 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   v.replayed({ type: 'suspended' });
   declare(v, [s2], 2, 2);
   queue(v, [stepMessage(s2)]);
-  v.done({ type: 'ack' }).write(`${ATTR_SOURCE}; world attributes-validation.js > validateAttributeEventDataSize`);
+  v.parkRead().done({ type: 'ack' }).write(`${ATTR_SOURCE}; world attributes-validation.js > validateAttributeEventDataSize`);
 }
 {
   const [a] = idsOf('attr');
@@ -2269,7 +2499,7 @@ const runEndedLog = (read, message) => ({
   v.answer(c, eventResult({ ...ev('run_completed', end.data, NOW) }));
   // The SDK warns of the step the run repeated.
   const [repeated] = sdkWarnings(() => maybeWarnRepeatedSteps({ runId: RUN_ID, workflowName: WORKFLOW, events: sdkEvents(log), eventCount: () => log.length }));
-  v.log(once(`repeated:${RUN_ID}:${STEP}:100`, repeated)).done({ type: 'ack' });
+  v.warned(once(`repeated:${RUN_ID}:${STEP}:100`, repeated)).done({ type: 'ack' });
   writeFileSync(`${OUT}/../bench/orchestrator-replay.json`, JSON.stringify({ name: v.name, source: `${SPEC9} > runWorkflowDelivery`, kind: 'delivery', start: v.start, script: v.script }) + '\n');
 }
 
@@ -2331,6 +2561,7 @@ const runEndedLog = (read, message) => ({
   read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.calls(call.create(newEvent('run_started'), 1, 1));
   v.answer(s, err('run_expired', 'run expired'));
+  v.info('Run already finished during setup, skipping', { workflowRunId: RUN_ID, message: 'run expired' });
   v.done({ type: 'ack' }).write(`${SPEC9} > run_started (RunExpiredError)`);
 }
 {
@@ -2338,11 +2569,8 @@ const runEndedLog = (read, message) => ({
   read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.calls(call.create(newEvent('run_started'), 1, 1));
   v.answer(s, err('run_already_started', 'run already started'));
-  v.info(START_CONFLICT_RESTART, { workflowRunId: RUN_ID, turbo: false, code: 'RUN_ALREADY_STARTED', deliveryCount: 1 });
-  const [get] = v.calls(call.runsGet());
-  v.answer(get, ok({ run: run() }));
-  const [list] = v.calls(call.list());
-  v.answer(list, ok({ events: eventsPage({ data: [runCreated(), runStarted()], seqInBand: 2 }) }));
+  v.live(START_CONFLICT_RESTART, { workflowRunId: RUN_ID, turbo: false, code: 'RUN_ALREADY_STARTED', deliveryCount: 1 });
+  readAgain(v, {}, [runCreated(), runStarted()], 2);
   v.replay(activation());
   v.replayed({ type: 'suspended' });
   v.done({ type: 'ack' }, { exitReason: 'start-conflict-restart' }).write(`${SPEC9} > run_started (isRunAlreadyStartedError, restartInPlace); errors isRunAlreadyStartedError`);
@@ -2407,7 +2635,7 @@ const runEndedLog = (read, message) => ({
   v.answer(c, err('entity_conflict', 'hook exists'));
   const [d] = v.calls(call.create(newEvent('hook_disposed', { token: 'order-1' }, h), 2, 2));
   v.answer(d, worldErr('not_found', 'hook not found', 'hook_not_found'));
-  v.done({ type: 'ack' }).write(`${HOOK_SOURCE}; runtime/hook-creation.js > createHookEvent (EntityConflictError); runtime/suspension-hooks.js > disposeHook (HookNotFoundError)`);
+  v.parkRead().done({ type: 'ack' }).write(`${HOOK_SOURCE}; runtime/hook-creation.js > createHookEvent (EntityConflictError); runtime/suspension-hooks.js > disposeHook (HookNotFoundError)`);
 }
 {
   const v = new Vector('orchestrator-hook-capabilities', "a forced claim or a token retention the World's capabilities lack is rejected before it draws an ID", deliveryStart());
@@ -2419,7 +2647,7 @@ const runEndedLog = (read, message) => ({
   v.replayed({ type: 'suspended' });
   declare(v, [ids[0]], 2, 2);
   queue(v, [stepMessage(ids[0])]);
-  v.done({ type: 'ack' }).write(`workflow/hook.js > createHook (worldCapabilities)`);
+  v.parkRead().done({ type: 'ack' }).write(`workflow/hook.js > createHook (worldCapabilities)`);
 }
 
 {
@@ -2432,7 +2660,7 @@ const runEndedLog = (read, message) => ({
   v.replayed({ type: 'suspended' });
   const [c] = v.calls(call.create(newEvent('hook_created', { token: 'order-1', isWebhook: false }, h), 2, 2));
   v.answer(c, err('run_expired', 'run expired'));
-  v.done({ type: 'ack' }).write(`${HOOK_SOURCE}; runtime/hook-creation.js > createHookEvent (RunExpiredError)`);
+  v.parkRead().done({ type: 'ack' }).write(`${HOOK_SOURCE}; runtime/hook-creation.js > createHookEvent (RunExpiredError)`);
 }
 
 // A resume carried on the message, as older producers send it.
@@ -2510,7 +2738,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
   v.replayed({ type: 'suspended' });
   declare(v, [s], 3, 3);
   queue(v, [stepMessage(s)]);
-  v.done({ type: 'ack' }).write(AWAIT_SOURCE);
+  v.parkRead().done({ type: 'ack' }).write(AWAIT_SOURCE);
 }
 {
   const [[h, t]] = drawsOf('hook');
@@ -2548,7 +2776,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
   v.replayed({ type: 'suspended' });
   declare(v, [s], 2, 2);
   queue(v, [stepMessage(s, { runFields: { attributes, startedAt: NOW } })]);
-  v.done({ type: 'ack' }).write(`runtime/spec9/step-message.js > stepDispatchMessage; runtime/helpers.js > runDispatchContext; ${SPEC9} (started.run ?? run)`);
+  v.parkRead().done({ type: 'ack' }).write(`runtime/spec9/step-message.js > stepDispatchMessage; runtime/helpers.js > runDispatchContext; ${SPEC9} (started.run ?? run)`);
 }
 
 // A recovery sends again the message of a background step whose attempt died,
@@ -2847,6 +3075,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   v.replayed({ type: 'suspended' });
   const [c] = v.calls(call.create(callEvent('rate_created', rateData, r, 10), 2, 2));
   v.answer(c, eventResult(event('rate_created', { ...rateData, acquireAt }, NOW, r)));
+  v.parkRead();
   queued(v, v.calls(timer(r, acquireAt, { notBefore: acquireAt - 5_000 })));
   v.done({ type: 'ack' }).write(`${LOCK_SOURCE}; runtime/spec9/wait-timer.js > waitTimerDelaySeconds`);
 }
@@ -2928,7 +3157,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   v.replay(activation());
   v.command(lockCall, { type: 'lockScheduled', lockId: l });
   v.replayed({ type: 'suspended' });
-  v.done({ type: 'ack' }).write(`${LOCK_SOURCE} > acquireLock; runtime/spec9/wait-timer.js > lockTimerAtMs`);
+  v.parkRead().done({ type: 'ack' }).write(`${LOCK_SOURCE} > acquireLock; runtime/spec9/wait-timer.js > lockTimerAtMs`);
 }
 
 // A lock call the World refuses for good fails the run.
@@ -2979,6 +3208,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   v.command(schedule(), scheduled(s));
   v.replayed({ type: 'suspended' });
   const lost = await stepErrorText(new errs.LockLostError('db', 7, new Date(lease)));
+  v.boundary();
   writeOutcome(v, newEvent('step_failed', { stepName: STEP, workflowName: WORKFLOW, attempt: 2, error: b64('devl' + lost) }, s), 4, 4);
   v.replay(resumed({ type: 'stepFailed', at: NOW, correlationId: s, error: val(lost) }));
   v.replayed({ type: 'suspended' });
@@ -3006,8 +3236,10 @@ for (const [file, name, armResult, outcome] of [
   v.replayed({ type: 'suspended' });
   const [c] = v.calls(call.create(callEvent('lock_created', { ...lockData, lockTicks: true }, l, 11), 2, 2));
   v.answer(c, ok({ event: { event: event('lock_created', { ...lockData, lockTicks: true }, NOW, l), allocated: 1, lockTick: tick } }));
+  v.parkRead();
   const [a] = v.calls(tickArm(tick.id, tick.at));
   v.answer(a, armResult);
+  if (armResult.err) v.log({ level: 'warn', message: 'Could not arm a lock tick; the delivery will be retried to arm it again', attributes: { workflowRunId: RUN_ID, correlationId: l, lockTickId: tick.id, lockTickAt: tick.at, error: armResult.err.message } });
   v.done(outcome).write(TICK_SOURCE);
 }
 
@@ -3066,6 +3298,7 @@ const tickDelivery = (fields = {}) => ({
   v.replay(activation());
   v.command(lockCall, { type: 'lockScheduled', lockId: l });
   v.replayed({ type: 'suspended' });
+  v.parkRead();
   const [a] = v.calls(tickArm(tick.id, tick.at));
   v.answer(a, ok({ queued: {} }));
   v.done({ type: 'ack' }).write(`${TICK_SOURCE}; runtime/spec9/delivery.js > acquireLock`);
@@ -3103,6 +3336,7 @@ const claimed = (v, r, at, eventCount, held = true) => {
   v.replayed({ type: 'suspended' });
   const [c] = v.calls(call.create(callEvent('rate_created', rateData, r, 10), 2, 2));
   v.answer(c, eventResult({ ...event('rate_created', { ...rateData, acquireAt }, NOW, r), eventId: slotOf(3) }));
+  v.parkRead();
   queued(v, v.calls(timer(r, acquireAt)));
   v.wait(acquireAt + 15);
   v.woke(acquireAt + 15);
@@ -3120,6 +3354,7 @@ const claimed = (v, r, at, eventCount, held = true) => {
   v.replay(activation());
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.replayed({ type: 'suspended' });
+  readAfter(v, []);
   queued(v, v.calls(timer(r, acquireAt, { attempt: 1 })));
   v.wait(acquireAt + 15);
   v.woke(NOW + 1_000);
@@ -3127,7 +3362,9 @@ const claimed = (v, r, at, eventCount, held = true) => {
   // The World pushes an event the delivery does not know, but the log's
   // tail read again holds nothing new: the workflow stays blocked.
   v.pushed(NOW + 2_000, [{ ...created, eventId: slotOf(log.length + 1) }]);
-  readAfter(v, []);
+  readAfter(v, [], 'c1+');
+  v.pass();
+  readAfter(v, [], 'c1++');
   v.wait(acquireAt + 15);
   v.woke(acquireAt + 15);
   claimed(v, r, acquireAt + 15, 3);
@@ -3144,6 +3381,7 @@ const claimed = (v, r, at, eventCount, held = true) => {
   v.command(sleep(resumeAt), waitScheduled(w));
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.replayed({ type: 'suspended' });
+  v.parkRead();
   queued(v, v.calls(timer(w, resumeAt), timer(r, acquireAt)));
   v.wait(resumeAt);
   v.woke(resumeAt);
@@ -3187,7 +3425,7 @@ const claimed = (v, r, at, eventCount, held = true) => {
   v.replay(activation());
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.replayed({ type: 'suspended' });
-  v.done({ type: 'ack' }).write(`${SPEC9} > acquireRate; runtime/spec9/live-feed.js (RATE_TOO_EARLY_RETRY_MS)`);
+  v.parkRead().done({ type: 'ack' }).write(`${SPEC9} > acquireRate; runtime/spec9/live-feed.js (RATE_TOO_EARLY_RETRY_MS)`);
 }
 
 // Resilient start: the run's first message carries its creation data.
@@ -3197,13 +3435,18 @@ const creationData = (input) => {
   return data;
 };
 const notFound = () => ({ err: { code: 'not_found', sentinel: 'run_not_found', message: 'run not found' } });
+// The log of a run the World does not have, which the SDK reads with it.
+const readUnseen = (v) => {
+  const [list] = v.calls(call.list());
+  v.answer(list, notFound());
+};
 // The first delivery of a run's first message writes its run_started
 // without reading the run or its log, with the run's key; the World
 // answers with the run, and reports the events after run_created.
 const slotId = (slot) => `evnt_${String(slot).padStart(26, '0')}`;
 const slotEvent = (slot, eventType, data, createdAt) => ({ runId: RUN_ID, eventId: slotId(slot), eventType, ...(data ? { data } : {}), createdAt, specVersion: 9 });
 const startFirst = (v, input, reported = []) => {
-  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
+  const [s, k] = v.startCalls(input);
   const started = slotEvent(2 + reported.length, 'run_started', undefined, T0 + 50);
   v.answer(s, ok({ event: { event: started, events: reported, run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
 };
@@ -3212,6 +3455,7 @@ const startFirst = (v, input, reported = []) => {
   const v = new Vector('orchestrator-resilient-start', "a redelivered first message whose run_created never landed creates the run from its run_started, takes the run it answers with, then reads its log", deliveryStart({ meta: { attempt: 2, deliveryCount: 2 }, message: { runInput: input } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, notFound());
+  readUnseen(v);
   const [s] = v.calls(call.create(newEvent('run_started', creationData(input)), 0, 1));
   v.answer(s, ok({ event: { event: runStarted(), run: run(), allocated: 1 } }));
   const [list, k] = v.calls(call.list(), call.key());
@@ -3243,16 +3487,17 @@ for (const [file, error] of [
   const v = new Vector(file, 'a start hook candidate the World refuses never becomes a run, and its message is acknowledged', deliveryStart({ message: { runInput: input }, optimizations: { turbo: false } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, notFound());
+  readUnseen(v);
   const [s] = v.calls(call.create(newEvent('run_started', creationData(input)), 0, 1));
   v.answer(s, error);
-  v.log(refusal).done({ type: 'ack' }).write(`${SPEC9} > orchestrate; runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
+  v.hookRefused(error).log(refusal).done({ type: 'ack' }).write(`${SPEC9} > orchestrate; runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
   // Otherwise its first delivery starts the run without reading it, as
   // the SDK's start hook first delivery does, and the refusal of that
   // start acknowledges the message.
   const w = new Vector(file.replace('resilient-start', 'first-start'), "a start hook candidate's first delivery starts the run without reading it, and a refusal of that start acknowledges its message", deliveryStart({ message: { runInput: input } }));
-  const [f, k] = w.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
+  const [f, k] = w.startCalls(input);
   w.answer(f, error).answer(k, ok({ encryptionKey: null }));
-  w.log(refusal).done({ type: 'ack' }).write(`${SPEC9} > orchestrate (startHookFirstDelivery); runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
+  w.hookRefused(error).log(refusal).done({ type: 'ack' }).write(`${SPEC9} > orchestrate (startHookFirstDelivery); runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
 }
 
 // A run's first message from a client in another environment is refused
@@ -3316,24 +3561,38 @@ for (const [file, name, environment, creator] of [
 }
 for (const [file, name, answer] of [
   ['orchestrator-first-start-started', "a first delivery whose run_started finds the run started reads the run and its log", { err: { code: 'conflict', sentinel: 'run_already_started', message: 'run already started' } }],
-  ['orchestrator-first-start-superseded', "a first delivery whose run_started another orchestrator's write fenced off reads the run and its log", { err: { code: 'conflict', sentinel: 'in_band_superseded', message: 'in-band position moved' } }],
+  ['orchestrator-first-start-superseded', "a first delivery whose run_started another orchestrator's write fenced off waits for its message again", { err: { code: 'conflict', sentinel: 'in_band_superseded', message: 'in-band position moved' } }],
   ['orchestrator-first-start-partial', "a first delivery whose run_started reports only part of the log behind it reads the run and its log", ok({ event: { event: slotEvent(4, 'run_started', undefined, T0 + 50), events: [], hasMore: true, run: run(), allocated: 1 } })],
 ]) {
   const input = runInput();
   const v = new Vector(file, name, deliveryStart({ message: { runInput: input } }));
-  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key());
+  const [s, k] = v.startCalls(input);
   v.answer(s, answer).answer(k, ok({ encryptionKey: null }));
+  if (answer.err?.sentinel === 'in_band_superseded') {
+    v.done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded:in-band position moved' }).write(`${SPEC9} > runSpec9Delivery (exit superseded; turboStartFailure is no EntityConflictError)`);
+    continue;
+  }
   // A refused start restarts in place, as the SDK logs it.
   const refused = answer.err !== undefined;
-  if (refused) v.info(START_CONFLICT_RESTART, { workflowRunId: RUN_ID, turbo: true, ...(answer.err.sentinel === 'run_already_started' ? { code: 'RUN_ALREADY_STARTED' } : {}), deliveryCount: 1 });
-  // The key is read: the log is read alone.
+  if (refused) v.live(START_CONFLICT_RESTART, { workflowRunId: RUN_ID, turbo: true, code: 'RUN_ALREADY_STARTED', deliveryCount: 1 });
+  const log = [slotEvent(1, 'run_created', { workflowName: WORKFLOW, input: b64('devl' + INPUT) }, T0), slotEvent(2, 'run_started', undefined, T0 + 50)];
+  if (!refused) {
+    // The turbo path replays from the creation it holds, and reads the log
+    // once the pass is over.
+    v.replay(activation());
+    v.replayed({ type: 'suspended' });
+    readAgain(v, {}, [...log, slotEvent(3, 'attr_set', { changes: [{ key: 'region', value: 'eu' }], writer: { type: 'client' } }, T0 + 60), slotEvent(4, 'run_started', undefined, T0 + 50)], 2);
+    v.pass();
+    v.done({ type: 'ack' }).write(`${SPEC9} > absorbWrite (logBehind)`);
+    continue;
+  }
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run() }));
-  const [list] = v.calls(call.list());
-  v.answer(list, ok({ events: eventsPage({ data: [slotEvent(1, 'run_created', { workflowName: WORKFLOW, input: b64('devl' + INPUT) }, T0), slotEvent(2, 'run_started', undefined, T0 + 50)], seqInBand: 2 }) }));
+  const [list, key] = v.calls(call.list(), call.key(runInput().deploymentId));
+  v.answer(list, ok({ events: eventsPage({ data: log, seqInBand: 2 }) })).answer(key, ok({ encryptionKey: null }));
   v.replay(activation());
   v.replayed({ type: 'suspended' });
-  v.done({ type: 'ack' }, refused ? { exitReason: 'start-conflict-restart' } : {}).write(`${SPEC9} > restartAfterStartConflict, fullLoad`);
+  v.done({ type: 'ack' }, { exitReason: 'start-conflict-restart' }).write(`${SPEC9} > restartAfterStartConflict, fullLoad`);
 }
 
 // A step whose arguments failed to serialize is recorded as failed, as the
@@ -3358,8 +3617,12 @@ const argumentsError = async () => {
   v.replayed({ type: 'suspended' });
   const created = newEvent('step_created', { stepName: STEP, workflowName: WORKFLOW, input: placeholderInput, inline: true, creatorMessageId: MSG }, s);
   const failed = newEvent('step_failed', { stepName: STEP, attempt: 1, error: b64('devl' + error) }, s);
-  const [b] = v.calls(call.batch([created, failed], 2, 2));
-  v.answer(b, batchResult([event('step_created', created.data, NOW, s), event('step_failed', failed.data, NOW, s)]));
+  v.boundary();
+  // Each goes out as its own write, as finalizeUnserializableStep awaits them.
+  const [b] = v.calls(call.create(created, 2, 2));
+  v.answer(b, eventResult(event('step_created', created.data, NOW, s)));
+  const [f] = v.calls(call.create(failed, 3, 3));
+  v.answer(f, eventResult(event('step_failed', failed.data, NOW, s)));
   v.replay(resumed({ type: 'stepFailed', at: NOW, correlationId: s, error: val(error) }));
   completeRun(v, 4, 4);
   v.write(`${SPEC9} > runWorkflowDelivery; runtime/spec9/step-wait-creation.js finalizeUnserializableStep; runtime/unserializable-step.js`);
@@ -3373,6 +3636,7 @@ const argumentsError = async () => {
   v.replay(activation());
   v.command(schedule(), scheduled(s));
   v.replayed({ type: 'suspended' });
+  v.boundary();
   writeOutcome(v, newEvent('step_failed', { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: b64('devl' + error) }, s), 3, 3);
   v.replay(resumed({ type: 'stepFailed', at: NOW, correlationId: s, error: val(error) }));
   completeRun(v, 4, 4);
@@ -3389,7 +3653,7 @@ const argumentsError = async () => {
   v.replayed({ type: 'suspended' });
   declareInline(v, [[s, false]], 2, 2);
   queue(v, [stepMessage(s)]);
-  v.done({ type: 'ack' }).write(`${INLINE_SOURCE}; runtime/spec9/deadline.js (mayStartInlineStep, WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS default 60s)`);
+  v.parkRead().done({ type: 'ack' }).write(`${INLINE_SOURCE}; runtime/spec9/deadline.js (mayStartInlineStep, WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS default 60s)`);
 }
 
 // Another writer's events that a write reports from the slots it skipped reach the workflow.
@@ -3458,9 +3722,7 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
   v.answer(b, ok({ eventBatch: { results: [{ ok: { event: created, allocated: 1 } }], events: [received], hasMore: true } }));
   queue(v, [stepMessage(s)]);
   read(v, {}, [...before, received, created], 5, false);
-  v.replay(activation(createdJob(h), { type: 'hookReceived', at: NOW - 5, hookId: h, payload: val('[5]') }));
-  v.command(createHook(), hookCreated(h, t));
-  v.command(schedule(), scheduled(s));
+  v.replay(resumed({ type: 'hookReceived', at: NOW - 5, hookId: h, payload: val('[5]') }));
   completeRun(v, 5, 5);
   v.write(`${INCREMENTAL_SOURCE}; ${SPEC9} (hasMore)`);
 }
@@ -3502,7 +3764,7 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
 // diverges, and the delivery replays the workflow from its start.
 {
   const [s1, s2] = idsOf('step', 'step');
-  const v = new Vector('orchestrator-resumed-diverges', 'a command of a resumed workflow that the log records otherwise diverges, and the workflow replays from its start', inlineStart({ limits: { maxInlineSteps: 1 } }));
+  const v = new Vector('orchestrator-resumed-diverges', 'a command of a resumed workflow that the log records otherwise diverges, and the workflow replays from its start', inlineStart({ limits: { maxInlineSteps: 1, runAheadDepth: 0 } }));
   const log = [runCreated(), runStarted()];
   read(v, {}, log);
   v.replay(activation());
@@ -3524,6 +3786,7 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
   v.replayed({ type: 'stopped' });
   v.diverged({ eventId: refund.eventId, log: [...log, createdEvents[s1], refund, completed], message: divergenceMessage(reason, refund.eventId) });
   // The fresh read finds the log as the workflow declares it.
+  v.ahead.clear();
   read(v, {}, [runCreated(), runStarted(), createdEvents[s1], completed, stepCreated(s2, NOW)], 5, false);
   v.replay(activation({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[9]') }));
   v.command(schedule(), scheduled(s1));
@@ -3550,11 +3813,18 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
   const started = newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s2);
+  const ahead1 = { eventType: 'step_completed', correlationId: s1, createdAt: NOW, occurredAt: NOW };
+  startAhead(v, spanLatency(runStep(s2, 1, NOW), latency({ events: [...log, createdEvents[s1], ahead1], retained: true })));
   const [b] = v.calls(call.batch([started], 4, 4));
   v.answer(b, ok({ eventBatch: { results: [err('entity_conflict', 'run is cancelled')] } }));
-  const [get] = v.calls(call.runsGet());
-  v.answer(get, ok({ run: run({ status: 'cancelled' }) }));
-  v.log(runEndedLog('cancelled', 'run is cancelled')).done({ type: 'ack' }).write(`${INCREMENTAL_SOURCE}; ${SPEC9} > runEndedUnderReplay`);
+  // The start the step ran ahead of is refused: the delivery waits for the
+  // step's body, drops its outcome and reads the run again.
+  const reason = 'a speculative step_started was refused (409: run is cancelled)';
+  v.startRefused(s2, 1, 'run is cancelled').stopAhead().live('Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load', { workflowRunId: RUN_ID, reason, runAheadRestarts: 1 });
+  stepOutcome(v, { type: 'completed', output: val('[2]') });
+  const cancelled = event('run_cancelled', {}, NOW);
+  readInPlace(v, [...log, createdEvents[s1], cancelled], 3);
+  v.log({ level: 'debug', message: 'Run reached terminal event, exiting', attributes: { workflowRunId: RUN_ID, eventId: cancelled.eventId, eventType: 'run_cancelled' } }).done({ type: 'ack' }, { exitReason: `run-ahead-restart:${reason}` }).write(`${INCREMENTAL_SOURCE}; ${SPEC9} > runEndedUnderReplay`);
 }
 
 // Fifty inline steps run one after another in one delivery: each activation
@@ -3594,11 +3864,11 @@ const aheadStart = (fields = {}) => inlineStart({ capabilities: { batchOutcomeBa
 const completedData = (output) => ({ stepName: STEP, workflowName: WORKFLOW, result: b64(`devl${output}`) });
 const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true });
 
-// The workflow takes each result before its write, which goes in one batch
-// with the next step's start, and with the run's end.
+// The workflow takes each result before its write, and the next step's body
+// runs before its start is written.
 {
   const [s1, s2] = idsOf('step', 'step');
-  const v = new Vector('orchestrator-run-ahead', "the workflow takes an inline step's result before its step_completed is written, which goes in one batch with the next step's start, and with the run's end", aheadStart());
+  const v = new Vector('orchestrator-run-ahead', "the workflow takes an inline step's result before its step_completed is written, and runs the next step before its step_started is", aheadStart());
   const log = [runCreated(), runStarted()];
   read(v, {}, log);
   v.replay(activation());
@@ -3607,28 +3877,34 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   declareInline(v, [[s1, true]], 2, 2);
   v.steps(runStep(s1, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[1]') });
+  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
+  // The outcome goes out as the workflow takes it, and what the workflow
+  // decides from it follows in the writer's next batch.
+  const [a] = v.calls(call.batch([done1], 3, 3));
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
-  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
   // The next step follows the outcome the workflow took ahead, which the
   // log holds until the batch carries it.
   const ahead1 = { eventType: 'step_completed', correlationId: s1, createdAt: NOW, occurredAt: NOW };
   const telemetry2 = latency({ events: [...log, createdEvents[s1], ahead1], retained: true });
   const start2 = newEvent('step_started', inlineStartedData(), s2);
-  // The next step's body starts while the batch carrying its start is
-  // written, as the SDK's speculative creation, and returns before the
-  // batch's answer: its outcome waits for it.
-  startAhead(v, runStep(s2, 1, NOW));
-  const [b] = v.calls(call.batch([done1, start2], 3, 3));
+  // The next step's body starts while its start waits for the writer, as the
+  // SDK's speculative creation, and its outcome waits for its start.
+  v.startEarly(...runStep(s2, 1, NOW));
+  v.answer(a, batchResult([event('step_completed', done1.data, NOW, s1)]));
+  const [b] = v.calls(call.batch([start2], 4, 4));
   stepOutcome(v, { type: 'completed', output: val('[2]') });
-  v.answer(b, batchResult([event('step_completed', done1.data, NOW, s1), inlineStarted(s2)]));
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
-  v.replayed({ type: 'completed', output: val('[1]') });
+  // The answer waits for the workflow.
+  v.answer(b, batchResult([inlineStarted(s2)]));
   const done2 = newEvent('step_completed', { ...completedData('[2]'), ...telemetry2 }, s2);
+  v.replayed({ type: 'completed', output: val('[1]') });
+  const [c] = v.calls(call.batch([done2], 5, 5));
+  v.answer(c, batchResult([event('step_completed', done2.data, NOW, s2)]));
   const end = newEvent('run_completed', { output: b64('devl[1]') });
-  const [c] = v.calls(call.batch([done2, end], 5, 5));
-  v.answer(c, batchResult([event('step_completed', done2.data, NOW, s2), event('run_completed', end.data, NOW)]));
+  const [d] = v.calls(call.create(end, 6, 6));
+  v.answer(d, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }).write(RUN_AHEAD_SOURCE);
 }
 
@@ -3645,6 +3921,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   declareInline(v, [[s1, true]], 2, 2);
   v.steps(runStep(s1, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[1]') });
+  const [b] = v.calls(call.batch([newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1)], 3, 3));
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
@@ -3652,15 +3929,15 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   // waits for it and drops its outcome, as the SDK reports a start the
   // World's answer refused.
   const ahead1 = { eventType: 'step_completed', correlationId: s1, createdAt: NOW, occurredAt: NOW };
-  startAhead(v, spanLatency(runStep(s2, 1, NOW), latency({ events: [...log, createdEvents[s1], ahead1], retained: true })));
-  const [b] = v.calls(call.batch([newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1), newEvent('step_started', inlineStartedData(), s2)], 3, 3));
-  v.answer(b, ok({ eventBatch: { results: [err('run_expired', 'run is cancelled'), err('batch-earlier-position-failed', 'An earlier outcome in this batch was refused')] } }));
+  v.startEarly(...spanLatency(runStep(s2, 1, NOW), latency({ events: [...log, createdEvents[s1], ahead1], retained: true })));
+  v.stopAhead({ disabled: false });
+  v.answer(b, ok({ eventBatch: { results: [err('run_expired', 'run is cancelled')] } }));
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run({ status: 'cancelled' }) }));
-  v.log(runEndedLog('cancelled', 'run is cancelled'));
   v.steps();
   stepOutcome(v, { type: 'completed', output: val('[2]') });
-  v.startRefused(s2, 1, 'An earlier outcome in this batch was refused').done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; ${SPEC9} > runEndedUnderReplay; runtime/spec9/step-executor.js > BatchStartReports`);
+  v.startRefused(s2, 1, 'run is cancelled');
+  v.log(runEndedLog('cancelled', 'run is cancelled')).done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; ${SPEC9} > runEndedUnderReplay; runtime/spec9/step-executor.js > BatchStartReports`);
 }
 
 // A write that cannot carry the outcome goes once the outcome is written
@@ -3676,14 +3953,14 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   declareInline(v, [[s1, true]], 2, 2);
   v.steps(runStep(s1, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[1]') });
-  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
-  v.command(createHook(), hookCreated(h, t));
-  v.replayed({ type: 'suspended' });
   const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
   const [a] = v.calls(call.batch([done1], 3, 3));
   v.answer(a, batchResult([event('step_completed', done1.data, NOW, s1)]));
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
+  v.command(createHook(), hookCreated(h, t));
+  v.replayed({ type: 'suspended' });
   writeHook(v, newEvent('hook_created', { token: t, isWebhook: false }, h), 4, 4);
-  v.done({ type: 'ack' }).write(RUN_AHEAD_SOURCE);
+  v.parkRead().done({ type: 'ack' }).write(RUN_AHEAD_SOURCE);
 }
 
 // At a boundary where another writer can add an event the workflow takes,
@@ -3715,7 +3992,8 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   const executionContext = { workflowVm: 'node', allowSpeculativeDecisions: true };
   if (!allowsSpeculativeDecisions(executionContext)) throw new Error('the run allows speculative decisions');
   const [[h, t], s] = drawsOf('hook', 'step');
-  const v = new Vector('orchestrator-speculative-decisions', "a run that allows speculative decisions, on a World that stores consumedThrough, runs ahead of an inline step's outcome with a hook open, and marks the writes it decided", aheadStart({ capabilities: { batchOutcomeBarrier: true, consumedThrough: true } }));
+  const v = new Vector('orchestrator-speculative-decisions', "a run that allows speculative decisions, on a World that stores consumedThrough, runs ahead of an inline step's outcome with a hook open, and marks the writes it makes ahead", aheadStart({ capabilities: { batchOutcomeBarrier: true, consumedThrough: true } }));
+  v.speculative = true;
   const before = [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })];
   read(v, { executionContext }, before, 3);
   v.replay(activation(createdJob(h)));
@@ -3725,17 +4003,20 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   declareInline(v, [[s, true]], 3, 3);
   v.steps(runStep(s, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[9]') });
-  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
-  v.replayed({ type: 'completed', output: val('[1]') });
   const consumedThrough = before.length + 1;
   const done = { ...newEvent('step_completed', completedData('[9]'), s), consumedThrough };
-  const end = { ...newEvent('run_completed', { output: b64('devl[1]') }), consumedThrough };
-  const [c] = v.calls(call.batch([done, end], 4, 4));
-  const written = [event('step_completed', done.data, NOW, s), event('run_completed', end.data, NOW)].map((e) => ({ ...e, consumedThrough }));
+  const [c] = v.calls(call.batch([done], 4, 4));
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
+  v.replayed({ type: 'completed', output: val('[1]') });
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
+  const written = [event('step_completed', done.data, NOW, s), event('run_completed', end.data, NOW)];
+  Object.assign(written[0], { consumedThrough });
   // The log replays in slot order: nothing landed below the marks.
   const log = [...before, inlineStarted(s), ...written];
   if (consumptionOrder(log) !== log) throw new Error('the marks reorder nothing');
-  v.answer(c, batchResult(written));
+  v.answer(c, batchResult(written.slice(0, 1)));
+  const [d] = v.calls(call.create(end, 5, 5));
+  v.answer(d, eventResult(written[1]));
   v.done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; runtime/constants.js > allowsSpeculativeDecisions; runtime/spec9/delivery.js > consumedThroughNow`);
 }
 
@@ -3748,6 +4029,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   const executionContext = { workflowVm: 'node', allowSpeculativeDecisions: true };
   const [[h, t], s] = drawsOf('hook', 'step');
   const v = new Vector('orchestrator-consumed-through-unechoed', "a World that answers a write marked with consumedThrough without the mark stops the delivery's speculative decisions, and the delivery continues in place from a fresh load", aheadStart({ capabilities: { batchOutcomeBarrier: true, consumedThrough: true } }));
+  v.speculative = true;
   const before = [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })];
   read(v, { executionContext }, before, 3);
   v.replay(activation(createdJob(h)));
@@ -3758,21 +4040,22 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.steps(runStep(s, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[9]') });
   // The workflow takes the result ahead of its write, and waits on the hook.
-  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
-  v.replayed({ type: 'suspended' });
   const consumedThrough = before.length + 1;
   const done = { ...newEvent('step_completed', completedData('[9]'), s), consumedThrough };
   const [c] = v.calls(call.batch([done], 4, 4));
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
+  v.replayed({ type: 'suspended' });
   // The World answers without the mark.
   const written = event('step_completed', done.data, NOW, s);
   v.answer(c, batchResult([written]));
-  v.log({ level: 'info', message: 'Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load', attributes: { workflowRunId: RUN_ID, reason: 'the World does not return the consumedThrough of an in-band write', runAheadRestarts: 1 } });
-  read(v, { executionContext }, [...before, inlineStarted(s), written], 5, false);
+  v.live('Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load', { workflowRunId: RUN_ID, reason: 'the World does not return the consumedThrough of an in-band write', runAheadRestarts: 1 });
+  v.stopAhead();
+  readInPlace(v, [...before, inlineStarted(s), written], 5);
   v.replay(activation(createdJob(h), { type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
   v.command(createHook(), hookCreated(h, t));
   v.command(schedule(), scheduled(s));
   v.replayed({ type: 'suspended' });
-  v.done({ type: 'ack' }, { exitReason: 'run-ahead-restart:the World does not return the consumedThrough of an in-band write', disableRunAheadLiveOrder: true }).write(`${RUN_AHEAD_SOURCE}; runtime/spec9/delivery.js > checkConsumedThrough; runtime/spec9/run-ahead.js > disableRunAheadLiveOrderFor`);
+  v.parkRead().done({ type: 'ack' }, { exitReason: 'run-ahead-restart:the World does not return the consumedThrough of an in-band write', disableRunAheadLiveOrder: true }).write(`${RUN_AHEAD_SOURCE}; runtime/spec9/delivery.js > checkConsumedThrough; runtime/spec9/run-ahead.js > disableRunAheadLiveOrderFor`);
 }
 
 // Hook-resume time to resume: the wake of a hook resume carries when the
@@ -3837,7 +4120,7 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
       const sent = stepMessage(s, { createdAt: NOW + 12 });
       queue(v, [{ ...sent, message: { ...sent.message, hookResumeTiming: forwarded } }]);
     }
-    v.done({ type: 'ack' }).write(RESUME_SOURCE);
+    v.parkRead().done({ type: 'ack' }).write(RESUME_SOURCE);
   }
 }
 
@@ -3882,21 +4165,20 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.steps([...runStep(s1, 1, NOW), ...runStep(s2, 1, NOW)]);
   awaitedStep = s1;
   stepOutcome(v, { type: 'completed', output: val('[1]') });
-  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
-  v.replayed({ type: 'suspended' });
   const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
   const [a] = v.calls(call.batch([done1], 4, 4));
   v.answer(a, batchResult([event('step_completed', done1.data, NOW, s1)]));
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
+  v.replayed({ type: 'suspended' });
   v.steps();
   awaitedStep = s2;
   stepOutcome(v, { type: 'completed', output: val('[2]') });
-  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
-  v.replayed({ type: 'completed', output: val('[1]') });
   const done2 = newEvent('step_completed', completedData('[2]'), s2);
-  const end = newEvent('run_completed', { output: b64('devl[1]') });
-  const [c] = v.calls(call.batch([done2, end], 5, 5));
-  v.answer(c, batchResult([event('step_completed', done2.data, NOW, s2), event('run_completed', end.data, NOW)]));
-  v.done({ type: 'ack' }).write(RUN_AHEAD_SOURCE);
+  const [c] = v.calls(call.batch([done2], 5, 5));
+  v.answer(c, batchResult([event('step_completed', done2.data, NOW, s2)]));
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
+  completeRun(v, 6, 6);
+  v.write(RUN_AHEAD_SOURCE);
 }
 
 // A raised hop is capped by the limit a World declares.
@@ -3973,7 +4255,7 @@ const runAwaited = (awaitId) => ({ type: 'childRunAwaited', awaitId });
   v.replay(activation());
   v.command(awaitRun(CHILD_RUN, true), runAwaited(CHILD_RUN));
   v.replayed({ type: 'suspended' });
-  v.replay(resumed({ type: 'childRunCompleted', at: T0 + 100, awaitId: CHILD_RUN, output: val('[7]') }));
+  v.replay(resumed({ type: 'childRunCompleted', at: T0 + 100, awaitId: CHILD_RUN, output: val('[7]') }), { inPass: true });
   completeRun(v, 7, 7);
   v.write(`${CHILD_SOURCE} (ChildRunCompletionDispatcher); ${GW} workflow_test.go`);
 }
@@ -4007,7 +4289,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.answer(w, ok('done'));
   const [c] = v.calls({ method: 'streams.close', input: stream });
   v.answer(c, ok('done'));
-  v.done({ type: 'ack' }).write(`${ABORT_SOURCE}; ${GW} cancellation_test.go`);
+  v.parkRead().done({ type: 'ack' }).write(`${ABORT_SOURCE}; ${GW} cancellation_test.go`);
 }
 
 // A replay hands the workflow the abort the log holds, once, with its
@@ -4039,7 +4321,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const [s1, s2] = idsOf('step', 'step');
   const input = runInput();
   const v = new Vector('orchestrator-inline-latency', "a turbo delivery runs each new inline step while the batch creating it is written, and records the latency of its first step from the run's creation and start, and of the next from the previous step's outcome, with the replay that scheduled each", inlineStart({ message: { runInput: input } }));
-  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
+  const [s, k] = v.startCalls(input);
   const created = slotEvent(1, 'run_created', creationData(input), T0);
   const started = slotEvent(2, 'run_started', undefined, T0 + 50);
   v.now = NOW + 5;
@@ -4049,31 +4331,31 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.command(schedule(), scheduled(s1));
   v.now = NOW + 12;
   v.replayed({ type: 'suspended' });
-  const first = latency({ events: [created, started], runStartedAt, replayed: [runStartedAt, v.now], startSentAt: v.now, codeStartedAt: v.now, turbo: true, optimistic: true, preclaimed: false });
+  const first = latency({ events: [created, started], runStartedAt: NOW, replayed: [runStartedAt, v.now], startSentAt: v.now, codeStartedAt: v.now, turbo: true });
   startAhead(v, runStep(s1, 1, v.now));
   const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1, v.now)], 2, 2));
-  // The step returns before the batch's answer: its outcome waits for it.
+  // The step returns before the batch's answer: the workflow takes its
+  // result, whose write waits for the start's.
   v.now = NOW + 15;
   stepOutcome(v, { type: 'completed', output: val('[1]') });
+  const resumedAt = v.now;
+  v.replay(resumed({ type: 'stepCompleted', at: v.now, correlationId: s1, output: val('[1]') }));
   v.now = NOW + 20;
   v.answer(b1, batchResult([inlineStarted(s1, NOW + 12)]));
-  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...first }, s1, v.now);
+  v.command(schedule(), scheduled(s2));
+  v.now = NOW + 23;
+  v.replayed({ type: 'suspended' });
+  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...first }, s1, NOW + 15);
   const [c1] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done1, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
-  const completed1 = event('step_completed', done1.data, v.now, s1);
+  const completed1 = event('step_completed', done1.data, NOW + 15, s1);
+  // The next step runs while its start waits for the writer.
+  const second = latency({ events: [created, started, createdEvents[s1], completed1], runStartedAt, replayed: [resumedAt, v.now], retained: true, startSentAt: v.now, codeStartedAt: v.now, turbo: true });
+  v.startEarly(...runStep(s2, 1, v.now));
   v.now = NOW + 60;
   v.answer(c1, eventResult(completed1));
-  const resumedAt = v.now;
-  v.replay(resumed({ type: 'stepCompleted', at: NOW + 20, correlationId: s1, output: val('[1]') }));
-  v.command(schedule(), scheduled(s2));
-  v.now = NOW + 63;
-  v.replayed({ type: 'suspended' });
-  const second = latency({ events: [created, started, createdEvents[s1], completed1], runStartedAt, replayed: [resumedAt, v.now], retained: true, startSentAt: v.now, codeStartedAt: v.now, turbo: true, optimistic: true, preclaimed: false });
-  startAhead(v, runStep(s2, 1, v.now));
-  const [b2] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s2, v.now)], 4, 4));
+  const [b2] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s2, NOW + 23)], 4, 4));
   v.now = NOW + 70;
-  v.answer(b2, batchResult([inlineStarted(s2, NOW + 63)]));
-  // The step still runs once the batch committed: the delivery waits on it.
-  v.steps();
+  v.answer(b2, batchResult([inlineStarted(s2, NOW + 23)]));
   v.now = NOW + 90;
   stepOutcome(v, { type: 'completed', output: val('[2]') });
   const done2 = newEvent('step_completed', { ...completedData('[2]'), ...second }, s2, v.now);
@@ -4094,7 +4376,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const [s1] = idsOf('step');
   const input = runInput();
   const v = new Vector('orchestrator-turbo-optimistic-start-off', "a turbo delivery whose optimistic inline start is turned off starts its inline step once the batch creating it committed", inlineStart({ message: { runInput: input }, optimizations: { optimisticInlineStart: false } }));
-  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
+  const [s, k] = v.startCalls(input);
   const created = slotEvent(1, 'run_created', creationData(input), T0);
   const started = slotEvent(2, 'run_started', undefined, T0 + 50);
   v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
@@ -4119,7 +4401,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const [s1, s2] = idsOf('step', 'step');
   const input = runInput();
   const v = new Vector('orchestrator-turbo-fan-out', "a turbo fan-out starts its inline step while the batch creating both steps is written, and queues the background step once it committed", inlineStart({ message: { runInput: input }, limits: { maxInlineSteps: 1 } }));
-  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
+  const [s, k] = v.startCalls(input);
   const created = slotEvent(1, 'run_created', creationData(input), T0);
   const started = slotEvent(2, 'run_started', undefined, T0 + 50);
   v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
@@ -4128,10 +4410,14 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
   const telemetry = latency({ events: [created, started], runStartedAt: NOW, turbo: true, optimistic: true, preclaimed: false });
-  startAhead(v, runStep(s1, 1, NOW));
+  // The body starts first, and the batch goes out beside it.
+  v.turn.actions.push(...runStep(s1, 1, NOW));
   declareInline(v, [[s1, true], [s2, false]], 2, 2);
-  queue(v, [stepMessage(s2)]);
-  v.steps();
+  // The background step keeps the inline one's outcome from running ahead.
+  v.boundary();
+  const [q] = v.calls(call.queueBatch([stepMessage(s2, { runFields: { startedAt: NOW } })]));
+  v.watch();
+  v.answer(q, ok({ queuedBatch: [{ ok: {} }] }));
   stepOutcome(v, { type: 'completed', output: val('[1]') });
   writeOutcome(v, newEvent('step_completed', { ...completedData('[1]'), ...telemetry }, s1), 4, 4);
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
@@ -4146,7 +4432,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const [s1] = idsOf('step');
   const input = runInput();
   const v = new Vector('orchestrator-turbo-start-refused', "a turbo delivery whose batch the fence refuses after its inline body started waits for the body, drops its outcome and asks for its message again", inlineStart({ message: { runInput: input } }));
-  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
+  const [s, k] = v.startCalls(input);
   const started = slotEvent(2, 'run_started', undefined, T0 + 50);
   v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
   v.replay(activation());
@@ -4154,13 +4440,16 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.replayed({ type: 'suspended' });
   // The attempt's span carries its latency, though no outcome records it.
   const created = slotEvent(1, 'run_created', creationData(input), T0);
-  const telemetry = latency({ events: [created, started], runStartedAt: NOW, replayed: [NOW, NOW], startSentAt: NOW, codeStartedAt: NOW, turbo: true, optimistic: true, preclaimed: false });
+  const telemetry = latency({ events: [created, started], runStartedAt: NOW, replayed: [NOW, NOW], startSentAt: NOW, codeStartedAt: NOW, turbo: true });
   startAhead(v, spanLatency(runStep(s1, 1, NOW), telemetry));
   const [b1] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s1)], 2, 2));
+  v.stopAhead({ disabled: false });
+  v.drained = { speculativeWrites: 0, queuedWrites: false, inlineStepsRunning: 1 };
+  v.attributes = { ...v.attributes, 'workflow.world_errors': 1, 'workflow.world_errors.write_resends': 0, 'workflow.world_errors.writes_recovered': 0, 'workflow.world_errors.drains': 1, 'workflow.world_errors.drain_ms': 0 };
   v.answer(b1, ok({ eventBatch: { results: [err('in_band_superseded', 'in-band count 2 is behind 3')] } }));
   v.steps();
   stepOutcome(v, { type: 'completed', output: val('[1]') });
-  v.startRefused(s1, 1, 'in-band count 2 is behind 3').done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded' });
+  v.startRefused(s1, 1, 'in-band count 2 is behind 3').done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded:in-band count 2 is behind 3' });
   v.write(`${INLINE_SOURCE} (turbo, optimisticCreation: creationGate); runtime/spec9/step-executor.js > START_REFUSED_WARNING`);
 }
 
@@ -4431,6 +4720,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     v.pushed(NOW + 300, [completed]);
     const late = [];
     for (let attempt = 1; attempt <= attempts; attempt++) {
+      if (attempt > 1) v.turn.actions.push({ type: 'cancelCall', id: late.at(-1) });
       const timeout = READ_TIMEOUT * 2 ** (attempt - 1);
       const [get] = v.calls(call.listAfter('c1'));
       const deadline = { type: 'timer', id: ++v.id, at: v.now + timeout };
@@ -4441,9 +4731,12 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
       v.log(timedOut(timeout, attempt));
     }
     if (attempts === 3) {
-      v.done({ type: 'retry', message: `Incremental event log read did not answer within ${READ_TIMEOUT * 4}ms (attempt 3 of 3)` }, { lingered: { wait: 0, step: 300, hook: 0 } }).write(LOAD_AFTER);
+      v.turn.actions.push({ type: 'cancelCall', id: late[2] });
+      const message = `Incremental event log read did not answer within ${READ_TIMEOUT * 4}ms (attempt 3 of 3)`;
+      v.done({ type: 'retry', message, error: { code: 'deadline_exceeded', message, sentinel: 'TIMEOUT', name: 'WorkflowWorldError' } }, { lingered: { wait: 0, step: 300, hook: 0 } }).write(LOAD_AFTER);
       continue;
     }
+    v.turn.actions.push({ type: 'cancelCall', id: late[0] });
     const [list] = v.calls(call.listAfter('c1'));
     v.turn.actions.push({ type: 'timer', id: ++v.id, at: v.now + READ_TIMEOUT * 2 });
     // The abandoned attempt's answer comes late, and is dropped.
@@ -4549,7 +4842,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     const until = NOW + 5_000;
     v.wait(until);
     const list = v.poll();
-    v.pollTimedOut();
+    v.pollTimedOut(list);
     // As the SDK's readWithDeadline warns of the attempt that ran out.
     v.log({ level: 'warn', message: 'Event log read timed out', attributes: { workflowRunId: RUN_ID, read: 'Live event feed poll', timeoutMs: 2_000, attempt: 1, attempts: 1 } });
     v.answer(list, ok({ events: eventsPage({ data: [] }) }));
@@ -4602,7 +4895,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const end = newEvent('run_failed', { error: b64('devl' + thrown), errorCode: 'USER_ERROR' });
   const [c] = v.calls(call.create(end, 9, 9));
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
-  v.log(...messages.map((warning, i) => once(keys[i], warning))).done({ type: 'ack' })
+  v.warned(...messages.map((warning, i) => once(keys[i], warning))).done({ type: 'ack' })
     .write('@workflow/core 5.13.0 runtime/event-limit-warning.js > maybeWarnApproachingEventLimit; runtime/repeated-step-warning.js > maybeWarnRepeatedSteps; runtime/retry-exhaustion-warning.js > maybeWarnRepeatedRetryExhaustion');
 }
 
@@ -4624,7 +4917,7 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
   const message = 'Invalid WORKFLOW_VM value: "bogus". Expected one of: node, quickjs.';
   const input = runInput();
   const v = new Vector('orchestrator-invalid-engine-turbo', "a turbo delivery on a host whose WORKFLOW_VM names no engine fails the run it started, as a write of the SDK's current spec version", deliveryStart({ message: { runInput: input }, workflowVms: ['node', 'quickjs'], workflowVm: 'bogus' }));
-  const [s, k] = v.calls(call.firstStart(newEvent('run_started', creationData(input))), call.key(input.deploymentId));
+  const [s, k] = v.startCalls(input);
   const started = slotEvent(2, 'run_started', undefined, T0 + 50);
   v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
   const error = b64(await ser.dehydrateRunError(noStack(new errs.WorkflowRuntimeError(message)), RUN_ID, undefined, globalThis, false));
@@ -4642,11 +4935,8 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
   read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.calls(call.create(newEvent('run_started'), 1, 1));
   v.answer(s, err('run_already_started', 'run already started'));
-  v.info(START_CONFLICT_RESTART, { workflowRunId: RUN_ID, turbo: false, code: 'RUN_ALREADY_STARTED', deliveryCount: 1, requestId: 'req_1' });
-  const [get] = v.calls(call.runsGet());
-  v.answer(get, ok({ run: run({ status: 'pending' }) }));
-  const [list] = v.calls(call.list());
-  v.answer(list, ok({ events: eventsPage({ data: [runCreated()], seqInBand: 1 }) }));
+  v.live(START_CONFLICT_RESTART, { workflowRunId: RUN_ID, turbo: false, code: 'RUN_ALREADY_STARTED', deliveryCount: 1, requestId: 'req_1' });
+  readAgain(v, { status: 'pending' }, [runCreated()], 1);
   const [again] = v.calls(call.create(newEvent('run_started'), 1, 1));
   v.answer(again, err('run_already_started', 'run already started'));
   v.done({ type: 'retry', message: 'events.create failed (run_already_started): run already started', error: err('run_already_started', 'run already started').err }, { exitReason: 'start-conflict-restart' }).write(`${SPEC9} > restartAfterStartConflict (startConflictRestarted)`);
@@ -4668,40 +4958,41 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
   declareInline(v, [[s1, true]], 2, 2);
   v.steps(runStep(s1, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[1]') });
+  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
+  const [b] = v.calls(call.batch([done1], 3, 3));
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
-  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
-  const start2 = newEvent('step_started', inlineStartedData(), s2);
-  // The next step's body starts while the batch is written; with no
+  // The next step's body starts while its start waits for the writer; with no
   // outcome, its span carries the latency it measures.
   const ahead1 = { eventType: 'step_completed', correlationId: s1, createdAt: NOW, occurredAt: NOW };
-  startAhead(v, spanLatency(runStep(s2, 1, NOW), latency({ events: [...log, createdEvents[s1], ahead1], retained: true })));
-  const [b] = v.calls(call.batch([done1, start2], 3, 3));
+  v.startEarly(...spanLatency(runStep(s2, 1, NOW), latency({ events: [...log, createdEvents[s1], ahead1], retained: true })));
   stepOutcome(v, { type: 'completed', output: val('[2]') });
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
   // The World records the outcome at its own time.
   const written1 = event('step_completed', done1.data, NOW + 1, s1);
-  const started2 = inlineStarted(s2);
-  v.answer(b, batchResult([written1, started2]));
+  v.answer(b, batchResult([written1]));
+  v.replayed({ type: 'completed', output: val('[1]') });
   const reason = 'the World does not record an in-band write at its occurredAt';
-  v.log({ level: 'info', message: 'Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load', attributes: { workflowRunId: RUN_ID, reason, runAheadRestarts: 1 } });
-  read(v, {}, [...log, createdEvents[s1], written1, started2], 5, false);
-  // The SDK's check rejects the write's commit, so the body that ran ahead
-  // of it has no outcome. The fresh pass replays from cold, and runs the
-  // step whose start the stopped write committed, as one a delivery left
-  // open.
+  v.startRefused(s2, 1);
+  v.live('Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load', { workflowRunId: RUN_ID, reason, runAheadRestarts: 1 });
+  v.stopAhead();
+  const reread = [...log, createdEvents[s1], written1];
+  readInPlace(v, reread, 4);
+  // The body that ran ahead of its start has no outcome. The fresh pass
+  // replays from cold, and creates and runs the step again, ahead of nothing.
   v.replay(activation({ type: 'stepCompleted', at: NOW + 1, correlationId: s1, output: val('[1]') }));
   v.command(schedule(), scheduled(s1));
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
-  writeOutcome(v, newEvent('step_started', { stepName: STEP, attempt: 2 }, s2), 5, 5);
-  v.steps(runStep(s2, 2, NOW));
+  declareInline(v, [[s2, true]], 4, 4);
+  v.steps(runStep(s2, 1, NOW));
   stepOutcome(v, { type: 'completed', output: val('[2]') });
-  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s2), 6, 6);
+  writeOutcome(v, newEvent('step_completed', { ...completedData('[2]'), ...latency({ events: reread }) }, s2), 5, 5);
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
   v.replayed({ type: 'completed', output: val('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') });
-  const [e] = v.calls(call.create(end, 7, 7));
+  const [e] = v.calls(call.create(end, 6, 6));
   v.answer(e, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }, { exitReason: `run-ahead-restart:${reason}`, disableRunAhead: true }).write(`${RUN_AHEAD_SOURCE}; runtime/spec9/run-ahead.js > disableRunAheadFor`);
 }
@@ -4750,7 +5041,7 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
   v.command(createHook({ token: 'order-1' }), hookCreated(h, 'order-1'));
   v.replayed({ type: 'suspended' });
   writeHook(v, newEvent('hook_created', { token: 'order-1', isWebhook: false }, h), 2, 2);
-  v.done({ type: 'ack' }).write(`${HOOK_SOURCE}; workflow/hook.js > createHook option checks`);
+  v.parkRead().done({ type: 'ack' }).write(`${HOOK_SOURCE}; workflow/hook.js > createHook option checks`);
 }
 
 // A payload of the log that fails to decrypt fails the run with the SDK's
@@ -4770,6 +5061,7 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
     eventSeq = 90;
     const v = new Vector('orchestrator-input-undecryptable', "a run whose input fails to decrypt fails with a RuntimeDecryptionError", deliveryStart());
     read(v, {}, [event('run_created', { workflowName: WORKFLOW, input: encrypted }, T0), runStarted()]);
+    v.pass('replay');
     await failed(v, 2, 2);
     v.write(DECRYPT_SOURCE);
   }
@@ -4778,6 +5070,7 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
     const v = new Vector('orchestrator-result-undecryptable', "a run whose step result fails to decrypt fails with a RuntimeDecryptionError", deliveryStart());
     const completed = event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: encrypted }, T0 + 80, ids[0]);
     read(v, {}, [runCreated(), runStarted(), stepCreated(ids[0]), stepStarted(ids[0], T0 + 70), completed], 4);
+    v.pass('replay');
     await failed(v, 5, 4);
     v.write(DECRYPT_SOURCE);
   }
@@ -4793,12 +5086,14 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
     v.replay(activation());
     v.command(schedule(), scheduled(s));
     v.replayed({ type: 'suspended' });
+    v.boundary();
     writeOutcome(v, newEvent('step_started', { stepName: STEP, attempt: 2 }, s), 3, 3);
     const error = b64('devl' + await stepErrorText(failure));
     writeOutcome(v, newEvent('step_retrying', { stepName: STEP, attempt: 2, error, retryAfter: NOW + 1000, creatorMessageId: MSG }, s), 4, 4);
     const { idempotencyKey, ...retained } = stepOpts(s);
     const handoff = queueCall({ runId: RUN_ID, runSpecVersion: 9, stepId: s, stepName: STEP, stepAttempt: 3, stepCreatedEventId: creation.eventId, stepInput: { input: encrypted }, runContext: runContext(run()) }, { idempotencyKey, ...delayUntil(NOW + 1000), ...retained });
     queued(v, v.calls(handoff));
+    v.pass();
     v.done({ type: 'ack' }).write(`${INLINE_SOURCE}; runtime/spec9/step-executor.js > executeStep (hydrateStepArguments); serialization/encryption.js > decrypt`);
   }
 }
@@ -4948,8 +5243,8 @@ for (const [file, title, answersRun] of [
     v.command(schedule(), scheduled(ids[0]));
     v.replayed({ type: 'suspended' });
     const [b] = v.calls(call.batch([newEvent('step_created', { ...stepCreatedData(), creatorMessageId: 'msg_2' }, ids[0])], 2, 2));
-    v.answer(b, err('in_band_superseded', 'stale'));
-    v.done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded', memory: {} }).write(`${NOOP} > forgetConsumedPosition`);
+    v.answer(b, err('in_band_superseded', 'in-band count 2 is behind 3'));
+    v.done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded:in-band count 2 is behind 3' }).write(`${NOOP} > forgetConsumedPosition`);
   }
   // A redelivery sends again a step's message whose creation is young, and
   // leaves alone one past the age bound, once per invocation.

@@ -147,7 +147,8 @@
         "err": {
           "code": "invalid_argument",
           "message": "rate_created can only be written to a run stamped at spec version 10 or later",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 400
         }
       }
     },
@@ -291,7 +292,8 @@
         "err": {
           "code": "invalid_argument",
           "message": "rate_created is written only by the run's orchestrator (in-band)",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 400
         }
       }
     },
@@ -323,7 +325,8 @@
         "err": {
           "code": "invalid_argument",
           "message": "rate_failed is written only by the World",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 400
         }
       }
     },
@@ -356,7 +359,8 @@
         "err": {
           "code": "invalid_argument",
           "message": "rate limit key must be a non-empty string",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 400
         }
       }
     },

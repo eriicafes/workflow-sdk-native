@@ -372,7 +372,10 @@
           "code": "conflict",
           "message": "In-band write on run wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX expected seqInBand 2, but the run is at 3. Another orchestrator wrote in-band events this one has not seen; stop writing and redeliver.",
           "sentinel": "in_band_superseded",
-          "name": "InBandSupersededError"
+          "name": "InBandSupersededError",
+          "seq": 5,
+          "seqInBand": 3,
+          "status": 412
         }
       }
     },

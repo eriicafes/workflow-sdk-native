@@ -85,7 +85,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -216,6 +217,17 @@
                 "resolveData": "none"
               }
             }
+          },
+          {
+            "type": "worldCall",
+            "id": 5,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
+              }
+            }
           }
         ]
       }
@@ -239,28 +251,7 @@
                 }
               }
             }
-          }
-        ]
-      },
-      "turn": {
-        "actions": [
-          {
-            "type": "worldCall",
-            "id": 5,
-            "call": {
-              "method": "events.list",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "feed": {
-        "now": 1742984115076,
-        "answers": [
+          },
           {
             "type": "worldResult",
             "id": 5,
@@ -418,6 +409,16 @@
             ],
             "logs": [
               {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 3,
+                  "executionMode": "replay"
+                }
+              },
+              {
                 "level": "warn",
                 "message": "Workflow replay diverged; replaying again from a fresh load before declaring the event log corrupted",
                 "attributes": {
@@ -438,6 +439,16 @@
                   "hasHookInput": false,
                   "hasWaitContinuation": false,
                   "errorMessage": "Replay could not consume event: eventType=step_created, correlationId=step_01JQ8Z5K3M6G4WXDR51YHYTE1C, eventId=evnt_01JQ8Z5K3M0000000000000021. pending at this id: none. consumer: index=2, length=3, parked=0, lastConsumed=evnt_01JQ8Z5K3M0000000000000023\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 2,
+                  "eventCount": 2,
+                  "executionMode": "replay"
                 }
               }
             ]

@@ -29,8 +29,7 @@ use crate::protocol::event::{
     RateAcquiredData, RateCreatedData,
 };
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::DeliveryOutcome;
-use crate::protocol::worker::{CommandReply, ErrorClass};
+use crate::protocol::worker::{CommandReply, DeliveryOutcome, ErrorClass, LogLevel, LogRecord};
 use crate::protocol::world::{
     LockHandoff, LockTickRef, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
@@ -71,11 +70,26 @@ pub(super) enum CallWrite {
     Release(String, LockReleasedData),
 }
 
-/// The writes of a pass's calls, made one at a time.
+/// What a refused call write leaves.
+enum Refused {
+    /// The delivery ends, or goes on with this.
+    Ends(Box<Action>),
+    /// The World holds no slot for a release.
+    Release(Box<WorldError>),
+}
+
+/// The writes of a pass's calls, made one at a time, but for the rate limit
+/// calls a World takes in one batch.
 pub(super) struct CallWrites {
     pub(super) pass: Box<Pass>,
     pub(super) writes: Vec<CallWrite>,
     pub(super) next: usize,
+    /// How many of them, from the next on, are on the wire in one batch.
+    pub(super) sent: usize,
+    /// The rate limit calls to write again, in the next batch.
+    pub(super) again: Vec<CallWrite>,
+    /// How many times each rate limit call was written again.
+    pub(super) resends: super::HashMap<String, u32>,
     /// A write settled a call, so the workflow replays again.
     pub(super) settled: bool,
 }
@@ -285,15 +299,52 @@ impl OrchestratorDelivery {
                 pass: Box::new(pass),
                 writes,
                 next: 0,
+                sent: 1,
+                again: Vec::new(),
+                resends: super::HashMap::new(),
                 settled,
             },
         )
     }
 
+    /// The rate limit calls of `writes` from the next on, which go out in one
+    /// batch.
+    fn rates_beside(&self, writes: &CallWrites) -> usize {
+        if !self.batches_rates() {
+            return 1;
+        }
+        writes.writes[writes.next.min(writes.writes.len())..]
+            .iter()
+            .take_while(|write| matches!(write, CallWrite::Rate(..)))
+            .take(super::MAX_BATCH_EVENTS)
+            .count()
+            .max(1)
+    }
+
     /// Makes the next call write, or goes on once none is left: the
     /// workflow replays again over a call the World settled, and otherwise
     /// the pass's steps and waits are written.
-    fn write_calls(&mut self, now: Timestamp, writes: CallWrites) -> Action {
+    fn write_calls(&mut self, now: Timestamp, mut writes: CallWrites) -> Action {
+        writes.sent = self.rates_beside(&writes);
+        if writes.sent > 1 {
+            let calls: Vec<(String, RateCreatedData)> = writes.writes[writes.next..][..writes.sent]
+                .iter()
+                .filter_map(|write| match write {
+                    CallWrite::Rate(id, data) => Some((id.clone(), data.clone())),
+                    _ => None,
+                })
+                .collect();
+            let events = calls
+                .into_iter()
+                .map(|(id, data)| {
+                    let mut event = self.new_event(EventKind::RateCreated(data), id, now);
+                    event.spec_version = SPEC_VERSION_RATE_LIMITS;
+                    event
+                })
+                .collect();
+            self.state = State::WriteCalls(Box::new(writes));
+            return Action::Effects(vec![self.create_batch(events)]);
+        }
         let Some(write) = writes.writes.get(writes.next) else {
             if writes.settled {
                 // The workflow takes the settled calls in this delivery; the
@@ -333,13 +384,66 @@ impl OrchestratorDelivery {
         Action::Effects(vec![self.create_event(event)])
     }
 
-    /// Takes the result of a call write.
-    pub(super) fn call_written(
+    /// Takes the result of a call write, or of a batch of them. A rate limit
+    /// call the World refused before deciding it goes out again in the next
+    /// batch.
+    pub(super) fn calls_written(
         &mut self,
         now: Timestamp,
         mut writes: CallWrites,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
+        if writes.sent == 1 {
+            return match self.call_written(now, &mut writes, result) {
+                Ok(()) => self.write_calls(now, writes),
+                Err(Refused::Ends(action)) => *action,
+                Err(Refused::Release(error)) => {
+                    self.state = State::ReleaseRefused {
+                        writes: Box::new(writes),
+                        error,
+                    };
+                    Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
+                        run_id: self.message.run_id.clone(),
+                        resolve_data: ResolveData::None,
+                    })])
+                }
+            };
+        }
+        let results = match self.take_batch(now, result) {
+            Ok(results) => results,
+            Err(action) => return action,
+        };
+        for result in results {
+            if let Err(error) = &result
+                && let CallWrite::Rate(id, _) = &writes.writes[writes.next]
+                && let resends = writes.resends.get(id).copied().unwrap_or_default()
+                && let Some(resends) = self.resends_rate("rate_created", id, error, resends)
+            {
+                writes.resends.insert(id.clone(), resends);
+                let write = writes.writes.remove(writes.next);
+                writes.again.push(write);
+                continue;
+            }
+            let result = result.map(|result| WorldResult::Event(Box::new(result)));
+            match self.call_written(now, &mut writes, Some(result)) {
+                Ok(()) => {}
+                Err(Refused::Ends(action)) => return *action,
+                Err(Refused::Release(_)) => unreachable!("a batch writes rate limit calls"),
+            }
+        }
+        let again = std::mem::take(&mut writes.again);
+        writes.writes.splice(writes.next..writes.next, again);
+        self.write_calls(now, writes)
+    }
+
+    /// Takes the result of the next of `writes`.
+    fn call_written(
+        &mut self,
+        now: Timestamp,
+        writes: &mut CallWrites,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Result<(), Refused> {
+        let ends = |action| Err(Refused::Ends(Box::new(action)));
         let write = &writes.writes[writes.next];
         writes.next += 1;
         match result {
@@ -356,9 +460,9 @@ impl OrchestratorDelivery {
                     EventKind::RateCreated(_) => {}
                     _ => writes.settled = true,
                 }
-                self.write_calls(now, writes)
+                Ok(())
             }
-            Some(Ok(_)) | None => retry("events.create returned no event"),
+            Some(Ok(_)) | None => ends(retry("events.create returned no event")),
             Some(Err(error)) => {
                 let refusal = match write {
                     _ if error.sentinel == ENTITY_CONFLICT => None,
@@ -382,14 +486,7 @@ impl OrchestratorDelivery {
                     )),
                     // A release after the run ended has nothing left to do.
                     CallWrite::Release(..) if error.sentinel == LOCK_NOT_HELD => {
-                        self.state = State::ReleaseRefused {
-                            writes: Box::new(writes),
-                            error: Box::new(error),
-                        };
-                        return Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
-                            run_id: self.message.run_id.clone(),
-                            resolve_data: ResolveData::None,
-                        })]);
+                        return Err(Refused::Release(Box::new(error)));
                     }
                     CallWrite::Lock(..) if validation_failure(&error) || lock_refusal(&error) => {
                         Some(self.lock_refused("call", &error))
@@ -399,12 +496,12 @@ impl OrchestratorDelivery {
                     {
                         Some(self.lock_refused("release", &error))
                     }
-                    _ => return self.refused(now, "events.create", &error),
+                    _ => return ends(self.refused(now, "events.create", &error)),
                 };
                 match refusal {
                     // Another delivery recorded it.
-                    None => self.write_calls(now, writes),
-                    Some(error) => self.fail_run(Some(now), error, USER_ERROR),
+                    None => Ok(()),
+                    Some(error) => ends(self.fail_run(Some(now), error, USER_ERROR)),
                 }
             }
         }
@@ -450,13 +547,24 @@ impl OrchestratorDelivery {
 
     /// Claims the slot of a waiting rate limit call whose slot came.
     pub(super) fn claim_rate(&mut self, id: &str, created_slot: u64, now: Timestamp) -> WorldCall {
+        let event = self.rate_claim(id, created_slot, now);
+        self.create_event(event)
+    }
+
+    /// The event that claims the slot of a waiting rate limit call.
+    pub(super) fn rate_claim(
+        &mut self,
+        id: &str,
+        created_slot: u64,
+        now: Timestamp,
+    ) -> super::NewEvent {
         let kind = EventKind::RateAcquired(RateAcquiredData {
             created_slot: Some(created_slot),
             ..Default::default()
         });
         let mut event = self.new_event(kind, id.to_owned(), now);
         event.spec_version = SPEC_VERSION_RATE_LIMITS;
-        self.create_event(event)
+        event
     }
 
     /// Asks the World again for a waiting lock call's slot.
@@ -482,7 +590,7 @@ impl OrchestratorDelivery {
         now: Timestamp,
     ) -> Option<Timestamp> {
         self.take_handoffs(&error.lock_handoffs);
-        self.take_tick(error.lock_tick.as_deref());
+        self.take_tick(error.lock_tick.as_deref(), id);
         if error.retry_at.is_none() && error.lock_tick.is_some() {
             self.lock_not_before.insert(id.to_owned(), None);
             return None;
@@ -521,32 +629,39 @@ impl OrchestratorDelivery {
     }
 
     /// Notes a lock tick a World's answer named, to arm before the delivery
-    /// ends, when the World runs ticks.
-    pub(super) fn take_tick(&mut self, tick: Option<&LockTickRef>) {
+    /// ends, when the World runs ticks. Every answer that names one arms it:
+    /// the queue collapses the sends for one tick and grid point.
+    pub(super) fn take_tick(&mut self, tick: Option<&LockTickRef>, correlation_id: &str) {
         let Some(tick) = tick else {
             return;
         };
         if !self.start.capabilities().lock_ticks || !lock_tick::valid(tick) {
             return;
         }
-        let tick = LockTickRef {
-            id: tick.id.clone(),
-            at: lock_tick::grid_time(tick.at),
-        };
-        if !self.lock_tick_arms.contains(&tick) {
-            self.lock_tick_arms.push(tick);
-        }
+        self.lock_tick_arms
+            .push((tick.clone(), correlation_id.to_owned()));
     }
 
     /// What the delivery owes before it ends with `outcome`, however it
-    /// ends: the wakes of the runs its writes handed lock slots to, and the
-    /// lock ticks its answers named. `None` when it owes nothing.
+    /// ends: the wakes of the runs its writes handed lock slots to, the
+    /// lock ticks its answers named and, when the fence refused it or its
+    /// run-ahead stopped, the messages its writes still owe. `None` when it
+    /// owes nothing.
     pub(crate) fn owed_sends(
         &mut self,
         now: Timestamp,
         outcome: &DeliveryOutcome,
     ) -> Option<Action> {
-        if self.lock_wakes.is_empty() && self.lock_tick_arms.is_empty() {
+        let messages = if std::mem::take(&mut self.send_owed) {
+            self.unsent_messages(now)
+        } else {
+            Vec::new()
+        };
+        if !self.confirms()
+            && self.lock_wakes.is_empty()
+            && self.lock_tick_arms.is_empty()
+            && messages.is_empty()
+        {
             return None;
         }
         let mut calls: Vec<WorldCall> = std::mem::take(&mut self.lock_wakes)
@@ -556,33 +671,75 @@ impl OrchestratorDelivery {
         let wakes = calls.len();
         let prefix = delivery_prefix(&self.start);
         let deployment = &self.start.deployment_id;
-        calls.extend(
-            std::mem::take(&mut self.lock_tick_arms)
-                .into_iter()
-                .map(|tick| lock_tick::arm_call(prefix, &tick.id, deployment, tick.at, now)),
-        );
+        let ticks = std::mem::take(&mut self.lock_tick_arms);
+        calls.extend(ticks.iter().map(|(tick, _)| {
+            let at = lock_tick::grid_time(tick.at);
+            lock_tick::arm_call(prefix, &tick.id, deployment, at, now)
+        }));
+        calls.extend(messages);
+        calls.extend(self.take_confirmed());
         self.state = State::LockWakes {
             outcome: outcome.clone(),
             wakes,
+            ticks,
         };
         Some(Action::Effects(calls))
+    }
+
+    /// The messages the delivery's own writes still owe, as the SDK's
+    /// `sendOwedMessages` sends them: those of its background steps, and the
+    /// timers of the waits it owns.
+    pub(super) fn unsent_messages(&mut self, now: Timestamp) -> Vec<WorldCall> {
+        if self.run.is_none() || self.log.events.is_empty() {
+            return Vec::new();
+        }
+        let mut calls = self.step_messages(now);
+        calls.extend(self.arm_timers(now));
+        calls
     }
 
     /// Takes the results of the owed sends: a wake that fails is let go, as
     /// the waiter's backstop finds its slot, but a tick that fails to arm
     /// fails the delivery, since waiters answered without a retry time have
-    /// no other timer. Its redelivery asks the World again and arms again.
+    /// no other timer, and so does a message its writes owe. Its redelivery
+    /// asks the World again and sends again.
     pub(super) fn owed_sent(
-        &self,
+        &mut self,
         outcome: DeliveryOutcome,
         wakes: usize,
+        ticks: Vec<(LockTickRef, String)>,
         results: Vec<Result<WorldResult, WorldError>>,
     ) -> Action {
+        for ((tick, correlation_id), result) in ticks.into_iter().zip(&results[wakes..]) {
+            if let Err(error) = result {
+                let record = LogRecord::new(
+                    LogLevel::Warn,
+                    "Could not arm a lock tick; the delivery will be retried to arm it again",
+                )
+                .with("workflowRunId", self.message.run_id.0.clone())
+                .with("correlationId", correlation_id)
+                .with("lockTickId", tick.id)
+                .with("lockTickAt", tick.at.0)
+                .with("error", error.message.clone());
+                self.log(record);
+            }
+        }
         if matches!(outcome, DeliveryOutcome::Retry { .. }) {
             return Action::Done(outcome);
         }
-        match results.into_iter().skip(wakes).find_map(Result::err) {
-            Some(error) => crate::delivery::retry_call("queue.queue", &error),
+        let failed = results
+            .into_iter()
+            .skip(wakes)
+            .find_map(|result| match result {
+                Ok(WorldResult::QueuedBatch(items)) => items
+                    .into_iter()
+                    .find_map(Result::err)
+                    .map(|error| ("queue.queueBatch", error)),
+                Ok(_) => None,
+                Err(error) => Some(("queue.queue", error)),
+            });
+        match failed {
+            Some((call, error)) => crate::delivery::retry_call(call, &error),
             None => Action::Done(outcome),
         }
     }
@@ -910,7 +1067,7 @@ pub(crate) fn lost_lock_at_retry(
         }
         let creation = match &event.kind {
             EventKind::StepCreated(_) => true,
-            EventKind::StepStarted(data) => data.input.is_some(),
+            EventKind::StepStarted(data) => data.creates_step(),
             _ => false,
         };
         if held_at_creation.is_none() && creation {

@@ -86,7 +86,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -243,8 +244,12 @@
         "answers": [
           {
             "type": "events",
-            "eventIds": [
-              "evnt_01JQ8Z5K3M0000000000000094"
+            "events": [
+              {
+                "eventId": "evnt_01JQ8Z5K3M0000000000000094",
+                "eventType": "step_completed",
+                "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+              }
             ]
           }
         ]
@@ -260,7 +265,8 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "pagination": {
                   "cursor": "c1"
-                }
+                },
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -285,6 +291,10 @@
       "turn": {
         "actions": [
           {
+            "type": "cancelCall",
+            "id": 6
+          },
+          {
             "type": "worldCall",
             "id": 8,
             "call": {
@@ -293,7 +303,8 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "pagination": {
                   "cursor": "c1"
-                }
+                },
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -318,6 +329,10 @@
       "turn": {
         "actions": [
           {
+            "type": "cancelCall",
+            "id": 8
+          },
+          {
             "type": "worldCall",
             "id": 10,
             "call": {
@@ -326,7 +341,8 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "pagination": {
                   "cursor": "c1"
-                }
+                },
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -351,10 +367,20 @@
       "turn": {
         "actions": [
           {
+            "type": "cancelCall",
+            "id": 10
+          },
+          {
             "type": "done",
             "outcome": {
               "type": "retry",
-              "message": "Incremental event log read did not answer within 20000ms (attempt 3 of 3)"
+              "message": "Incremental event log read did not answer within 20000ms (attempt 3 of 3)",
+              "error": {
+                "code": "deadline_exceeded",
+                "message": "Incremental event log read did not answer within 20000ms (attempt 3 of 3)",
+                "sentinel": "TIMEOUT",
+                "name": "WorkflowWorldError"
+              }
             },
             "lingered": {
               "wait": 0,
@@ -362,6 +388,16 @@
               "hook": 0
             },
             "logs": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 3,
+                  "executionMode": "replay"
+                }
+              },
               {
                 "level": "warn",
                 "message": "Event log read timed out",

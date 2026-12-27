@@ -62,6 +62,16 @@ pub enum SandboxResult {
     Suspended {
         /// The operations it holds open, in the order it made them.
         operations: Vec<SandboxOperation>,
+        /// Its open hooks, as the engine's `openHooks` lists them. Unset,
+        /// the engine can't tell what the workflow waits on, and the core
+        /// takes every open hook as one it may wait on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        open_hooks: Option<Vec<OpenHook>>,
+        /// The workflow read the clock in this replay, as the engine's
+        /// `clockReads` counts: what it does next may hang on the time of
+        /// the last event it took.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        read_clock: bool,
     },
     /// It returned.
     Completed {
@@ -107,6 +117,26 @@ pub enum SandboxResult {
         /// `live_checkout_miss` for a parked live VM another delivery took.
         reason: String,
     },
+}
+
+/// A hook a workflow on a sandboxed engine holds open.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct OpenHook {
+    /// The hook's ID.
+    pub correlation_id: String,
+    /// The hook's token.
+    pub token: String,
+    /// The workflow waits on the hook's next payload.
+    #[serde(default)]
+    pub observed: bool,
+    /// The SDK made the hook for itself.
+    #[serde(default)]
+    pub is_system: bool,
+    /// The workflow disposed of it.
+    #[serde(default)]
+    pub disposed: bool,
 }
 
 /// One operation a sandboxed engine's workflow holds open, as the Workflow

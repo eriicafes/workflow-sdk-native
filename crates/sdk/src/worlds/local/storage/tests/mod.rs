@@ -658,9 +658,13 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
                     session.command(command).unwrap();
                 }
                 Answer::Replayed {
-                    result: ReplayResult::Suspended,
+                    result: ReplayResult::Suspended {
+                        observed_hooks: None,
+                    },
                 }
             }
+            // The World answers a read before its deadline.
+            Action::Timer { .. } => continue,
             Action::Done { outcome, .. } => break outcome,
             other => panic!("unexpected {other:?}"),
         };

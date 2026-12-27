@@ -405,6 +405,16 @@ impl OrchestratorDelivery {
         self.log.positions()
     }
 
+    /// Whether the delivery's next load of the run reads its log whole,
+    /// with no checkpoint looked for first.
+    pub(super) fn reads_whole_log(&self) -> bool {
+        let looks = self.start.quickjs.is_some()
+            && !self.checkpoint.setup_done
+            && !self.checkpoint.off
+            && self.message.run_input.is_none();
+        !looks && self.log.base.is_none()
+    }
+
     /// Looks for a checkpoint to restore from as the delivery sets the run
     /// up, as the SDK's delivery does before it reads the whole log: the
     /// heap the process holds parked, else the snapshot the World stores
@@ -492,7 +502,7 @@ impl OrchestratorDelivery {
             || self.checkpoint.off
             || self.checkpoint.probed.is_some()
             || self.checkpoint.restore.is_some()
-            || self.sandbox_booted
+            || (self.sandbox_booted && !self.restart)
         {
             return None;
         }
@@ -731,6 +741,20 @@ impl OrchestratorDelivery {
         self.log = Log0::default();
     }
 
+    /// Looks for a checkpoint again, as a new delivery does: this one starts
+    /// over in place.
+    pub(super) fn look_again(&mut self) {
+        if self.checkpoint.off {
+            return;
+        }
+        self.checkpoint.setup_done = false;
+        self.checkpoint.looked_after_load = false;
+        self.checkpoint.probed = None;
+        self.checkpoint.restore = None;
+        self.checkpoint.restored = None;
+        self.log = Log0::default();
+    }
+
     /// Before the workflow boots: whether to look for the run's stored
     /// snapshot first, or, when the log is a checkpoint's tail and the boot
     /// can't restore from it, to read the whole log.
@@ -787,7 +811,7 @@ impl OrchestratorDelivery {
         result: SandboxResult,
     ) -> Result<Action, SandboxResult> {
         let operations = match &result {
-            SandboxResult::Suspended { operations }
+            SandboxResult::Suspended { operations, .. }
             | SandboxResult::Completed { operations, .. }
             | SandboxResult::Failed { operations, .. } => operations,
             SandboxResult::Diverged { .. } | SandboxResult::Unrestored { .. } => {
@@ -991,7 +1015,7 @@ impl OrchestratorDelivery {
         if self.log.restored == 0 {
             return false;
         }
-        let SandboxResult::Suspended { operations } = result else {
+        let SandboxResult::Suspended { operations, .. } = result else {
             return false;
         };
         let held = |id: &str| {
@@ -1076,7 +1100,7 @@ impl OrchestratorDelivery {
     ) -> Option<Action> {
         // The outcomes the workflow took ahead of their write hold the
         // positions the World gave them.
-        self.rename_ahead();
+        self.rename_taken();
         if self.checkpoint.fed_final || !self.start.optimizations.retains_workflow() {
             return None;
         }
@@ -1100,7 +1124,7 @@ impl OrchestratorDelivery {
     pub(super) fn final_fed(&mut self, result: &SandboxResult) -> Option<Action> {
         let outcome = self.checkpoint.final_feed.take()?;
         let moved_on = match result {
-            SandboxResult::Suspended { operations } => operations
+            SandboxResult::Suspended { operations, .. } => operations
                 .iter()
                 .any(|operation| !operation.has_created_event()),
             SandboxResult::Completed { .. } | SandboxResult::Failed { .. } => true,
@@ -1150,7 +1174,7 @@ impl OrchestratorDelivery {
         // unbuffered.
         ((persist || park)
             && !self.unseen_events
-            && self.ahead.is_empty()
+            && !self.channel_busy()
             && self.unconfirmed.is_empty()
             && !settings.oversized
             && self.log.cursor.is_some())
@@ -1227,7 +1251,7 @@ impl OrchestratorDelivery {
             done.below_threshold =
                 Some(restored != Some(CheckpointSource::Storage) && total < threshold);
         }
-        self.rename_ahead();
+        self.rename_taken();
         if let Some((persist, park)) = self.capture_plan()
             && let Some(cursor) = self.log.cursor.clone()
         {

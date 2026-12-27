@@ -18,14 +18,17 @@ pub(crate) mod aborts;
 mod ahead;
 mod checkpoint;
 mod children;
+mod conflicts;
 mod consumed;
 mod engine;
+mod fanout;
 mod first;
 mod hooks;
 mod inline;
 mod latency;
 mod linger;
 pub(crate) mod locks;
+mod rates;
 mod replay;
 mod sandbox;
 mod timers;
@@ -88,6 +91,9 @@ const MAX_REPORTED_DIVERGENCE_EVENT_IDS: usize = 8;
 /// How long an orchestrator whose in-band write the World refused waits for its
 /// message again: long enough for the orchestrator that wrote first to finish.
 pub const FENCE_REFUSAL_REDELIVERY: Millis = Millis(1000);
+/// How many refusals of a run in a row are warned of, as the Workflow SDK's
+/// `REPEATED_FENCE_REFUSAL_WARN_THRESHOLD`.
+const REPEATED_FENCE_REFUSALS: u32 = 3;
 /// How long a delivery may spend on everything but inline steps before it
 /// gives up, unless the host sets a time between [`MIN_REPLAY_TIMEOUT`] and
 /// [`MAX_REPLAY_TIMEOUT`].
@@ -255,8 +261,6 @@ pub(crate) struct OrchestratorDelivery {
     sandbox_booted: bool,
     /// The checkpoints of the run's workflow on its sandboxed engine.
     checkpoint: checkpoint::Checkpoints,
-    /// The mark of the write in flight, whose answer must echo it.
-    mark_sent: Option<u64>,
     /// The World answered a marked write without its mark, as the SDK's
     /// `disableRunAheadLiveOrderFor` records: no write carries one after.
     live_order_disabled: bool,
@@ -278,6 +282,11 @@ pub(crate) struct OrchestratorDelivery {
     batch_resume: Option<(crate::resume::Tracking, Vec<StepId>)>,
     /// The steps whose messages the delivery queued.
     queued: HashSet<String>,
+    /// On a sandboxed engine, the steps the delivery declared, by ID, with
+    /// their names.
+    declared_steps: HashMap<String, String>,
+    /// The step creations the World refused with a conflict.
+    conflicts: conflicts::Conflicts,
     /// The waits whose timers the delivery queued.
     armed: HashSet<String>,
     /// The chains whose waits the delivery completed, by creator message.
@@ -294,10 +303,6 @@ pub(crate) struct OrchestratorDelivery {
     /// The inline attempts whose start is written, which the host starts
     /// next.
     starting: Vec<InlineRun>,
-    /// The run-ahead stopped on the answer of the write that started the
-    /// attempts in `starting`: as the SDK's stop rejects that write, they
-    /// don't run, and the fresh load finds them open.
-    drop_starting: bool,
     /// The inline attempts the host runs.
     running: Vec<InlineRun>,
     /// How many inline attempts returned that the delivery has not taken
@@ -306,19 +311,46 @@ pub(crate) struct OrchestratorDelivery {
     /// The inline attempts that returned, whose outcomes the delivery writes
     /// before it replays.
     outcomes: VecDeque<(InlineRun, StepOutcome)>,
-    /// The outcomes the workflow took before they were written, which the
-    /// delivery's next write carries first (see `ahead`).
-    ahead: Vec<ahead::Ahead>,
-    /// How the write in flight carries `ahead`, when it does.
-    ahead_sent: Option<ahead::Carried>,
-    /// The call `ahead`'s outcomes, written alone, go before.
-    after_ahead: Option<WorldCall>,
-    /// The provisional IDs of outcomes the workflow took ahead of their
-    /// write, with the IDs the World gave them.
-    ahead_ids: Vec<(EventId, EventId)>,
+    /// The writes the workflow went on ahead of (see `ahead`).
+    channel: ahead::Channel,
+    /// What the last boundary the workflow suspended at observed, when its
+    /// inline steps run ahead of their outcomes.
+    boundary: Option<Box<ahead::Observation>>,
+    run_ahead_stats: ahead::Stats,
+    /// The workflow on a sandboxed engine read the clock past an event
+    /// written ahead that the World has not committed.
+    clock_ahead: bool,
+    /// The World's failures of the delivery's writes.
+    world_errors: crate::resend::WorldErrors,
+    /// What the delivery sends beside its inline steps.
+    fan_out: fanout::FanOut,
+    /// The fence refused one of the delivery's writes, which ends it.
+    refused_by_fence: bool,
+    /// The delivery ends with its run-ahead stopped a second time.
+    stopped_again: bool,
+    /// The delivery sends the messages its writes owe before it ends.
+    send_owed: bool,
+    /// The records logged so far go to the host now: the delivery goes on
+    /// for long.
+    live_logs: bool,
+    /// The World gave a run-ahead write another slot than the workflow took
+    /// it at, since the workflow last took the log.
+    displaced: bool,
+    /// The IDs the World gave the events the workflow took ahead, by answer,
+    /// until the workflow the host holds has them.
+    renamed: Vec<Vec<(EventId, EventId)>>,
+    /// The steps the delivery created ahead of their commit, and those whose
+    /// creation the World has not committed.
+    created_ahead: HashSet<String>,
+    created_ahead_pending: HashSet<String>,
+    /// The inline steps whose code the host started.
+    entered: HashSet<String>,
+    /// The run-ahead stopped, so the outcomes of the attempts still running
+    /// are not written.
+    writes_stopped: bool,
     /// How the delivery ends once its running inline attempts have returned
     /// and their outcomes are written, while it drains them.
-    draining: Option<DeliveryOutcome>,
+    draining: Option<Then>,
     /// The most events the World lets the run record, as it last said.
     world_max_events: Option<u32>,
     /// The log read stopped at the run's event ceiling.
@@ -327,6 +359,11 @@ pub(crate) struct OrchestratorDelivery {
     /// serialize, so the delivery replays again for the workflow to take
     /// them.
     wrote_attributes: bool,
+    /// The pass created steps or waits, so the delivery reads the log once
+    /// more before it parks.
+    read_before_park: bool,
+    /// The read in flight is that one.
+    parking: bool,
     /// The World held a write the log lacks, so the next pass reads the
     /// log again.
     reload_log: bool,
@@ -343,14 +380,19 @@ pub(crate) struct OrchestratorDelivery {
     batch_attributes: Vec<bool>,
     /// The steps whose `step_started` each event of the batch in flight
     /// writes, by the event's position.
-    batch_starts: Vec<Option<String>>,
+    batch_items: Vec<(&'static str, String)>,
     /// Whether the batch in flight went out as one `events.create`: a lone
     /// event, which the SDK never sends as a batch of one, or any batch on
     /// a World without batches.
     batch_single: bool,
     /// Why the World refused the `step_started` of a step, by step, for
     /// the warning about a body that ran ahead of it.
-    start_refusals: HashMap<String, String>,
+    start_refusals: HashMap<String, WorldError>,
+    /// How long the run waits for the longest backoff of the inline starts
+    /// the World throttled, when it throttled one.
+    throttled: Option<Millis>,
+    /// Reports that an inline start found the run ended.
+    run_gone: bool,
     /// The notice for the parent of the run this delivery ended.
     parent_notice: Option<crate::aside::ParentNotice>,
     /// The waiting lock calls this delivery asked for their slot, and when
@@ -362,7 +404,7 @@ pub(crate) struct OrchestratorDelivery {
     lock_wakes: Vec<QueueInput>,
     /// The ticks the World named, to arm on the lock tick queue, at their
     /// grid points.
-    lock_tick_arms: Vec<crate::protocol::world::LockTickRef>,
+    lock_tick_arms: Vec<(crate::protocol::world::LockTickRef, String)>,
     /// The claims made again of the rate limit slot being claimed, which
     /// the World found too early.
     rate_retries: usize,
@@ -387,6 +429,11 @@ pub(crate) struct OrchestratorDelivery {
     /// The delivery took the turbo path when it began, whatever it did
     /// after.
     turbo_taken: bool,
+    /// The delivery read the run's log again after the World did not find it.
+    history_reloaded: bool,
+    /// The turbo path's `run_started` is written beside the run's first
+    /// steps, and the host has yet to learn that the World answered it.
+    starts_beside: bool,
     /// The age of a first message too old for the turbo path.
     turbo_skipped_message_age_ms: Option<u64>,
     /// Turbo still starts new inline steps' bodies while their creation is
@@ -396,13 +443,27 @@ pub(crate) struct OrchestratorDelivery {
     /// The inline steps whose bodies run while the batch holding their
     /// start is unanswered, until it commits them.
     unconfirmed: HashSet<String>,
+    /// The World refused a write that was sent again after it got no answer:
+    /// the first may have committed.
+    unanswered_write: bool,
     /// What the host logs: the attempts whose outcome was dropped.
     state: State,
+}
+
+/// What a delivery does once its running inline attempts returned.
+pub(crate) enum Then {
+    /// It ends.
+    End(DeliveryOutcome),
+    /// It starts over in place from a fresh load.
+    Restart,
 }
 
 enum State {
     /// Waiting for `runs.get`.
     ReadRun,
+    /// Waiting for the log of a run the World could not read, before the
+    /// `run_started` that creates it.
+    ReadUnseen(Option<WorldError>),
     /// Waiting for a page of the log, and on the first page of the
     /// delivery for the run's key.
     ReadLog { first: bool, key: bool },
@@ -410,6 +471,11 @@ enum State {
     /// with the events of the pages before it, as the SDK's `loadAfter`
     /// reads the log's tail.
     ReadAfter { events: Vec<Event> },
+    /// Waiting for a page of the read for the step creations the World
+    /// refused.
+    ConfirmCreations(conflicts::Confirming),
+    /// Waiting for the messages of the steps that read found created.
+    SendConfirmed,
     /// Waiting for `run_started`.
     StartRun,
     /// Waiting for the `run_started` that creates a run whose `run_created`
@@ -436,6 +502,11 @@ enum State {
     /// Waiting for the timer of a claim the World found too early; `rest`
     /// follow it.
     RearmClaim { rest: Vec<OpenWait> },
+    /// Waiting for the claims of the slots of rate limit calls written in
+    /// one batch.
+    ClaimRates(Box<rates::Claims>),
+    /// Waiting to make claims the World found too early again.
+    RetryClaims(Box<rates::Claims>),
     /// Waiting for a rate limit, lock or attribute write of a pass.
     WriteCalls(Box<locks::CallWrites>),
     /// Waiting for the run, after the World refused a release as not held.
@@ -449,6 +520,9 @@ enum State {
         outcome: DeliveryOutcome,
         /// How many of the sends are wakes; the rest arm lock ticks.
         wakes: usize,
+        /// The ticks the sends after the wakes arm, each with the lock call
+        /// whose answer named it.
+        ticks: Vec<(crate::protocol::world::LockTickRef, String)>,
     },
     /// Waiting for the workflow to yield.
     Replaying,
@@ -473,6 +547,9 @@ enum State {
     QueueSteps,
     /// Waiting for an inline attempt's `step_started`.
     StartInline(Box<InlineRun>),
+    /// Waiting for the creation of the step an inline attempt runs, for its
+    /// input.
+    ReadInlineInput(Box<InlineRun>),
     /// Waiting for the timers queued before the delivery waits on its
     /// inline attempts.
     ArmBeforeAwait,
@@ -485,6 +562,11 @@ enum State {
     /// Waiting for the message that hands a retried inline step to step
     /// deliveries.
     HandOff,
+    /// Waiting for what the delivery sends beside its inline steps.
+    DrainFanOut,
+    /// Waiting for the messages the delivery's writes owe, sent before it
+    /// starts over in place.
+    RestartSends,
     /// Waiting for the timers queued as the delivery ends.
     ArmTimers,
     /// Waiting for the timers queued as the delivery hands its run to the
@@ -542,6 +624,15 @@ enum State {
     RunEnded { error: Box<WorldError> },
     /// Waiting for the run's end.
     End,
+    /// Waiting for the run-ahead writes to be answered, then goes on with
+    /// the boundary the workflow suspended at.
+    DrainBoundary(Box<Pass>),
+    /// Waiting for the run-ahead writes, then for nothing more to run.
+    DrainAfterPass,
+    /// Waiting for the run-ahead writes, then writes the next outcome.
+    DrainOutcomes,
+    /// Waiting for the last write of a stopped run-ahead.
+    DrainStopped,
 }
 
 /// The workflow the SDK holds, from the replay that started it through the
@@ -569,6 +660,12 @@ struct Pass {
     /// A hook of the replay opened the run's start hook.
     start_hook_bound: bool,
     divergence: Option<Divergence>,
+    /// The hooks the workflow waits on the next payload of, where it last
+    /// suspended. `None` when the host can't tell.
+    observed: Option<HashSet<String>>,
+    /// How many of the first queued jobs landed below those the workflow
+    /// took.
+    late: usize,
     /// The events whose jobs the workflow took, in the order it took them.
     taken: Vec<EventId>,
     /// The events of the log the workflow's replies and jobs account for:
@@ -633,6 +730,22 @@ struct Log {
     through: u64,
     /// The fence the first page of the delivery's last read carried.
     fence: Option<crate::protocol::world::EventLogSnapshot>,
+}
+
+/// The spec version `message` names for its run, as the SDK's
+/// `resolveRunSpec` looks for it before it reads the run.
+fn stamped_spec(message: &WorkflowInvokePayload) -> Option<u32> {
+    [
+        message.run_input.as_ref().map(|input| input.spec_version),
+        message
+            .run_context
+            .as_ref()
+            .map(|context| context.spec_version),
+        Some(message.run_spec_version),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|spec| *spec != 0)
 }
 
 impl OrchestratorDelivery {
@@ -724,7 +837,6 @@ impl OrchestratorDelivery {
             sandbox_fed: None,
             sandbox_booted: false,
             checkpoint: checkpoint::Checkpoints::default(),
-            mark_sent: None,
             live_order_disabled: false,
             run_ahead_disabled: false,
             start_conflict_restarted: false,
@@ -736,6 +848,8 @@ impl OrchestratorDelivery {
             ),
             batch_resume: None,
             queued: HashSet::new(),
+            declared_steps: HashMap::new(),
+            conflicts: Default::default(),
             armed: HashSet::new(),
             completed_chains: HashSet::new(),
             wake_up: message.complete_waits.iter().cloned().collect(),
@@ -747,26 +861,41 @@ impl OrchestratorDelivery {
             }),
             inline_queue: VecDeque::new(),
             starting: Vec::new(),
-            drop_starting: false,
             returned_waiting: 0,
             running: Vec::new(),
             outcomes: VecDeque::new(),
-            ahead: Vec::new(),
-            ahead_sent: None,
-            after_ahead: None,
-            ahead_ids: Vec::new(),
+            channel: ahead::Channel::default(),
+            boundary: None,
+            run_ahead_stats: ahead::Stats::default(),
+            clock_ahead: false,
+            fan_out: Default::default(),
+            refused_by_fence: false,
+            stopped_again: false,
+            send_owed: false,
+            live_logs: false,
+            world_errors: Default::default(),
+            displaced: false,
+            renamed: Vec::new(),
+            created_ahead: HashSet::new(),
+            created_ahead_pending: HashSet::new(),
+            entered: HashSet::new(),
+            writes_stopped: false,
             draining: None,
             world_max_events: None,
             stopped_at_limit: false,
             wrote_attributes: false,
+            read_before_park: false,
+            parking: false,
             reload_log: false,
             unseen_events: false,
             budget_spent: 0,
             budget_since: Some(start.now),
             batch_attributes: Vec::new(),
-            batch_starts: Vec::new(),
+            batch_items: Vec::new(),
             batch_single: false,
             start_refusals: HashMap::new(),
+            throttled: None,
+            run_gone: false,
             parent_notice: None,
             lock_not_before: HashMap::new(),
             own_handoffs: HashSet::new(),
@@ -781,9 +910,12 @@ impl OrchestratorDelivery {
             sandbox_batch: None,
             turbo: false,
             turbo_taken: false,
+            starts_beside: false,
+            history_reloaded: false,
             turbo_skipped_message_age_ms: None,
             turbo_optimistic: false,
             unconfirmed: HashSet::new(),
+            unanswered_write: false,
             state: State::ReadRun,
             start,
             message,
@@ -807,18 +939,7 @@ impl OrchestratorDelivery {
             // The spec the message is stamped with, as the SDK's
             // `resolveRunSpec` takes it; unstamped, the run's.
             let message = &machine.message;
-            let stamped = [
-                message.run_input.as_ref().map(|input| input.spec_version),
-                message
-                    .run_context
-                    .as_ref()
-                    .map(|context| context.spec_version),
-                Some(message.run_spec_version),
-            ]
-            .into_iter()
-            .flatten()
-            .find(|spec| *spec != 0);
-            let action = match stamped {
+            let action = match stamped_spec(message) {
                 Some(spec) if spec < SINGLE_ORCHESTRATOR_SPEC => {
                     machine.read_earlier_spec_key(spec)
                 }
@@ -867,11 +988,16 @@ impl OrchestratorDelivery {
     /// `start-conflict-restart`. As the SDK's `restartAfterStartConflict`,
     /// a delivery restarts so once: a later conflict fails the delivery, to
     /// be delivered again, as the SDK throws the conflict.
-    pub(super) fn restart_after_start_conflict(&mut self, error: &WorldError) -> Action {
+    pub(super) fn restart_after_start_conflict(
+        &mut self,
+        now: Timestamp,
+        error: &WorldError,
+    ) -> Action {
         if self.start_conflict_restarted {
             return crate::delivery::retry_call("events.create", error);
         }
         self.start_conflict_restarted = true;
+        self.run_started_at = None;
         self.forget_consumed();
         let mut attributes = vec![
             ("workflowRunId", self.message.run_id.0.clone().into()),
@@ -888,19 +1014,72 @@ impl OrchestratorDelivery {
             "run_started conflicted with an earlier start of the run; continuing in place from a full load",
             attributes,
         );
+        self.attribute("workflow.start_conflict_restart", true);
         self.exit = Some("start-conflict-restart".into());
-        self.read_run()
+        self.restart_in_place(now)
     }
 
-    /// Ends a delivery whose in-band write the fence refused with a counted
-    /// redelivery of its message, as the SDK's exit `superseded`.
-    pub(super) fn superseded(&mut self) -> Action {
-        self.exit = Some("superseded".into());
+    /// Ends a delivery whose in-band write the fence refused with `error`
+    /// with a counted redelivery of its message, once it sent the messages its
+    /// own writes owe, as the SDK's exit `superseded`.
+    pub(super) fn superseded(&mut self, error: &WorldError) -> Action {
         self.forget_consumed();
+        self.refused_by_fence = true;
+        self.send_owed = true;
+        self.info(
+            "Orchestrator write refused by the in-band fence; sending the messages its own writes owe and redelivering the message",
+            vec![
+                ("workflowRunId", self.message.run_id.0.clone().into()),
+                ("loopIteration", self.passes.into()),
+                ("unsentStepMessages", self.unsent_steps().into()),
+                ("expectedSeqInBand", self.in_band.into()),
+            ],
+        );
+        self.attribute("workflow.superseded", true);
+        let refusals = self.fence_refusals();
+        if warns_on_fence_refusal(refusals) {
+            let mut record = LogRecord::new(
+                LogLevel::Warn,
+                "Orchestrator writes of this run keep being refused by the in-band fence",
+            )
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("consecutiveRefusals", refusals)
+            .with("deliveryCount", self.start.meta.delivery_count)
+            .with("expectedSeqInBand", self.in_band);
+            if let Some(seq) = error.seq {
+                record = record.with("refusalSeq", seq);
+            }
+            if let Some(seq) = error.seq_in_band {
+                record = record.with("refusalSeqInBand", seq);
+            }
+            self.log(record);
+            self.attribute("workflow.consecutive_fence_refusals", refusals);
+        }
+        let message: String = error.message.chars().take(200).collect();
+        self.exit = Some(format!("superseded:{message}"));
         self.handoff = false;
         Action::Done(DeliveryOutcome::Redeliver {
             after: FENCE_REFUSAL_REDELIVERY,
         })
+    }
+
+    /// The run's deliveries the fence refused in a row, this one included.
+    fn fence_refusals(&self) -> u32 {
+        self.start.memory.fence_refusals.saturating_add(1)
+    }
+
+    /// The background steps the delivery created whose messages have yet to
+    /// go out.
+    fn unsent_steps(&self) -> usize {
+        inline::log_steps(&self.log.events)
+            .into_iter()
+            .filter(|step| {
+                !step.terminal
+                    && !step.inline
+                    && !self.queued.contains(step.id)
+                    && self.own_creation(step.created_event_id)
+            })
+            .count()
     }
 
     pub(crate) fn run_read(&self) -> Option<&Run> {
@@ -916,32 +1095,46 @@ impl OrchestratorDelivery {
     pub(crate) fn on_effects(
         &mut self,
         now: Timestamp,
-        mut results: Vec<Result<WorldResult, WorldError>>,
+        results: Vec<Result<WorldResult, WorldError>>,
     ) -> Action {
-        if let Some(sent) = self.mark_sent.take() {
-            self.check_consumed_through(sent, &results);
-        }
-        if let Some(carried) = self.ahead_sent.take() {
-            let first = (!results.is_empty()).then(|| results.remove(0));
-            match self.take_ahead(now, carried, first) {
-                Err(action) => return action,
-                Ok(Some(rest)) => results.insert(0, rest),
-                Ok(None) => return Action::Effects(vec![self.call_after_ahead()]),
-            }
-        }
         let mut results = results.into_iter();
         match std::mem::replace(&mut self.state, State::ReadRun) {
             State::ReadRun => match results.next() {
-                Some(Ok(WorldResult::Run(run))) => self.run_found(*run),
+                Some(Ok(WorldResult::Run(run))) => {
+                    let action = self.run_found(*run);
+                    match results.next() {
+                        // The log, read beside the run.
+                        Some(page) if matches!(self.state, State::ReadLog { first: true, .. }) => {
+                            self.on_effects(now, vec![page])
+                        }
+                        _ => action,
+                    }
+                }
                 Some(Err(error)) if self.past_max_deliveries.is_some() => {
                     self.max_deliveries_unwritten("runs.get", &error)
                 }
                 // Resilient start: the run's first message carries what the
                 // World needs to create the run from its run_started.
-                _ if self.message.run_input.is_some() => self.start_resilient(now),
+                // As the SDK, which reads the log beside the run, whatever
+                // that answers.
+                _ if self.message.run_input.is_some() => {
+                    if results.next().is_some() {
+                        return self.start_resilient(now);
+                    }
+                    self.log = Log::default();
+                    self.state = State::ReadUnseen(None);
+                    Action::Effects(vec![self.list_events(None)])
+                }
+                Some(Err(error)) if results.next().is_none() => {
+                    self.log = Log::default();
+                    self.state = State::ReadUnseen(Some(error));
+                    Action::Effects(vec![self.list_events(None)])
+                }
                 Some(Err(error)) => crate::delivery::retry_call("runs.get", &error),
                 _ => retry("runs.get returned no run"),
             },
+            State::ReadUnseen(None) => self.start_resilient(now),
+            State::ReadUnseen(Some(error)) => crate::delivery::retry_call("runs.get", &error),
             State::ReadLog { first, key } => {
                 let page = match results.next() {
                     Some(Ok(WorldResult::Events(page))) => page,
@@ -955,7 +1148,15 @@ impl OrchestratorDelivery {
                     {
                         return self.tail_refused(&error);
                     }
-                    Some(Err(error)) => return crate::delivery::retry_call("events.list", &error),
+                    // A run read a moment ago may not be readable by its log
+                    // yet: the SDK loads it whole once more.
+                    Some(Err(error))
+                        if error.code == WorldErrorCode::NotFound && !self.history_reloaded =>
+                    {
+                        self.history_reloaded = true;
+                        return self.read_log();
+                    }
+                    Some(Err(error)) => return self.setup_call_failed("events.list", &error),
                     _ => return retry("events.list returned no events"),
                 };
                 if key {
@@ -970,6 +1171,15 @@ impl OrchestratorDelivery {
                         }
                         _ => return retry("runs.getEncryptionKey returned no key"),
                     }
+                }
+                if first
+                    && page.snapshot.is_none()
+                    && !page.data.is_empty()
+                    && self.past_max_deliveries.is_none()
+                    && self.log.base.is_none()
+                    && self.checkpoint.tail.is_none()
+                {
+                    return self.fence_snapshot_missing();
                 }
                 if first {
                     self.log.fence = page.snapshot;
@@ -1042,6 +1252,9 @@ impl OrchestratorDelivery {
                     return Action::Effects(vec![self.create_event(event)]);
                 }
                 self.note_replayed_first();
+                if let Some(action) = self.check_admission(false) {
+                    return action;
+                }
                 self.resume_hook(now)
             }
             State::ReadTail => self.tail_checked(now, results.next()),
@@ -1050,14 +1263,14 @@ impl OrchestratorDelivery {
                 // Another delivery started the run: continue from a fresh
                 // read.
                 Some(Err(error)) if error.sentinel == RUN_ALREADY_STARTED => {
-                    self.restart_after_start_conflict(&error)
+                    self.restart_after_start_conflict(now, &error)
                 }
                 Some(Err(error)) if self.start_hook_refused(&error) => {
                     self.ack_refused_start_hook(&error)
                 }
-                Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
-                Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(),
-                Some(Err(error)) => crate::delivery::retry_call("events.create", &error),
+                Some(Err(error)) if run_ended(&error) => self.ended_in_setup(&error),
+                Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(&error),
+                Some(Err(error)) => self.setup_call_failed("events.create", &error),
                 Some(Ok(WorldResult::Event(mut result))) => {
                     // As the SDK does, the run the World answers with
                     // replaces the one read, so its start time is known.
@@ -1066,6 +1279,9 @@ impl OrchestratorDelivery {
                     }
                     self.merge(*result);
                     self.run_started_at = Some(now);
+                    if let Some(action) = self.check_admission(true) {
+                        return action;
+                    }
                     self.resume_hook(now)
                 }
                 result => match self.written(now, result) {
@@ -1081,7 +1297,8 @@ impl OrchestratorDelivery {
             // as any delivery does; a World that answers without the run
             // has it read.
             State::FirstStart => {
-                let started = results.next();
+                // On the turbo path the start is written beside the pass.
+                let started = if self.turbo { None } else { results.next() };
                 self.first_started(now, started, results.next())
             }
             State::ResilientStart => match results.next() {
@@ -1095,15 +1312,19 @@ impl OrchestratorDelivery {
                     self.read_run()
                 }
                 Some(Err(error)) if error.sentinel == RUN_ALREADY_STARTED => {
-                    self.restart_after_start_conflict(&error)
+                    self.restart_after_start_conflict(now, &error)
                 }
                 Some(Err(error)) if self.start_hook_refused(&error) => {
                     self.ack_refused_start_hook(&error)
                 }
-                Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
-                Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(),
-                Some(Err(error)) => crate::delivery::retry_call("events.create", &error),
+                Some(Err(error)) if run_ended(&error) => self.ended_in_setup(&error),
+                Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(&error),
+                Some(Err(error)) => self.setup_call_failed("events.create", &error),
                 None => retry("events.create returned no event"),
+            },
+            State::RestartSends => match self.queued(now, results) {
+                Ok(()) => self.read_restart(),
+                Err(action) => action,
             },
             State::ResumeHook => self.hook_resumed(now, results.next()),
             State::Hop => match self.queued(now, results) {
@@ -1125,7 +1346,10 @@ impl OrchestratorDelivery {
                 Ok(()) => self.wait_until(now, until),
                 Err(action) => action,
             },
-            State::Waiting { .. } | State::RateRetry { .. } | State::Lingering(_) => {
+            State::Waiting { .. }
+            | State::RateRetry { .. }
+            | State::RetryClaims(_)
+            | State::Lingering(_) => {
                 unreachable!("a waiting orchestrator waits for the host")
             }
             State::ArmBeforeLinger(linger) => match self.queued(now, results) {
@@ -1143,13 +1367,16 @@ impl OrchestratorDelivery {
                 Ok(()) => self.complete_waits(now, rest),
                 Err(action) => action,
             },
-            State::WriteCalls(writes) => self.call_written(now, *writes, results.next()),
+            State::ClaimRates(claims) => self.rates_claimed(now, *claims, results.next()),
+            State::WriteCalls(writes) => self.calls_written(now, *writes, results.next()),
             State::ReleaseRefused { writes, error } => {
                 self.release_refused(now, *writes, *error, results.next())
             }
-            State::LockWakes { outcome, wakes } => {
-                self.owed_sent(outcome, wakes, results.collect())
-            }
+            State::LockWakes {
+                outcome,
+                wakes,
+                ticks,
+            } => self.owed_sent(outcome, wakes, ticks, results.collect()),
             State::ArmBeforeDeclare { mut chunks } => {
                 if let Err(action) = self.queued(now, results) {
                     return action;
@@ -1171,6 +1398,11 @@ impl OrchestratorDelivery {
                     return action;
                 }
                 self.confirm_starts();
+                // The inline steps run once the first batch created them,
+                // while the rest are written.
+                if self.create_batch && creates_background_steps(&rest) {
+                    self.create_beside(std::mem::take(&mut rest));
+                }
                 if rest.is_empty() {
                     // The batch held the starts of the pass's new inline
                     // steps.
@@ -1184,16 +1416,31 @@ impl OrchestratorDelivery {
                 self.state = State::Declare { rest };
                 Action::Effects(vec![call])
             }
+            State::ConfirmCreations(confirming) => {
+                self.creations_read(now, confirming, results.next())
+            }
+            State::SendConfirmed => match self.queued(now, results) {
+                Ok(()) => self.queue_steps(now),
+                Err(action) => action,
+            },
             State::QueueSteps => match self.queued(now, results) {
                 Ok(()) => self.next_inline(now),
                 Err(action) => action,
             },
             State::StartInline(run) => self.inline_started(now, *run, results.next()),
+            State::ReadInlineInput(run) => self.inline_input_read(now, *run, results.next()),
             State::ArmBeforeAwait => match self.queued(now, results) {
                 Ok(()) => self.wait_inline(now),
                 Err(action) => action,
             },
             State::AwaitingInline { .. } => unreachable!("inline steps wait for the SDK"),
+            State::DrainBoundary(_)
+            | State::DrainAfterPass
+            | State::DrainOutcomes
+            | State::DrainStopped
+            | State::DrainFanOut => {
+                unreachable!("a draining orchestrator waits for its run-ahead writes")
+            }
             State::InlineOutcome { handoff } => {
                 self.inline_written(now, handoff.map(|message| *message), results.next())
             }
@@ -1575,7 +1822,12 @@ impl OrchestratorDelivery {
         now: Timestamp,
         result: ReplayResult,
     ) -> Result<Action, String> {
-        if matches!(result, ReplayResult::Suspended) {
+        if let ReplayResult::Suspended { observed_hooks } = &result {
+            if let Some(pass) = self.pass.as_mut() {
+                pass.observed = observed_hooks
+                    .as_ref()
+                    .map(|hooks| hooks.iter().map(|hook| hook.0.clone()).collect());
+            }
             match self.next_activation() {
                 Ok(Some(jobs)) => return Ok(Action::Replay(jobs)),
                 Ok(None) => {}
@@ -1584,6 +1836,20 @@ impl OrchestratorDelivery {
                     None => return Err(message),
                 },
             }
+        }
+        // The workflow yielded: the log takes what the World answered
+        // meanwhile.
+        self.take_background(now);
+        if let Some(action) = self.run_ahead_failed(now) {
+            return Ok(action);
+        }
+        // A cancel one of those answers brought in ends the delivery before
+        // it writes what the workflow asked for.
+        if matches!(result, ReplayResult::Suspended { .. })
+            && self.running.is_empty()
+            && let Some(action) = self.run_end_found()
+        {
+            return Ok(action);
         }
         let pass = self
             .pass
@@ -1598,7 +1864,7 @@ impl OrchestratorDelivery {
         }
         // The SDK's replay finds an event no declaration consumed only once
         // the workflow waits; one that returns or throws first ends with it.
-        if matches!(result, ReplayResult::Suspended)
+        if matches!(result, ReplayResult::Suspended { .. })
             && let Some(divergence) = self.unreached(&pass)
         {
             return Ok(self.recover(now, divergence));
@@ -1609,7 +1875,7 @@ impl OrchestratorDelivery {
             *active = true;
         }
         Ok(match result {
-            ReplayResult::Suspended => self.declare(now, pass),
+            ReplayResult::Suspended { .. } => self.declare(now, pass),
             ReplayResult::Completed { output } => {
                 let output = self.wrap(devalue_text(&output));
                 let end = EventKind::RunCompleted(RunCompletedData {
@@ -1679,6 +1945,26 @@ impl OrchestratorDelivery {
         if self.turbo_optimistic && self.holds_more_than_steps(&pass) {
             self.turbo_optimistic = false;
         }
+        let mut seen = self.observe(now, &pass);
+        self.clock_ahead &= self.channel.speculates();
+        if self.clock_ahead && !self.speculative_decisions() {
+            seen.inert = false;
+            seen.clock = true;
+        }
+        self.count_boundary(&seen);
+        // Another writer's event could change what the workflow did here:
+        // nothing it decided is written before the writes it ran ahead of
+        // are answered.
+        if self.drains_writes(now) || (!seen.inert && (self.channel.speculates() || self.displaced))
+        {
+            return self.drain_channel(State::DrainBoundary(Box::new(pass)));
+        }
+        self.declare_boundary(now, pass)
+    }
+
+    /// Records what the workflow declared at a boundary the delivery may
+    /// decide at.
+    fn declare_boundary(&mut self, now: Timestamp, pass: Pass) -> Action {
         if Self::has_hook_writes(&pass) {
             return self.begin_hook_writes(now, pass, None);
         }
@@ -1706,29 +1992,13 @@ impl OrchestratorDelivery {
             .partition(|step| step.input_error.is_some());
         let policies: Vec<InlinePolicy> = steps.iter().map(|step| step.inline).collect();
         let inline = self.plan_inline(now, &policies);
-        // Turbo's optimistic creation, and its fan-out: with no wait and no
-        // step whose arguments failed to serialize, the new inline steps
-        // start while the batch creating them is written, when each allows
-        // retries. A World that runs ahead takes the SDK's speculative
-        // creation instead, which preclaims the starts.
-        let optimistic = self.turbo_optimistic
-            && failed.is_empty()
-            && pass.waits.is_empty()
-            && self.ahead.is_empty()
-            && !(self.start.capabilities().batch_outcome_barrier || self.start.store.is_some())
-            && inline.iter().any(|inline| *inline)
-            && steps
-                .iter()
-                .zip(&inline)
-                .filter(|(_, inline)| **inline)
-                .all(|(step, _)| self.max_retries(&step.name) > 0);
-        // Run-ahead's speculative creation: the outcomes the workflow took
-        // ahead go in the batch creating its next inline steps, whose bodies
-        // start while it is written, as the SDK's `writeCreationAhead`, when
+        // Run-ahead's speculative creation: the batch creating the new inline
+        // steps goes out behind the outcomes the workflow took ahead, and
+        // their bodies start at once, as the SDK's `writeCreationAhead`, when
         // each step allows retries, the batch is one write, and the steps
-        // after the first stay within the run-ahead depth beside the
-        // outcomes it carries.
-        let speculative = !self.ahead.is_empty()
+        // after the first stay within the run-ahead depth.
+        let boundary = self.boundary.take();
+        let speculative = boundary.is_some()
             && !self.start.optimizations.optimistic_inline_start_disabled()
             && self.create_batch
             && failed.is_empty()
@@ -1742,16 +2012,36 @@ impl OrchestratorDelivery {
                 .map(|step| BATCH_EVENT_ALLOWANCE + step.input.0.len())
                 .sum::<usize>()
                 <= MAX_BATCH_BYTES
-            && self.ahead.len() + steps.len() - 1 <= self.run_ahead_depth() as usize
+            && self.within_run_ahead_depth(steps.iter().skip(1).map(|step| step.id.0.as_str()))
             && steps.iter().all(|step| self.max_retries(&step.name) > 0);
+        self.boundary = boundary;
+        // Turbo's optimistic creation, and its fan-out: with no wait and no
+        // step whose arguments failed to serialize, the new inline steps
+        // start while the batch creating them is written, when each allows
+        // retries.
+        let optimistic = !speculative
+            && self.turbo_optimistic
+            && failed.is_empty()
+            && pass.waits.is_empty()
+            && inline.iter().any(|inline| *inline)
+            && steps
+                .iter()
+                .zip(&inline)
+                .filter(|(_, inline)| **inline)
+                .all(|(step, _)| self.max_retries(&step.name) > 0);
         let first_inline = self.inline_queue.len();
         let mut events = Vec::new();
         self.wrote_attributes = !pass.attributes.is_empty() || !failed.is_empty();
+        self.read_before_park |= self.pass_writes(&pass);
         for (id, data) in &pass.attributes {
             let kind = EventKind::AttrSet(data.clone());
             events.push(self.new_event(kind, id.clone(), now));
         }
         for (step, inline) in steps.into_iter().zip(inline) {
+            if self.start.quickjs.is_some() {
+                self.declared_steps
+                    .insert(step.id.0.clone(), step.name.clone());
+            }
             let input = self.wrap_workflow_value(devalue_text(&step.input));
             let workflow_name = self.run().workflow_name.clone();
             let kind = if inline {
@@ -1772,6 +2062,10 @@ impl OrchestratorDelivery {
                     code_started: None,
                     tracking: None,
                     unopened: None,
+                    unread: None,
+                    ahead: None,
+                    wrote_to_run: false,
+                    capped: false,
                 });
                 EventKind::StepStarted(StepStartedData {
                     step_name: step.name.clone(),
@@ -1830,12 +2124,26 @@ impl OrchestratorDelivery {
         pass.steps.clear();
         pass.waits.clear();
         self.pass = Some(pass);
-        let mut chunks = batch_chunks(events, self.batch_limit());
-        if chunks.is_empty() && !self.ahead.is_empty() {
-            // The outcomes the workflow took ahead are written before the
-            // pass's steps run.
-            chunks.push(Vec::new());
+        if speculative {
+            let seen = self.boundary.as_deref().cloned().unwrap_or_default();
+            self.write_ahead(now, events, true, seen);
+            return self.queue_steps(now);
         }
+        let mut chunks = if self.sandboxed() && inline_count > 0 && !optimistic {
+            // The SDK's QuickJS engine writes a pass's steps behind its other
+            // creations when it runs any of them inline.
+            let (steps, others) = events.into_iter().partition(|event| {
+                matches!(
+                    event.kind,
+                    EventKind::StepStarted(_) | EventKind::StepCreated(_)
+                )
+            });
+            let mut chunks = batch_chunks(others, self.batch_limit());
+            chunks.extend(batch_chunks(steps, self.batch_limit()));
+            chunks
+        } else {
+            batch_chunks(events, self.batch_limit())
+        };
         if chunks.is_empty() {
             return self.queue_steps(now);
         }
@@ -1850,8 +2158,8 @@ impl OrchestratorDelivery {
         let chunk = chunks.remove(0);
         let call = self.create_batch(chunk);
         self.state = State::Declare { rest: chunks };
-        let start = if optimistic || speculative {
-            self.start_optimistically(now, first_inline, speculative)
+        let start = if optimistic {
+            self.start_optimistically(now, first_inline)
         } else {
             Vec::new()
         };
@@ -1869,15 +2177,8 @@ impl OrchestratorDelivery {
     /// SDK's turbo starts a body whose creation-bearing start is in flight.
     /// Their outcomes are written once the batch commits them, and dropped
     /// when it does not. A step whose input the state context cannot read
-    /// waits for the batch, as without turbo. Run-ahead's `speculative`
-    /// creation starts the bodies with the starts the batch carries, as the
-    /// SDK's preclaimed starts, where turbo's start optimistically.
-    fn start_optimistically(
-        &mut self,
-        now: Timestamp,
-        first_inline: usize,
-        speculative: bool,
-    ) -> Vec<StepInvocation> {
+    /// waits for the batch, as without turbo.
+    fn start_optimistically(&mut self, now: Timestamp, first_inline: usize) -> Vec<StepInvocation> {
         let queued: Vec<InlineRun> = self.inline_queue.drain(first_inline..).collect();
         let mut start = Vec::new();
         for mut run in queued {
@@ -1890,8 +2191,9 @@ impl OrchestratorDelivery {
                 self.inline_queue.push_back(run);
                 continue;
             }
-            run.preclaimed = speculative;
-            run.optimistic = !speculative;
+            run.preclaimed = false;
+            run.optimistic = true;
+            run.ahead = self.boundary.clone();
             run.code_started = Some(now);
             let mut invocation = self.invocation(&run);
             invocation.started_at = now;
@@ -2010,7 +2312,25 @@ impl OrchestratorDelivery {
     /// redelivery those of steps a delivery that stopped created and may not
     /// have queued; then ends the delivery.
     fn queue_steps(&mut self, now: Timestamp) -> Action {
-        let items: Vec<QueueBatchItem> = self
+        if let Some(read) = self.confirm_creations() {
+            return read;
+        }
+        if !self.inline_queue.is_empty() || !self.starting.is_empty() || !self.running.is_empty() {
+            self.send_beside(now);
+            return self.next_inline(now);
+        }
+        let calls = self.step_messages(now);
+        if calls.is_empty() {
+            return self.next_inline(now);
+        }
+        self.state = State::QueueSteps;
+        Action::Effects(calls)
+    }
+
+    /// Returns the sends of the step messages the delivery owes and has not
+    /// sent, which it takes as sent.
+    fn step_messages(&mut self, now: Timestamp) -> Vec<WorldCall> {
+        let mut items: Vec<QueueBatchItem> = self
             .owed_messages(now)
             .into_iter()
             .filter(|item| {
@@ -2023,9 +2343,8 @@ impl OrchestratorDelivery {
             })
             .collect();
         if items.is_empty() {
-            return self.next_inline(now);
+            return Vec::new();
         }
-        let mut items = items;
         // With no step to run inline to report the resume's time to resume,
         // the first step message carries it on, as the SDK's
         // `resumeTimingForMessage`.
@@ -2036,9 +2355,14 @@ impl OrchestratorDelivery {
         {
             message.hook_resume_timing = Some(timing);
         }
+        self.batch_messages(items)
+    }
+
+    /// Returns the sends of step messages, a batch at a time.
+    fn batch_messages(&self, items: Vec<QueueBatchItem>) -> Vec<WorldCall> {
         let queue_name =
             workflow_queue_name(delivery_prefix(&self.start), &self.run().workflow_name);
-        let calls = items
+        items
             .chunks(QUEUE_BATCH_SIZE)
             .map(|items| {
                 WorldCall::QueueBatch(QueueBatchInput {
@@ -2046,9 +2370,7 @@ impl OrchestratorDelivery {
                     items: items.to_vec(),
                 })
             })
-            .collect();
-        self.state = State::QueueSteps;
-        Action::Effects(calls)
+            .collect()
     }
 
     /// Returns the messages of the steps that run from step deliveries and that
@@ -2062,7 +2384,6 @@ impl OrchestratorDelivery {
     fn owed_messages(&mut self, now: Timestamp) -> Vec<QueueBatchItem> {
         let recovery = self.message.recovery;
         let redelivery = self.passes_resend_gate();
-        let run = self.run();
         let mut sent = Vec::new();
         let mut too_old = Vec::new();
         let items = inline::log_steps(&self.log.events)
@@ -2073,7 +2394,8 @@ impl OrchestratorDelivery {
                 }
                 let own =
                     !step.inline && step.starts == 0 && self.own_creation(step.created_event_id);
-                let resent = if own || self.resend_decided(step.id) {
+                let confirmed = !own && self.conflict_open(step.id);
+                let resent = if own || confirmed || self.resend_decided(step.id) {
                     false
                 } else if recovery {
                     !step.inline || step.retried
@@ -2093,47 +2415,57 @@ impl OrchestratorDelivery {
                     }
                     young == Some(true)
                 };
-                if !own && !resent {
+                if !own && !resent && !confirmed {
                     return None;
                 }
-                if !own && !self.queued.contains(step.id) {
+                if resent && !self.queued.contains(step.id) {
                     sent.push(StepId(step.id.to_owned()));
                 }
                 let attempt = step.starts + 1;
-                Some(QueueBatchItem {
-                    message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
-                        run_id: run.run_id.clone(),
-                        run_spec_version: crate::protocol::SPEC_VERSION,
-                        step_id: Some(StepId(step.id.to_owned())),
-                        step_name: step.name.to_owned(),
-                        step_attempt: (attempt > 1).then_some(attempt),
-                        step_resent: !own,
-                        step_created_at: step.created_at.filter(|_| attempt == 1),
-                        step_created_event_id: Some(step.created_event_id.clone()),
-                        // As the SDK sends them, the messages it sends again
-                        // leave their input to the creation event.
-                        step_input: if own {
-                            carried_input(run, step.input)
-                        } else {
-                            None
-                        },
-                        run_context: Some(run_context(run)),
-                        ..Default::default()
-                    })),
-                    opts: QueueOptions {
-                        deployment_id: run.deployment_id.clone(),
-                        idempotency_key: step_message_key(step.id, step.name),
-                        retention_seconds: Some(step_retention(self.max_retries(step.name))),
-                        spec_version: Some(crate::protocol::SPEC_VERSION),
-                        ..Default::default()
-                    },
-                })
+                Some(self.step_item(StepMessage {
+                    id: step.id,
+                    name: step.name,
+                    attempt,
+                    resent,
+                    created_at: step.created_at,
+                    created_event_id: step.created_event_id,
+                    // As the SDK sends them, the messages it sends again
+                    // leave their input to the creation event.
+                    input: step.input.filter(|_| own),
+                }))
             })
             .collect();
         if redelivery {
             self.note_resends(sent, too_old);
         }
         items
+    }
+
+    /// Returns the message a step runs from.
+    fn step_item(&self, step: StepMessage<'_>) -> QueueBatchItem {
+        let run = self.run();
+        QueueBatchItem {
+            message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+                run_id: run.run_id.clone(),
+                run_spec_version: crate::protocol::SPEC_VERSION,
+                step_id: Some(StepId(step.id.to_owned())),
+                step_name: step.name.to_owned(),
+                step_attempt: (step.attempt > 1).then_some(step.attempt),
+                step_resent: step.resent,
+                step_created_at: step.created_at.filter(|_| step.attempt == 1),
+                step_created_event_id: Some(step.created_event_id.clone()),
+                step_input: step.input.and_then(|input| carried_input(run, Some(input))),
+                run_context: Some(run_context(run)),
+                ..Default::default()
+            })),
+            opts: QueueOptions {
+                deployment_id: run.deployment_id.clone(),
+                idempotency_key: step_message_key(step.id, step.name),
+                retention_seconds: Some(step_retention(self.max_retries(step.name))),
+                spec_version: Some(crate::protocol::SPEC_VERSION),
+                ..Default::default()
+            },
+        }
     }
 
     /// Reports whether this delivery wrote the creation of a step.
@@ -2730,7 +3062,7 @@ impl OrchestratorDelivery {
     /// start's `run_started` answered with: acknowledges a run that ended,
     /// hands an earlier spec's run to its own orchestrator, and otherwise
     /// reads the run's log, with its key on the delivery's first read.
-    fn run_found(&mut self, run: Run) -> Action {
+    pub(super) fn run_found(&mut self, run: Run) -> Action {
         if run.status.is_terminal() {
             self.found_ended();
             return Action::Done(DeliveryOutcome::Ack);
@@ -2835,13 +3167,59 @@ impl OrchestratorDelivery {
             && (error.sentinel == HOOK_CONFLICT || error.sentinel == START_HOOK_ADMISSION_REJECTED)
     }
 
+    /// Checks that the World reserved the token of the start hook the run's
+    /// first message carries, as the SDK's `recordAcceptedStartHookCandidate`
+    /// does before any workflow code runs: a World that ignores the request
+    /// starts an ordinary run, so the run fails. `started` tells the
+    /// delivery's own `run_started` from a run it read.
+    fn check_admission(&mut self, started: bool) -> Option<Action> {
+        let token = &self.message.run_input.as_ref()?.start_hook.as_ref()?.token;
+        let run = self.run.as_ref()?;
+        let admitted = run
+            .start_hook
+            .as_ref()
+            .is_some_and(|hook| hook.token == *token);
+        let run_id = run.run_id.0.clone();
+        let outcome = if admitted { "accepted" } else { "failed" };
+        self.admission(outcome, started);
+        if admitted {
+            return None;
+        }
+        self.attribute("workflow.start_hook.error_code", "WORLD_CONTRACT_ERROR");
+        let mut error = crate::rules::errors::plain_world_error(format!(
+            "Workflow run \"{run_id}\" was started, but the World did not confirm reserving its start Hook token, so the start would not be idempotent. Its code was not run."
+        ));
+        error.sentinel = WORLD_CONTRACT.into();
+        Some(self.setup_call_failed("events.create", &error))
+    }
+
+    /// Records on the delivery's span how the start hook candidate its
+    /// message queued fared.
+    fn admission(&mut self, outcome: &str, started: bool) {
+        self.attribute("workflow.start_hook", true);
+        self.attribute("workflow.start_hook.outcome", outcome);
+        let trigger = if started { "run_started" } else { "run_load" };
+        self.attribute("workflow.start_hook.trigger", trigger);
+    }
+
     /// Acknowledges the queued copy of a start hook candidate the World
     /// refused, logging the refusal as the SDK's
     /// `ackRefusedStartHookCandidate` does: another run owns the token, or
     /// the World will never admit it.
     pub(super) fn ack_refused_start_hook(&mut self, error: &WorldError) -> Action {
         let run_id = self.message.run_id.0.clone();
-        let record = if error.sentinel == HOOK_CONFLICT {
+        let conflict = error.sentinel == HOOK_CONFLICT;
+        self.admission(if conflict { "rejected" } else { "failed" }, true);
+        if let Some(owner) = error.conflicting_run_id.as_ref().filter(|_| conflict) {
+            self.attribute("workflow.start_hook.conflicting_run_id", owner.0.clone());
+        }
+        if !conflict {
+            self.attribute(
+                "workflow.start_hook.error_code",
+                START_HOOK_ADMISSION_REJECTED,
+            );
+        }
+        let record = if conflict {
             let mut record = LogRecord::new(
                 LogLevel::Info,
                 "Start Hook candidate refused: another run owns the token, skipping",
@@ -2878,22 +3256,21 @@ impl OrchestratorDelivery {
     /// `loadAfter` does: only the events after the cursor of the log in
     /// hand, or, with no cursor, the run and its whole log. The read of the
     /// tail runs under the deadline of the SDK's `readWithDeadline`,
-    /// doubling with each of its 3 attempts; one that waits for the
-    /// outcomes written ahead to land gets its deadline once it is sent.
+    /// doubling with each of its 3 attempts.
     pub(super) fn read_after(&mut self) -> Action {
-        let Some(cursor) = self.log.cursor.clone() else {
+        self.reload_log = false;
+        self.log.trim_gap();
+        let cursor = self.log.cursor.clone();
+        if cursor.is_none() && !self.parking {
             return self.read_run();
-        };
-        if self.read_timeout() > 0 {
+        }
+        if self.read_timeout() > 0 && cursor.is_some() {
             self.read_attempt = Some(1);
         }
         self.state = State::ReadAfter { events: Vec::new() };
-        let call = self.list_events(Some(cursor));
-        if self.ahead.is_empty() {
-            self.arm_read_deadline();
-            return Action::Effects(vec![call]);
-        }
-        Action::Effects(vec![self.after_ahead(call)])
+        let call = self.list_events(cursor);
+        self.arm_read_deadline();
+        Action::Effects(vec![call])
     }
 
     /// Arms the deadline of the attempt of the read in flight.
@@ -2939,6 +3316,9 @@ impl OrchestratorDelivery {
             self.log.cursor = page.cursor;
             self.log.through = self.log.positions();
         }
+        if std::mem::take(&mut self.parking) && !self.unseen_events {
+            return self.after_pass(now);
+        }
         self.begin_pass(now)
     }
 
@@ -2966,9 +3346,20 @@ impl OrchestratorDelivery {
         self.logs.push(record);
         if attempt >= READ_ATTEMPTS {
             self.read_attempt = None;
-            return Some(retry(format!(
+            let message = format!(
                 "{label} did not answer within {timeout}ms (attempt {attempt} of {READ_ATTEMPTS})"
-            )));
+            );
+            let error = WorldError {
+                code: WorldErrorCode::DeadlineExceeded,
+                ..crate::rules::errors::world_error(504, "TIMEOUT", message.clone())
+            };
+            return Some(Action::Done(DeliveryOutcome::Retry {
+                message,
+                error: Some(Box::new(WorldError {
+                    status: None,
+                    ..error
+                })),
+            }));
         }
         self.read_attempt = Some(attempt + 1);
         self.arm_read_deadline();
@@ -2988,16 +3379,19 @@ impl OrchestratorDelivery {
             .map_or(READ_TIMEOUT, |timeout| timeout.0 as i64)
     }
 
+    /// Reads the run, and beside it, as the SDK does, its log, once the
+    /// delivery holds the run's key and restores from no checkpoint: the
+    /// first read asks for the log with the key, which needs the run.
     pub(super) fn read_run(&mut self) -> Action {
         self.state = State::ReadRun;
-        let mut call = WorldCall::RunsGet(RunsGetInput {
+        let mut calls = vec![WorldCall::RunsGet(RunsGetInput {
             run_id: self.message.run_id.clone(),
             resolve_data: ResolveData::None,
-        });
-        if !self.ahead.is_empty() {
-            call = self.after_ahead(call);
+        })];
+        if self.keys_read && self.reads_whole_log() {
+            calls.push(self.list_events(None));
         }
-        Action::Effects(vec![call])
+        Action::Effects(calls)
     }
 
     fn take_key(&mut self, key: Option<Payload>) -> Result<(), String> {
@@ -3038,59 +3432,17 @@ impl OrchestratorDelivery {
         result: Option<Result<WorldResult, WorldError>>,
         drain: bool,
     ) -> Result<(), Action> {
-        let single = self.batch_single;
-        let call = if single {
+        let call = if self.batch_single {
             "events.create"
         } else {
             "events.createBatch"
         };
-        let batch: EventBatchResult = match result {
-            Some(Ok(WorldResult::EventBatch(batch))) if !single => batch,
-            // A batch written as one event, alone; its answer or refusal is
-            // the batch's one result.
-            Some(Ok(WorldResult::Event(result))) if single => EventBatchResult {
-                results: vec![Ok(*result)],
-                events: Vec::new(),
-                has_more: false,
-                allocated: None,
-            },
-            Some(Err(error)) if single => EventBatchResult {
-                results: vec![Err(error)],
-                events: Vec::new(),
-                has_more: false,
-                allocated: None,
-            },
-            Some(Err(error)) => {
-                for step in std::mem::take(&mut self.batch_starts).into_iter().flatten() {
-                    self.start_refusals.insert(step, error.message.clone());
-                }
-                return Err(self.refused(now, call, &error));
-            }
-            _ => return Err(retry(format!("{call} returned no results"))),
-        };
-        // As the SDK's in-band writer, the batch advances the count by the
-        // slots the World reports it allocated, or else by its events the
-        // log did not hold when the batch was sent.
-        let allocated = batch.allocated.unwrap_or_else(|| {
-            batch
-                .results
-                .iter()
-                .flatten()
-                .map(|result| self.allocated(result))
-                .sum()
-        });
-        self.in_band += allocated;
-        let own: HashSet<EventId> = batch
-            .results
-            .iter()
-            .flatten()
-            .map(|result| result.appended().event_id.clone())
-            .collect();
-        self.merge_reported(batch.events, batch.has_more, |id| own.contains(id));
+        let results = self.take_batch(now, result)?;
         let attributes = std::mem::take(&mut self.batch_attributes);
-        self.note_start_refusals(&batch.results);
+        let items = self.batch_items.clone();
+        self.note_start_refusals(&results);
         let mut refusal = None;
-        for (index, result) in batch.results.into_iter().enumerate() {
+        for (index, result) in results.into_iter().enumerate() {
             let error = match result {
                 Ok(result) => {
                     self.absorb(result);
@@ -3113,6 +3465,12 @@ impl OrchestratorDelivery {
                 }
             } else if drain && run_ended(&error) {
                 continue;
+            } else if error.sentinel != IN_BAND_SUPERSEDED {
+                match self.item_refused(error, &items, index) {
+                    Some(error) => refusal = Some(Ok(error)),
+                    None => continue,
+                }
+                continue;
             }
             refusal = Some(Ok(error));
         }
@@ -3123,13 +3481,169 @@ impl OrchestratorDelivery {
         }
     }
 
+    /// Takes the refusal of one creation of a suspension's write, as the
+    /// SDK's `commitCreations`: a start the World throttled, or refused since
+    /// the run ended, ends only that attempt; a transient refusal of a batch's
+    /// event, which it returns, fails the delivery; and any other leaves the
+    /// event for the next pass to derive and write again, unless the body of
+    /// `start`'s step runs ahead of it.
+    fn item_refused(
+        &mut self,
+        mut error: WorldError,
+        items: &[(&'static str, String)],
+        index: usize,
+    ) -> Option<WorldError> {
+        if self.creation_conflicted(items[index].0, &items[index].1, &error) {
+            return None;
+        }
+        let single = self.batch_single;
+        let start = (items[index].0 == STEP_STARTED).then_some(items[index].1.as_str());
+        if !single {
+            let status = crate::rules::errors::status(&error);
+            let record = LogRecord::new(LogLevel::Warn, "Suspension batch item was not committed")
+                .with("workflowRunId", self.message.run_id.0.clone())
+                .with("eventType", items[index].0)
+                .with("correlationId", items[index].1.clone())
+                .with("status", u32::from(status))
+                .with("error", error.sentinel.clone());
+            self.log(record);
+            error.message = format!(
+                "Suspension batch item failed with {status}: {}",
+                error.message
+            );
+        }
+        if let Some(step) = start
+            && self.start_deferred(step, &error)
+        {
+            return None;
+        }
+        if single || retryable(&error) {
+            return Some(error);
+        }
+        let step = start?;
+        if self.unconfirmed.contains(step) {
+            let kind = if items.iter().all(|item| item.0 == STEP_STARTED) {
+                "step_created"
+            } else {
+                "step_started"
+            };
+            return Some(crate::rules::errors::world_error(
+                503,
+                "",
+                format!("A {kind} of an inline step started ahead of its commit was not committed"),
+            ));
+        }
+        self.inline_queue.retain(|run| run.id.0 != step);
+        self.ran_inline.remove(step);
+        None
+    }
+
+    /// Takes the World's refusal of the start of `step`'s inline attempt, as
+    /// the SDK's step executor maps it: the run waits for a throttled
+    /// start's backoff, and a start that found the run ended ends the
+    /// delivery. Reports whether the refusal was either.
+    pub(super) fn start_deferred(&mut self, step: &str, error: &WorldError) -> bool {
+        let throttled = error.code == WorldErrorCode::ResourceExhausted
+            || matches!(error.sentinel.as_str(), "throttled" | "too_early");
+        if throttled {
+            let after = error.retry_after.map_or(1000, |after| after.0.max(1000));
+            self.throttled = self.throttled.max(Some(Millis(after)));
+            if error.sentinel != "too_early" {
+                self.info(
+                    "Throttled on step_started, deferring",
+                    vec![("retryAfterSeconds", after.div_ceil(1000).into())],
+                );
+            }
+        } else if error.sentinel == RUN_EXPIRED {
+            self.run_gone = true;
+        } else {
+            return false;
+        }
+        self.inline_queue.retain(|run| run.id.0 != step);
+        true
+    }
+
+    /// How the delivery ends once its attempts returned, when the World
+    /// refused an inline start: it comes back after the longest backoff, and
+    /// is acknowledged when the run ended.
+    pub(super) fn deferred(&mut self) -> Option<Action> {
+        if self.run_gone {
+            return Some(Action::Done(DeliveryOutcome::Ack));
+        }
+        let after = self.throttled?;
+        if let Some(action) = self.settle_fan_out() {
+            return Some(action);
+        }
+        Some(Action::Done(DeliveryOutcome::Redeliver { after }))
+    }
+
+    /// Takes the answer to the batch in flight, whose events the World
+    /// reported before its own it merges, and returns the result of each of
+    /// its events.
+    pub(super) fn take_batch(
+        &mut self,
+        now: Timestamp,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Result<Vec<Result<EventResult, WorldError>>, Action> {
+        let single = self.batch_single;
+        let call = if single {
+            "events.create"
+        } else {
+            "events.createBatch"
+        };
+        let batch: EventBatchResult = match result {
+            Some(Ok(WorldResult::EventBatch(batch))) if !single => batch,
+            // A batch written as one event, alone; its answer or refusal is
+            // the batch's one result.
+            Some(Ok(WorldResult::Event(result))) if single => EventBatchResult {
+                results: vec![Ok(*result)],
+                events: Vec::new(),
+                has_more: false,
+                allocated: None,
+            },
+            Some(Err(error)) if single => EventBatchResult {
+                results: vec![Err(error)],
+                events: Vec::new(),
+                has_more: false,
+                allocated: Some(0),
+            },
+            Some(Err(error)) => {
+                for (kind, step) in std::mem::take(&mut self.batch_items) {
+                    if kind == STEP_STARTED {
+                        self.start_refusals.insert(step, error.clone());
+                    }
+                }
+                return Err(self.refused(now, call, &error));
+            }
+            _ => return Err(retry(format!("{call} returned no results"))),
+        };
+        // As the SDK's in-band writer, the batch advances the count by the
+        // slots the World reports it allocated, or else by its events but
+        // those the log held when it was sent: a refused event's slot is
+        // sealed.
+        let allocated = batch
+            .allocated
+            .unwrap_or_else(|| self.batch_allocated(&batch.results));
+        self.in_band += allocated;
+        let own: HashSet<EventId> = batch
+            .results
+            .iter()
+            .flatten()
+            .map(|result| result.appended().event_id.clone())
+            .collect();
+        self.merge_reported(batch.events, batch.has_more, |id| own.contains(id));
+        Ok(batch.results)
+    }
+
     /// Notes why the World refused each `step_started` the batch in
     /// flight wrote, from its `results`.
     fn note_start_refusals<T>(&mut self, results: &[Result<T, WorldError>]) {
-        let starts = std::mem::take(&mut self.batch_starts);
-        for (step, result) in starts.into_iter().zip(results) {
-            if let (Some(step), Err(error)) = (step, result) {
-                self.start_refusals.insert(step, error.message.clone());
+        let items = std::mem::take(&mut self.batch_items);
+        for ((kind, step), result) in items.into_iter().zip(results) {
+            if kind == STEP_STARTED
+                && let Err(error) = result
+            {
+                self.start_refusals.insert(step, error.clone());
             }
         }
     }
@@ -3141,7 +3655,7 @@ impl OrchestratorDelivery {
     /// run with the World's error.
     fn refused(&mut self, now: Timestamp, call: &str, error: &WorldError) -> Action {
         if error.sentinel == IN_BAND_SUPERSEDED {
-            return self.superseded();
+            return self.superseded(error);
         }
         if retryable(error) {
             return crate::delivery::retry_call(call, error);
@@ -3175,19 +3689,24 @@ impl OrchestratorDelivery {
     /// Fails the run with a World error the SDK does not retry, as the
     /// SDK's replay records it: a plain error named after its class.
     fn fail_world(&mut self, now: Timestamp, error: &WorldError) -> Action {
+        let code = if error.sentinel == WORLD_CONTRACT {
+            "WORLD_CONTRACT_ERROR"
+        } else {
+            USER_ERROR
+        };
         let error = world_error(error);
         // As the SDK's `failRun` logs the failure before its write.
         let name = error.name.clone().unwrap_or_else(|| error.r#type.clone());
         self.log(
             LogRecord::new(LogLevel::Error, "Error while running workflow").with_all([
                 ("workflowRunId", self.message.run_id.0.clone().into()),
-                ("errorCode", USER_ERROR.into()),
+                ("errorCode", code.into()),
                 ("errorName", name.into()),
                 ("errorMessage", error.message.clone().into()),
                 ("errorStack", error.stack().into()),
             ]),
         );
-        self.fail_run(Some(now), error, USER_ERROR)
+        self.fail_run(Some(now), error, code)
     }
 
     /// Takes the answer of one in-band write: advances the in-band count by
@@ -3206,19 +3725,36 @@ impl OrchestratorDelivery {
             .unwrap_or_else(|| u64::from(!self.log.holds(result.appended())))
     }
 
+    /// The slots a batch without a count of them allocated.
+    pub(super) fn batch_allocated(&self, results: &[Result<EventResult, WorldError>]) -> u64 {
+        results
+            .iter()
+            .map(|result| result.as_ref().map_or(1, |result| self.allocated(result)))
+            .sum()
+    }
+
     /// Takes what a write's answer returned, without counting its slots.
-    fn absorb(&mut self, result: EventResult) {
+    fn absorb(&mut self, mut result: EventResult) {
+        let own = result.appended().event_id.clone();
+        let reported = std::mem::take(&mut result.events);
+        self.merge_reported(reported, result.has_more, |id| *id == own);
+        let event = self.absorb_answer(result);
+        self.own.insert(own);
+        self.log.merge(event);
+    }
+
+    /// Takes what a write's answer tells besides events, and returns the
+    /// event it wrote.
+    fn absorb_answer(&mut self, mut result: EventResult) -> Event {
         if result.max_events.is_some() {
             self.world_max_events = result.max_events;
         }
         self.take_handoffs(&result.lock_handoffs);
-        self.take_tick(result.lock_tick.as_ref());
-        let event = result.appended().clone();
-        let own = event.event_id.clone();
-        self.merge_reported(result.events, result.has_more, |id| *id == own);
+        let tick = result.lock_tick.take();
+        let event = result.into_appended();
+        self.take_tick(tick.as_ref(), &event.correlation_id);
         self.note_committed(&event);
-        self.own.insert(own);
-        self.log.merge(event);
+        event
     }
 
     /// Merges the events a write reported from the slots it skipped, which
@@ -3296,7 +3832,8 @@ impl OrchestratorDelivery {
                 cursor,
                 ..Pagination::default()
             },
-            ..EventsListInput::default()
+            // A replay computes every step's arguments itself.
+            resolve_data: ResolveData::SkipStepInputs,
         })
     }
 
@@ -3319,20 +3856,10 @@ impl OrchestratorDelivery {
         }
     }
 
-    /// Returns the in-band write of `event`, after the outcomes the
-    /// workflow took ahead of their write.
+    /// Returns the in-band write of `event`.
     fn create_event(&mut self, event: NewEvent) -> WorldCall {
-        let mut call = if self.ahead.is_empty() {
-            self.event_call(event)
-        } else {
-            self.create_after_ahead(event)
-        };
-        let target = match (&mut call, &mut self.after_ahead) {
-            (_, Some(WorldCall::EventsCreate(input))) => Some(input),
-            (WorldCall::EventsCreate(input), _) => Some(input),
-            _ => None,
-        };
-        if let Some(input) = target
+        let mut call = self.event_call(event);
+        if let WorldCall::EventsCreate(input) = &mut call
             && let Some((report, true)) = &self.divergence_report
         {
             input.options.replay_divergence_count = Some(report.count);
@@ -3346,28 +3873,21 @@ impl OrchestratorDelivery {
         call
     }
 
-    /// Returns the in-band write of `events`, after the outcomes the
-    /// workflow took ahead of their write.
+    /// Returns the in-band write of `events`.
     fn create_batch(&mut self, events: Vec<NewEvent>) -> WorldCall {
         self.batch_attributes = events
             .iter()
             .map(|event| matches!(event.kind, EventKind::AttrSet(_)))
             .collect();
-        self.batch_starts = events
+        self.batch_items = events
             .iter()
-            .map(|event| {
-                matches!(event.kind, EventKind::StepStarted(_))
-                    .then(|| event.correlation_id.clone())
-            })
+            .map(|event| (event_type_name(&event.kind), event.correlation_id.clone()))
             .collect();
         // A lone write goes out as itself, never as a batch of one.
         self.batch_single = !self.create_batch || events.len() == 1;
         if self.batch_single {
             let event = events.into_iter().next().expect("a batch holds an event");
             return self.create_event(event);
-        }
-        if !self.ahead.is_empty() {
-            return self.batch_after_ahead(events);
         }
         self.batch_call(events)
     }
@@ -3393,6 +3913,20 @@ impl OrchestratorDelivery {
             event_count: Some(self.committed_events() as u64),
             events,
         })
+    }
+}
+
+impl Pass {
+    /// Whether the workflow may take `event`, which landed below events it
+    /// took ahead, after them: a hook event it didn't wait on.
+    fn admits_below(&self, event: &Event) -> bool {
+        matches!(
+            event.kind,
+            EventKind::HookReceived(_) | EventKind::HookDisposed(_) | EventKind::HookConflict(_)
+        ) && self
+            .observed
+            .as_ref()
+            .is_some_and(|observed| !observed.contains(&event.correlation_id))
     }
 }
 
@@ -3464,6 +3998,32 @@ impl Log {
         self.hydrated += count;
     }
 
+    /// Takes the last `count` events off the log.
+    fn take_last(&mut self, count: usize) -> Vec<Event> {
+        let taken = self.events.split_off(self.events.len() - count);
+        let held = self.events.len();
+        self.declarations.retain(|_, index| *index < held);
+        taken
+    }
+
+    /// Drops the events from the first that is not at the slot after the one
+    /// before it: a write's answer named them without the events between.
+    fn trim_gap(&mut self) {
+        let first = self.restored + 1;
+        let dense = self.events[self.hydrated..]
+            .iter()
+            .zip(first..)
+            .take_while(|(event, at)| event.event_id.slot().is_none_or(|slot| slot == *at))
+            .count();
+        self.take_last(self.events.len() - self.hydrated - dense);
+    }
+
+    /// The slot of the next event placed ahead of its commit.
+    fn next_slot(&self) -> u64 {
+        let last = self.events.last().and_then(|event| event.event_id.slot());
+        self.positions().max(last.unwrap_or(0)) + 1
+    }
+
     /// Appends an event read in log order.
     fn push(&mut self, event: Event) {
         let declares = match &event.kind {
@@ -3478,7 +4038,7 @@ impl Log {
             | EventKind::LockAcquired(_)
             | EventKind::LockFailed(_) => true,
             // An inline step's first step_started creates it.
-            EventKind::StepStarted(data) => data.input.is_some(),
+            EventKind::StepStarted(data) => data.creates_step(),
             EventKind::AttrSet(_) => attributes::workflow_write(&event),
             _ => false,
         };
@@ -3512,8 +4072,17 @@ impl Log {
 
 /// Splits events into the batches an orchestrator writes one after another, in
 /// order: each holds at most `limit` events and
-/// [`MAX_BATCH_BYTES`] bytes, and an event over the byte limit goes alone.
+/// [`MAX_BATCH_BYTES`] bytes, and an event over the byte limit goes alone. The
+/// creation and failure of a step whose arguments failed to serialize follow
+/// the others, each a write of its own, as the SDK's
+/// `finalizeUnserializableStep` makes them.
 fn batch_chunks(events: Vec<NewEvent>, limit: usize) -> Vec<Vec<NewEvent>> {
+    let (failed, events): (Vec<NewEvent>, Vec<NewEvent>) =
+        events.into_iter().partition(|event| match &event.kind {
+            EventKind::StepCreated(data) => data.inline,
+            EventKind::StepFailed(_) => true,
+            _ => false,
+        });
     let mut chunks: Vec<Vec<NewEvent>> = Vec::new();
     let mut size = 0;
     for event in events {
@@ -3528,7 +4097,22 @@ fn batch_chunks(events: Vec<NewEvent>, limit: usize) -> Vec<Vec<NewEvent>> {
         size += bytes;
         chunks.last_mut().expect("a chunk was pushed").push(event);
     }
+    chunks.extend(failed.into_iter().map(|event| vec![event]));
     chunks
+}
+
+/// What the message of a step's attempt carries.
+struct StepMessage<'a> {
+    id: &'a str,
+    name: &'a str,
+    attempt: u32,
+    /// Whether an earlier delivery may have sent it.
+    resent: bool,
+    /// The step's creation, when a `step_created` recorded it.
+    created_at: Option<Timestamp>,
+    created_event_id: &'a EventId,
+    /// The input to carry.
+    input: Option<&'a Payload>,
 }
 
 /// Retries the delivery after a failed queue call.
@@ -3543,10 +4127,13 @@ pub(super) fn run_ended(error: &WorldError) -> bool {
     error.sentinel == ENTITY_CONFLICT || error.sentinel == RUN_EXPIRED
 }
 
+/// The type of the event that starts a step's attempt.
+const STEP_STARTED: &str = "step_started";
+
 /// Whether the SDK retries a delivery for a World error rather than
 /// failing the run: a throttle, a server failure, or a call that timed out
 /// or never produced an answer.
-pub(super) fn retryable(error: &WorldError) -> bool {
+pub(crate) fn retryable(error: &WorldError) -> bool {
     error.sentinel == "throttled"
         || matches!(
             error.code,
@@ -3556,6 +4143,10 @@ pub(super) fn retryable(error: &WorldError) -> bool {
                 | WorldErrorCode::Cancelled
         )
 }
+
+/// The sentinel of an answer that broke the World's contract: a body the
+/// World's client could not parse, or that does not match its schema.
+pub(super) const WORLD_CONTRACT: &str = "world_contract";
 
 /// Whether the World refused a write as invalid, which no replay can fix.
 pub(super) fn validation_failure(error: &WorldError) -> bool {
@@ -3667,6 +4258,20 @@ fn event_correlation_ulid(event: &Event) -> Option<&str> {
 
 fn event_type_name(kind: &EventKind) -> &'static str {
     kind.event_type().as_str()
+}
+
+/// Whether `batches` create steps that run from their own messages, and
+/// nothing else.
+fn creates_background_steps(batches: &[Vec<NewEvent>]) -> bool {
+    let mut events = batches.iter().flatten();
+    events.all(|event| matches!(&event.kind, EventKind::StepCreated(data) if !data.inline))
+}
+
+/// Whether `refusals` refusals of a run in a row are warned of: at the
+/// threshold, then at every power of two above it.
+fn warns_on_fence_refusal(refusals: u32) -> bool {
+    refusals == REPEATED_FENCE_REFUSALS
+        || refusals > REPEATED_FENCE_REFUSALS && refusals.is_power_of_two()
 }
 
 #[cfg(test)]

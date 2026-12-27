@@ -92,7 +92,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -426,6 +427,16 @@
                   "docs": "https://workflow-sdk.dev/docs/foundations/errors-and-retries#intentional-errors"
                 },
                 "once": "retries:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX:charge"
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 9,
+                  "executionMode": "replay"
+                }
               }
             ]
           }

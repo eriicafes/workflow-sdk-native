@@ -28,13 +28,13 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::orchestrator::warnings::read_timed_out;
-use crate::protocol::client::Pagination;
+use crate::protocol::client::{Pagination, ResolveData};
 use crate::protocol::event::Event;
 use crate::protocol::ids::{EventId, RunId};
 use crate::protocol::rules::RulesRecord;
 use crate::protocol::store::StoreCommit;
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{Action, ActionId, Limits, LogRecord};
+use crate::protocol::worker::{Action, ActionId, Limits, LogRecord, PushedEvent};
 use crate::protocol::world::{EventsListInput, WorldCall, WorldError, WorldResult};
 
 /// The poll interval without a push when the limits leave it unset, as the
@@ -59,7 +59,7 @@ pub(crate) struct LogWatch {
     /// The highest slot the delivery knows every slot up to.
     known_slot: u64,
     /// The events the feed passed on that the delivery did not know.
-    unseen: Vec<EventId>,
+    unseen: Vec<PushedEvent>,
     poll_interval: i64,
     feed_poll_interval: i64,
     /// How long a page of the poll may take; 0 for no deadline.
@@ -74,7 +74,7 @@ struct LiveFeed {
     live: bool,
     next_slot: u64,
     cursor: Option<String>,
-    pending: BTreeMap<u64, EventId>,
+    pending: BTreeMap<u64, PushedEvent>,
     /// The interval of the next poll.
     current: i64,
     /// The poll's timer, while one is armed.
@@ -128,10 +128,14 @@ impl LogWatch {
     }
 
     /// Reports whether the feed brought another writer's event the
-    /// delivery has not read since, and forgets the events it brought.
-    pub(crate) fn take_grew(&mut self) -> bool {
-        let unseen = std::mem::take(&mut self.unseen);
-        unseen.iter().any(|id| !self.known.contains(id))
+    /// delivery has not read since, and forgets the events it brought but
+    /// those `own` names: the delivery's own writes, whose answers follow.
+    pub(crate) fn take_grew(&mut self, own: impl Fn(&PushedEvent) -> bool) -> bool {
+        let known = &self.known;
+        self.unseen.retain(|event| !known.contains(&event.event_id));
+        let before = self.unseen.len();
+        self.unseen.retain(own);
+        self.unseen.len() < before
     }
 
     /// Records the events a result of the delivery's World calls holds. A
@@ -255,7 +259,8 @@ impl LogWatch {
         };
         if let Some(poll) = feed.poll.take_if(|poll| poll.deadline == Some(id)) {
             // As a failed poll: the next starts at the poll interval.
-            feed.abandoned.insert(poll.call);
+            let call = poll.call;
+            feed.abandoned.insert(call);
             self.logs.push(read_timed_out(
                 &self.run_id.0,
                 "Live event feed poll",
@@ -264,7 +269,9 @@ impl LogWatch {
                 1,
             ));
             feed.current = self.poll_interval;
-            return self.arm(now, new_id);
+            let mut actions = vec![Action::CancelCall { id: call }];
+            actions.extend(self.arm(now, new_id));
+            return actions;
         }
         if feed.timer.is_none_or(|(timer, _)| timer != id) {
             return Vec::new();
@@ -303,13 +310,17 @@ impl LogWatch {
             return self.arm(now, new_id);
         };
         let run_id = self.run_id.clone();
-        let ids = page
+        let events = page
             .data
             .into_iter()
             .filter(|event| event.run_id == run_id)
-            .map(|event| event.event_id)
+            .map(|event| PushedEvent {
+                event_type: event.kind.event_type().as_str().to_owned(),
+                event_id: event.event_id,
+                correlation_id: event.correlation_id,
+            })
             .collect();
-        let offered = self.offer(ids);
+        let offered = self.offer(events);
         let feed = self.feed.as_mut().expect("a poll's feed");
         let poll = feed.poll.as_mut().expect("a poll in flight");
         // An event only the poll passed on is one the push missed.
@@ -340,13 +351,13 @@ impl LogWatch {
     pub(crate) fn pushed(
         &mut self,
         now: Timestamp,
-        event_ids: Vec<EventId>,
+        events: Vec<PushedEvent>,
         new_id: &mut dyn FnMut() -> ActionId,
     ) -> Vec<Action> {
         if self.feed.is_none() {
             return Vec::new();
         }
-        self.offer(event_ids);
+        self.offer(events);
         // A pushed event above a gap: the push skipped a slot.
         if self
             .feed
@@ -414,29 +425,29 @@ impl LogWatch {
     /// Takes events in and passes on what continues the slot sequence,
     /// returning how many it passed on. An event it passes on that the
     /// delivery does not know is another writer's.
-    fn offer(&mut self, event_ids: Vec<EventId>) -> usize {
+    fn offer(&mut self, events: Vec<PushedEvent>) -> usize {
         let feed = self.feed.as_mut().expect("a started feed");
-        for event_id in event_ids {
-            match event_id.slot() {
+        for event in events {
+            match event.event_id.slot() {
                 Some(slot) if slot >= feed.next_slot => {
-                    feed.pending.insert(slot, event_id);
+                    feed.pending.insert(slot, event);
                 }
                 Some(_) => {}
                 // An event without a slot has no place in the sequence; the
                 // delivery reads the log for one it does not know.
                 None => {
-                    if !self.known.contains(&event_id) {
-                        self.unseen.push(event_id);
+                    if !self.known.contains(&event.event_id) {
+                        self.unseen.push(event);
                     }
                 }
             }
         }
         let mut passed = 0;
-        while let Some(event_id) = feed.pending.remove(&feed.next_slot) {
+        while let Some(event) = feed.pending.remove(&feed.next_slot) {
             feed.next_slot += 1;
             passed += 1;
-            if !self.known.contains(&event_id) {
-                self.unseen.push(event_id);
+            if !self.known.contains(&event.event_id) {
+                self.unseen.push(event);
             }
         }
         passed
@@ -484,7 +495,7 @@ fn list(id: ActionId, run_id: &RunId, cursor: Option<String>) -> Action {
                 cursor,
                 ..Pagination::default()
             },
-            ..EventsListInput::default()
+            resolve_data: ResolveData::SkipStepInputs,
         }),
     }
 }

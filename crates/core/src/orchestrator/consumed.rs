@@ -193,13 +193,7 @@ impl OrchestratorDelivery {
     /// the log, the earliest of the open waits, and whether a lock call
     /// waits.
     fn record_consumed(&mut self) {
-        let ended = self.log.events.iter().any(|event| {
-            matches!(
-                event.kind,
-                EventKind::RunCompleted(_) | EventKind::RunFailed(_) | EventKind::RunCancelled(_)
-            )
-        });
-        if ended {
+        if self.end_seen() {
             return self.record_ended();
         }
         let held = self
@@ -231,6 +225,17 @@ impl OrchestratorDelivery {
             terminal: true,
             ..Default::default()
         });
+    }
+
+    /// Reports whether the log holds the run's end, such as another writer's
+    /// `run_cancelled`.
+    pub(super) fn end_seen(&self) -> bool {
+        self.log.events.iter().any(|event| {
+            matches!(
+                event.kind,
+                EventKind::RunCompleted(_) | EventKind::RunFailed(_) | EventKind::RunCancelled(_)
+            )
+        })
     }
 
     /// Forgets the recorded position: the next delivery replays.
@@ -360,6 +365,15 @@ impl OrchestratorDelivery {
                 Some(self.remembered.resends.clone())
             } else {
                 self.start.memory.invocation.clone()
+            },
+            fence_refusals: match outcome {
+                // A delivery that failed says nothing of the fence, and one
+                // that found nothing to do or handed on a stopped run-ahead
+                // leaves the count, as the SDK's exits do.
+                _ if self.refused_by_fence => self.fence_refusals(),
+                DeliveryOutcome::Retry { .. } => self.start.memory.fence_refusals,
+                _ if self.run.is_none() || self.stopped_again => self.start.memory.fence_refusals,
+                _ => 0,
             },
         };
         (memory != self.start.memory).then_some(memory)

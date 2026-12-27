@@ -478,6 +478,10 @@ pub struct WorldError {
     /// was refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seq_in_band: Option<u64>,
+    /// The HTTP status the World answered with, when it answered with one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<u32>"))]
+    pub status: Option<u16>,
 }
 
 /// The class of a failed World call.

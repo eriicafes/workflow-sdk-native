@@ -143,7 +143,26 @@
             "outcome": {
               "type": "retry",
               "message": "event evnt_01JQ8Z5K3M0000000000000054 of run wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX is not the creation of step step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE"
-            }
+            },
+            "attributes": {
+              "workflow.step.dispatch_prologue": "runs_get",
+              "step.id": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+              "step.name": "charge",
+              "step.delivery.decision": "run",
+              "step.delivery.log_read": "none"
+            },
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Step delivery decision",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                  "deliveryCount": 1,
+                  "decision": "run"
+                }
+              }
+            ]
           }
         ]
       }

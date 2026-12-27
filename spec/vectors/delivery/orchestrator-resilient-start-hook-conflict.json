@@ -90,6 +90,39 @@
             "type": "worldCall",
             "id": 2,
             "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 2,
+            "result": {
+              "err": {
+                "code": "not_found",
+                "sentinel": "run_not_found",
+                "message": "run not found"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 3,
+            "call": {
               "method": "events.create",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -123,7 +156,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 2,
+            "id": 3,
             "result": {
               "err": {
                 "code": "conflict",
@@ -141,6 +174,12 @@
             "type": "done",
             "outcome": {
               "type": "ack"
+            },
+            "attributes": {
+              "workflow.start_hook": true,
+              "workflow.start_hook.trigger": "run_started",
+              "workflow.start_hook.outcome": "rejected",
+              "workflow.start_hook.conflicting_run_id": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
             },
             "logs": [
               {

@@ -267,6 +267,7 @@ pub(crate) async fn deliver(
             ..EventsCreateOptions::default()
         },
     };
+    crate::step::resumes_hook_of(&hook.run_id);
     let mut attempt = 1;
     loop {
         match world.events().create(create.clone()).await {

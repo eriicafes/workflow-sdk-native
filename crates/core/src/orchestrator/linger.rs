@@ -68,7 +68,7 @@ impl OrchestratorDelivery {
     /// the run waits on work done elsewhere or a wait due soon. `None` when
     /// it doesn't linger.
     pub(super) fn linger(&mut self, now: Timestamp) -> Option<Action> {
-        if !self.start.methods.iter().any(|m| m == "events.subscribe") {
+        if !self.start.methods.iter().any(|m| m == "events.subscribe") || self.end_seen() {
             return None;
         }
         let work = self.external_work();
@@ -223,7 +223,7 @@ impl OrchestratorDelivery {
                     steps.entry(id).or_insert((false, false));
                 }
                 EventKind::StepStarted(data) => {
-                    if data.inline && data.input.is_some() {
+                    if data.creates_step() {
                         steps.entry(id).or_insert((true, false));
                     }
                 }

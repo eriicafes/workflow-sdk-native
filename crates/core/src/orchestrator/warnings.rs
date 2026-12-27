@@ -95,6 +95,15 @@ impl OrchestratorDelivery {
         self.logs.push(record);
     }
 
+    /// Takes the records the host logs before the delivery ends.
+    pub(crate) fn take_live_logs(&mut self) -> Vec<LogRecord> {
+        if std::mem::take(&mut self.live_logs) {
+            self.take_logs()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Takes the records the delivery reports.
     pub(crate) fn take_logs(&mut self) -> Vec<LogRecord> {
         std::mem::take(&mut self.logs)

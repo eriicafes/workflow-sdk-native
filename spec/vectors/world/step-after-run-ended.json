@@ -387,7 +387,8 @@
           "code": "conflict",
           "message": "Cannot modify non-running step on run in terminal state \"cancelled\"",
           "sentinel": "run_expired",
-          "name": "RunExpiredError"
+          "name": "RunExpiredError",
+          "status": 410
         }
       }
     }

@@ -85,7 +85,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -272,6 +273,17 @@
                 "resolveData": "none"
               }
             }
+          },
+          {
+            "type": "worldCall",
+            "id": 6,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
+              }
+            }
           }
         ]
       }
@@ -295,28 +307,7 @@
                 }
               }
             }
-          }
-        ]
-      },
-      "turn": {
-        "actions": [
-          {
-            "type": "worldCall",
-            "id": 6,
-            "call": {
-              "method": "events.list",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "feed": {
-        "now": 1742984115076,
-        "answers": [
+          },
           {
             "type": "worldResult",
             "id": 6,
@@ -441,7 +432,29 @@
               "consumed": {
                 "slot": 0
               }
-            }
+            },
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 2,
+                  "eventCount": 3,
+                  "executionMode": "replay"
+                }
+              }
+            ]
           }
         ]
       }

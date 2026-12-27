@@ -29,12 +29,15 @@ pub fn entity_conflict(message: String) -> WorldError {
 
 /// `RunExpiredError`.
 pub fn run_expired(message: String) -> WorldError {
-    error(
-        WorldErrorCode::Conflict,
-        "run_expired",
-        Some("RunExpiredError"),
-        message,
-    )
+    WorldError {
+        status: Some(410),
+        ..error(
+            WorldErrorCode::Conflict,
+            "run_expired",
+            Some("RunExpiredError"),
+            message,
+        )
+    }
 }
 
 /// `HookNotFoundError`, whose message, as the SDK's, names no hook: the
@@ -84,14 +87,17 @@ pub fn hook_force_claimed(token: &str, run_id: &str, hook_id: &str) -> WorldErro
 
 /// `InBandSupersededError`.
 pub fn in_band_superseded(run_id: &str, expected: u64, current: u64) -> WorldError {
-    error(
-        WorldErrorCode::Conflict,
-        "in_band_superseded",
-        Some("InBandSupersededError"),
-        format!(
-            "In-band write on run {run_id} expected seqInBand {expected}, but the run is at {current}. Another orchestrator wrote in-band events this one has not seen; stop writing and redeliver."
-        ),
-    )
+    WorldError {
+        status: Some(412),
+        ..error(
+            WorldErrorCode::Conflict,
+            "in_band_superseded",
+            Some("InBandSupersededError"),
+            format!(
+                "In-band write on run {run_id} expected seqInBand {expected}, but the run is at {current}. Another orchestrator wrote in-band events this one has not seen; stop writing and redeliver."
+            ),
+        )
+    }
 }
 
 /// `RunNotSupportedError`.
@@ -144,7 +150,29 @@ pub fn world_error(status: u16, code: &str, message: String) -> WorldError {
         429 => WorldErrorCode::ResourceExhausted,
         _ => WorldErrorCode::Internal,
     };
-    error(code_of_status, code, Some("WorkflowWorldError"), message)
+    WorldError {
+        status: (status != 0).then_some(status),
+        ..error(code_of_status, code, Some("WorkflowWorldError"), message)
+    }
+}
+
+/// The HTTP status of a World's error, by its class.
+pub fn status(error: &WorldError) -> u16 {
+    if let Some(status) = error.status {
+        return status;
+    }
+    match error.code {
+        _ if error.sentinel == "in_band_superseded" => 412,
+        _ if error.sentinel == "run_expired" => 410,
+        WorldErrorCode::InvalidArgument => 400,
+        WorldErrorCode::NotFound => 404,
+        WorldErrorCode::Conflict => 409,
+        WorldErrorCode::TooEarly => 425,
+        WorldErrorCode::ResourceExhausted => 429,
+        WorldErrorCode::Unimplemented => 501,
+        WorldErrorCode::DeadlineExceeded => 504,
+        WorldErrorCode::Cancelled | WorldErrorCode::Internal => 500,
+    }
 }
 
 /// An `AttributeValidationError`: a run's attributes that break the limits.
@@ -260,5 +288,6 @@ fn error(code: WorldErrorCode, sentinel: &str, name: Option<&str>, message: Stri
         lock_handoffs: Vec::new(),
         seq: None,
         seq_in_band: None,
+        status: None,
     }
 }

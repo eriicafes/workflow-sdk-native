@@ -85,7 +85,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -248,6 +249,87 @@
             "type": "worldCall",
             "id": 4,
             "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 4,
+            "result": {
+              "ok": {
+                "events": {
+                  "data": [
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000001",
+                      "eventType": "run_created",
+                      "data": {
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbMV0sMTAwXQ=="
+                      },
+                      "createdAt": 1742984105076,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000002",
+                      "eventType": "run_started",
+                      "createdAt": 1742984105126,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000003",
+                      "eventType": "wait_created",
+                      "data": {
+                        "resumeAt": 1742984116076,
+                        "creatorMessageId": "msg_1"
+                      },
+                      "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                      "createdAt": 1742984105136,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000004",
+                      "eventType": "rate_created",
+                      "data": {
+                        "key": "api",
+                        "limit": 5,
+                        "periodMs": 60000,
+                        "expiresAt": 1742987715076,
+                        "creatorMessageId": "msg_1",
+                        "acquireAt": 1742984118076
+                      },
+                      "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                      "createdAt": 1742984105136,
+                      "specVersion": 9
+                    }
+                  ],
+                  "hasMore": false
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 5,
+            "call": {
               "method": "queue.queue",
               "input": {
                 "queueName": "__wkf_workflow_order",
@@ -269,7 +351,7 @@
           },
           {
             "type": "worldCall",
-            "id": 5,
+            "id": 6,
             "call": {
               "method": "queue.queue",
               "input": {
@@ -299,7 +381,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 4,
+            "id": 5,
             "result": {
               "ok": {
                 "queued": {}
@@ -308,7 +390,7 @@
           },
           {
             "type": "worldResult",
-            "id": 5,
+            "id": 6,
             "result": {
               "ok": {
                 "queued": {}
@@ -321,7 +403,7 @@
         "actions": [
           {
             "type": "timer",
-            "id": 6,
+            "id": 7,
             "at": 1742984116076
           }
         ]
@@ -333,7 +415,7 @@
         "answers": [
           {
             "type": "fired",
-            "id": 6
+            "id": 7
           }
         ]
       },
@@ -341,7 +423,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 7,
+            "id": 8,
             "call": {
               "method": "events.create",
               "input": {
@@ -372,7 +454,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 7,
+            "id": 8,
             "result": {
               "ok": {
                 "event": {
@@ -426,7 +508,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 8,
+            "id": 9,
             "call": {
               "method": "events.create",
               "input": {
@@ -456,7 +538,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 8,
+            "id": 9,
             "result": {
               "ok": {
                 "event": {
@@ -498,6 +580,28 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "status": "completed"
+              }
+            ],
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 4,
+                  "executionMode": "replay"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 2,
+                  "eventCount": 5,
+                  "executionMode": "retained"
+                }
               }
             ]
           }

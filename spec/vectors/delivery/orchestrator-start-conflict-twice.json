@@ -86,7 +86,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -192,6 +193,22 @@
       "turn": {
         "actions": [
           {
+            "type": "log",
+            "records": [
+              {
+                "level": "info",
+                "message": "run_started conflicted with an earlier start of the run; continuing in place from a full load",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "turbo": false,
+                  "code": "RUN_ALREADY_STARTED",
+                  "deliveryCount": 1,
+                  "requestId": "req_1"
+                }
+              }
+            ]
+          },
+          {
             "type": "worldCall",
             "id": 5,
             "call": {
@@ -199,6 +216,17 @@
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "resolveData": "none"
+              }
+            }
+          },
+          {
+            "type": "worldCall",
+            "id": 6,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           }
@@ -224,28 +252,7 @@
                 }
               }
             }
-          }
-        ]
-      },
-      "turn": {
-        "actions": [
-          {
-            "type": "worldCall",
-            "id": 6,
-            "call": {
-              "method": "events.list",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "feed": {
-        "now": 1742984115076,
-        "answers": [
+          },
           {
             "type": "worldResult",
             "id": 6,
@@ -331,20 +338,10 @@
                 "message": "run already started"
               }
             },
-            "exitReason": "start-conflict-restart",
-            "logs": [
-              {
-                "level": "info",
-                "message": "run_started conflicted with an earlier start of the run; continuing in place from a full load",
-                "attributes": {
-                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "turbo": false,
-                  "code": "RUN_ALREADY_STARTED",
-                  "deliveryCount": 1,
-                  "requestId": "req_1"
-                }
-              }
-            ]
+            "attributes": {
+              "workflow.start_conflict_restart": true
+            },
+            "exitReason": "start-conflict-restart"
           }
         ]
       }

@@ -326,7 +326,26 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "attributes": {
+              "workflow.step.dispatch_prologue": "run_context",
+              "step.id": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+              "step.name": "charge",
+              "step.delivery.decision": "run",
+              "step.delivery.log_read": "full_log"
+            },
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Step delivery decision",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                  "deliveryCount": 2,
+                  "decision": "run"
+                }
+              }
+            ]
           }
         ]
       }

@@ -75,9 +75,10 @@ fn resilient_start_answered_without_the_run() {
     let start: DeliveryStart = serde_json::from_value(vector["start"].take()).unwrap();
     let script = vector["script"].as_array_mut().unwrap();
     let (mut session, _) = Session::start(start);
-    // runs.get, refused; then run_started, answered without the run.
+    // runs.get and events.list, refused; then run_started, answered without the
+    // run.
     let mut turn = None;
-    for entry in &mut script[1..3] {
+    for entry in &mut script[1..4] {
         let feed = entry.get_mut("feed").unwrap();
         if let Some(answer) = feed.pointer_mut("/answers/0/result/ok/event") {
             answer.as_object_mut().unwrap().remove("run");

@@ -49,6 +49,7 @@ pub(crate) fn refusal(response: &Response, operation: &str, now: Timestamp) -> R
         .and_then(|value| parse_retry_after(value, now));
     let mitigated = response.header("x-vercel-mitigated");
     let mut error = classify(status, code.as_deref(), mitigated, message);
+    error.status = Some(status);
     error.retry_after = retry_after
         .filter(|_| {
             matches!(status, 412 | 425 | 429) || error.name.as_deref() == Some("WorkflowWorldError")
@@ -67,7 +68,9 @@ pub(crate) fn refusal(response: &Response, operation: &str, now: Timestamp) -> R
 
 /// The error of a failed item of a batch: `{status, error, message}`.
 pub(crate) fn item_error(status: u16, code: &str, message: &str) -> WorldError {
-    classify(status, Some(code), None, message.to_owned())
+    let mut error = classify(status, Some(code), None, message.to_owned());
+    error.status = Some(status);
+    error
 }
 
 /// `WorkflowRunNotFoundError`.
@@ -350,5 +353,6 @@ fn error(code: WorldErrorCode, sentinel: &str, name: &str, message: String) -> W
         lock_handoffs: Vec::new(),
         seq: None,
         seq_in_band: None,
+        status: None,
     }
 }

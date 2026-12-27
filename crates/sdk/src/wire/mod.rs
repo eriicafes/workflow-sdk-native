@@ -717,6 +717,7 @@ pub(crate) fn world_error_from(value: &Value) -> WorldError {
             .unwrap_or_default(),
         seq: detail("seq").and_then(|seq| from_wire(seq.clone()).ok()),
         seq_in_band: detail("seqInBand").and_then(|seq| from_wire(seq.clone()).ok()),
+        status: None,
     }
 }
 

@@ -127,6 +127,13 @@
             "outcome": {
               "type": "ack"
             },
+            "attributes": {
+              "workflow.start_hook": true,
+              "workflow.start_hook.first_delivery": true,
+              "workflow.start_hook.trigger": "run_started",
+              "workflow.start_hook.outcome": "rejected",
+              "workflow.start_hook.conflicting_run_id": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+            },
             "logs": [
               {
                 "level": "info",

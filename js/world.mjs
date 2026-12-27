@@ -66,6 +66,8 @@ export function describeWorld(world) {
  *   open hooks alone, a nonnegative number of milliseconds.
  * - `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`: how far ahead its run's next wait may be
  *   due for it to stay until it is, a nonnegative number of milliseconds.
+ * - `WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS`: how long before an open wait is due an orchestrator
+ *   stops running ahead of its writes, a nonnegative integer of milliseconds.
  * - `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS`: how long an orchestrator's poll of its run's log
  *   may take before it is abandoned, a nonnegative number of milliseconds; 0 reads
  *   without a deadline.
@@ -125,6 +127,8 @@ export function limits(env = process.env) {
   if (hookLinger !== undefined) out.orchestratorHookLinger = hookLinger;
   const waitLinger = envMillis(env, "WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS");
   if (waitLinger !== undefined) out.orchestratorWaitLinger = waitLinger;
+  const waitSkew = envNumber(env, "WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS", 30_000, { integer: true, min: 0 });
+  if (waitSkew !== undefined) out.openWaitClockSkew = waitSkew;
   const readTimeout = envMillis(env, "WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS");
   if (readTimeout !== undefined) out.orchestratorReadTimeout = readTimeout;
   const repeated = envThreshold(env, "WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD", 100);
@@ -285,10 +289,11 @@ export function methods(world) {
  * @param {(thrown: unknown, err: object) => void} [onError] Called with the
  *   error the World threw and the `WorldError` the core gets, so a host can
  *   rethrow the World's own error when the delivery fails on it.
+ * @param {AbortSignal} [signal] Aborts a read of a run's log.
  */
-export async function callWorld(world, call, onError) {
+export async function callWorld(world, call, onError, signal) {
   try {
-    return { ok: await answer(world, call) };
+    return { ok: await answer(world, call, signal) };
   } catch (error) {
     const err = worldError(error);
     onError?.(error, err);
@@ -312,9 +317,13 @@ export function worldError(error) {
   // The SDK's code names a conflict more precisely than its class.
   const sentinel = error?.sentinel ?? SDK_CODES[sdkCode] ?? known?.sentinel ?? sdkCode;
   if (sentinel) out.sentinel = sentinel;
+  if (status !== undefined) out.status = status;
+  if (isContractError(error, status)) Object.assign(out, { code: "invalid_argument", sentinel: "world_contract" });
   if (typeof error?.name === "string" && error.name !== "Error") out.name = error.name;
   if (typeof error?.retryAfter === "number") out.retryAfter = Math.ceil(error.retryAfter * 1000);
   if (error?.retryAfter instanceof Date) out.retryAt = error.retryAfter;
+  if (typeof error?.seq === "number") out.seq = error.seq;
+  if (typeof error?.seqInBand === "number") out.seqInBand = error.seqInBand;
   if (error?.retryAt instanceof Date) out.retryAt = error.retryAt;
   if (error?.lockTick) out.lockTick = error.lockTick;
   if (Array.isArray(error?.lockHandoffs) && error.lockHandoffs.length > 0) out.lockHandoffs = error.lockHandoffs;
@@ -325,6 +334,24 @@ export function worldError(error) {
   if (typeof error?.stepId === "string") out.stepId = error.stepId;
   return out;
 }
+
+/**
+ * Whether a World's answer broke its contract, as the SDK's
+ * `isWorldContractError`: a body it could not parse or that does not match
+ * its schema, which no other delivery reads better.
+ */
+function isContractError(error, status) {
+  if (error?.name !== "WorkflowWorldError" || status !== undefined) return false;
+  const message = String(error.message);
+  return (
+    CONTRACT_CODES.has(error.code) ||
+    message.startsWith("Failed to parse response body for ") ||
+    message.startsWith("Schema validation failed for ") ||
+    error.cause?.name === "ZodError"
+  );
+}
+
+const CONTRACT_CODES = new Set(["PARSE_ERROR", "SCHEMA_VALIDATION", "WORLD_CONTRACT_ERROR"]);
 
 // The errors that refuse a hook for a token another run holds.
 const HOOK_REFUSALS = new Set(["HookConflictError", "HookForceClaimedError"]);
@@ -351,7 +378,7 @@ const SINGLE_ORCHESTRATOR_SPEC = 9;
 // The SDK's error codes the core branches on, by their sentinels.
 const SDK_CODES = { "run-already-started": "run_already_started" };
 
-async function answer(world, { method, input }) {
+async function answer(world, { method, input }, signal) {
   switch (method) {
     case "runs.get": {
       const run = await world.runs.get(input.runId, { resolveData: input.resolveData ?? "all" });
@@ -368,8 +395,9 @@ async function answer(world, { method, input }) {
         // The core reads only the logs of runs of its own orchestrator, whose
         // `snapshot` a World may report for their spec version alone.
         specVersion: SINGLE_ORCHESTRATOR_SPEC,
+        ...(signal ? { signal } : {}),
       });
-      return { events: withMaxEvents(page) };
+      return { events: withoutNoopData(withMaxEvents(page)) };
     }
     case "events.listByCorrelationId": {
       const pagination = { sortOrder: "asc", ...input.pagination };
@@ -379,7 +407,7 @@ async function answer(world, { method, input }) {
         resolveData: input.resolveData ?? "all",
         ...(input.runId ? { runId: input.runId } : {}),
       });
-      return { events: page };
+      return { events: withoutNoopData(page) };
     }
     case "events.get":
       return { event: { event: await world.events.get(input.runId, input.eventId, { resolveData: "all" }) } };
@@ -450,6 +478,7 @@ async function createBatch(world, input) {
   const batch = await world.events.createBatch(input.runId, requests, params);
   return {
     ...batch,
+    events: withoutSealedData(batch.events),
     results: batch.results.map((item) => {
       if (item.event || (item.error === undefined && (item.status ?? 200) === 200)) return { ok: withWrittenEvent(withMaxEvents(item)) };
       return { err: worldError(Object.assign(new Error(item.message ?? item.error), { status: item.status, code: item.error })) };
@@ -468,6 +497,12 @@ function withMaxEvents(result) {
   for (const entity of ["run", "step", "hook"]) {
     if (result?.[entity]) result = { ...result, [entity]: withSpecVersion(result[entity]) };
   }
+  // A step's record without its name, as a World answers a start that found no
+  // step_created: the core reads none.
+  if (result?.step && typeof result.step.stepName !== "string") {
+    const { step: _, ...rest } = result;
+    result = rest;
+  }
   if (typeof result?.maxEvents !== "number" || result.maxEvents <= UNBOUNDED_EVENTS) return result;
   return { ...result, maxEvents: UNBOUNDED_EVENTS };
 }
@@ -479,6 +514,8 @@ const PAYLOAD_FIELDS = ["input", "output", "result", "error", "metadata", "paylo
 // but bytes, such as the references a World answers a create with in place
 // of the bytes: the core takes the payloads the write sent instead.
 function withWrittenEvent(result) {
+  const events = withoutSealedData(result?.events);
+  if (events !== result?.events) result = { ...result, events };
   const data = result?.event?.eventData;
   if (!data || !PAYLOAD_FIELDS.some((field) => field in data && !(data[field] instanceof Uint8Array))) return result;
   const eventData = { ...data };
@@ -486,6 +523,23 @@ function withWrittenEvent(result) {
     if (field in eventData && !(eventData[field] instanceof Uint8Array)) delete eventData[field];
   }
   return { ...result, event: { ...result.event, eventData } };
+}
+
+// A page of a log whose sealed slots, `noop` events, hold no data, also when
+// the World kept the refused event's.
+function withoutNoopData(page) {
+  const data = withoutSealedData(page?.data);
+  return data === page?.data ? page : { ...page, data };
+}
+
+// The events a write reports, as `withoutNoopData` has them.
+function withoutSealedData(events) {
+  if (!events?.some((event) => event.eventType === "noop" && event.eventData !== undefined)) return events;
+  return events.map((event) => {
+    if (event.eventType !== "noop") return event;
+    const { eventData: _, ...noop } = event;
+    return noop;
+  });
 }
 
 // A run, step or hook a World stores without a spec version is a legacy

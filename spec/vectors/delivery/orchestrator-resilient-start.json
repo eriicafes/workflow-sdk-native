@@ -87,6 +87,39 @@
             "type": "worldCall",
             "id": 2,
             "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 2,
+            "result": {
+              "err": {
+                "code": "not_found",
+                "sentinel": "run_not_found",
+                "message": "run not found"
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 3,
+            "call": {
               "method": "events.create",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -120,7 +153,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 2,
+            "id": 3,
             "result": {
               "ok": {
                 "event": {
@@ -150,17 +183,18 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 3,
+            "id": 4,
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
           {
             "type": "worldCall",
-            "id": 4,
+            "id": 5,
             "call": {
               "method": "runs.getEncryptionKey",
               "input": {
@@ -178,7 +212,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 3,
+            "id": 4,
             "result": {
               "ok": {
                 "events": {
@@ -213,7 +247,7 @@
           },
           {
             "type": "worldResult",
-            "id": 4,
+            "id": 5,
             "result": {
               "ok": {
                 "encryptionKey": null
@@ -275,7 +309,19 @@
             "attributes": {
               "workflow.reenqueue.count": 0,
               "workflow.reenqueue.skipped_too_old": 0
-            }
+            },
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
+                }
+              }
+            ]
           }
         ]
       }

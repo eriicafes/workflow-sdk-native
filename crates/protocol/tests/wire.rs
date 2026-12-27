@@ -28,8 +28,8 @@ use workflow_sdk_rs_protocol::status::Status;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::worker::{
     Action, ActionId, Answer, Command, CommandReply, DeliveryOutcome, DeliveryStart, ErrorClass,
-    Feed, InlinePolicy, Job, LingerTimes, LogLevel, LogRecord, RegisteredStep, Registry,
-    ReplayResult, RunEnded, RunInfo, StepCommand, StepOutcome, ThrownError, Turn,
+    Feed, InlinePolicy, Job, LingerTimes, LogLevel, LogRecord, PushedEvent, RegisteredStep,
+    Registry, ReplayResult, RunEnded, RunInfo, StepCommand, StepOutcome, ThrownError, Turn,
 };
 use workflow_sdk_rs_protocol::world::{
     EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions, EventsListInput,
@@ -392,6 +392,7 @@ fn worker_messages_round_trip() {
         spec_version: Some(11),
         methods: vec!["events.createBatch".into()],
         max_queue_delay_ms: Some(Millis(82_800_000)),
+        runtime_deadline: Some(Timestamp(1_735_689_900_000)),
         store: Some(workflow_sdk_rs_protocol::store::StoreConfig {
             tag: Some("blue".into()),
             limits: serde_json::from_value(json!({"maxEvents": 25_000, "hookRetentionDays": 30.0}))
@@ -437,6 +438,7 @@ fn worker_messages_round_trip() {
                 sent: vec![StepId::from("step_01J2")],
                 too_old: vec![StepId::from("step_01J1")],
             }),
+            fence_refusals: 3,
         },
     });
     round_trip(&Action::Replay {
@@ -548,6 +550,7 @@ fn worker_messages_round_trip() {
                     lock_handoffs: Vec::new(),
                     seq: Some(5),
                     seq_in_band: Some(3),
+                    status: None,
                 }),
             },
             Answer::WorldResult {
@@ -555,7 +558,9 @@ fn worker_messages_round_trip() {
                 result: Ok(WorldResult::Done),
             },
             Answer::Replayed {
-                result: ReplayResult::Suspended,
+                result: ReplayResult::Suspended {
+                    observed_hooks: Some(vec![HookId::from("hook_01J")]),
+                },
             },
             Answer::StepDone {
                 step_id: StepId::from("step_01J"),
@@ -567,10 +572,15 @@ fn worker_messages_round_trip() {
                     aborted: true,
                 },
                 code_started_at: Some(Timestamp(12)),
+                wrote_to_run: true,
             },
             Answer::Fired { id: ActionId(3) },
             Answer::Events {
-                event_ids: vec![EventId::from("evnt_00000000000000000000000001")],
+                events: vec![PushedEvent {
+                    event_id: EventId::from("evnt_00000000000000000000000001"),
+                    event_type: "hook_received".into(),
+                    correlation_id: "hook_01J".into(),
+                }],
             },
             Answer::Watched { live: true },
         ],
@@ -594,7 +604,10 @@ fn worker_messages_round_trip() {
                     optimizations: Some(vec!["turbo".into(), "optimisticStart".into()]),
                     ..Default::default()
                 })),
+                awaits_run_start: true,
             }),
+            Action::RunStarted,
+            Action::CancelCall { id: ActionId(7) },
             Action::StepAttributes {
                 step_id: StepId::from("step_01J"),
                 attributes: [
@@ -739,6 +752,13 @@ fn variant_fields_are_camel_case() {
         serde_json::to_value(&outcome).unwrap(),
         json!({"type": "failed", "error": "WzFd", "message": "boom", "fatal": false, "retryAfterMs": 40, "aborted": false})
     );
+    let outcome = StepOutcome::NotRun {
+        after: Millis(1000),
+    };
+    assert_eq!(
+        serde_json::to_value(&outcome).unwrap(),
+        json!({"type": "notRun", "after": 1000})
+    );
     let job = Job::WaitCompleted {
         at: Timestamp(1),
         correlation_id: WaitId("wait_1".into()),
@@ -774,6 +794,7 @@ fn results_are_tagged_ok_or_err() {
         lock_handoffs: Vec::new(),
         seq: None,
         seq_in_band: None,
+        status: None,
     })]);
     assert_eq!(
         serde_json::to_value(&batch).unwrap(),
@@ -941,6 +962,7 @@ fn rate_limits_and_locks_round_trip() {
         lock_handoffs: vec![handoff],
         seq: None,
         seq_in_band: None,
+        status: None,
     });
     // A lock call without concurrency or lease takes the SDK's defaults.
     let lock: Command = serde_json::from_value(json!({"type": "lock", "key": "db"})).unwrap();
@@ -1697,7 +1719,7 @@ fn world_rules_round_trip() {
 fn sandbox_messages_round_trip() {
     use workflow_sdk_rs_protocol::entities::Run;
     use workflow_sdk_rs_protocol::sandbox::{
-        CheckpointLoad, CheckpointSource, SandboxOperation, SandboxResult,
+        CheckpointLoad, CheckpointSource, OpenHook, SandboxOperation, SandboxResult,
     };
     round_trip(&Action::SandboxReplay {
         engine: WorkflowVm::Quickjs,
@@ -1849,6 +1871,14 @@ fn sandbox_messages_round_trip() {
     for result in [
         SandboxResult::Suspended {
             operations: operations.clone(),
+            open_hooks: Some(vec![OpenHook {
+                correlation_id: "hook_01J".into(),
+                token: "t".into(),
+                observed: true,
+                is_system: false,
+                disposed: false,
+            }]),
+            read_clock: true,
         },
         SandboxResult::Completed {
             output: EncodedValue::from(b"devl[1]".to_vec()),

@@ -404,6 +404,14 @@ pub struct StepStartedData {
     pub inline: bool,
 }
 
+impl StepStartedData {
+    /// Reports whether this start creates its step, as an inline step's
+    /// first start does. A replay page may leave out its input.
+    pub fn creates_step(&self) -> bool {
+        self.inline && !self.step_name.is_empty()
+    }
+}
+
 /// The data of a step_completed, step_failed or step_retrying event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

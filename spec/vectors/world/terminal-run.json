@@ -193,7 +193,8 @@
           "code": "conflict",
           "message": "Workflow run \"wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX\" is already in terminal state \"failed\"",
           "sentinel": "run_expired",
-          "name": "RunExpiredError"
+          "name": "RunExpiredError",
+          "status": 410
         }
       }
     },

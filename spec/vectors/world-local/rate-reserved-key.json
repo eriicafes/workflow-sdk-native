@@ -147,7 +147,8 @@
         "err": {
           "code": "invalid_argument",
           "message": "rate limit key \"$sdk.internal\" starts with the reserved prefix \"$\": that namespace is reserved for Workflow SDK libraries. Set { allowReservedKey: true } only if your caller is one.",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 400
         }
       }
     },

@@ -218,7 +218,8 @@
           "code": "conflict",
           "message": "On a single-orchestrator run, wait_completed is written only by the run's orchestrator. Wake the run instead; its orchestrator completes the wait.",
           "sentinel": "wait-completion-in-band-only",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 409
         }
       }
     },

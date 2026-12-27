@@ -166,7 +166,7 @@ fn replay(
     // Workflow code that waits on no workflow operation awaits a future
     // that only something outside the replay can wake, which would wake it
     // after the delivery ends, where no replay takes the wake.
-    if matches!(result, ReplayResult::Suspended) && !workflow.replay.waits_on_operations() {
+    if matches!(result, ReplayResult::Suspended { .. }) && !workflow.replay.waits_on_operations() {
         result = ReplayResult::Failed {
             error: encoded(foreign_wake_error().to_devalue()),
             error_code: String::new(),
@@ -183,7 +183,7 @@ fn replay(
             report: None,
         };
     }
-    if !matches!(result, ReplayResult::Suspended) {
+    if !matches!(result, ReplayResult::Suspended { .. }) {
         *live = None;
     }
     Some((reply, result))
@@ -242,7 +242,9 @@ impl Live {
                 return result;
             }
         }
-        ReplayResult::Suspended
+        ReplayResult::Suspended {
+            observed_hooks: Some(replay.observed_hooks()),
+        }
     }
 
     /// Polls the workflow while it is woken; returns where it ended, or
@@ -594,6 +596,23 @@ impl Replay {
             .values()
             .any(|waiting| !waiting.is_empty())
             || crate::cancel::pending(&self.aborts.borrow())
+    }
+
+    /// The hooks workflow code waits on, in order. A future of one that
+    /// workflow code dropped still counts.
+    fn observed_hooks(&self) -> Vec<HookId> {
+        let mut hooks: Vec<HookId> = self
+            .wakers
+            .borrow()
+            .iter()
+            .filter(|(_, waiting)| !waiting.is_empty())
+            .filter_map(|(key, _)| match key {
+                Key::Hook(hook) => Some(hook.clone()),
+                _ => None,
+            })
+            .collect();
+        hooks.sort();
+        hooks
     }
 
     /// Registers the waker of a future that waits on `key`, beside the

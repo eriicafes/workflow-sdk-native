@@ -70,12 +70,13 @@ export declare function methods(world: object): string[];
  * `queueBatch`, and `runs.getEncryptionKey`, which answers no key without
  * `getEncryptionKeyForRun`. `onError` gets the error the World threw and
  * the `WorldError` the core gets, so a host can rethrow the World's own
- * error when the delivery fails on it.
+ * error when the delivery fails on it. `signal` aborts a read of a run's log.
  */
 export declare function callWorld(
   world: object,
   call: WorldCall,
   onError?: (thrown: unknown, err: WorldError) => void,
+  signal?: AbortSignal,
 ): Promise<{ ok: WorldResult } | { err: WorldError }>;
 
 /** Converts an error a World threw to the protocol's `WorldError`. */

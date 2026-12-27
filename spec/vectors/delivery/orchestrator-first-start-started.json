@@ -49,7 +49,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 1,
+            "id": 2,
             "call": {
               "method": "events.create",
               "input": {
@@ -75,7 +75,7 @@
           },
           {
             "type": "worldCall",
-            "id": 2,
+            "id": 1,
             "call": {
               "method": "runs.getEncryptionKey",
               "input": {
@@ -93,7 +93,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 1,
+            "id": 2,
             "result": {
               "err": {
                 "code": "conflict",
@@ -104,7 +104,7 @@
           },
           {
             "type": "worldResult",
-            "id": 2,
+            "id": 1,
             "result": {
               "ok": {
                 "encryptionKey": null
@@ -115,6 +115,24 @@
       },
       "turn": {
         "actions": [
+          {
+            "type": "runStarted"
+          },
+          {
+            "type": "log",
+            "records": [
+              {
+                "level": "info",
+                "message": "run_started conflicted with an earlier start of the run; continuing in place from a full load",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "turbo": true,
+                  "code": "RUN_ALREADY_STARTED",
+                  "deliveryCount": 1
+                }
+              }
+            ]
+          },
           {
             "type": "worldCall",
             "id": 3,
@@ -159,7 +177,19 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
+              }
+            }
+          },
+          {
+            "type": "worldCall",
+            "id": 5,
+            "call": {
+              "method": "runs.getEncryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
               }
             }
           }
@@ -202,6 +232,15 @@
                     "seqInBand": 2
                   }
                 }
+              }
+            }
+          },
+          {
+            "type": "worldResult",
+            "id": 5,
+            "result": {
+              "ok": {
+                "encryptionKey": null
               }
             }
           }
@@ -258,6 +297,7 @@
               }
             },
             "attributes": {
+              "workflow.start_conflict_restart": true,
               "workflow.replayed_first_delivery": true,
               "workflow.reenqueue.count": 0,
               "workflow.reenqueue.skipped_too_old": 0
@@ -266,19 +306,19 @@
             "logs": [
               {
                 "level": "info",
-                "message": "run_started conflicted with an earlier start of the run; continuing in place from a full load",
-                "attributes": {
-                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "turbo": true,
-                  "code": "RUN_ALREADY_STARTED",
-                  "deliveryCount": 1
-                }
-              },
-              {
-                "level": "info",
                 "message": "First delivery found the run already started by an earlier delivery of its message; re-sending what that delivery may have left unsent",
                 "attributes": {
                   "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
                 }
               }
             ],

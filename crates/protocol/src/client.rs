@@ -183,6 +183,11 @@ pub enum ResolveData {
     All,
     /// Payloads are left out; everything else is returned.
     None,
+    /// On a page of a run's log, payloads are returned, but the World may
+    /// leave out the inputs step creations record, which a replay never
+    /// reads. Elsewhere the same as `all`.
+    #[serde(rename = "skip-step-inputs")]
+    SkipStepInputs,
 }
 
 impl ResolveData {

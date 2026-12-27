@@ -85,7 +85,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -227,6 +228,17 @@
                 "resolveData": "none"
               }
             }
+          },
+          {
+            "type": "worldCall",
+            "id": 5,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
+              }
+            }
           }
         ]
       }
@@ -250,28 +262,7 @@
                 }
               }
             }
-          }
-        ]
-      },
-      "turn": {
-        "actions": [
-          {
-            "type": "worldCall",
-            "id": 5,
-            "call": {
-              "method": "events.list",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "feed": {
-        "now": 1742984115076,
-        "answers": [
+          },
           {
             "type": "worldResult",
             "id": 5,
@@ -383,6 +374,17 @@
                 "resolveData": "none"
               }
             }
+          },
+          {
+            "type": "worldCall",
+            "id": 7,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
+              }
+            }
           }
         ]
       }
@@ -406,28 +408,7 @@
                 }
               }
             }
-          }
-        ]
-      },
-      "turn": {
-        "actions": [
-          {
-            "type": "worldCall",
-            "id": 7,
-            "call": {
-              "method": "events.list",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "feed": {
-        "now": 1742984115076,
-        "answers": [
+          },
           {
             "type": "worldResult",
             "id": 7,
@@ -539,41 +520,15 @@
                 "resolveData": "none"
               }
             }
-          }
-        ]
-      }
-    },
-    {
-      "feed": {
-        "now": 1742984115076,
-        "answers": [
-          {
-            "type": "worldResult",
-            "id": 8,
-            "result": {
-              "ok": {
-                "run": {
-                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "workflowName": "order",
-                  "status": "running",
-                  "specVersion": 9,
-                  "createdAt": 1742984105076,
-                  "updatedAt": 1742984105076
-                }
-              }
-            }
-          }
-        ]
-      },
-      "turn": {
-        "actions": [
+          },
           {
             "type": "worldCall",
             "id": 9,
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           }
@@ -584,6 +539,22 @@
       "feed": {
         "now": 1742984115076,
         "answers": [
+          {
+            "type": "worldResult",
+            "id": 8,
+            "result": {
+              "ok": {
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 9,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076
+                }
+              }
+            }
+          },
           {
             "type": "worldResult",
             "id": 9,
@@ -771,6 +742,16 @@
             ],
             "logs": [
               {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 3,
+                  "executionMode": "replay"
+                }
+              },
+              {
                 "level": "warn",
                 "message": "Workflow replay diverged; replaying again from a fresh load before declaring the event log corrupted",
                 "attributes": {
@@ -791,6 +772,16 @@
                   "hasHookInput": false,
                   "hasWaitContinuation": false,
                   "errorMessage": "Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\"\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 2,
+                  "eventCount": 3,
+                  "executionMode": "replay"
                 }
               },
               {
@@ -819,6 +810,16 @@
                 }
               },
               {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 3,
+                  "eventCount": 3,
+                  "executionMode": "replay"
+                }
+              },
+              {
                 "level": "warn",
                 "message": "Workflow replay diverged; replaying again from a fresh load before declaring the event log corrupted",
                 "attributes": {
@@ -842,6 +843,16 @@
                   "hasHookInput": false,
                   "hasWaitContinuation": false,
                   "errorMessage": "Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\"\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 4,
+                  "eventCount": 3,
+                  "executionMode": "replay"
                 }
               },
               {

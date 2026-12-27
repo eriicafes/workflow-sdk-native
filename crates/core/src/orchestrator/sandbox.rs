@@ -84,10 +84,7 @@ impl OrchestratorDelivery {
             resume.replay_started(now);
         }
         if let Some(reason) = self.crosses_restored(&order[fed.unwrap_or(0)..], fed.is_some()) {
-            self.restart_after_displacement(reason);
-            self.restart = true;
-            self.sandbox_fed = None;
-            return self.read_run();
+            return self.abandon_run_ahead(now, reason);
         }
         let mut events = Vec::with_capacity(order.len() - fed.unwrap_or(0));
         for &index in &order[fed.unwrap_or(0)..] {
@@ -125,6 +122,26 @@ impl OrchestratorDelivery {
         if let Some(action) = self.final_fed(&result) {
             return Ok(action);
         }
+        // What the workflow decided from the clock past an event the World
+        // has not committed waits until it has, as the SDK's
+        // `clockReadOnSpeculation`: another writer's event below it would
+        // have moved the clock.
+        if matches!(
+            &result,
+            SandboxResult::Suspended {
+                read_clock: true,
+                ..
+            }
+        ) && self.channel.speculates()
+        {
+            self.clock_ahead = true;
+        }
+        // The workflow yielded: the log takes what the World answered
+        // meanwhile.
+        self.take_background(now);
+        if let Some(action) = self.run_ahead_failed(now) {
+            return Ok(action);
+        }
         let result = match self.hydrate(now, result) {
             Ok(action) => return Ok(action),
             Err(result) => result,
@@ -153,18 +170,31 @@ impl OrchestratorDelivery {
                     },
                 ));
             }
-            SandboxResult::Suspended { operations }
+            SandboxResult::Suspended { operations, .. }
             | SandboxResult::Completed { operations, .. }
             | SandboxResult::Failed { operations, .. } => operations,
         };
-        let pass = self.sandbox_pass(operations)?;
+        let mut pass = self.sandbox_pass(operations)?;
+        if let SandboxResult::Suspended {
+            open_hooks: Some(hooks),
+            ..
+        } = &result
+        {
+            pass.observed = Some(
+                hooks
+                    .iter()
+                    .filter(|hook| hook.observed)
+                    .map(|hook| hook.correlation_id.clone())
+                    .collect(),
+            );
+        }
         if let Some((_, active)) = &mut self.divergence_report {
             *active = true;
         }
         // As the SDK's QuickJS engine, turbo's optimistic starts end at the
         // first suspension holding anything but steps and attribute writes,
         // whether or not the log holds its creation.
-        if let SandboxResult::Suspended { operations } = &result
+        if let SandboxResult::Suspended { operations, .. } = &result
             && operations.iter().any(|operation| {
                 !matches!(
                     operation,
@@ -236,6 +266,8 @@ impl OrchestratorDelivery {
             hooks: Vec::new(),
             start_hook_bound: false,
             divergence: None,
+            observed: None,
+            late: 0,
             taken: Vec::new(),
             seen: self
                 .log

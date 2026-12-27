@@ -84,7 +84,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -338,12 +339,30 @@
         "answers": [
           {
             "type": "events",
-            "eventIds": [
-              "evnt_01JQ8Z5K3M0000000000000090",
-              "evnt_01JQ8Z5K3M0000000000000091",
-              "evnt_01JQ8Z5K3M0000000000000092",
-              "evnt_01JQ8Z5K3M0000000000000093",
-              "evnt_01JQ8Z5K3M0000000000000094"
+            "events": [
+              {
+                "eventId": "evnt_01JQ8Z5K3M0000000000000090",
+                "eventType": "run_created"
+              },
+              {
+                "eventId": "evnt_01JQ8Z5K3M0000000000000091",
+                "eventType": "run_started"
+              },
+              {
+                "eventId": "evnt_01JQ8Z5K3M0000000000000092",
+                "eventType": "hook_created",
+                "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+              },
+              {
+                "eventId": "evnt_01JQ8Z5K3M0000000000000093",
+                "eventType": "step_started",
+                "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D"
+              },
+              {
+                "eventId": "evnt_01JQ8Z5K3M0000000000000094",
+                "eventType": "hook_received",
+                "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+              }
             ]
           }
         ]
@@ -359,7 +378,8 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "pagination": {
                   "cursor": "c1"
-                }
+                },
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -594,11 +614,60 @@
                 "terminal": true
               }
             },
+            "attributes": {
+              "workflow.out_of_band.observed_hook_boundaries": 0,
+              "workflow.out_of_band.abort_signal_boundaries": 0,
+              "workflow.out_of_band.system_hook_boundaries": 0,
+              "workflow.run_ahead.depth_cap_steps": 0,
+              "workflow.run_ahead.failure_stops": 0,
+              "workflow.run_ahead.hazard_stops": 0,
+              "workflow.run_ahead.repairs": 0,
+              "workflow.run_ahead.repairs.feed": 0,
+              "workflow.run_ahead.repairs.outcome": 0,
+              "workflow.run_ahead.repairs.creation": 0,
+              "workflow.run_ahead.repairs.response": 0,
+              "workflow.run_ahead.repairs.read": 0,
+              "workflow.run_ahead.repair_ms": 0,
+              "workflow.run_ahead.repairs_retained": 0,
+              "workflow.run_ahead.repair_reads": 0,
+              "workflow.out_of_band.inert_boundaries": 0,
+              "workflow.out_of_band.speculative_boundaries": 0,
+              "workflow.out_of_band.unknown_hook_boundaries": 1,
+              "workflow.out_of_band.external_step_boundaries": 0,
+              "workflow.out_of_band.wait_due_boundaries": 0,
+              "workflow.run_ahead.speculative_decisions": false,
+              "workflow.run_ahead.depth": 10,
+              "workflow.run_ahead.boundaries": 0,
+              "workflow.run_ahead.drained_boundaries": 1,
+              "workflow.run_ahead.contexts_max": 0
+            },
             "runEnded": [
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "status": "completed"
+              }
+            ],
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 3,
+                  "executionMode": "replay"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 2,
+                  "eventCount": 5,
+                  "executionMode": "retained"
+                }
               }
             ]
           }

@@ -286,7 +286,8 @@
           "code": "invalid_argument",
           "message": "Slot 1 does not hold the lock_created of lock_2",
           "sentinel": "lock-acquired-without-lock-created",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 422
         }
       }
     },
@@ -316,7 +317,8 @@
           "code": "invalid_argument",
           "message": "Slot 5 does not hold the lock_created of lock_2",
           "sentinel": "lock-acquired-without-lock-created",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 422
         }
       }
     },
@@ -346,7 +348,8 @@
           "code": "invalid_argument",
           "message": "Slot 999 does not hold the lock_created of lock_2",
           "sentinel": "lock-acquired-without-lock-created",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 422
         }
       }
     },
@@ -376,7 +379,8 @@
           "code": "invalid_argument",
           "message": "Lock call \"lock_unknown\" has no lock_created in run \"wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX\"",
           "sentinel": "lock-call-unknown",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 422
         }
       }
     },
@@ -407,7 +411,8 @@
           "code": "invalid_argument",
           "message": "Lock call \"lock_2\" was created with another key",
           "sentinel": "lock-request-mismatch",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 422
         }
       }
     }

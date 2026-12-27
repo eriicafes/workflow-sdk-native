@@ -20,8 +20,8 @@ use workflow_sdk_rs_core::protocol::rules::{RulesRecord, RulesWrite};
 use workflow_sdk_rs_core::protocol::store::{StoreAnswer, StoreCommit, StoreRequest};
 use workflow_sdk_rs_core::protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_core::protocol::worker::{
-    Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Job, LogLevel, LogRecord, ReplayResult,
-    RunEnded, RunMemory, StepInvocation, StepOutcome,
+    Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Job, LogLevel, LogRecord, PushedEvent,
+    ReplayResult, RunEnded, RunMemory, StepInvocation, StepOutcome,
 };
 use workflow_sdk_rs_core::protocol::world::{
     EventBatchResult, EventResult, WorldCall, WorldError, WorldResult,
@@ -381,6 +381,8 @@ impl Runtime {
             spec_version: Some(self.world.spec_version()),
             methods: features.methods(),
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
+            // The SDK's Worlds run in processes with no end of their own.
+            runtime_deadline: None,
             store: self.world.store().map(|store| store.store_config()),
             registry: registry.protocol(),
             limits: self.limits(registry),
@@ -394,8 +396,8 @@ impl Runtime {
         let (machine, first) = Machine::start(start);
         let delivery = Arc::new(Mutex::new(machine));
         let mut actions: VecDeque<Action> = first.actions.into();
-        // The World calls in flight.
-        let mut calls: FuturesUnordered<LocalCall<'_, Answer>> = FuturesUnordered::new();
+        // The World calls and the replay in flight.
+        let mut calls: FuturesUnordered<LocalCall<'_, Option<Answer>>> = FuturesUnordered::new();
         // The steps, timers and push send their answers here; dropping the
         // tasks stops the timers and the push.
         let (answer_tx, mut answer_rx) = mpsc::unbounded_channel();
@@ -407,15 +409,41 @@ impl Runtime {
         let mut ending: Vec<StepId> = Vec::new();
         // The delivery's workflow, held between its replays and discarded
         // with the delivery.
-        let mut workflow: Option<executor::Workflow> = None;
+        let mut workflow: Option<Arc<executor::Workflow>> = None;
+        let mut awaiting_run: Vec<StepInvocation> = Vec::new();
+        // The reads of the run's log, which the core may cancel.
+        let mut reads = HashMap::new();
+        let start_step = |invocation| {
+            self.spawn_step(
+                registry,
+                invocation,
+                &delivery,
+                &watch.trace,
+                &open_steps,
+                answer_tx.clone(),
+            );
+        };
         loop {
             while let Some(action) = actions.pop_front() {
                 match action {
                     Action::WorldCall { id, call, once } => {
-                        calls.push(Box::pin(async move {
+                        let read = matches!(call, WorldCall::EventsList(_));
+                        let made = async move {
                             let result = self.call(watch, call, once).await;
-                            Answer::WorldResult { id, result }
-                        }));
+                            Some(Answer::WorldResult { id, result })
+                        };
+                        if read {
+                            let (made, cancel) = futures_util::future::abortable(made);
+                            reads.insert(id, cancel);
+                            calls.push(Box::pin(async move { made.await.ok().flatten() }));
+                        } else {
+                            calls.push(Box::pin(made));
+                        }
+                    }
+                    Action::CancelCall { id } => {
+                        if let Some(cancel) = reads.remove(&id) {
+                            cancel.abort();
+                        }
                     }
                     action @ (Action::Read { .. } | Action::Commit { .. }) => {
                         let Some(store) = self.world.store() else {
@@ -455,17 +483,18 @@ impl Runtime {
                             span.replayed(jobs.len());
                         }
                         let workflow = workflow
-                            .get_or_insert_with(|| executor::Workflow::new(&self.world, &delivery));
-                        let Some(result) = workflow.replay(registry, jobs).await else {
-                            return DeliveryOutcome::Retry {
-                                message: "the workflow's thread ended".to_owned(),
-                                error: None,
-                            };
-                        };
-                        if !matches!(result, ReplayResult::Suspended) {
-                            watch.end_workflow(Some(&result));
-                        }
-                        answers.push(Answer::Replayed { result });
+                            .get_or_insert_with(|| {
+                                Arc::new(executor::Workflow::new(&self.world, &delivery))
+                            })
+                            .clone();
+                        // The World calls in flight go on while it replays.
+                        calls.push(Box::pin(async move {
+                            let result = workflow.replay(registry, jobs).await?;
+                            if !matches!(result, ReplayResult::Suspended { .. }) {
+                                watch.end_workflow(Some(&result));
+                            }
+                            Some(Answer::Replayed { result })
+                        }));
                     }
                     // The SDK declares only the node engine, which the core
                     // replays with jobs.
@@ -476,16 +505,13 @@ impl Runtime {
                             error: None,
                         };
                     }
-                    Action::StartStep(invocation) => {
-                        self.spawn_step(
-                            registry,
-                            invocation,
-                            &delivery,
-                            &watch.trace,
-                            &open_steps,
-                            answer_tx.clone(),
-                        );
+                    // What step code writes to its run needs the run's
+                    // `run_started`, so its attempts wait for it.
+                    Action::StartStep(invocation) if invocation.awaits_run_start => {
+                        awaiting_run.push(invocation);
                     }
+                    Action::StartStep(invocation) => start_step(invocation),
+                    Action::RunStarted => awaiting_run.drain(..).for_each(&start_step),
                     Action::StepAttributes {
                         step_id,
                         attributes,
@@ -507,6 +533,11 @@ impl Runtime {
                             EventsSubscribeInput { run_id, after_slot },
                             answer_tx.clone(),
                         ));
+                    }
+                    Action::Log { records } => {
+                        for record in records {
+                            log(record);
+                        }
                     }
                     Action::Done {
                         outcome,
@@ -563,13 +594,19 @@ impl Runtime {
             }
             if answers.is_empty() {
                 tokio::select! {
-                    Some(answer) = calls.next(), if !calls.is_empty() => answers.push(answer),
+                    Some(answer) = calls.next(), if !calls.is_empty() => match answer {
+                        Some(answer) => answers.push(answer),
+                        None => return thread_ended(),
+                    },
                     Some(answer) = answer_rx.recv() => answers.push(answer),
                 }
             }
             // Everything else already answered goes in the same feed.
             while let Some(Some(answer)) = calls.next().now_or_never() {
-                answers.push(answer);
+                match answer {
+                    Some(answer) => answers.push(answer),
+                    None => return thread_ended(),
+                }
             }
             while let Ok(answer) = answer_rx.try_recv() {
                 answers.push(answer);
@@ -624,6 +661,7 @@ impl Runtime {
                     aborted: false,
                 },
                 code_started_at: None,
+                wrote_to_run: false,
             });
             return;
         };
@@ -633,14 +671,15 @@ impl Runtime {
         let span = trace.step(&invocation);
         let open_steps = open_steps.clone();
         tokio::spawn(async move {
-            let (outcome, code_started) = span
+            let attempt = span
                 .instrument(step::run(entry, invocation, world, delivery))
                 .await;
-            lock(&open_steps).insert(step_id.clone(), (span, outcome.clone()));
+            lock(&open_steps).insert(step_id.clone(), (span, attempt.outcome.clone()));
             let _ = answers.send(Answer::StepDone {
                 step_id,
-                outcome,
-                code_started_at: Some(code_started),
+                outcome: attempt.outcome,
+                code_started_at: Some(attempt.code_started),
+                wrote_to_run: attempt.wrote_to_run,
             });
         });
     }
@@ -685,6 +724,15 @@ impl Runtime {
     }
 }
 
+/// The outcome of a delivery whose workflow's thread ended without a
+/// replay's result.
+fn thread_ended() -> DeliveryOutcome {
+    DeliveryOutcome::Retry {
+        message: "the workflow's thread ended".to_owned(),
+        error: None,
+    }
+}
+
 /// Follows the World's push of a run's events, `events.subscribe`, and
 /// sends the core what it pushes and whether it is up.
 async fn push(
@@ -710,7 +758,11 @@ async fn push(
         match feed.next().await {
             Some(Ok(event)) => {
                 let _ = answers.send(Answer::Events {
-                    event_ids: vec![event.event_id],
+                    events: vec![PushedEvent {
+                        event_id: event.event_id,
+                        event_type: event.kind.event_type().as_str().to_owned(),
+                        correlation_id: event.correlation_id,
+                    }],
                 });
             }
             Some(Err(error)) => break Some(error),
@@ -923,6 +975,7 @@ mod tests {
             lock_handoffs: Vec::new(),
             seq: None,
             seq_in_band: None,
+            status: None,
         };
         let failed = handler_result(DeliveryOutcome::Retry {
             message: "hooks.create failed: the token is taken".to_owned(),

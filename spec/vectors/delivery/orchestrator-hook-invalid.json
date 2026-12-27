@@ -85,7 +85,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -326,6 +327,18 @@
                 "status": "failed",
                 "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwiY3JlYXRlSG9vayBmYWlsZWQgV29ybGQgdmFsaWRhdGlvbjogdG9rZW4gdG9vIGxvbmciLCJGYXRhbEVycm9yOiBjcmVhdGVIb29rIGZhaWxlZCBXb3JsZCB2YWxpZGF0aW9uOiB0b2tlbiB0b28gbG9uZyIsWyJFcnJvciIsNV0seyJuYW1lIjo2LCJtZXNzYWdlIjo3LCJzdGFjayI6OCwiY2F1c2UiOi0xfSwiV29ya2Zsb3dXb3JsZEVycm9yIiwidG9rZW4gdG9vIGxvbmciLCJXb3JrZmxvd1dvcmxkRXJyb3I6IHRva2VuIHRvbyBsb25nIl0=",
                 "errorCode": "USER_ERROR"
+              }
+            ],
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
+                }
               }
             ]
           }

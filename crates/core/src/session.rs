@@ -194,6 +194,11 @@ impl Session {
             self.delivery.deadline_passed(now);
             return Ok(());
         }
+        if let Answer::Fired { id } = &answer
+            && self.delivery.owns_resend(*id)
+        {
+            return self.delivery.resend(now, *id);
+        }
         let delivery = &mut self.delivery;
         let mut new_id = || delivery.new_id();
         match answer {
@@ -250,7 +255,7 @@ impl Session {
                 match &result {
                     ReplayResult::Completed { output } => check_value(output)?,
                     ReplayResult::Failed { error, .. } => check_value(error)?,
-                    ReplayResult::Suspended | ReplayResult::Stopped => {}
+                    ReplayResult::Suspended { .. } | ReplayResult::Stopped => {}
                 }
                 self.delivery.replayed(now, result)
             }
@@ -269,10 +274,12 @@ impl Session {
                 step_id,
                 outcome,
                 code_started_at,
+                wrote_to_run,
             } => {
                 match &outcome {
                     StepOutcome::Completed { output } => check_value(output)?,
                     StepOutcome::Failed { error, .. } => check_value(error)?,
+                    StepOutcome::NotRun { .. } => {}
                 }
                 if !self.delivery.runs_step(&step_id)
                     || self
@@ -291,7 +298,11 @@ impl Session {
                         });
                     }
                 }
-                self.returned.push(StepCompletion { step_id, outcome });
+                self.returned.push(StepCompletion {
+                    step_id,
+                    outcome,
+                    wrote_to_run,
+                });
                 self.delivery.steps_returned(self.returned.len());
                 Ok(())
             }
@@ -312,9 +323,9 @@ impl Session {
                 }
                 Ok(())
             }
-            Answer::Events { event_ids } => {
+            Answer::Events { events } => {
                 if let Some(watch) = &mut self.watch {
-                    actions.extend(watch.pushed(now, event_ids, &mut new_id));
+                    actions.extend(watch.pushed(now, events, &mut new_id));
                 }
                 Ok(())
             }
@@ -454,11 +465,21 @@ impl Session {
                         self.queue
                             .push_back((id, RulesCall::LocksTick(input), Caller::Delivery));
                     }
-                    (_, call) => self.deferred.push(Action::WorldCall {
-                        id,
-                        once: once_key(&call),
-                        call,
-                    }),
+                    (_, call) => {
+                        let ahead = self.delivery.runs_beside(id);
+                        let call = Action::WorldCall {
+                            id,
+                            once: once_key(&call),
+                            call,
+                        };
+                        // A write the workflow runs ahead of goes out before
+                        // the workflow does.
+                        if ahead {
+                            actions.push(call);
+                        } else {
+                            self.deferred.push(call);
+                        }
+                    }
                 },
                 Asked::Replay(jobs) => actions.push(Action::Replay { jobs }),
                 Asked::SandboxReplay(ask) => {
@@ -480,6 +501,9 @@ impl Session {
                 Asked::LoadCheckpoint(engine, run) => {
                     actions.push(Action::LoadCheckpoint { engine, run })
                 }
+                Asked::RunStarted => actions.push(Action::RunStarted),
+                Asked::Cancel(id) => actions.push(Action::CancelCall { id }),
+                Asked::Log(records) => actions.push(Action::Log { records }),
                 Asked::Step(invocation) => actions.push(Action::StartStep(invocation)),
                 // A read's deadline follows the read.
                 Asked::Timer(id, at) => self.deferred.push(Action::Timer { id, at }),
@@ -514,6 +538,9 @@ impl Session {
             return false;
         };
         let Some(answered) = call.answered() else {
+            if self.queue.is_empty() && self.delivery.runs_beside(*id) {
+                actions.append(&mut self.deferred);
+            }
             if !self.store_asked {
                 self.store_asked = true;
                 actions.push(
@@ -568,6 +595,9 @@ impl Session {
             delivery::Action::Linger(until) => (Some(*until), false, true),
             _ => return false,
         };
+        if steps && self.delivery.drains_writes() {
+            return false;
+        }
         if steps && !self.returned.is_empty() {
             let returned = std::mem::take(&mut self.returned);
             self.delivery.steps_returned(0);
@@ -581,7 +611,7 @@ impl Session {
                 let delivery = &mut self.delivery;
                 actions.extend(watch.start(self.now, self.push, &mut || delivery.new_id()));
             }
-            if watch.take_grew() {
+            if watch.take_grew(|event| self.delivery.awaits_own(event)) {
                 // The wait's timer stays armed for the next wait until the
                 // same time.
                 self.delivery.woke(self.now, true);
@@ -742,6 +772,7 @@ mod tests {
             spec_version: None,
             methods: Vec::new(),
             max_queue_delay_ms: None,
+            runtime_deadline: None,
             store: None,
             registry: Default::default(),
             limits: Default::default(),
@@ -780,6 +811,7 @@ mod tests {
                 output: EncodedValue::from_devalue(b"[1]"),
             },
             code_started_at: None,
+            wrote_to_run: false,
         };
         assert!(session.feed(feed(vec![step])).is_err());
         assert!(session.feed(feed(vec![result(9)])).is_err());

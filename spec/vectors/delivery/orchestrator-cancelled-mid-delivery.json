@@ -83,7 +83,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -229,6 +230,39 @@
                 }
               }
             }
+          },
+          {
+            "type": "startStep",
+            "run": {
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "workflowName": "order",
+              "deploymentId": "",
+              "startedAt": 1742984105126,
+              "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "url": "",
+              "encryption": false,
+              "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user",
+              "specVersion": 9
+            },
+            "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+            "stepName": "charge",
+            "input": "ZGV2bFtbN11d",
+            "attempt": 1,
+            "maxAttempts": 3,
+            "startedAt": 1742984115076,
+            "inline": true,
+            "latency": {
+              "ttfs": 10000,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart"
+              ]
+            }
+          },
+          {
+            "type": "timer",
+            "id": 5,
+            "at": 1742984117076
           }
         ]
       }
@@ -266,41 +300,7 @@
         ]
       },
       "turn": {
-        "actions": [
-          {
-            "type": "startStep",
-            "run": {
-              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-              "workflowName": "order",
-              "deploymentId": "",
-              "startedAt": 1742984105126,
-              "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-              "url": "",
-              "encryption": false,
-              "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user",
-              "specVersion": 9
-            },
-            "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-            "stepName": "charge",
-            "input": "ZGV2bFtbN11d",
-            "attempt": 1,
-            "maxAttempts": 3,
-            "startedAt": 1742984115076,
-            "inline": true,
-            "latency": {
-              "ttfs": 10000,
-              "finalSchedulingReplay": 0,
-              "optimizations": [
-                "preclaimedStart"
-              ]
-            }
-          },
-          {
-            "type": "timer",
-            "id": 5,
-            "at": 1742984117076
-          }
-        ]
+        "actions": []
       }
     },
     {
@@ -349,6 +349,17 @@
                 }
               }
             }
+          },
+          {
+            "type": "replay",
+            "jobs": [
+              {
+                "type": "stepCompleted",
+                "at": 1742984115076,
+                "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                "output": "ZGV2bFs5XQ=="
+              }
+            ]
           }
         ]
       }
@@ -389,19 +400,7 @@
         ]
       },
       "turn": {
-        "actions": [
-          {
-            "type": "replay",
-            "jobs": [
-              {
-                "type": "stepCompleted",
-                "at": 1742984115076,
-                "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                "output": "ZGV2bFs5XQ=="
-              }
-            ]
-          }
-        ]
+        "actions": []
       }
     },
     {
@@ -456,6 +455,37 @@
                 }
               }
             }
+          },
+          {
+            "type": "startStep",
+            "run": {
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "workflowName": "order",
+              "deploymentId": "",
+              "startedAt": 1742984105126,
+              "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "url": "",
+              "encryption": false,
+              "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user",
+              "specVersion": 9
+            },
+            "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+            "stepName": "charge",
+            "input": "ZGV2bFtbN11d",
+            "attempt": 1,
+            "maxAttempts": 3,
+            "startedAt": 1742984115076,
+            "inline": true,
+            "latency": {
+              "stso": 0,
+              "stepCount": 1,
+              "eventCount": 4,
+              "finalSchedulingReplay": 0,
+              "optimizations": [
+                "preclaimedStart",
+                "retained"
+              ]
+            }
           }
         ]
       }
@@ -480,13 +510,77 @@
       "turn": {
         "actions": [
           {
+            "type": "log",
+            "records": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
+                }
+              },
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 2,
+                  "eventCount": 4,
+                  "executionMode": "retained"
+                }
+              },
+              {
+                "level": "warn",
+                "message": "Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                  "stepName": "charge",
+                  "attempt": 1,
+                  "message": "run is cancelled"
+                }
+              },
+              {
+                "level": "info",
+                "message": "Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "reason": "a speculative step_started was refused (409: run is cancelled)",
+                  "runAheadRestarts": 1
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "stepDone",
+            "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+            "outcome": {
+              "type": "completed",
+              "output": "ZGV2bFsyXQ=="
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
             "type": "worldCall",
             "id": 8,
             "call": {
-              "method": "runs.get",
+              "method": "events.list",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "resolveData": "none"
+                "resolveData": "skip-step-inputs"
               }
             }
           }
@@ -502,13 +596,55 @@
             "id": 8,
             "result": {
               "ok": {
-                "run": {
-                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "workflowName": "order",
-                  "status": "cancelled",
-                  "specVersion": 9,
-                  "createdAt": 1742984105076,
-                  "updatedAt": 1742984105076
+                "events": {
+                  "data": [
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000321",
+                      "eventType": "run_created",
+                      "data": {
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbMV0sMTAwXQ=="
+                      },
+                      "createdAt": 1742984105076,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000322",
+                      "eventType": "run_started",
+                      "createdAt": 1742984105126,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000323",
+                      "eventType": "step_started",
+                      "data": {
+                        "stepName": "charge",
+                        "attempt": 1,
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbN11d",
+                        "inline": true
+                      },
+                      "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                      "createdAt": 1742984115076,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000325",
+                      "eventType": "run_cancelled",
+                      "data": {},
+                      "createdAt": 1742984115076,
+                      "specVersion": 9
+                    }
+                  ],
+                  "hasMore": false,
+                  "snapshot": {
+                    "seq": 3,
+                    "seqInBand": 3
+                  }
                 }
               }
             }
@@ -528,14 +664,42 @@
                 "terminal": true
               }
             },
+            "attributes": {
+              "workflow.out_of_band.observed_hook_boundaries": 0,
+              "workflow.out_of_band.abort_signal_boundaries": 0,
+              "workflow.out_of_band.system_hook_boundaries": 0,
+              "workflow.run_ahead.depth_cap_steps": 0,
+              "workflow.run_ahead.failure_stops": 1,
+              "workflow.run_ahead.hazard_stops": 0,
+              "workflow.run_ahead.repairs": 0,
+              "workflow.run_ahead.repairs.feed": 0,
+              "workflow.run_ahead.repairs.outcome": 0,
+              "workflow.run_ahead.repairs.creation": 0,
+              "workflow.run_ahead.repairs.response": 0,
+              "workflow.run_ahead.repairs.read": 0,
+              "workflow.run_ahead.repair_ms": 0,
+              "workflow.run_ahead.repairs_retained": 0,
+              "workflow.run_ahead.repair_reads": 0,
+              "workflow.out_of_band.inert_boundaries": 2,
+              "workflow.out_of_band.speculative_boundaries": 0,
+              "workflow.out_of_band.unknown_hook_boundaries": 0,
+              "workflow.out_of_band.external_step_boundaries": 0,
+              "workflow.out_of_band.wait_due_boundaries": 0,
+              "workflow.run_ahead.speculative_decisions": false,
+              "workflow.run_ahead.depth": 10,
+              "workflow.run_ahead.boundaries": 2,
+              "workflow.run_ahead.drained_boundaries": 0,
+              "workflow.run_ahead.contexts_max": 1
+            },
+            "exitReason": "run-ahead-restart:a speculative step_started was refused (409: run is cancelled)",
             "logs": [
               {
-                "level": "info",
-                "message": "Run already finished during replay, skipping",
+                "level": "debug",
+                "message": "Run reached terminal event, exiting",
                 "attributes": {
                   "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "status": "cancelled",
-                  "message": "run is cancelled"
+                  "eventId": "evnt_01JQ8Z5K3M00000000000000325",
+                  "eventType": "run_cancelled"
                 }
               }
             ]

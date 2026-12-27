@@ -181,7 +181,7 @@ impl OrchestratorDelivery {
             (Some(AbortStage::Event { .. }), Some(Err(error)))
                 if error.sentinel == IN_BAND_SUPERSEDED =>
             {
-                return self.superseded();
+                return self.superseded(&error);
             }
             (Some(AbortStage::Event { .. }), Some(Err(error))) => {
                 return self.refused(now, "events.create", &error);

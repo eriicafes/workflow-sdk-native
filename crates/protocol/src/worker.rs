@@ -183,6 +183,11 @@ pub struct DeliveryStart {
     /// queue takes a message due any time ahead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_queue_delay_ms: Option<Millis>,
+    /// When the host's invocation ends, as the World's `getRuntimeDeadline`
+    /// answers it. An in-band write whose outcome the World left unknown is
+    /// sent again only until `inlineStepDeadlineMargin` before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_deadline: Option<Timestamp>,
     /// When the World is a Store World: how it is configured. The core then
     /// decides the delivery's writes (`events.create`, `events.createBatch`,
     /// `locks.tick`) itself, asking the host to read and commit them on the
@@ -232,6 +237,18 @@ pub struct RunMemory {
     /// message already sent again, which its coalesced re-runs share.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invocation: Option<InvocationResends>,
+    /// How many of the run's deliveries in a row the World's in-band fence
+    /// refused, as the Workflow SDK's `noteFenceRefusal` counts them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fence_refusals: u32,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// The position in a run's log its orchestrator had consumed when it last
@@ -489,6 +506,12 @@ pub struct Limits {
     /// it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrator_wait_linger: Option<Millis>,
+    /// How long after now an open wait counts as about to fall due, so the
+    /// delivery stops running ahead of its own writes, as the Workflow SDK's
+    /// `WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS`: 30 seconds by default, and never
+    /// less than 1 second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_wait_clock_skew: Option<Millis>,
     /// How many times a step must run one after another in a run before
     /// an orchestrator warns of it, as the Workflow SDK's
     /// `WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD` sets it: 100 when unset,
@@ -569,6 +592,20 @@ pub struct Turn {
     /// The actions, independent of each other. A turn holds at least one
     /// unless the session waits on answers to actions of earlier turns.
     pub actions: Vec<Action>,
+}
+
+/// An event the World's push brought, without its data.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PushedEvent {
+    /// Its ID, which holds its slot.
+    pub event_id: EventId,
+    /// Its type, such as `step_completed`.
+    pub event_type: String,
+    /// The entity it is about.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub correlation_id: String,
 }
 
 /// One thing the core asks the host to do.
@@ -700,6 +737,24 @@ pub enum Action {
         run_id: RunId,
         /// The slot after which the push starts.
         after_slot: u64,
+    },
+    /// The World answered the run's `run_started`: the attempts that await
+    /// it ([`StepInvocation::awaits_run_start`]) write to the run from now
+    /// on. It is not answered.
+    RunStarted,
+    /// A World call whose answer the core no longer takes: a read of the
+    /// run's log that outlived its deadline. The host may cancel it, and
+    /// need not answer it.
+    CancelCall {
+        /// The call.
+        id: ActionId,
+    },
+    /// What the delivery logs before it goes on for long: as it starts over
+    /// in place, or waits to send a write again. [`Action::Done`] carries
+    /// the rest. It is not answered.
+    Log {
+        /// The records, in order.
+        records: Vec<LogRecord>,
     },
     /// The delivery is over.
     Done {
@@ -993,6 +1048,11 @@ pub enum Answer {
         /// the core reports with [`Action::StepAttributes`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code_started_at: Option<Timestamp>,
+        /// The attempt wrote to its own run (an abort or a hook's resume), so
+        /// the core writes its outcome before the workflow
+        /// takes it, as the Workflow SDK's `onOwnRunWrite` has it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wrote_to_run: bool,
     },
     /// The timer of an [`Action::Timer`] fired.
     Fired {
@@ -1002,8 +1062,8 @@ pub enum Answer {
     /// The events the World's push brought after an [`Action::Watch`], as
     /// it brought them: the core reads those it doesn't know.
     Events {
-        /// Their IDs, which hold their slots.
-        event_ids: Vec<EventId>,
+        /// What the core tells its own writes by from other writers'.
+        events: Vec<PushedEvent>,
     },
     /// The state of the World's push after an [`Action::Watch`]: `true`
     /// once it is subscribed, `false` when it fails or ends.
@@ -1650,7 +1710,14 @@ pub enum CommandReply {
 pub enum ReplayResult {
     /// It suspended, waiting on jobs it has not received. The SDK keeps it,
     /// parked, for the delivery's next replay.
-    Suspended,
+    Suspended {
+        /// The open hooks whose next payload the workflow waits on, as the
+        /// Workflow SDK's `WorkflowSuspension.observedHookIds`. Unset, the
+        /// SDK can't tell: the core takes every open hook as one the
+        /// workflow may wait on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observed_hooks: Option<Vec<HookId>>,
+    },
     /// It returned.
     Completed {
         /// The return value.
@@ -1720,6 +1787,12 @@ pub struct StepInvocation {
     /// before the step's code runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency: Option<Box<StepTelemetry>>,
+    /// The attempt runs while the run's `run_started` is written: the World
+    /// takes nothing else for the run before it, so the host holds what the
+    /// step's code writes to the run (attributes, stream chunks, hook
+    /// resumes) until [`Action::RunStarted`].
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub awaits_run_start: bool,
 }
 
 /// A command step code sends while its step runs, naming the step.
@@ -1771,6 +1844,13 @@ pub enum StepOutcome {
         /// `Aborted: ` and the error's, with the error's stack.
         #[serde(default)]
         aborted: bool,
+    },
+    /// The host ran no step code, since another delivery in its process was
+    /// running this step, or a write the attempt starts behind failed. The
+    /// core records nothing, and the message is delivered again.
+    NotRun {
+        /// How long until the delivery comes back.
+        after: Millis,
     },
 }
 

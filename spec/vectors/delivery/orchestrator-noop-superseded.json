@@ -137,7 +137,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -297,7 +298,7 @@
               "err": {
                 "code": "conflict",
                 "sentinel": "in_band_superseded",
-                "message": "stale"
+                "message": "in-band count 2 is behind 3"
               }
             }
           }
@@ -311,8 +312,35 @@
               "type": "redeliver",
               "after": 1000
             },
-            "memory": {},
-            "exitReason": "superseded"
+            "memory": {
+              "fenceRefusals": 1
+            },
+            "attributes": {
+              "workflow.superseded": true
+            },
+            "exitReason": "superseded:in-band count 2 is behind 3",
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
+                }
+              },
+              {
+                "level": "info",
+                "message": "Orchestrator write refused by the in-band fence; sending the messages its own writes owe and redelivering the message",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "unsentStepMessages": 0,
+                  "expectedSeqInBand": 2
+                }
+              }
+            ]
           }
         ]
       }

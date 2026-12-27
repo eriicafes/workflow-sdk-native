@@ -113,6 +113,20 @@ export type Action = {
    */
   afterSlot: number;
 } | {
+  type: "runStarted";
+} | {
+  type: "cancelCall";
+  /**
+   * The call.
+   */
+  id: ActionId;
+} | {
+  type: "log";
+  /**
+   * The records, in order.
+   */
+  records: LogRecord[];
+} | {
   type: "done";
   /**
    * What to do with the message.
@@ -934,6 +948,12 @@ export type Answer = {
    * the core reports with [`Action::StepAttributes`].
    */
   codeStartedAt?: Timestamp | null;
+  /**
+   * The attempt wrote to its own run (an abort or a hook's resume), so
+   * the core writes its outcome before the workflow
+   * takes it, as the Workflow SDK's `onOwnRunWrite` has it.
+   */
+  wroteToRun?: boolean;
 } | {
   type: "fired";
   /**
@@ -943,9 +963,9 @@ export type Answer = {
 } | {
   type: "events";
   /**
-   * Their IDs, which hold their slots.
+   * What the core tells its own writes by from other writers'.
    */
-  eventIds: EventId[];
+  events: PushedEvent[];
 } | {
   type: "watched";
   /**
@@ -2015,6 +2035,12 @@ export type DeliveryStart = {
    * queue takes a message due any time ahead.
    */
   maxQueueDelayMs?: Millis | null;
+  /**
+   * When the host's invocation ends, as the World's `getRuntimeDeadline`
+   * answers it. An in-band write whose outcome the World left unknown is
+   * sent again only until `inlineStepDeadlineMargin` before it.
+   */
+  runtimeDeadline?: Timestamp | null;
   /**
    * When the World is a Store World: how it is configured. The core then
    * decides the delivery's writes (`events.create`, `events.createBatch`,
@@ -3437,6 +3463,13 @@ export type Limits = {
    */
   orchestratorWaitLinger?: Millis | null;
   /**
+   * How long after now an open wait counts as about to fall due, so the
+   * delivery stops running ahead of its own writes, as the Workflow SDK's
+   * `WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS`: 30 seconds by default, and never
+   * less than 1 second.
+   */
+  openWaitClockSkew?: Millis | null;
+  /**
    * How many times a step must run one after another in a run before
    * an orchestrator warns of it, as the Workflow SDK's
    * `WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD` sets it: 100 when unset,
@@ -4068,6 +4101,32 @@ export type NewEvent = {
 });
 
 /**
+ * A hook a workflow on a sandboxed engine holds open.
+ */
+export type OpenHook = {
+  /**
+   * The hook's ID.
+   */
+  correlationId: string;
+  /**
+   * The hook's token.
+   */
+  token: string;
+  /**
+   * The workflow waits on the hook's next payload.
+   */
+  observed?: boolean;
+  /**
+   * The SDK made the hook for itself.
+   */
+  isSystem?: boolean;
+  /**
+   * The workflow disposed of it.
+   */
+  disposed?: boolean;
+};
+
+/**
  * The runtime optimizations a host's environment sets, as the Workflow
  * SDK's environment variables set them.
  */
@@ -4475,6 +4534,24 @@ export type PureReply = {
 };
 
 /**
+ * An event the World's push brought, without its data.
+ */
+export type PushedEvent = {
+  /**
+   * Its ID, which holds its slot.
+   */
+  eventId: EventId;
+  /**
+   * Its type, such as `step_completed`.
+   */
+  eventType: string;
+  /**
+   * The entity it is about.
+   */
+  correlationId?: string;
+};
+
+/**
  * `queue.queueBatch`'s input: messages for one queue.
  */
 export type QueueBatchInput = {
@@ -4869,6 +4946,13 @@ export type ReplayDivergence = {
  */
 export type ReplayResult = {
   type: "suspended";
+  /**
+   * The open hooks whose next payload the workflow waits on, as the
+   * Workflow SDK's `WorkflowSuspension.observedHookIds`. Unset, the
+   * SDK can't tell: the core takes every open hook as one the
+   * workflow may wait on.
+   */
+  observedHooks?: HookId[] | null;
 } | {
   type: "completed";
   /**
@@ -4898,7 +4982,7 @@ export type ReplayResult = {
 /**
  * The payloads a read returns.
  */
-export type ResolveData = "all" | "none";
+export type ResolveData = "all" | "none" | "skip-step-inputs";
 
 export type Result_EventResult_or_WorldError = {
   ok: EventResult;
@@ -5872,6 +5956,11 @@ export type RunMemory = {
    * message already sent again, which its coalesced re-runs share.
    */
   invocation?: InvocationResends | null;
+  /**
+   * How many of the run's deliveries in a row the World's in-band fence
+   * refused, as the Workflow SDK's `noteFenceRefusal` counts them.
+   */
+  fenceRefusals?: number;
 };
 
 /**
@@ -6263,6 +6352,18 @@ export type SandboxResult = {
    * The operations it holds open, in the order it made them.
    */
   operations: SandboxOperation[];
+  /**
+   * Its open hooks, as the engine's `openHooks` lists them. Unset,
+   * the engine can't tell what the workflow waits on, and the core
+   * takes every open hook as one it may wait on.
+   */
+  openHooks?: OpenHook[] | null;
+  /**
+   * The workflow read the clock in this replay, as the engine's
+   * `clockReads` counts: what it does next may hang on the time of
+   * the last event it took.
+   */
+  readClock?: boolean;
 } | {
   type: "completed";
   /**
@@ -6551,6 +6652,13 @@ export type StepInvocation = {
    * before the step's code runs.
    */
   latency?: StepTelemetry | null;
+  /**
+   * The attempt runs while the run's `run_started` is written: the World
+   * takes nothing else for the run before it, so the host holds what the
+   * step's code writes to the run (attributes, stream chunks, hook
+   * resumes) until [`Action::RunStarted`].
+   */
+  awaitsRunStart?: boolean;
 };
 
 /**
@@ -6634,6 +6742,12 @@ export type StepOutcome = {
    * `Aborted: ` and the error's, with the error's stack.
    */
   aborted?: boolean;
+} | {
+  type: "notRun";
+  /**
+   * How long until the delivery comes back.
+   */
+  after: Millis;
 };
 
 /**
@@ -7397,6 +7511,10 @@ export type WorldError = {
    * was refused.
    */
   seqInBand?: number | null;
+  /**
+   * The HTTP status the World answered with, when it answered with one.
+   */
+  status?: number | null;
 };
 
 /**

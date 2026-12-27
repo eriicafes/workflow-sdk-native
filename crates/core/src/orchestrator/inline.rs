@@ -14,10 +14,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::{OrchestratorDelivery, State, carried_input, latency, step_message_key};
+use super::{OrchestratorDelivery, State, Then, carried_input, latency, step_message_key};
 use crate::delivery::StepCompletion;
 use crate::delivery::run_context;
-use crate::delivery::{Action, delay_seconds, devalue_text, retry};
+use crate::delivery::{Action, Appended, delay_seconds, devalue_text, retry};
 use crate::envelope;
 use crate::error::ErrorRecord;
 use crate::protocol::event::{Event, EventKind, StepResultData, StepStartedData, StepTelemetry};
@@ -26,19 +26,14 @@ use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::{QueueInput, QueueOptions, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
-use crate::protocol::worker::{DeliveryOutcome, InlinePolicy, StepInvocation, StepOutcome};
-use crate::protocol::worker::{LogLevel, LogRecord};
-use crate::protocol::world::{WorldError, WorldResult};
+use crate::protocol::worker::{InlinePolicy, StepInvocation, StepOutcome};
+use crate::protocol::world::{EventsGetInput, WorldCall, WorldError, WorldResult};
 use crate::state::StepState;
 use crate::step::{
     AttemptResult, DEFAULT_MAX_RETRIES, attempt_result, exceeded_retries,
-    is_unserializable_step_input, not_registered, step_retention, thrown, unreadable_state,
-    unserializable_arguments,
+    is_unserializable_step_input, not_registered, start_not_confirmed, step_retention, thrown,
+    unreadable_state, unserializable_arguments,
 };
-
-/// Logged when the World refused the start of a body that ran ahead of it,
-/// as the Workflow SDK's `START_REFUSED_WARNING`.
-const START_REFUSED_WARNING: &str = "Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log";
 
 /// How many new steps an orchestrator runs inline at once when the host sets no
 /// limit, and the most it may set.
@@ -81,6 +76,16 @@ pub(super) struct InlineRun {
     /// The error the attempt throws when it reads its input: the input the
     /// log holds did not decrypt.
     pub(super) unopened: Option<ErrorRecord>,
+    /// The step's creation, when its input must be read from it first: the
+    /// World left it out of the log's page.
+    pub(super) unread: Option<EventId>,
+    /// What the boundary the delivery started the attempt at observed, when
+    /// its outcome may be written ahead.
+    pub(super) ahead: Option<Box<super::ahead::Observation>>,
+    /// The attempt wrote to its own run.
+    pub(super) wrote_to_run: bool,
+    /// The attempt's outcome waited for the run-ahead's depth.
+    pub(super) capped: bool,
 }
 
 /// A step as the log records it.
@@ -107,23 +112,30 @@ pub(super) struct LogStep<'a> {
 }
 
 impl OrchestratorDelivery {
+    /// The most steps the delivery runs inline at once.
+    pub(super) fn max_inline_steps(&self) -> usize {
+        self.start
+            .limits
+            .max_inline_steps
+            .unwrap_or(DEFAULT_MAX_INLINE_STEPS)
+            .min(MAX_INLINE_STEPS_LIMIT) as usize
+    }
+
     /// Decides which of the pass's new steps run inline, in order: those the
     /// workflow asks to, and the rest while the orchestrator has inline slots
     /// left.
     pub(super) fn plan_inline(&self, now: Timestamp, policies: &[InlinePolicy]) -> Vec<bool> {
-        let limits = &self.start.limits;
-        let max = limits
-            .max_inline_steps
-            .unwrap_or(DEFAULT_MAX_INLINE_STEPS)
-            .min(MAX_INLINE_STEPS_LIMIT) as usize;
         let in_window = now.0 < self.inline_cutoff();
         let open = log_steps(&self.log.events)
             .iter()
             .filter(|step| runnable(step) && !self.ran_inline.contains(step.id))
             .count();
         let mut slots = if in_window {
-            max.saturating_sub(
-                open + self.inline_queue.len() + self.starting.len() + self.running.len(),
+            self.max_inline_steps().saturating_sub(
+                open + self.inline_queue.len()
+                    + self.starting.len()
+                    + self.running.len()
+                    + self.outcomes.len(),
             )
         } else {
             0
@@ -153,9 +165,15 @@ impl OrchestratorDelivery {
             // As the SDK's step executor hydrates an inline step's input in
             // the attempt, an input that fails to decrypt fails the attempt
             // with its `RuntimeDecryptionError`, not the run.
+            let mut unread = None;
             let (input, unopened) = match self.creation_input(step.id) {
-                Ok(Ok(input)) => (input, None),
-                Ok(Err(error)) => (EncodedValue::from_devalue(b"[-1]"), Some(error)),
+                Ok(Some(input)) => opened(input),
+                Ok(None) => {
+                    unread = self
+                        .creation_event(step.id)
+                        .map(|event| event.event_id.clone());
+                    opened(Ok(EncodedValue::default()))
+                }
                 Err(message) => return Err(retry(message)),
             };
             open.push(InlineRun {
@@ -172,6 +190,10 @@ impl OrchestratorDelivery {
                 code_started: None,
                 tracking: None,
                 unopened,
+                unread,
+                ahead: None,
+                wrote_to_run: false,
+                capped: false,
             });
         }
         for run in open {
@@ -186,11 +208,22 @@ impl OrchestratorDelivery {
     pub(super) fn next_inline(&mut self, now: Timestamp) -> Action {
         loop {
             let Some(run) = self.inline_queue.pop_front() else {
-                if self.starting.is_empty() && self.running.is_empty() {
+                if self.starting.is_empty() && self.running.is_empty() && self.outcomes.is_empty() {
+                    if let Some(action) = self.deferred() {
+                        return action;
+                    }
                     return self.after_pass(now);
                 }
                 return self.await_inline(now);
             };
+            if let Some(event_id) = run.unread.clone() {
+                let call = WorldCall::EventsGet(EventsGetInput {
+                    run_id: self.message.run_id.clone(),
+                    event_id,
+                });
+                self.state = State::ReadInlineInput(Box::new(run));
+                return Action::Effects(vec![call]);
+            }
             let max_retries = self.max_retries(&run.name);
             if !self
                 .start
@@ -242,7 +275,9 @@ impl OrchestratorDelivery {
                 if let Err(outcome) = self.read_inline_input(&mut run) {
                     return self.write_outcome(now, run, outcome);
                 }
-                run.start_answered.get_or_insert(now);
+                if self.start_committed(&run.id.0) {
+                    run.start_answered.get_or_insert(now);
+                }
                 self.starting.push(run);
                 continue;
             }
@@ -260,6 +295,39 @@ impl OrchestratorDelivery {
         }
     }
 
+    /// Takes the creation of the step `run` attempts, read for the input the
+    /// World left out of the log's page.
+    pub(super) fn inline_input_read(
+        &mut self,
+        now: Timestamp,
+        mut run: InlineRun,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        let event = match result {
+            Some(Ok(WorldResult::Event(result))) => result.into_appended(),
+            Some(Err(error)) => return crate::delivery::retry_call("events.get", &error),
+            _ => return retry("events.get returned no event"),
+        };
+        let input = match &event.kind {
+            EventKind::StepCreated(data) => Some(&data.input),
+            EventKind::StepStarted(data) => data.input.as_ref(),
+            _ => None,
+        };
+        let Some(input) = input.filter(|input| !input.is_empty()) else {
+            return retry(format!(
+                "event {} is not a step's creation",
+                event.event_id.0
+            ));
+        };
+        match self.open_input(&run.id.0, input) {
+            Ok(input) => (run.input, run.unopened) = opened(input),
+            Err(message) => return retry(message),
+        }
+        run.unread = None;
+        self.inline_queue.push_front(run);
+        self.next_inline(now)
+    }
+
     /// Takes the result of an inline attempt's `step_started`.
     pub(super) fn inline_started(
         &mut self,
@@ -267,6 +335,11 @@ impl OrchestratorDelivery {
         run: InlineRun,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
+        if let Some(Err(error)) = &result
+            && self.start_deferred(&run.id.0, error)
+        {
+            return self.next_inline(now);
+        }
         match self.written(now, result) {
             Ok(()) => {
                 let mut run = run;
@@ -302,17 +375,15 @@ impl OrchestratorDelivery {
     /// the delivery reads or replays the log without waiting for them.
     pub(super) fn wait_inline(&mut self, now: Timestamp) -> Action {
         self.pause_budget(now);
-        if std::mem::take(&mut self.drop_starting) {
-            for run in self.starting.drain(..) {
-                self.ran_inline.remove(&run.id.0);
-            }
-            if self.running.is_empty() {
-                return self.woke_inline(now, None, false);
-            }
+        if !self.outcomes.is_empty() && !self.channel_busy() {
+            self.resume_budget(now);
+            return self.write_next_outcome(now);
         }
         let mut starting = std::mem::take(&mut self.starting);
         for run in &mut starting {
             run.code_started = Some(now);
+            run.ahead = self.boundary.clone();
+            self.entered.insert(run.id.0.clone());
         }
         let start: Vec<StepInvocation> = starting.iter().map(|run| self.invocation(run)).collect();
         self.hold_resume(starting.iter().map(|run| run.id.clone()).collect());
@@ -341,11 +412,13 @@ impl OrchestratorDelivery {
             return self.drain_wait();
         }
         self.resume_budget(now);
-        if std::mem::take(&mut self.reload_log) {
-            self.restart = true;
-            return self.read_run();
+        self.reload_log |= log_grew;
+        if (self.unseen_events || self.reload_log || until.is_some_and(|until| now.0 >= until.0))
+            && let Some(action) = self.settle_fan_out()
+        {
+            return action;
         }
-        if log_grew {
+        if self.reload_log {
             return self.read_after();
         }
         if self.unseen_events || until.is_some_and(|until| now.0 >= until.0) {
@@ -355,11 +428,11 @@ impl OrchestratorDelivery {
     }
 
     /// Waits for the delivery's running inline attempts to return before it
-    /// ends with `outcome`, writing each outcome without replaying, as the
+    /// ends, or starts over in place, writing each outcome without replaying, as the
     /// SDK's `drainInline` lets every running body write its own.
-    pub(crate) fn drain_inline(&mut self, outcome: DeliveryOutcome) -> Action {
+    pub(crate) fn drain_inline(&mut self, then: Then) -> Action {
         debug_assert!(!self.running.is_empty());
-        self.draining = Some(outcome);
+        self.draining = Some(then);
         self.drain_wait()
     }
 
@@ -384,7 +457,11 @@ impl OrchestratorDelivery {
                 .iter()
                 .position(|run| run.id == completion.step_id)
                 .expect("the delivery takes completions of running steps only");
-            let run = self.running.remove(index);
+            let mut run = self.running.remove(index);
+            run.wrote_to_run = completion.wrote_to_run;
+            if self.writes_stopped {
+                continue;
+            }
             // A body whose start the World did not commit ran outside the
             // log: its outcome is dropped, as the SDK discards the outcome of
             // a body whose optimistic start did not commit, and the next
@@ -396,15 +473,15 @@ impl OrchestratorDelivery {
                     .step_events(&run.id.0)
                     .any(|event| matches!(event.kind, EventKind::StepStarted(_)));
                 if !answered {
-                    let record = LogRecord::new(LogLevel::Warn, START_REFUSED_WARNING)
-                        .with("workflowRunId", self.message.run_id.0.clone())
-                        .with("stepId", run.id.0.clone())
-                        .with("stepName", run.name.clone())
-                        .with("attempt", run.attempt);
-                    let record = match self.start_refusals.get(&run.id.0) {
-                        Some(message) => record.with("message", message.clone()),
-                        None => record,
-                    };
+                    let error = self.start_refusals.get(&run.id.0);
+                    let record = start_not_confirmed(
+                        error.is_none_or(|error| self.refused_start(error)),
+                        &self.message.run_id.0,
+                        &run.id.0,
+                        &run.name,
+                        run.attempt,
+                        error.map(|error| &*error.message),
+                    );
                     self.log(record);
                 }
                 // A delivery that continues in place from a fresh load runs
@@ -416,6 +493,10 @@ impl OrchestratorDelivery {
                 }
                 continue;
             }
+            if let StepOutcome::NotRun { after } = completion.outcome {
+                self.throttled = self.throttled.max(Some(after));
+                continue;
+            }
             self.outcomes.push_back((run, completion.outcome));
         }
         self.write_next_outcome(now)
@@ -423,10 +504,8 @@ impl OrchestratorDelivery {
 
     /// Takes the starts of the attempts running ahead of them that the
     /// batch just written committed.
-    /// A write whose answer stopped the delivery's run-ahead
-    /// (`drop_starting`) confirms none: the SDK's check rejects its commit.
     pub(super) fn confirm_starts(&mut self) {
-        if self.unconfirmed.is_empty() || self.drop_starting {
+        if self.unconfirmed.is_empty() {
             return;
         }
         let started: Vec<String> = self
@@ -444,13 +523,63 @@ impl OrchestratorDelivery {
     }
 
     /// Writes the next outcome of an attempt that returned, or replays once
-    /// every outcome is written. A drain instead waits for the next attempt,
-    /// and ends once none runs.
+    /// every outcome is written or, written ahead, in the log. A drain
+    /// instead waits for the next attempt, and ends once none runs.
     pub(super) fn write_next_outcome(&mut self, now: Timestamp) -> Action {
-        if self.draining.is_none() && self.runs_ahead(now) {
-            return self.run_ahead(now);
+        if self.creations_lost() {
+            self.outcomes.clear();
+            if self.draining.is_none() {
+                return match self.settle_fan_out() {
+                    Some(action) => action,
+                    None => self.next_inline(now),
+                };
+            }
         }
-        if let Some((run, outcome)) = self.outcomes.pop_front() {
+        if self.draining.is_none() {
+            let mut took = false;
+            while let Some((run, outcome)) = self.outcomes.pop_front() {
+                if !self.runs_ahead(now, &run, &outcome) {
+                    self.outcomes.push_front((run, outcome));
+                    break;
+                }
+                if !self.within_run_ahead_depth([run.id.0.as_str()]) {
+                    if self.channel_busy() {
+                        let mut run = run;
+                        if !std::mem::replace(&mut run.capped, true) {
+                            self.count_depth_cap();
+                        }
+                        self.outcomes.push_front((run, outcome));
+                        // The workflow takes what it has, or the delivery
+                        // waits for a write to be answered.
+                        return if took {
+                            self.begin_pass(now)
+                        } else {
+                            self.wait_inline(now)
+                        };
+                    }
+                    self.outcomes.push_front((run, outcome));
+                    break;
+                }
+                self.write_outcome_ahead(now, run, outcome);
+                took = true;
+            }
+            if took && self.outcomes.is_empty() && self.returned_waiting == 0 {
+                return if self.reload_log {
+                    self.after_drain(now)
+                } else {
+                    self.begin_pass(now)
+                };
+            }
+        }
+        while let Some((run, outcome)) = self.outcomes.pop_front() {
+            if !self.start_committed(&run.id.0) {
+                if self.channel_busy() {
+                    self.outcomes.push_front((run, outcome));
+                    return self.drain_channel(State::DrainOutcomes);
+                }
+                // A body whose creation was dropped ran outside the log.
+                continue;
+            }
             return self.write_outcome(now, run, outcome);
         }
         // As the SDK writes each attempt's outcome as it returns, behind the
@@ -461,15 +590,29 @@ impl OrchestratorDelivery {
         }
         if self.draining.is_some() {
             if self.running.is_empty() {
-                let outcome = self.draining.take().expect("a drain has an outcome");
-                return Action::Done(outcome);
+                return match self.draining.take().expect("a drain ends somehow") {
+                    Then::End(outcome) => Action::Done(outcome),
+                    Then::Restart => self.restart_in_place(now),
+                };
             }
             return self.drain_wait();
         }
-        // A delivery whose run-ahead stopped continues from a fresh load.
-        if std::mem::take(&mut self.reload_log) {
-            self.restart = true;
-            return self.read_run();
+        if let Some(action) = self.settle_fan_out() {
+            return action;
+        }
+        if self.throttled.is_some() || self.run_gone {
+            if self.running.is_empty() {
+                if let Some(action) = self.deferred() {
+                    return action;
+                }
+            } else if !self.unseen_events && !self.reload_log {
+                return self.wait_inline(now);
+            }
+        }
+        // An answer that didn't name every event before its own has the log
+        // read again.
+        if self.reload_log {
+            return self.read_after();
         }
         self.begin_pass(now)
     }
@@ -477,8 +620,10 @@ impl OrchestratorDelivery {
     /// Writes the outcome of an inline attempt the SDK ran.
     fn write_outcome(&mut self, now: Timestamp, run: InlineRun, outcome: StepOutcome) -> Action {
         let max_retries = self.max_retries(&run.name);
+        let returned = outcome.clone();
         // A retry is carried by a message sent now.
         match attempt_result(&run.name, run.attempt, max_retries, now, Some(now), outcome) {
+            AttemptResult::NotRun(_) => unreachable!("an attempt that ran nothing has no outcome"),
             AttemptResult::Completed(output) => {
                 let output = self.write_inline_output(&run, output);
                 let result = self.wrap(devalue_text(&output));
@@ -493,6 +638,12 @@ impl OrchestratorDelivery {
             }
             AttemptResult::Failed(error) => {
                 self.write_inline_failure(now, &run, devalue_text(&error).to_vec(), true)
+            }
+            AttemptResult::Retrying { .. } if self.channel_busy() => {
+                // The step's next message names its creation, so the
+                // creation commits first.
+                self.outcomes.push_front((run, returned));
+                self.drain_channel(State::DrainOutcomes)
             }
             AttemptResult::Retrying { error, retry_at } => {
                 let error = self.wrap(devalue_text(&error));
@@ -694,6 +845,7 @@ impl OrchestratorDelivery {
             inline: true,
             latency: Some(Box::new(step_telemetry(run)))
                 .filter(|telemetry| **telemetry != StepTelemetry::default()),
+            awaits_run_start: self.channel.starts_run(),
         }
     }
 
@@ -725,11 +877,8 @@ impl OrchestratorDelivery {
         handoff: Option<QueueInput>,
     ) -> Action {
         let event = self.new_event(kind, run.id.0.clone(), now);
-        // The pass's declarations carried the outcomes the workflow took
-        // ahead of their write.
-        debug_assert!(self.ahead.is_empty());
         let mut call = self.event_call(event);
-        if let crate::protocol::world::WorldCall::EventsCreate(input) = &mut call {
+        if let WorldCall::EventsCreate(input) = &mut call {
             input.options.after_step_body = after_step_body;
         }
         self.state = State::InlineOutcome {
@@ -738,19 +887,43 @@ impl OrchestratorDelivery {
         Action::Effects(vec![call])
     }
 
+    /// The event that created the step `id`: its `step_created`, or the
+    /// first `step_started` of a step created inline.
+    fn creation_event<'a>(&'a self, id: &'a str) -> Option<&'a Event> {
+        self.step_events(id).find(|event| match &event.kind {
+            EventKind::StepCreated(_) => true,
+            EventKind::StepStarted(data) => data.creates_step(),
+            _ => false,
+        })
+    }
+
     /// Returns the input a step's creation records, opened, or the
-    /// `RuntimeDecryptionError` of an input that failed to decrypt.
-    fn creation_input(&self, id: &str) -> Result<Result<EncodedValue, ErrorRecord>, String> {
-        let input = self.step_events(id).find_map(|event| match &event.kind {
-            EventKind::StepCreated(data) => Some(&data.input),
-            EventKind::StepStarted(StepStartedData {
-                input: Some(input), ..
-            }) => Some(input),
-            _ => None,
-        });
-        let Some(input) = input else {
+    /// `RuntimeDecryptionError` of an input that failed to decrypt. `None`
+    /// when the World left it out of the log's page.
+    fn creation_input(
+        &self,
+        id: &str,
+    ) -> Result<Option<Result<EncodedValue, ErrorRecord>>, String> {
+        let Some(event) = self.creation_event(id) else {
             return Err(format!("step {id} has no creation event"));
         };
+        let input = match &event.kind {
+            EventKind::StepCreated(data) => Some(&data.input),
+            EventKind::StepStarted(data) => data.input.as_ref(),
+            _ => None,
+        };
+        match input.filter(|input| !input.is_empty()) {
+            Some(input) => self.open_input(id, input).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Opens the input of the step `id`.
+    fn open_input(
+        &self,
+        id: &str,
+        input: &Payload,
+    ) -> Result<Result<EncodedValue, ErrorRecord>, String> {
         match envelope::open_value(&input.0, self.keys.as_ref()) {
             Ok(text) => Ok(Ok(EncodedValue::from(text))),
             Err(error) if error.is_decryption() => Ok(Err(error.decryption_error())),
@@ -810,7 +983,7 @@ pub(super) fn log_steps(events: &[Event]) -> Vec<LogStep<'_>> {
                     Some(event.created_at),
                     Some(&data.input),
                 )),
-                EventKind::StepStarted(data) if data.inline && !data.step_name.is_empty() => {
+                EventKind::StepStarted(data) if data.creates_step() => {
                     Some((data.step_name.as_str(), true, None, data.input.as_ref()))
                 }
                 _ => None,
@@ -869,4 +1042,13 @@ pub(super) fn log_steps(events: &[Event]) -> Vec<LogStep<'_>> {
 /// step with no result whose attempts never retried.
 pub(super) fn runnable(step: &LogStep<'_>) -> bool {
     step.inline && !step.terminal && !step.retried
+}
+
+/// An attempt's input, or a stand-in for one that failed to decrypt with the
+/// error the attempt throws.
+fn opened(input: Result<EncodedValue, ErrorRecord>) -> (EncodedValue, Option<ErrorRecord>) {
+    match input {
+        Ok(input) => (input, None),
+        Err(error) => (EncodedValue::from_devalue(b"[-1]"), Some(error)),
+    }
 }

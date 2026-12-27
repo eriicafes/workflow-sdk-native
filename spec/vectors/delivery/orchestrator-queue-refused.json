@@ -85,7 +85,8 @@
             "call": {
               "method": "events.list",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "skip-step-inputs"
               }
             }
           },
@@ -323,6 +324,18 @@
                 "status": "failed",
                 "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwicXVldWUucXVldWUgZmFpbGVkIFdvcmxkIHZhbGlkYXRpb246IHdvcmtmbG93L2F3czogYSBkZWxpdmVyeSBkdWUgbW9yZSB0aGFuIDFoIGFoZWFkIHJlcXVpcmVzIENvbmZpZy5TY2hlZHVsZXIiLCJGYXRhbEVycm9yOiBxdWV1ZS5xdWV1ZSBmYWlsZWQgV29ybGQgdmFsaWRhdGlvbjogd29ya2Zsb3cvYXdzOiBhIGRlbGl2ZXJ5IGR1ZSBtb3JlIHRoYW4gMWggYWhlYWQgcmVxdWlyZXMgQ29uZmlnLlNjaGVkdWxlciIsWyJFcnJvciIsNV0seyJuYW1lIjo2LCJtZXNzYWdlIjo3LCJzdGFjayI6OCwiY2F1c2UiOi0xfSwiV29ya2Zsb3dXb3JsZEVycm9yIiwid29ya2Zsb3cvYXdzOiBhIGRlbGl2ZXJ5IGR1ZSBtb3JlIHRoYW4gMWggYWhlYWQgcmVxdWlyZXMgQ29uZmlnLlNjaGVkdWxlciIsIldvcmtmbG93V29ybGRFcnJvcjogd29ya2Zsb3cvYXdzOiBhIGRlbGl2ZXJ5IGR1ZSBtb3JlIHRoYW4gMWggYWhlYWQgcmVxdWlyZXMgQ29uZmlnLlNjaGVkdWxlciJd",
                 "errorCode": "USER_ERROR"
+              }
+            ],
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
+                }
               }
             ]
           }

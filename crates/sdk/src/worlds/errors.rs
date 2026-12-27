@@ -54,5 +54,6 @@ pub fn world_error(code: WorldErrorCode, message: impl Into<String>) -> WorldErr
         lock_handoffs: Vec::new(),
         seq: None,
         seq_in_band: None,
+        status: None,
     }
 }

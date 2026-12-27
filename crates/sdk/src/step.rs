@@ -7,10 +7,12 @@
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::SystemTime;
 
+use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::worker::{
     Command, CommandReply, StepCommand, StepInvocation, StepOutcome,
@@ -76,6 +78,8 @@ pub(crate) struct StepScope {
     /// The readers of the streams its abort signals follow, stopped when it
     /// returns.
     pub(crate) readers: Mutex<Vec<tokio::task::AbortHandle>>,
+    /// Set once the attempt aborts a signal or resumes a hook of its run.
+    pub(crate) wrote_to_run: AtomicBool,
 }
 
 tokio::task_local! {
@@ -92,14 +96,33 @@ pub(crate) fn world() -> Option<Arc<dyn World>> {
     STEP.try_with(|step| step.world.clone()).ok()
 }
 
-/// Runs an attempt of a step and returns how it ended, and when its code
-/// started. A panic fails the attempt, which is retried as any error is.
+/// Records that the running step resumes a hook of `run`, when it is the
+/// step's own run.
+pub(crate) fn resumes_hook_of(run: &RunId) {
+    let _ = STEP.try_with(|step| {
+        if step.invocation.run.run_id == *run {
+            step.wrote_to_run.store(true, Ordering::Relaxed);
+        }
+    });
+}
+
+/// How an attempt of a step went.
+pub(crate) struct Attempt {
+    pub(crate) outcome: StepOutcome,
+    /// When its code started, which the core ends a hook resume's time to
+    /// resume at.
+    pub(crate) code_started: Timestamp,
+    /// Whether it aborted a signal or resumed a hook of its own run.
+    pub(crate) wrote_to_run: bool,
+}
+
+/// Runs an attempt of a step and returns how it went. A panic fails the attempt, which is retried as any error is.
 pub(crate) async fn run(
     entry: &'static StepEntry,
     invocation: StepInvocation,
     world: Arc<dyn World>,
     delivery: Arc<Mutex<Delivery>>,
-) -> (StepOutcome, Timestamp) {
+) -> Attempt {
     let input = text(&invocation.input);
     let scope = Arc::new(StepScope {
         invocation,
@@ -108,9 +131,8 @@ pub(crate) async fn run(
         writers: Mutex::default(),
         pending: Mutex::default(),
         readers: Mutex::default(),
+        wrote_to_run: AtomicBool::new(false),
     });
-    // When the step's code starts, which the core ends a hook resume's time
-    // to resume at.
     let code_started = crate::runtime::now();
     let code = STEP.scope(scope.clone(), CatchUnwind((entry.run)(input)));
     let mut returned = crate::telemetry::step_code(code, |returned| match returned {
@@ -126,6 +148,7 @@ pub(crate) async fn run(
     // The aborts the attempt made are recorded before its outcome, so the
     // workflow sees them first.
     let pending = std::mem::take(&mut *lock(&scope.pending));
+    let wrote_to_run = !pending.is_empty() || scope.wrote_to_run.load(Ordering::Relaxed);
     for pending in pending {
         let _ = pending.await;
     }
@@ -157,7 +180,11 @@ pub(crate) async fn run(
             aborted: error.name() == "AbortError",
         },
     };
-    (outcome, code_started)
+    Attempt {
+        outcome,
+        code_started,
+        wrote_to_run,
+    }
 }
 
 /// Sends a step's attribute write and makes the World call it answers with.

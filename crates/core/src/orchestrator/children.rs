@@ -105,6 +105,11 @@ impl Children {
         self.waiting.iter().any(|(_, open)| *open)
     }
 
+    /// Reports whether the waits take the next payload of the hook `id`.
+    pub(super) fn observes(&self, id: &str) -> bool {
+        self.parked && self.hook.as_ref().is_some_and(|hook| hook.0 == id)
+    }
+
     /// What the job with `correlation_id` is to the waits.
     pub(super) fn job(&self, correlation_id: &str) -> ChildJob {
         if self
@@ -174,6 +179,12 @@ fn safety_check_delay(index: u32) -> i64 {
 }
 
 impl OrchestratorDelivery {
+    /// The token of the hook the workflow's waits for child runs take their
+    /// completions from, as the SDK's `childRunCompletionToken`.
+    pub(super) fn completion_token(&self) -> String {
+        format!("{CHILD_RUN_COMPLETION_TOKEN_PREFIX}{}", self.run().run_id.0)
+    }
+
     fn children(&mut self) -> &mut Children {
         &mut self
             .pass
@@ -263,7 +274,7 @@ impl OrchestratorDelivery {
         if self.children().hook.is_some() {
             return Ok(());
         }
-        let token = format!("{CHILD_RUN_COMPLETION_TOKEN_PREFIX}{}", self.run().run_id.0);
+        let token = self.completion_token();
         let command = Command::CreateHook {
             token: Some(token),
             metadata: None,

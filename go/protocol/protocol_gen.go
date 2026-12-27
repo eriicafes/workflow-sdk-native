@@ -61,6 +61,18 @@ type Action struct {
 	// A host without a push ignores it: the core polls the run's log
 	// itself.
 	Watch *ActionWatch `cbor:"-"`
+	// The World answered the run's `run_started`: the attempts that await
+	// it (StepInvocation::awaits_run_start) write to the run from now
+	// on. It is not answered.
+	RunStarted *ActionRunStarted `cbor:"-"`
+	// A World call whose answer the core no longer takes: a read of the
+	// run's log that outlived its deadline. The host may cancel it, and
+	// need not answer it.
+	CancelCall *ActionCancelCall `cbor:"-"`
+	// What the delivery logs before it goes on for long: as it starts over
+	// in place, or waits to send a write again. Action::Done carries
+	// the rest. It is not answered.
+	Log *ActionLog `cbor:"-"`
 	// The delivery is over.
 	Done *ActionDone `cbor:"-"`
 }
@@ -141,6 +153,19 @@ type ActionWatch struct {
 	RunID RunID `cbor:"runId"`
 	// The slot after which the push starts.
 	AfterSlot uint64 `cbor:"afterSlot"`
+}
+
+type ActionRunStarted struct {
+}
+
+type ActionCancelCall struct {
+	// The call.
+	ID ActionID `cbor:"id"`
+}
+
+type ActionLog struct {
+	// The records, in order.
+	Records []LogRecord `cbor:"records"`
 }
 
 type ActionDone struct {
@@ -645,6 +670,10 @@ type AnswerStepDone struct {
 	// step function: the end of a hook resume's time to resume, which
 	// the core reports with Action::StepAttributes.
 	CodeStartedAt *Timestamp `cbor:"codeStartedAt,omitempty"`
+	// The attempt wrote to its own run (an abort or a hook's resume), so
+	// the core writes its outcome before the workflow
+	// takes it, as the Workflow SDK's `onOwnRunWrite` has it.
+	WroteToRun bool `cbor:"wroteToRun,omitempty"`
 }
 
 type AnswerFired struct {
@@ -653,8 +682,8 @@ type AnswerFired struct {
 }
 
 type AnswerEvents struct {
-	// Their IDs, which hold their slots.
-	EventIDs []EventID `cbor:"eventIds"`
+	// What the core tells its own writes by from other writers'.
+	Events []PushedEvent `cbor:"events"`
 }
 
 type AnswerWatched struct {
@@ -1671,6 +1700,10 @@ type DeliveryStart struct {
 	// the run's snapshots, from a host that runs QuickJS
 	// (WorkflowVm::QuickJs(crate::sandbox::WorkflowVm::Quickjs)).
 	Quickjs *QuickJsSettings `cbor:"quickjs,omitempty"`
+	// When the host's invocation ends, as the World's `getRuntimeDeadline`
+	// answers it. An in-band write whose outcome the World left unknown is
+	// sent again only until `inlineStepDeadlineMargin` before it.
+	RuntimeDeadline *Timestamp `cbor:"runtimeDeadline,omitempty"`
 	// The spec version the World declares, its Workflow SDK `specVersion`:
 	// the version it creates runs with, which a health check answers with.
 	// Unset when the World declares none, when a health check answers with
@@ -2604,6 +2637,11 @@ type Limits struct {
 	// `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` sets it: 2 seconds
 	// when unset.
 	NearElapsedWaitThreshold *Millis `cbor:"nearElapsedWaitThreshold,omitempty"`
+	// How long after now an open wait counts as about to fall due, so the
+	// delivery stops running ahead of its own writes, as the Workflow SDK's
+	// `WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS`: 30 seconds by default, and never
+	// less than 1 second.
+	OpenWaitClockSkew *Millis `cbor:"openWaitClockSkew,omitempty"`
 	// How often it polls while the World's live push covers the run, as
 	// `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` sets it: 10 seconds
 	// when unset, and never less than `orchestrator_poll_interval`.
@@ -2987,6 +3025,20 @@ type NewEvent struct {
 	OccurredAt *Timestamp `cbor:"occurredAt,omitempty"`
 }
 
+// OpenHook is a hook a workflow on a sandboxed engine holds open.
+type OpenHook struct {
+	// The hook's ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The hook's token.
+	Token string `cbor:"token"`
+	// The workflow disposed of it.
+	Disposed bool `cbor:"disposed"`
+	// The SDK made the hook for itself.
+	IsSystem bool `cbor:"isSystem"`
+	// The workflow waits on the hook's next payload.
+	Observed bool `cbor:"observed"`
+}
+
 // Optimizations is the runtime optimizations a host's environment sets, as the Workflow
 // SDK's environment variables set them.
 type Optimizations struct {
@@ -3338,6 +3390,16 @@ type PureReplyHealthCheckResult struct {
 	Result *HealthCheckResult `cbor:"result,omitempty"`
 }
 
+// PushedEvent is an event the World's push brought, without its data.
+type PushedEvent struct {
+	// Its ID, which holds its slot.
+	EventID EventID `cbor:"eventId"`
+	// Its type, such as `step_completed`.
+	EventType string `cbor:"eventType"`
+	// The entity it is about.
+	CorrelationID string `cbor:"correlationId,omitempty"`
+}
+
 // QueueBatchInput is `queue.queueBatch`'s input: messages for one queue.
 type QueueBatchInput struct {
 	// The queue.
@@ -3576,6 +3638,11 @@ type ReplayResult struct {
 }
 
 type ReplayResultSuspended struct {
+	// The open hooks whose next payload the workflow waits on, as the
+	// Workflow SDK's `WorkflowSuspension.observedHookIds`. Unset, the
+	// SDK can't tell: the core takes every open hook as one the
+	// workflow may wait on.
+	ObservedHooks []HookID `cbor:"observedHooks,omitempty"`
 }
 
 type ReplayResultCompleted struct {
@@ -3605,6 +3672,10 @@ const (
 	ResolveDataAll ResolveData = "all"
 	// Payloads are left out; everything else is returned.
 	ResolveDataNone ResolveData = "none"
+	// On a page of a run's log, payloads are returned, but the World may
+	// leave out the inputs step creations record, which a replay never
+	// reads. Elsewhere the same as `all`.
+	ResolveDataSkipStepInputs ResolveData = "skip-step-inputs"
 )
 
 // ResultEventResultOrWorldError is generated from the protocol's ResultEventResultOrWorldError.
@@ -4439,6 +4510,9 @@ type RunMemory struct {
 	CompletedWaits []string `cbor:"completedWaits,omitempty"`
 	// The position the run's orchestrator last consumed.
 	Consumed *ConsumedPosition `cbor:"consumed,omitempty"`
+	// How many of the run's deliveries in a row the World's in-band fence
+	// refused, as the Workflow SDK's `noteFenceRefusal` counts them.
+	FenceRefusals uint32 `cbor:"fenceRefusals,omitempty"`
 	// The step messages the function invocation that delivers the run's
 	// message already sent again, which its coalesced re-runs share.
 	Invocation *InvocationResends `cbor:"invocation,omitempty"`
@@ -4707,6 +4781,14 @@ type SandboxResult struct {
 type SandboxResultSuspended struct {
 	// The operations it holds open, in the order it made them.
 	Operations []SandboxOperation `cbor:"operations"`
+	// Its open hooks, as the engine's `openHooks` lists them. Unset,
+	// the engine can't tell what the workflow waits on, and the core
+	// takes every open hook as one it may wait on.
+	OpenHooks []OpenHook `cbor:"openHooks,omitempty"`
+	// The workflow read the clock in this replay, as the engine's
+	// `clockReads` counts: what it does next may hang on the time of
+	// the last event it took.
+	ReadClock bool `cbor:"readClock,omitempty"`
 }
 
 type SandboxResultCompleted struct {
@@ -4889,6 +4971,11 @@ type StepInvocation struct {
 	StartedAt Timestamp `cbor:"startedAt"`
 	// Reports that the orchestrator runs the attempt inline.
 	Inline bool `cbor:"inline"`
+	// The attempt runs while the run's `run_started` is written: the World
+	// takes nothing else for the run before it, so the host holds what the
+	// step's code writes to the run (attributes, stream chunks, hook
+	// resumes) until Action::RunStarted.
+	AwaitsRunStart bool `cbor:"awaitsRunStart,omitempty"`
 	// The step latency telemetry the attempt's outcome records, when the
 	// attempt measures it. The host sets it on the attempt's span, as the
 	// Workflow SDK sets `step.ttfs_ms`, `step.stso_ms`, `step.rsfs_ms`,
@@ -4927,6 +5014,10 @@ type StepOutcome struct {
 	Completed *StepOutcomeCompleted `cbor:"-"`
 	// The step threw or returned an error.
 	Failed *StepOutcomeFailed `cbor:"-"`
+	// The host ran no step code, since another delivery in its process was
+	// running this step, or a write the attempt starts behind failed. The
+	// core records nothing, and the message is delivered again.
+	NotRun *StepOutcomeNotRun `cbor:"-"`
 }
 
 type StepOutcomeCompleted struct {
@@ -4953,6 +5044,11 @@ type StepOutcomeFailed struct {
 	// The core adds it to the `now` of the feed that brings the
 	// outcome.
 	RetryAfterMs *Millis `cbor:"retryAfterMs,omitempty"`
+}
+
+type StepOutcomeNotRun struct {
+	// How long until the delivery comes back.
+	After Millis `cbor:"after"`
 }
 
 // StepResultData is the data of a step_completed, step_failed or step_retrying event.
@@ -5489,6 +5585,8 @@ type WorldError struct {
 	// With `in_band_superseded`: the run's in-band count when the write
 	// was refused.
 	SeqInBand *uint64 `cbor:"seqInBand,omitempty"`
+	// The HTTP status the World answered with, when it answered with one.
+	Status *uint32 `cbor:"status,omitempty"`
 	// The step a step error names.
 	StepID *StepID `cbor:"stepId,omitempty"`
 	// The hook token another run holds, for `hook_conflict` and
@@ -5557,6 +5655,7 @@ var FieldKinds = map[string]map[string]string{
 	"ActionCommit":                                 {"commit": "object:StoreCommit"},
 	"ActionDone":                                   {"checkpoint": "object:CheckpointDone", "lingered": "object:LingerTimes", "logs": "array:object:LogRecord", "memory": "object:RunMemory", "runEnded": "array:object:RunEnded"},
 	"ActionLoadCheckpoint":                         {"run": "object:Run"},
+	"ActionLog":                                    {"records": "array:object:LogRecord"},
 	"ActionSandboxReplay":                          {"events": "array:object:Event", "run": "object:Run"},
 	"ActionTimer":                                  {"at": "time"},
 	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
@@ -5577,6 +5676,7 @@ var FieldKinds = map[string]map[string]string{
 	"AnalyticsWait":                                {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"AnalyticsWaitList":                            {"data": "array:object:AnalyticsWait", "pageInfo": "object:PageInfo"},
 	"AnalyticsWaitsListInput":                      {"pagination": "object:Pagination"},
+	"AnswerEvents":                                 {"events": "array:object:PushedEvent"},
 	"AnswerStepDone":                               {"codeStartedAt": "time"},
 	"AttrSetData":                                  {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
 	"CallNextCommit":                               {"commit": "object:StoreCommit"},
@@ -5620,7 +5720,7 @@ var FieldKinds = map[string]map[string]string{
 	"ConsumedPosition":                             {"nextTimerAt": "time"},
 	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
 	"DeliveryOutcomeRetry":                         {"error": "object:WorldError"},
-	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "memory": "object:RunMemory", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "quickjs": "object:QuickJsSettings", "registry": "object:Registry", "store": "object:StoreConfig"},
+	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "memory": "object:RunMemory", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "quickjs": "object:QuickJsSettings", "registry": "object:Registry", "runtimeDeadline": "time", "store": "object:StoreConfig"},
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                             {"events": "array:object:Event"},
 	"EventList":                                    {"data": "array:object:Event", "pageInfo": "object:PageInfo"},
@@ -5748,6 +5848,7 @@ var FieldKinds = map[string]map[string]string{
 	"SandboxOperationWait":                         {"resumeAt": "time"},
 	"SandboxResultCompleted":                       {"output": "bytes"},
 	"SandboxResultFailed":                          {"error": "bytes", "report": "object:ThrownError"},
+	"SandboxResultSuspended":                       {"openHooks": "array:object:OpenHook"},
 	"Spec":                                         {"capabilities": "object:Capabilities", "features": "object:Features"},
 	"StartHook":                                    {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"Step":                                         {"completedAt": "time", "createdAt": "time", "error": "bytes", "input": "bytes", "output": "bytes", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
@@ -5898,6 +5999,21 @@ func (u *Action) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("watch")
 		u.Watch.encodeFields(e)
+	case u.RunStarted != nil:
+		e.mapHeader(1 + u.RunStarted.fieldCount())
+		e.text("type")
+		e.text("runStarted")
+		u.RunStarted.encodeFields(e)
+	case u.CancelCall != nil:
+		e.mapHeader(1 + u.CancelCall.fieldCount())
+		e.text("type")
+		e.text("cancelCall")
+		u.CancelCall.encodeFields(e)
+	case u.Log != nil:
+		e.mapHeader(1 + u.Log.fieldCount())
+		e.text("type")
+		e.text("log")
+		u.Log.encodeFields(e)
 	case u.Done != nil:
 		e.mapHeader(1 + u.Done.fieldCount())
 		e.text("type")
@@ -5941,6 +6057,15 @@ func (u *Action) decodeCBOR(d *decoder) {
 	case "watch":
 		u.Watch = new(ActionWatch)
 		u.Watch.decodeCBOR(d)
+	case "runStarted":
+		u.RunStarted = new(ActionRunStarted)
+		u.RunStarted.decodeCBOR(d)
+	case "cancelCall":
+		u.CancelCall = new(ActionCancelCall)
+		u.CancelCall.decodeCBOR(d)
+	case "log":
+		u.Log = new(ActionLog)
+		u.Log.decodeCBOR(d)
 	case "done":
 		u.Done = new(ActionDone)
 		u.Done.decodeCBOR(d)
@@ -6388,6 +6513,122 @@ func (v *ActionWatch) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("ActionWatch", key)
+			return
+		}
+	}
+}
+
+func (v *ActionRunStarted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionRunStarted) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *ActionRunStarted) encodeFields(e *encoder) {
+}
+
+func (v *ActionRunStarted) decodeCBOR(d *decoder) {
+	*v = ActionRunStarted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionRunStarted", key)
+			return
+		}
+	}
+}
+
+func (v *ActionCancelCall) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionCancelCall) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ActionCancelCall) encodeFields(e *encoder) {
+	e.text("id")
+	e.uint(uint64(v.ID))
+}
+
+func (v *ActionCancelCall) decodeCBOR(d *decoder) {
+	*v = ActionCancelCall{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = ActionID(d.uint32())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionCancelCall", key)
+			return
+		}
+	}
+}
+
+func (v *ActionLog) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionLog) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ActionLog) encodeFields(e *encoder) {
+	e.text("records")
+	e.arrayHeader(len(v.Records))
+	for i0 := range v.Records {
+		v.Records[i0].encodeCBOR(e)
+	}
+}
+
+func (v *ActionLog) decodeCBOR(d *decoder) {
+	*v = ActionLog{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "records":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]LogRecord, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, LogRecord{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Records = list0
+			} else {
+				v.Records = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionLog", key)
 			return
 		}
 	}
@@ -9076,6 +9317,9 @@ func (v *AnswerStepDone) fieldCount() int {
 	if v.CodeStartedAt != nil {
 		n++
 	}
+	if v.WroteToRun {
+		n++
+	}
 	return n
 }
 
@@ -9087,6 +9331,10 @@ func (v *AnswerStepDone) encodeFields(e *encoder) {
 	if v.CodeStartedAt != nil {
 		e.text("codeStartedAt")
 		e.time(int64((*v.CodeStartedAt)))
+	}
+	if v.WroteToRun {
+		e.text("wroteToRun")
+		e.bool(bool(v.WroteToRun))
 	}
 }
 
@@ -9111,6 +9359,8 @@ func (v *AnswerStepDone) decodeCBOR(d *decoder) {
 				(*p0) = Timestamp(d.time())
 				v.CodeStartedAt = p0
 			}
+		case "wroteToRun":
+			v.WroteToRun = d.boolean()
 		default:
 			d.skip()
 		}
@@ -9168,10 +9418,10 @@ func (v *AnswerEvents) fieldCount() int {
 }
 
 func (v *AnswerEvents) encodeFields(e *encoder) {
-	e.text("eventIds")
-	e.arrayHeader(len(v.EventIDs))
-	for i0 := range v.EventIDs {
-		e.text(string(v.EventIDs[i0]))
+	e.text("events")
+	e.arrayHeader(len(v.Events))
+	for i0 := range v.Events {
+		v.Events[i0].encodeCBOR(e)
 	}
 }
 
@@ -9184,17 +9434,16 @@ func (v *AnswerEvents) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "eventIds":
+		case "events":
 			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]EventID, 0, capacity(n0))
+				list0 := make([]PushedEvent, 0, capacity(n0))
 				for d.more(&n0) {
-					var value0 EventID
-					value0 = EventID(d.text())
-					list0 = append(list0, value0)
+					list0 = append(list0, PushedEvent{})
+					list0[len(list0)-1].decodeCBOR(d)
 				}
-				v.EventIDs = list0
+				v.Events = list0
 			} else {
-				v.EventIDs = nil
+				v.Events = nil
 			}
 		default:
 			d.skip()
@@ -14057,6 +14306,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.MaxQueueDelayMs != nil {
 		n++
 	}
+	if v.RuntimeDeadline != nil {
+		n++
+	}
 	if v.Store != nil {
 		n++
 	}
@@ -14148,6 +14400,10 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	if v.MaxQueueDelayMs != nil {
 		e.text("maxQueueDelayMs")
 		e.int(int64((*v.MaxQueueDelayMs)))
+	}
+	if v.RuntimeDeadline != nil {
+		e.text("runtimeDeadline")
+		e.time(int64((*v.RuntimeDeadline)))
 	}
 	if v.Store != nil {
 		e.text("store")
@@ -14281,6 +14537,14 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 				p0 := new(Millis)
 				(*p0) = Millis(d.millis())
 				v.MaxQueueDelayMs = p0
+			}
+		case "runtimeDeadline":
+			if d.null() {
+				v.RuntimeDeadline = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.time())
+				v.RuntimeDeadline = p0
 			}
 		case "store":
 			if d.null() {
@@ -18285,6 +18549,9 @@ func (v *Limits) fieldCount() int {
 	if v.OrchestratorWaitLinger != nil {
 		n++
 	}
+	if v.OpenWaitClockSkew != nil {
+		n++
+	}
 	if v.RepeatedStepWarningThreshold != nil {
 		n++
 	}
@@ -18365,6 +18632,10 @@ func (v *Limits) encodeFields(e *encoder) {
 	if v.OrchestratorWaitLinger != nil {
 		e.text("orchestratorWaitLinger")
 		e.int(int64((*v.OrchestratorWaitLinger)))
+	}
+	if v.OpenWaitClockSkew != nil {
+		e.text("openWaitClockSkew")
+		e.int(int64((*v.OpenWaitClockSkew)))
 	}
 	if v.RepeatedStepWarningThreshold != nil {
 		e.text("repeatedStepWarningThreshold")
@@ -18508,6 +18779,14 @@ func (v *Limits) decodeCBOR(d *decoder) {
 				p0 := new(Millis)
 				(*p0) = Millis(d.millis())
 				v.OrchestratorWaitLinger = p0
+			}
+		case "openWaitClockSkew":
+			if d.null() {
+				v.OpenWaitClockSkew = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.OpenWaitClockSkew = p0
 			}
 		case "repeatedStepWarningThreshold":
 			if d.null() {
@@ -19956,6 +20235,58 @@ func (v *NewEvent) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("NewEvent", key)
+			return
+		}
+	}
+}
+
+func (v *OpenHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *OpenHook) fieldCount() int {
+	n := 5
+	return n
+}
+
+func (v *OpenHook) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("token")
+	e.text(v.Token)
+	e.text("observed")
+	e.bool(bool(v.Observed))
+	e.text("isSystem")
+	e.bool(bool(v.IsSystem))
+	e.text("disposed")
+	e.bool(bool(v.Disposed))
+}
+
+func (v *OpenHook) decodeCBOR(d *decoder) {
+	*v = OpenHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "token":
+			v.Token = d.text()
+		case "observed":
+			v.Observed = d.boolean()
+		case "isSystem":
+			v.IsSystem = d.boolean()
+		case "disposed":
+			v.Disposed = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("OpenHook", key)
 			return
 		}
 	}
@@ -21648,6 +21979,55 @@ func (v *PureReplyHealthCheckResult) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *PushedEvent) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PushedEvent) fieldCount() int {
+	n := 2
+	if v.CorrelationID != "" {
+		n++
+	}
+	return n
+}
+
+func (v *PushedEvent) encodeFields(e *encoder) {
+	e.text("eventId")
+	e.text(string(v.EventID))
+	e.text("eventType")
+	e.text(v.EventType)
+	if v.CorrelationID != "" {
+		e.text("correlationId")
+		e.text(v.CorrelationID)
+	}
+}
+
+func (v *PushedEvent) decodeCBOR(d *decoder) {
+	*v = PushedEvent{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "eventId":
+			v.EventID = EventID(d.text())
+		case "eventType":
+			v.EventType = d.text()
+		case "correlationId":
+			v.CorrelationID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PushedEvent", key)
+			return
+		}
+	}
+}
+
 func (v *QueueBatchInput) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -22902,10 +23282,24 @@ func (v *ReplayResultSuspended) encodeCBOR(e *encoder) {
 
 func (v *ReplayResultSuspended) fieldCount() int {
 	n := 0
+	if v.ObservedHooks != nil {
+		n++
+	}
 	return n
 }
 
 func (v *ReplayResultSuspended) encodeFields(e *encoder) {
+	if v.ObservedHooks != nil {
+		e.text("observedHooks")
+		if v.ObservedHooks == nil {
+			e.null()
+		} else {
+			e.arrayHeader(len(v.ObservedHooks))
+			for i0 := range v.ObservedHooks {
+				e.text(string(v.ObservedHooks[i0]))
+			}
+		}
+	}
 }
 
 func (v *ReplayResultSuspended) decodeCBOR(d *decoder) {
@@ -22917,6 +23311,18 @@ func (v *ReplayResultSuspended) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
+		case "observedHooks":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]HookID, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 HookID
+					value0 = HookID(d.text())
+					list0 = append(list0, value0)
+				}
+				v.ObservedHooks = list0
+			} else {
+				v.ObservedHooks = nil
+			}
 		default:
 			d.skip()
 		}
@@ -27478,6 +27884,9 @@ func (v *RunMemory) fieldCount() int {
 	if v.Invocation != nil {
 		n++
 	}
+	if v.FenceRefusals != 0 {
+		n++
+	}
 	return n
 }
 
@@ -27512,6 +27921,10 @@ func (v *RunMemory) encodeFields(e *encoder) {
 		} else {
 			v.Invocation.encodeCBOR(e)
 		}
+	}
+	if v.FenceRefusals != 0 {
+		e.text("fenceRefusals")
+		e.uint(uint64(v.FenceRefusals))
 	}
 }
 
@@ -27560,6 +27973,8 @@ func (v *RunMemory) decodeCBOR(d *decoder) {
 				p0.decodeCBOR(d)
 				v.Invocation = p0
 			}
+		case "fenceRefusals":
+			v.FenceRefusals = uint32(d.uint32())
 		default:
 			d.skip()
 		}
@@ -28808,6 +29223,12 @@ func (v *SandboxResultSuspended) encodeCBOR(e *encoder) {
 
 func (v *SandboxResultSuspended) fieldCount() int {
 	n := 1
+	if v.OpenHooks != nil {
+		n++
+	}
+	if v.ReadClock {
+		n++
+	}
 	return n
 }
 
@@ -28816,6 +29237,21 @@ func (v *SandboxResultSuspended) encodeFields(e *encoder) {
 	e.arrayHeader(len(v.Operations))
 	for i0 := range v.Operations {
 		v.Operations[i0].encodeCBOR(e)
+	}
+	if v.OpenHooks != nil {
+		e.text("openHooks")
+		if v.OpenHooks == nil {
+			e.null()
+		} else {
+			e.arrayHeader(len(v.OpenHooks))
+			for i0 := range v.OpenHooks {
+				v.OpenHooks[i0].encodeCBOR(e)
+			}
+		}
+	}
+	if v.ReadClock {
+		e.text("readClock")
+		e.bool(bool(v.ReadClock))
 	}
 }
 
@@ -28839,6 +29275,19 @@ func (v *SandboxResultSuspended) decodeCBOR(d *decoder) {
 			} else {
 				v.Operations = nil
 			}
+		case "openHooks":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]OpenHook, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, OpenHook{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.OpenHooks = list0
+			} else {
+				v.OpenHooks = nil
+			}
+		case "readClock":
+			v.ReadClock = d.boolean()
 		default:
 			d.skip()
 		}
@@ -29575,6 +30024,9 @@ func (v *StepInvocation) fieldCount() int {
 	if v.Latency != nil {
 		n++
 	}
+	if v.AwaitsRunStart {
+		n++
+	}
 	return n
 }
 
@@ -29602,6 +30054,10 @@ func (v *StepInvocation) encodeFields(e *encoder) {
 		} else {
 			v.Latency.encodeCBOR(e)
 		}
+	}
+	if v.AwaitsRunStart {
+		e.text("awaitsRunStart")
+		e.bool(bool(v.AwaitsRunStart))
 	}
 }
 
@@ -29638,6 +30094,8 @@ func (v *StepInvocation) decodeCBOR(d *decoder) {
 				p0.decodeCBOR(d)
 				v.Latency = p0
 			}
+		case "awaitsRunStart":
+			v.AwaitsRunStart = d.boolean()
 		default:
 			d.skip()
 		}
@@ -29808,6 +30266,11 @@ func (u *StepOutcome) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("failed")
 		u.Failed.encodeFields(e)
+	case u.NotRun != nil:
+		e.mapHeader(1 + u.NotRun.fieldCount())
+		e.text("type")
+		e.text("notRun")
+		u.NotRun.encodeFields(e)
 	default:
 		e.fail(errNoVariant("StepOutcome"))
 	}
@@ -29822,6 +30285,9 @@ func (u *StepOutcome) decodeCBOR(d *decoder) {
 	case "failed":
 		u.Failed = new(StepOutcomeFailed)
 		u.Failed.decodeCBOR(d)
+	case "notRun":
+		u.NotRun = new(StepOutcomeNotRun)
+		u.NotRun.decodeCBOR(d)
 	default:
 		if d.err == nil {
 			d.fail(errUnknownVariant("StepOutcome", tag))
@@ -29923,6 +30389,42 @@ func (v *StepOutcomeFailed) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("StepOutcomeFailed", key)
+			return
+		}
+	}
+}
+
+func (v *StepOutcomeNotRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepOutcomeNotRun) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *StepOutcomeNotRun) encodeFields(e *encoder) {
+	e.text("after")
+	e.int(int64(v.After))
+}
+
+func (v *StepOutcomeNotRun) decodeCBOR(d *decoder) {
+	*v = StepOutcomeNotRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "after":
+			v.After = Millis(d.millis())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepOutcomeNotRun", key)
 			return
 		}
 	}
@@ -32676,6 +33178,9 @@ func (v *WorldError) fieldCount() int {
 	if v.SeqInBand != nil {
 		n++
 	}
+	if v.Status != nil {
+		n++
+	}
 	return n
 }
 
@@ -32738,6 +33243,10 @@ func (v *WorldError) encodeFields(e *encoder) {
 	if v.SeqInBand != nil {
 		e.text("seqInBand")
 		e.uint(uint64((*v.SeqInBand)))
+	}
+	if v.Status != nil {
+		e.text("status")
+		e.uint(uint64((*v.Status)))
 	}
 }
 
@@ -32846,6 +33355,14 @@ func (v *WorldError) decodeCBOR(d *decoder) {
 				p0 := new(uint64)
 				(*p0) = uint64(d.uint64())
 				v.SeqInBand = p0
+			}
+		case "status":
+			if d.null() {
+				v.Status = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.Status = p0
 			}
 		default:
 			d.skip()
@@ -33094,6 +33611,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case ActionCancelCall:
+		v.encodeCBOR(e)
+	case *ActionCancelCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case ActionCommit:
 		v.encodeCBOR(e)
 	case *ActionCommit:
@@ -33120,6 +33645,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case ActionLog:
+		v.encodeCBOR(e)
+	case *ActionLog:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case ActionRead:
 		v.encodeCBOR(e)
 	case *ActionRead:
@@ -33131,6 +33664,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case ActionReplay:
 		v.encodeCBOR(e)
 	case *ActionReplay:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ActionRunStarted:
+		v.encodeCBOR(e)
+	case *ActionRunStarted:
 		if v == nil {
 			e.null()
 		} else {
@@ -34754,6 +35295,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case OpenHook:
+		v.encodeCBOR(e)
+	case *OpenHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case Optimizations:
 		v.encodeCBOR(e)
 	case *Optimizations:
@@ -34991,6 +35540,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case PureReplyValue:
 		v.encodeCBOR(e)
 	case *PureReplyValue:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PushedEvent:
+		v.encodeCBOR(e)
+	case *PushedEvent:
 		if v == nil {
 			e.null()
 		} else {
@@ -36166,6 +36723,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case StepOutcomeNotRun:
+		v.encodeCBOR(e)
+	case *StepOutcomeNotRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case StepResultData:
 		v.encodeCBOR(e)
 	case *StepResultData:
@@ -36540,6 +37105,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	switch v := value.(type) {
 	case *Action:
 		v.decodeCBOR(d)
+	case *ActionCancelCall:
+		v.decodeCBOR(d)
 	case *ActionCommit:
 		v.decodeCBOR(d)
 	case *ActionDone:
@@ -36548,9 +37115,13 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = ActionID(d.uint32())
 	case *ActionLoadCheckpoint:
 		v.decodeCBOR(d)
+	case *ActionLog:
+		v.decodeCBOR(d)
 	case *ActionRead:
 		v.decodeCBOR(d)
 	case *ActionReplay:
+		v.decodeCBOR(d)
+	case *ActionRunStarted:
 		v.decodeCBOR(d)
 	case *ActionSandboxReplay:
 		v.decodeCBOR(d)
@@ -36982,6 +37553,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = Millis(d.millis())
 	case *NewEvent:
 		v.decodeCBOR(d)
+	case *OpenHook:
+		v.decodeCBOR(d)
 	case *Optimizations:
 		v.decodeCBOR(d)
 	case *PageInfo:
@@ -37043,6 +37616,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *PureReplyRoute:
 		v.decodeCBOR(d)
 	case *PureReplyValue:
+		v.decodeCBOR(d)
+	case *PushedEvent:
 		v.decodeCBOR(d)
 	case *QueueBatchInput:
 		v.decodeCBOR(d)
@@ -37346,6 +37921,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *StepOutcomeFailed:
 		v.decodeCBOR(d)
+	case *StepOutcomeNotRun:
+		v.decodeCBOR(d)
 	case *StepResultData:
 		v.decodeCBOR(d)
 	case *StepStartedData:
@@ -37567,6 +38144,42 @@ func (v ActionWatch) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *ActionWatch) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionRunStarted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionRunStarted) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionCancelCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionCancelCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionLog) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionLog) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -39899,6 +40512,18 @@ func (v *NewEvent) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v OpenHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *OpenHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v Optimizations) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -40255,6 +40880,18 @@ func (v PureReplyHealthCheckResult) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *PureReplyHealthCheckResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PushedEvent) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PushedEvent) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -41995,6 +42632,18 @@ func (v StepOutcomeFailed) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *StepOutcomeFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepOutcomeNotRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepOutcomeNotRun) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

@@ -92,24 +92,71 @@ impl OrchestratorDelivery {
     /// the run's spec version, or the SDK's current one on the turbo path,
     /// which has read no run.
     pub(super) fn fail_setup(&mut self, message: String) -> Action {
-        let record = LogRecord::new(LogLevel::Error, "Fatal runtime error during workflow setup")
-            .with("workflowRunId", self.message.run_id.0.clone())
-            .with("errorCode", RUNTIME_ERROR)
-            .with("error", message.clone());
-        self.log(record);
         let error = ErrorRecord {
             cause: Some(Box::new(Cause::Undefined)),
             workflow_error: true,
             ..ErrorRecord::named("WorkflowRuntimeError", message)
         };
-        let spec_version = if self.turbo_taken {
-            crate::protocol::SPEC_VERSION_CURRENT
-        } else {
-            self.run().spec_version
+        self.fail_setup_with(error, RUNTIME_ERROR)
+    }
+
+    /// Ends the delivery after a World call of the run's setup failed with
+    /// `error`: a World that broke its contract fails the run, as no
+    /// delivery reads it better, and any other failure delivers the message
+    /// again.
+    pub(super) fn setup_call_failed(&mut self, call: &str, error: &WorldError) -> Action {
+        if error.sentinel == WORLD_CONTRACT {
+            return self.fail_setup_with(world_error(error), "WORLD_CONTRACT_ERROR");
+        }
+        crate::delivery::retry_call(call, error)
+    }
+
+    /// Fails the run whose log the World answered without the count its
+    /// in-band writes are fenced at, as the SDK's `requireLoadSnapshot`.
+    pub(super) fn fence_snapshot_missing(&mut self) -> Action {
+        let message = format!(
+            "The World returned no in-band fence snapshot (`snapshot: {{ seq, seqInBand }}`) with the event log of run \"{}\". A World that drives spec 9 runs must return it on their logs; see `WorldCapabilities.inBandFence`.",
+            self.message.run_id.0
+        );
+        self.fail_setup_with(
+            ErrorRecord::named("WorkflowWorldError", message),
+            "WORLD_CONTRACT_ERROR",
+        )
+    }
+
+    /// Acknowledges the message of a run whose `run_started` the World
+    /// refused with `error` because the run ended.
+    pub(super) fn ended_in_setup(&mut self, error: &WorldError) -> Action {
+        self.info(
+            "Run already finished during setup, skipping",
+            vec![
+                ("workflowRunId", self.message.run_id.0.clone().into()),
+                ("message", error.message.clone().into()),
+            ],
+        );
+        Action::Done(DeliveryOutcome::Ack)
+    }
+
+    /// Fails the run with `error`, which its setup threw, under `code`.
+    fn fail_setup_with(&mut self, error: ErrorRecord, code: &str) -> Action {
+        let record = LogRecord::new(LogLevel::Error, "Fatal runtime error during workflow setup")
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("errorCode", code)
+            .with("error", error.message.clone());
+        self.log(record);
+        let spec_version = match &self.run {
+            Some(run) if !self.turbo_taken => run.spec_version,
+            _ => crate::protocol::SPEC_VERSION_CURRENT,
         };
         let spec_version = spec_version.min(crate::rules::SPEC_VERSION_MAX_SUPPORTED);
-        let compression =
-            crate::pure::compression(if self.turbo_taken { 0 } else { spec_version }, self.codec);
+        let compression = crate::pure::compression(
+            if self.turbo_taken || self.run.is_none() {
+                0
+            } else {
+                spec_version
+            },
+            self.codec,
+        );
         let encryption = self.keys.as_ref().map_or(Encryption::None, Encryption::Run);
         let error = Payload::from(envelope::wrap(
             error.to_devalue().as_bytes(),
@@ -120,7 +167,7 @@ impl OrchestratorDelivery {
         let event = NewEvent {
             kind: EventKind::RunFailed(RunFailedData {
                 error: Some(error),
-                error_code: RUNTIME_ERROR.into(),
+                error_code: code.into(),
             }),
             correlation_id: String::new(),
             occurred_at: None,
@@ -151,7 +198,7 @@ impl OrchestratorDelivery {
                 Action::Done(DeliveryOutcome::Ack)
             }
             Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
-            Some(Err(error)) if validation_failure(&error) => {
+            Some(Err(error)) if validation_failure(&error) || error.sentinel == WORLD_CONTRACT => {
                 let record = LogRecord::new(
                     LogLevel::Error,
                     "Fatal world contract error while recording workflow failure",

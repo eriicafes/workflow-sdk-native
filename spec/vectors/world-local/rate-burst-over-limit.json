@@ -449,7 +449,8 @@
         "err": {
           "code": "invalid_argument",
           "message": "rate limit burst must be a whole number of at least 1, got 0",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 400
         }
       }
     },
@@ -483,7 +484,8 @@
         "err": {
           "code": "invalid_argument",
           "message": "rate limit burst of 1442 saves up more than 24 hours of a limit of 1 per 60000ms",
-          "name": "WorkflowWorldError"
+          "name": "WorkflowWorldError",
+          "status": 400
         }
       }
     }

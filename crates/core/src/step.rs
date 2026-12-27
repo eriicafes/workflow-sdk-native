@@ -33,7 +33,7 @@ use crate::protocol::status::Status;
 use crate::protocol::time::Timestamp;
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
-    DeliveryOutcome, DeliveryStart, RunInfo, StepInvocation, StepOutcome,
+    DeliveryOutcome, DeliveryStart, LogLevel, LogRecord, RunInfo, StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldResult,
@@ -48,6 +48,14 @@ pub const MAX_DELIVERIES: u32 = 48;
 /// How long a step message delivered past the most deliveries may show no
 /// activity in the log before its step is failed.
 pub const STALL_WINDOW: i64 = 60 * 60 * 1000;
+
+/// Logged when the World refused the start of a body that ran ahead of it,
+/// as the Workflow SDK's `START_REFUSED_WARNING`.
+const START_REFUSED_WARNING: &str = "Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log";
+
+/// Logged when the start of a body that ran ahead of it failed without an
+/// answer from the World, as the Workflow SDK's `START_UNANSWERED_WARNING`.
+const START_UNANSWERED_WARNING: &str = "Step body ran ahead of its step_started, whose write failed without an answer from the World; the attempt may or may not be in the event log";
 /// How long after a failed attempt its retry is due, when the error named no
 /// time.
 pub const DEFAULT_RETRY_DELAY: i64 = 1000;
@@ -97,6 +105,10 @@ pub(crate) struct StepDelivery {
     claim: (Option<Timestamp>, Option<Timestamp>),
     /// The attempt the host runs.
     attempt: u32,
+    /// The attributes of the delivery's span.
+    attributes: BTreeMap<String, JsonValue>,
+    /// What the delivery logged.
+    logs: Vec<LogRecord>,
     /// The `now` of the feed the machine acts on.
     now: Timestamp,
 }
@@ -138,7 +150,12 @@ enum State {
     OptimisticStart { attempt: u32, then: AfterStart },
     /// Waiting for a body whose start the World refused; its outcome is
     /// dropped and the delivery ends with `then`.
-    Discard { then: DeliveryOutcome },
+    Discard {
+        attempt: u32,
+        /// What the start's write failed with.
+        failed: Option<Box<WorldError>>,
+        then: DeliveryOutcome,
+    },
     /// Waiting for the outcome's event; then wake the orchestrator and end with
     /// `then`.
     Outcome { then: DeliveryOutcome },
@@ -193,6 +210,8 @@ enum Decision {
     Fail {
         attempt: u32,
         error: ErrorRecord,
+        /// The SDK's name for why the step fails.
+        reason: &'static str,
     },
     Run {
         attempt: u32,
@@ -260,6 +279,8 @@ impl StepDelivery {
             ),
             claim: (None, None),
             attempt: 0,
+            attributes: BTreeMap::new(),
+            logs: Vec::new(),
             now: start.now,
             start,
             message,
@@ -335,11 +356,7 @@ impl StepDelivery {
                     let event = result.into_appended();
                     let input = match &event.kind {
                         EventKind::StepCreated(data) => Some(data.input.clone()),
-                        EventKind::StepStarted(data)
-                            if data.inline && !data.step_name.is_empty() =>
-                        {
-                            data.input.clone()
-                        }
+                        EventKind::StepStarted(data) if data.creates_step() => data.input.clone(),
                         _ => None,
                     };
                     let Some(input) = input else {
@@ -470,6 +487,7 @@ impl StepDelivery {
                         let completion = StepCompletion {
                             step_id: self.step_id.clone(),
                             outcome,
+                            wrote_to_run: false,
                         };
                         self.on_steps(now, vec![completion])
                     }
@@ -479,8 +497,13 @@ impl StepDelivery {
                     }
                 },
                 result => {
+                    let mut failed = None;
                     let refused = match result {
-                        Some(Err(error)) => start_refused(&error),
+                        Some(Err(error)) => {
+                            let action = start_refused(&error);
+                            failed = Some(Box::new(error));
+                            action
+                        }
                         _ => retry("events.create returned no event"),
                     };
                     let Action::Done(outcome) = refused else {
@@ -490,7 +513,11 @@ impl StepDelivery {
                         // The body ran without its start: its outcome is
                         // dropped once it returns, as the SDK discards it.
                         AfterStart::Body => {
-                            self.state = State::Discard { then: outcome };
+                            self.state = State::Discard {
+                                attempt,
+                                failed,
+                                then: outcome,
+                            };
                             Action::AwaitSteps {
                                 start: Vec::new(),
                                 until: None,
@@ -539,7 +566,24 @@ impl StepDelivery {
 
     /// Takes the outcome of the attempt the SDK ran.
     pub(crate) fn on_steps(&mut self, now: Timestamp, completed: Vec<StepCompletion>) -> Action {
-        if let State::Discard { then } = &self.state {
+        if let State::Discard {
+            attempt,
+            failed,
+            then,
+        } = &self.state
+        {
+            // This record is the only one that the body ran.
+            if let Some(error) = failed {
+                let record = start_not_confirmed(
+                    crate::resend::refuses(error),
+                    &self.message.run_id.0,
+                    &self.step_id.0,
+                    &self.step_name,
+                    *attempt,
+                    Some(&error.message),
+                );
+                self.logs.push(record);
+            }
             return Action::Done(then.clone());
         }
         let State::Running { attempt } = self.state else {
@@ -559,6 +603,7 @@ impl StepDelivery {
             message_created_at,
             outcome,
         ) {
+            AttemptResult::NotRun(after) => redeliver_after(after.0 as i64),
             AttemptResult::Completed(output) => {
                 let output = self.write_output(output);
                 let result = self.wrap(devalue_text(&output));
@@ -597,18 +642,77 @@ impl StepDelivery {
     /// step handler does.
     fn decide(&mut self, now: Timestamp) -> Action {
         match self.decision(now) {
-            Decision::Ack => Action::Done(DeliveryOutcome::Ack),
-            Decision::Wake => self.wake(DeliveryOutcome::Ack),
-            Decision::Redeliver(after) => redeliver_after(after),
-            Decision::Fail { attempt, error } => {
+            Decision::Ack => {
+                self.decided("ack", Some("run-terminal"));
+                Action::Done(DeliveryOutcome::Ack)
+            }
+            Decision::Wake => {
+                self.decided("ack", Some("step-terminal"));
+                self.wake(DeliveryOutcome::Ack)
+            }
+            Decision::Redeliver(after) => {
+                self.decided("redeliver", Some("retry-after"));
+                let action = redeliver_after(after);
+                if let Action::Done(DeliveryOutcome::Redeliver { after }) = &action {
+                    self.attribute("step.delivery.timeout_seconds", after.0 / 1000);
+                }
+                action
+            }
+            Decision::Fail {
+                attempt,
+                error,
+                reason,
+            } => {
+                self.decided("fail", Some(reason));
                 let error = self.wrap(error.to_devalue().as_bytes());
                 self.write_failure(attempt, error, false)
             }
             Decision::Run {
                 attempt,
                 first_started_at,
-            } => self.begin(now, attempt, first_started_at),
+            } => {
+                self.decided("run", None);
+                self.begin(now, attempt, first_started_at)
+            }
         }
+    }
+
+    /// Reports what the delivery decided to do with its step on its span and
+    /// in a debug record, as the SDK's step handler does.
+    fn decided(&mut self, action: &'static str, reason: Option<&'static str>) {
+        let read = if self.log_read { "full_log" } else { "none" };
+        self.attribute("step.id", self.step_id.0.clone());
+        self.attribute("step.name", self.step_name.clone());
+        self.attribute("step.delivery.decision", action);
+        // A step failed for its deliveries alone is no decision of the log's.
+        if reason == Some("max-deliveries") {
+            self.attribute("step.delivery.reason", "max-deliveries");
+            return;
+        }
+        self.attribute("step.delivery.log_read", read);
+        let mut record = LogRecord::new(LogLevel::Debug, "Step delivery decision")
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("stepId", self.step_id.0.clone())
+            .with("deliveryCount", self.start.meta.delivery_count)
+            .with("decision", action);
+        if let Some(reason) = reason {
+            self.attribute("step.delivery.reason", reason);
+            record = record.with("reason", reason);
+        }
+        self.logs.push(record);
+    }
+
+    /// Sets an attribute of the delivery's span.
+    fn attribute(&mut self, name: &str, value: impl Into<JsonValue>) {
+        self.attributes.insert(name.into(), value.into());
+    }
+
+    /// Takes the attributes of the delivery's span and what it logged.
+    pub(crate) fn take_report(&mut self) -> (BTreeMap<String, JsonValue>, Vec<LogRecord>) {
+        (
+            std::mem::take(&mut self.attributes),
+            std::mem::take(&mut self.logs),
+        )
     }
 
     fn decision(&self, now: Timestamp) -> Decision {
@@ -650,6 +754,7 @@ impl StepDelivery {
             return Decision::Fail {
                 attempt,
                 error: lost.error(),
+                reason: "lock-lost",
             };
         }
         let retries = self.max_retries;
@@ -657,6 +762,7 @@ impl StepDelivery {
             return Decision::Fail {
                 attempt,
                 error: exceeded_retries(&self.step_name, retries, attempt, last_started_at),
+                reason: "max-retries",
             };
         }
         let deliveries = self.start.meta.attempt;
@@ -669,6 +775,7 @@ impl StepDelivery {
             return Decision::Fail {
                 attempt,
                 error: ErrorRecord::typed("FatalError", message),
+                reason: "max-deliveries",
             };
         }
         Decision::Run {
@@ -698,6 +805,12 @@ impl StepDelivery {
     /// log, or on a plain first delivery runs the message's attempt without
     /// it, as the SDK's step handler does.
     fn run_known(&mut self, now: Timestamp) -> Action {
+        let prologue = if self.message.run_context.is_some() {
+            "run_context"
+        } else {
+            "runs_get"
+        };
+        self.attribute("workflow.step.dispatch_prologue", prologue);
         let run = self.run.as_ref().expect("the run is known");
         match affinity::guard(&self.start, run, self.reroute_message()) {
             Guard::Continue => {}
@@ -707,10 +820,12 @@ impl StepDelivery {
             }
             Guard::Fail(error) => return self.fail_mismatch(error),
         }
+        self.warn_past_cap();
         if self.needs_log() {
             return self.read_log(AfterLog::Decide);
         }
         let attempt = self.message.step_attempt.unwrap_or(1);
+        self.decided("run", None);
         self.begin(now, attempt, None)
     }
 
@@ -724,6 +839,25 @@ impl StepDelivery {
             || meta.delivery_count != 1
             || message.step_attempt.unwrap_or(1) > 1
             || message.step_resent
+    }
+
+    /// Warns that the message is delivered past the most deliveries, at the
+    /// first delivery past them and then at every power of two past them, as
+    /// the SDK's `warnPastDeliveryCap`.
+    fn warn_past_cap(&mut self) {
+        let deliveries = self.start.meta.attempt;
+        let max_deliveries = self.max_deliveries();
+        let past = deliveries.saturating_sub(max_deliveries);
+        if !past.is_power_of_two() {
+            return;
+        }
+        let record = LogRecord::new(LogLevel::Warn, "Step message delivered past max deliveries")
+            .with("workflowRunId", self.message.run_id.0.clone())
+            .with("stepId", self.step_id.0.clone())
+            .with("stepName", self.step_name.clone())
+            .with("attempt", deliveries)
+            .with("maxDeliveries", max_deliveries);
+        self.logs.push(record);
     }
 
     /// Reads the log, then goes on with `then`.
@@ -756,7 +890,7 @@ impl StepDelivery {
             self.step_events()
                 .find(|event| match &event.kind {
                     EventKind::StepCreated(_) => true,
-                    EventKind::StepStarted(data) => data.inline && !data.step_name.is_empty(),
+                    EventKind::StepStarted(data) => data.creates_step(),
                     _ => false,
                 })
                 .map(|event| event.event_id.clone())
@@ -944,6 +1078,7 @@ impl StepDelivery {
         let completion = StepCompletion {
             step_id: self.step_id.clone(),
             outcome,
+            wrote_to_run: false,
         };
         self.on_steps(started_at, vec![completion])
     }
@@ -972,6 +1107,7 @@ impl StepDelivery {
             }
         }
         let invocation = StepInvocation {
+            awaits_run_start: false,
             run,
             step_id: self.step_id.clone(),
             step_name: self.step_name.clone(),
@@ -1301,6 +1437,8 @@ fn context_run(
 
 /// What an attempt's outcome records.
 pub(crate) enum AttemptResult {
+    /// No step code ran: the message comes back after the delay.
+    NotRun(crate::protocol::time::Millis),
     /// `step_completed` with the step's output.
     Completed(EncodedValue),
     /// `step_failed` with the error: the step's own when it is fatal, and
@@ -1321,6 +1459,33 @@ pub(crate) enum AttemptResult {
 /// Workflow SDK's step executor maps the refusal: a throttled or too early
 /// start is delivered again, a run that ended is acknowledged, and anything
 /// else is retried.
+/// Warns that a step's body ran ahead of its start, whose write then failed:
+/// `refused` when the World answered that it committed nothing for it. As the
+/// SDK's `warnStartNotConfirmed`.
+pub(crate) fn start_not_confirmed(
+    refused: bool,
+    run_id: &str,
+    step_id: &str,
+    step_name: &str,
+    attempt: u32,
+    message: Option<&str>,
+) -> LogRecord {
+    let warning = if refused {
+        START_REFUSED_WARNING
+    } else {
+        START_UNANSWERED_WARNING
+    };
+    let record = LogRecord::new(LogLevel::Warn, warning)
+        .with("workflowRunId", run_id.to_owned())
+        .with("stepId", step_id.to_owned())
+        .with("stepName", step_name.to_owned())
+        .with("attempt", attempt);
+    match message {
+        Some(message) => record.with("message", message.to_owned()),
+        None => record,
+    }
+}
+
 fn start_refused(error: &WorldError) -> Action {
     match error.sentinel.as_str() {
         "throttled" | "too_early" => {
@@ -1341,6 +1506,7 @@ pub(crate) fn attempt_result(
 ) -> AttemptResult {
     let (error, message, retry_after) = match outcome {
         StepOutcome::Completed { output } => return AttemptResult::Completed(output),
+        StepOutcome::NotRun { after } => return AttemptResult::NotRun(after),
         StepOutcome::Failed {
             error,
             message,

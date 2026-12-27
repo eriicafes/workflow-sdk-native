@@ -51,7 +51,7 @@
         "actions": [
           {
             "type": "worldCall",
-            "id": 1,
+            "id": 2,
             "call": {
               "method": "events.create",
               "input": {
@@ -77,7 +77,7 @@
           },
           {
             "type": "worldCall",
-            "id": 2,
+            "id": 1,
             "call": {
               "method": "runs.getEncryptionKey",
               "input": {
@@ -95,7 +95,7 @@
         "answers": [
           {
             "type": "worldResult",
-            "id": 1,
+            "id": 2,
             "result": {
               "ok": {
                 "event": {
@@ -122,7 +122,7 @@
           },
           {
             "type": "worldResult",
-            "id": 2,
+            "id": 1,
             "result": {
               "ok": {
                 "encryptionKey": null
@@ -134,6 +134,9 @@
       "turn": {
         "actions": [
           {
+            "type": "runStarted"
+          },
+          {
             "type": "replay",
             "jobs": [
               {
@@ -144,7 +147,7 @@
                   "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                   "workflowName": "order",
                   "deploymentId": "",
-                  "startedAt": 1742984105126,
+                  "startedAt": 1742984115076,
                   "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                   "url": "",
                   "encryption": false,
@@ -181,6 +184,18 @@
                 "slot": 2
               }
             },
+            "logs": [
+              {
+                "level": "debug",
+                "message": "Starting workflow execution",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "loopIteration": 1,
+                  "eventCount": 2,
+                  "executionMode": "replay"
+                }
+              }
+            ],
             "turbo": true
           }
         ]
