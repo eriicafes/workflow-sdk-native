@@ -572,10 +572,7 @@ impl LocalWorld {
         let token = input.token;
         let hook = match self.storage().hook_by_token(&token) {
             Ok(Some(hook)) => Ok(hook),
-            Ok(None) => Err(world_error(
-                WorldErrorCode::NotFound,
-                format!("Hook with token {token} not found"),
-            )),
+            Ok(None) => Err(crate::worlds::errors::hook_token_not_found(&token)),
             Err(error) => Err(world_error(WorldErrorCode::Internal, error.to_string())),
         };
         Box::pin(std::future::ready(hook))

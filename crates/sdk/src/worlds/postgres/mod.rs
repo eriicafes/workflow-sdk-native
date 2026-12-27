@@ -105,7 +105,7 @@ use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::Active;
 use workflow_sdk_rs_core::protocol::world::{
     EventsGetInput, Features, RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
-    WorldCall, WorldError, WorldErrorCode, WorldResult,
+    WorldCall, WorldError, WorldResult,
 };
 use workflow_sdk_rs_core::rules::errors;
 
@@ -131,7 +131,7 @@ use self::runner::{Runner, RunnerOptions};
 use crate::Error;
 use crate::worlds::{
     BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, Executor, RunsGetManyInput,
-    RunsWaitForTerminalStatusInput, Runtime, World, WorldCapabilities, world_error,
+    RunsWaitForTerminalStatusInput, Runtime, World, WorldCapabilities,
 };
 
 /// The World's storage: its database, and the listening connection its
@@ -791,10 +791,7 @@ impl PostgresWorld {
             let token = input.token;
             match self.inner.storage.db.hook_by_token(&token).await {
                 Ok(Some(hook)) => Ok(hook),
-                Ok(None) => Err(world_error(
-                    WorldErrorCode::NotFound,
-                    format!("Hook with token {token} not found"),
-                )),
+                Ok(None) => Err(crate::worlds::errors::hook_token_not_found(&token)),
                 Err(error) => Err(error.into_world()),
             }
         })

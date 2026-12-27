@@ -27,6 +27,16 @@ pub fn unsupported(method: &str) -> WorldError {
     }
 }
 
+/// Returns the error of a hook token no hook holds, which the runtime tells
+/// from other missing records by its sentinel.
+#[cfg(any(feature = "local", feature = "postgres"))]
+pub(crate) fn hook_token_not_found(token: &str) -> WorldError {
+    WorldError {
+        message: format!("Hook with token {token} not found"),
+        ..workflow_sdk_rs_core::rules::errors::hook_not_found()
+    }
+}
+
 /// Returns a World error of `code`.
 pub fn world_error(code: WorldErrorCode, message: impl Into<String>) -> WorldError {
     WorldError {

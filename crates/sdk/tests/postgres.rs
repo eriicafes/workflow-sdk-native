@@ -15,9 +15,9 @@ use workflow::worlds::postgres::{
 use workflow::worlds::{
     AnalyticsAttributesListInput, AnalyticsEventsGetManyInput, AnalyticsEventsListInput,
     AnalyticsRunScopedInput, AnalyticsRunsListInput, AnalyticsStepRef, AnalyticsWaitsListInput,
-    BoxFuture, EventsSubscribeInput, Executor, Pagination, Queue, QueueHandlerResult, QueueInput,
-    QueueMeta, QueueOptions, QueuePayload, ResolveData, RunRef, RunsGetManyInput,
-    RunsWaitForTerminalStatusInput, Runtime, Storage, World,
+    BoxFuture, EventsSubscribeInput, Executor, HooksGetByTokenInput, Pagination, Queue,
+    QueueHandlerResult, QueueInput, QueueMeta, QueueOptions, QueuePayload, ResolveData, RunRef,
+    RunsGetManyInput, RunsWaitForTerminalStatusInput, Runtime, Storage, World,
 };
 use workflow::{Client, Registry, StartOptions, WorkflowRunStatus, step, workflow};
 use workflow_sdk_rs_core::protocol::ids::RunId;
@@ -1024,6 +1024,15 @@ async fn runs_are_read_together_and_waited_on() {
         .await
         .unwrap();
     let client = Client::new(world.clone());
+    let missing = world
+        .hooks()
+        .get_by_token(HooksGetByTokenInput {
+            token: "nobody".into(),
+            ..HooksGetByTokenInput::default()
+        })
+        .await
+        .expect_err("no hook holds the token");
+    assert_eq!(missing.sentinel, "hook_not_found");
     let run = client.start(greet, "wa".to_owned()).await.unwrap();
     let ended = timeout(
         world

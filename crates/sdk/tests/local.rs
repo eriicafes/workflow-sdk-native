@@ -207,6 +207,15 @@ async fn start_options_are_set_on_the_created_run() {
         .await
         .unwrap();
     assert_eq!(hook.run_id.0, run.run_id());
+    let missing = world
+        .hooks()
+        .get_by_token(HooksGetByTokenInput {
+            token: "approval:nobody".into(),
+            ..HooksGetByTokenInput::default()
+        })
+        .await
+        .expect_err("no hook holds the token");
+    assert_eq!(missing.sentinel, "hook_not_found");
 
     // Another run cannot claim the token.
     let options = StartOptions::new().region("ignored").hook("approval:ed");
