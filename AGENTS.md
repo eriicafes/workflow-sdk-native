@@ -87,6 +87,13 @@ run of the Workflow SDK's e2e suite check the core from Go.
   (`vercel/rust/index.mjs`): it builds the functions as binaries of a crate
   it writes under the Cargo target directory. `vercel/shared.mjs` holds what
   both share. Their tests are `js/tests/vercel-*.test.mjs`.
+- `e2e/`: the Workflow SDK's e2e suite run against the Rust SDK, a package
+  outside the workspace that depends on the published crates and
+  `@eriicafes/workflow-world-remote`. `e2e-suite.sh` runs the suite on the SDK's
+  nitro-v3 workbench app, whose World `src/main.rs` serves over World Remote,
+  or with `SDK_APP=rust` on the Rust ports of its fixtures in `src/fixtures/`.
+  `e2e-conformance.json` lists the fixtures ported and the tests the Rust SDK
+  can't express, each with its reason.
 - `scripts/build-wasm.sh` builds the wasm module into `go/core/wasm/` and
   `js/`, where git ignores it; releases add it. JavaScript packages use
   pnpm.
@@ -119,6 +126,15 @@ scripts/build-wasm.sh
 (cd js && pnpm install && pnpm generate && pnpm check && pnpm test)
 (cd spec/vectors/generate && pnpm install && pnpm generate)
 ```
+
+```sh
+SDK_DIR=<vercel/workflow checkout> e2e/e2e-suite.sh prepare
+SDK_DIR=<vercel/workflow checkout> SDK_APP=rust e2e/e2e-suite.sh run -t addTenWorkflow
+```
+
+The suite takes a checkout of vercel/workflow at CI's `SDK_COMMIT`, outside
+this repository. `HARNESS_WORLD` is `local` or `postgres`, and arguments after
+`run` go to vitest.
 
 CI (`.github/workflows/main.yml`) runs all of these. The JavaScript
 tests in `js/tests/` also run the package in Bun and workerd, and skip a
