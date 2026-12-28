@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** The fields of a Vercel project's config that the build step changes. */
+/** The fields of a Vercel project's config that the build step reads. */
 export interface VercelConfig {
-  buildCommand?: string;
+  buildCommand?: string | null;
+  framework?: string | null;
   rewrites?: unknown[];
   routes?: unknown[];
 }
@@ -26,12 +27,18 @@ export const TRIGGER_TOPIC: string = "__wkf_workflow_*";
 /**
  * Returns config with step appended to its build command and the webhook's
  * rewrite before its own, keeping everything else it holds. Without a build
- * command, the step follows the project's build script, or runs on its own
- * when there is none. A config with legacy routes, which Vercel does not
+ * command, the step follows the project's build script. When there is none, it
+ * runs on its own, or throws if the config names a framework, whose build
+ * would be left out. A config with legacy routes, which Vercel does not
  * combine with rewrites, gets the webhook's route first instead.
  */
-export function withBuildStep<Config extends VercelConfig>(config: Config, step: string): Config & { buildCommand: string } {
+export function withBuildStep<Config extends object>(config: Config & VercelConfig, step: string): Config & { buildCommand: string } {
   const build = config.buildCommand ?? defaultBuildCommand(process.cwd());
+  if (build === undefined && config.framework) {
+    throw new Error(
+      `withWorkflow: no build command for the ${config.framework} app: set buildCommand, or add a build script to package.json`,
+    );
+  }
   const routing = config.routes
     ? { routes: [{ src: "^/\\.well-known/workflow/v1/webhook/([^/]+)$", dest: WEBHOOK_REWRITE.destination }, ...config.routes] }
     : { rewrites: [WEBHOOK_REWRITE, ...(config.rewrites ?? [])] };

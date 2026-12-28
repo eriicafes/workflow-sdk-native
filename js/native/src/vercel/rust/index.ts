@@ -43,12 +43,13 @@ const FUNCTIONS_PATH = join("functions", ".well-known", "workflow", "v1");
  * Returns config with the Rust build step appended to its build command and
  * the webhook's rewrite before its own, keeping everything else it holds.
  * Without a build command, the step follows the project's build script, run
- * with the package manager its lockfile names, or runs on its own when there
- * is none. A config with legacy routes, which Vercel does not combine with
- * rewrites, gets the webhook's route first instead.
+ * with the package manager its lockfile names. When there is none, it runs on
+ * its own, or throws if the config names a framework. A config with legacy
+ * routes, which Vercel does not combine with rewrites, gets the webhook's
+ * route first instead.
  */
-export function withWorkflow<Config extends VercelConfig>(
-  config: Config = {} as Config,
+export function withWorkflow<Config extends object = VercelConfig>(
+  config: Config & VercelConfig = {} as Config & VercelConfig,
   options: WorkflowOptions = {},
 ): Config & { buildCommand: string } {
   return withBuildStep(config, buildStep(options));

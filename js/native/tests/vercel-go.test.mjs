@@ -64,3 +64,18 @@ test("withWorkflow follows the project's build script", () => {
     process.chdir(cwd);
   }
 });
+
+test("withWorkflow refuses a framework without a build command", () => {
+  const cwd = process.cwd();
+  process.chdir(mkdtempSync(join(tmpdir(), "workflow-vercel-")));
+  try {
+    assert.throws(() => withWorkflow({ framework: "nextjs" }), /no build command for the nextjs app/);
+    assert.throws(() => withWorkflow({ framework: "nextjs", buildCommand: null }), /no build command/);
+    assert.equal(withWorkflow({ framework: "nextjs", buildCommand: "next build" }).buildCommand, `next build && ${buildStep()}`);
+    assert.equal(withWorkflow({ framework: null }).buildCommand, buildStep());
+    writeFileSync("package.json", JSON.stringify({ scripts: { build: "next build" } }));
+    assert.equal(withWorkflow({ framework: "nextjs", buildCommand: null }).buildCommand, `npm run build && ${buildStep()}`);
+  } finally {
+    process.chdir(cwd);
+  }
+});

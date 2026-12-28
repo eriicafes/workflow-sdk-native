@@ -61,9 +61,11 @@ export const config = withWorkflow(
 );
 ```
 
-The build command becomes `pnpm build && <the step>`. Without a
-`buildCommand`, the step follows the project's `build` script, run with the
-package manager its lockfile names, or runs on its own when there is none.
+The build command becomes `pnpm build && <the step>`. `withWorkflow` does not
+discover a framework's build command. Without a `buildCommand`, the step
+follows the project's `build` script, run with the package manager its
+lockfile names. When there is no such script, a config with a `framework` is
+an error, and any other runs the step on its own.
 
 After the app's build, the step writes two functions into the deployment's
 Build Output API directory, `.next/output` when the Next.js adapter wrote one
