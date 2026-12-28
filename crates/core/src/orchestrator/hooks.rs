@@ -9,7 +9,7 @@
 //! the orchestrator replays again, so the workflow sees the conflict in the
 //! same delivery.
 
-use std::collections::HashSet;
+use crate::hash::HashSet;
 
 use super::{
     ENTITY_CONFLICT, HOOK_NOT_FOUND, IN_BAND_SUPERSEDED, OrchestratorDelivery, Pass, RUN_EXPIRED,
@@ -231,7 +231,7 @@ impl OrchestratorDelivery {
             None => pass.seed.hook_token(),
         };
         pass.reached.insert(ulid.clone());
-        if let Some(&index) = self.log.declarations.get(&ulid) {
+        if let Some(index) = self.log.events.declaration(&ulid) {
             if let Some(reply) = self.check_hook(index, &id, &token) {
                 return Ok(reply);
             }
@@ -281,13 +281,7 @@ impl OrchestratorDelivery {
     /// Answers `DisposeHook`: the hook releases its token as the pass ends,
     /// unless the log records that it already did or never held it.
     pub(super) fn dispose_hook(&mut self, id: HookId) -> Result<CommandReply, String> {
-        let settled = self.log.events.iter().any(|event| {
-            event.correlation_id == id.0
-                && matches!(
-                    event.kind,
-                    EventKind::HookDisposed(_) | EventKind::HookConflict(_)
-                )
-        });
+        let settled = self.hook_settled(&id.0);
         let pass = self
             .pass
             .as_mut()
@@ -338,7 +332,7 @@ impl OrchestratorDelivery {
             awaited_created: false,
             reload: false,
             end: end.map(Box::new),
-            skipped: HashSet::new(),
+            skipped: HashSet::default(),
             aborting: 0,
             abort: None,
             abort_token: String::new(),
@@ -693,10 +687,7 @@ impl OrchestratorDelivery {
     /// ID: their type and the token they name. Returns the divergence.
     fn check_hook(&mut self, index: usize, id: &HookId, token: &str) -> Option<CommandReply> {
         let mut found = None;
-        for (at, event) in self.log.events.iter().enumerate().skip(index) {
-            if event.correlation_id != id.0 {
-                continue;
-            }
+        for (at, event) in self.log.events.about(&id.0).filter(|(at, _)| *at >= index) {
             let recorded = match &event.kind {
                 EventKind::HookCreated(data) => Some(&data.token),
                 EventKind::HookConflict(data) => Some(&data.token),

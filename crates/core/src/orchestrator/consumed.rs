@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use super::{OrchestratorDelivery, State};
 use crate::delivery::{Action, retry, retry_call};
 use crate::protocol::client::{Pagination, ResolveData, SortOrder};
-use crate::protocol::event::{Event, EventKind};
+use crate::protocol::event::{Event, EventKind, EventType};
 use crate::protocol::ids::StepId;
 use crate::protocol::sandbox::WorkflowVm;
 use crate::protocol::time::Timestamp;
@@ -76,6 +76,13 @@ impl Remembered {
         }
     }
 }
+
+/// The events that end a run.
+pub(super) const RUN_ENDS: [EventType; 3] = [
+    EventType::RunCompleted,
+    EventType::RunFailed,
+    EventType::RunCancelled,
+];
 
 impl OrchestratorDelivery {
     /// Ends the delivery when the process knows it has nothing to do, as the
@@ -235,12 +242,7 @@ impl OrchestratorDelivery {
     /// Reports whether the log holds the run's end, such as another writer's
     /// `run_cancelled`.
     pub(super) fn end_seen(&self) -> bool {
-        self.log.events.iter().any(|event| {
-            matches!(
-                event.kind,
-                EventKind::RunCompleted(_) | EventKind::RunFailed(_) | EventKind::RunCancelled(_)
-            )
-        })
+        self.log.events.holds(&RUN_ENDS)
     }
 
     /// Forgets the recorded position: the next delivery replays.

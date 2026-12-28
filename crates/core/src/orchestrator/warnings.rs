@@ -7,7 +7,7 @@
 //! logs it once per process by; and the info records of how the delivery
 //! went.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value as Json, json};
 
@@ -243,6 +243,17 @@ impl OrchestratorDelivery {
     /// a parked heap carried when the delivery restores from it, and over
     /// the events after a restored checkpoint otherwise.
     pub(super) fn retry_scan(&self, through_slot: Option<u64>) -> RetryScan {
+        // Events read before a restored checkpoint were counted when the
+        // log first held them.
+        let events = self.log.events[self.log.hydrated..].iter().filter(|event| {
+            through_slot
+                .is_none_or(|through| event.event_id.slot().is_none_or(|slot| slot <= through))
+        });
+        self.scan_retries(events)
+    }
+
+    /// Continues the scan a parked heap carried over `events`.
+    fn scan_retries<'a>(&self, events: impl Iterator<Item = &'a Event>) -> RetryScan {
         let from = if self.restoring_parked() {
             self.start
                 .quickjs
@@ -253,12 +264,6 @@ impl OrchestratorDelivery {
         } else {
             None
         };
-        // Events read before a restored checkpoint were counted when the
-        // log first held them.
-        let events = self.log.events[self.log.hydrated..].iter().filter(|event| {
-            through_slot
-                .is_none_or(|through| event.event_id.slot().is_none_or(|slot| slot <= through))
-        });
         RetryScan::scan(from.unwrap_or_default(), events, |name| {
             self.start
                 .host
@@ -270,9 +275,24 @@ impl OrchestratorDelivery {
         })
     }
 
-    /// The steps of each name that failed after using every attempt.
+    /// The steps of each name that failed after using every attempt: the
+    /// counts of [`Self::retry_scan`], which only the events of the steps
+    /// that failed change.
     fn retry_exhaustions(&self) -> BTreeMap<String, u32> {
-        self.retry_scan(None).counts
+        let failed: BTreeSet<&str> = self
+            .log
+            .events
+            .of(&[EventType::StepFailed])
+            .map(|(_, event)| event.correlation_id.as_str())
+            .collect();
+        let mut events: Vec<(usize, &Event)> = failed
+            .into_iter()
+            .flat_map(|id| self.log.events.about(id))
+            .filter(|(at, _)| *at >= self.log.hydrated)
+            .collect();
+        events.sort_unstable_by_key(|(at, _)| *at);
+        self.scan_retries(events.into_iter().map(|(_, event)| event))
+            .counts
     }
 
     fn event_limit_warning(&self) -> Option<LogRecord> {

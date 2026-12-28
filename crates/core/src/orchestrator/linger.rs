@@ -18,7 +18,7 @@
 //! [`Limits::orchestrator_hook_linger`]: crate::protocol::worker::Limits::orchestrator_hook_linger
 //! [`Limits::orchestrator_wait_linger`]: crate::protocol::worker::Limits::orchestrator_wait_linger
 
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 use super::{CHILD_RUN_COMPLETION_TOKEN_PREFIX, OrchestratorDelivery, State};
 use crate::delivery::Action;
@@ -256,8 +256,8 @@ impl OrchestratorDelivery {
             })
         };
         let holds_hook = self.pass.as_ref().is_some_and(|pass| pass.holds_hook);
-        let mut steps: HashMap<&str, (bool, bool)> = HashMap::new();
-        let mut retried: HashSet<&str> = HashSet::new();
+        let mut steps: HashMap<&str, (bool, bool)> = HashMap::default();
+        let mut retried: HashSet<&str> = HashSet::default();
         let mut hooks: Vec<&str> = Vec::new();
         for event in &self.log.events {
             let id = event.correlation_id.as_str();

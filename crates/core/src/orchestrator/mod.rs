@@ -8,10 +8,12 @@
 //! writes are in-band, fenced by the run's in-band count, so of two overlapping
 //! orchestrators only one writes.
 
+use self::events::Events;
 use crate::delivery::Start;
+use crate::hash::{HashMap, HashSet};
 use crate::protocol::pure::Codec;
 use crate::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 pub(crate) mod attributes;
 pub use attributes::check_changes as check_attribute_changes;
@@ -22,6 +24,7 @@ mod children;
 mod conflicts;
 mod consumed;
 mod engine;
+mod events;
 mod fanout;
 mod first;
 mod hooks;
@@ -46,9 +49,9 @@ use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
 use crate::protocol::client::{Pagination, ResolveData};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
-    AttrSetData, Event, EventKind, LockCreatedData, LockReleasedData, NewEvent, RateCreatedData,
-    RunCompletedData, RunCreatedData, RunFailedData, StepCreatedData, StepStartedData,
-    WaitCompletedData, WaitCreatedData,
+    AttrSetData, Event, EventKind, EventType, LockCreatedData, LockReleasedData, NewEvent,
+    RateCreatedData, RunCompletedData, RunCreatedData, RunFailedData, StepCreatedData,
+    StepStartedData, WaitCompletedData, WaitCreatedData,
 };
 use crate::protocol::ids::{EventId, RunId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
@@ -775,9 +778,7 @@ struct Divergence {
 /// The run's log as the delivery holds it.
 #[derive(Default)]
 struct Log {
-    events: Vec<Event>,
-    /// The index of each declaration, by the ULID of its correlation ID.
-    declarations: HashMap<String, usize>,
+    events: Events,
     /// The log positions before the first event the delivery read after a
     /// checkpoint's cursor, which it doesn't hold; 0 for a whole log.
     restored: u64,
@@ -886,7 +887,7 @@ impl OrchestratorDelivery {
             in_band: 0,
             pass: None,
             restart: false,
-            own: HashSet::new(),
+            own: HashSet::default(),
             divergences: Vec::new(),
             divergence_report: None,
             past_max_deliveries: None,
@@ -916,13 +917,13 @@ impl OrchestratorDelivery {
                 Some(start.now),
             ),
             batch_resume: None,
-            queued: HashSet::new(),
-            declared_steps: HashMap::new(),
+            queued: HashSet::default(),
+            declared_steps: HashMap::default(),
             conflicts: Default::default(),
-            armed: HashSet::new(),
-            completed_chains: HashSet::new(),
+            armed: HashSet::default(),
+            completed_chains: HashSet::default(),
             wake_up: message.complete_waits.iter().cloned().collect(),
-            ran_inline: HashSet::new(),
+            ran_inline: HashSet::default(),
             loose_state: std::cell::RefCell::new({
                 let mut context = StateContext::new();
                 context.set_marks_identity(start.frozen_identity);
@@ -947,9 +948,9 @@ impl OrchestratorDelivery {
             world_errors: Default::default(),
             displaced: false,
             renamed: Vec::new(),
-            created_ahead: HashSet::new(),
-            created_ahead_pending: HashSet::new(),
-            entered: HashSet::new(),
+            created_ahead: HashSet::default(),
+            created_ahead_pending: HashSet::default(),
+            entered: HashSet::default(),
             writes_stopped: false,
             draining: None,
             world_max_events: None,
@@ -968,12 +969,12 @@ impl OrchestratorDelivery {
             sandbox_held: Vec::new(),
             batch_items: Vec::new(),
             batch_single: false,
-            start_refusals: HashMap::new(),
+            start_refusals: HashMap::default(),
             throttled: None,
             run_gone: false,
             parent_notice: None,
-            lock_not_before: HashMap::new(),
-            own_handoffs: HashSet::new(),
+            lock_not_before: HashMap::default(),
+            own_handoffs: HashSet::default(),
             lock_wakes: Vec::new(),
             lock_tick_arms: Vec::new(),
             rate_retries: 0,
@@ -990,7 +991,7 @@ impl OrchestratorDelivery {
             history_reloaded: false,
             turbo_skipped_message_age_ms: None,
             turbo_optimistic: false,
-            unconfirmed: HashSet::new(),
+            unconfirmed: HashSet::default(),
             unanswered_write: false,
             state: State::ReadRun,
             start,
@@ -1161,11 +1162,11 @@ impl OrchestratorDelivery {
     /// The background steps the delivery created whose messages have yet to
     /// go out.
     fn unsent_steps(&self) -> usize {
-        inline::log_steps(&self.log.events)
-            .into_iter()
+        self.log
+            .events
+            .open_steps()
             .filter(|step| {
-                !step.terminal
-                    && !step.inline
+                !step.inline
                     && !self.queued.contains(step.id)
                     && self.own_creation(step.created_event_id)
             })
@@ -1807,7 +1808,7 @@ impl OrchestratorDelivery {
                 let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
                 let id = StepId(format!("step_{ulid}"));
                 pass.reached.insert(ulid.clone());
-                let Some(&index) = self.log.declarations.get(&ulid) else {
+                let Some(index) = self.log.events.declaration(&ulid) else {
                     let input = match input.devalue().filter(|_| input_error.is_none()) {
                         Some(text) => {
                             let entropy = &mut self.entropy;
@@ -1888,7 +1889,7 @@ impl OrchestratorDelivery {
                 let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
                 let id = WaitId(format!("wait_{ulid}"));
                 pass.reached.insert(ulid.clone());
-                let Some(&index) = self.log.declarations.get(&ulid) else {
+                let Some(index) = self.log.events.declaration(&ulid) else {
                     pass.waits.push((id.clone(), until));
                     return Ok(CommandReply::WaitScheduled { correlation_id: id });
                 };
@@ -1904,11 +1905,10 @@ impl OrchestratorDelivery {
                 // The recorded deadline stands for the replay's; a completion
                 // must name it.
                 let expected = created.resume_at;
-                let completion = self.log.events.iter().position(|event| {
-                    event.correlation_id == id.0
-                        && matches!(&event.kind, EventKind::WaitCompleted(Some(WaitCompletedData { resume_at: Some(at) })) if *at != expected)
+                let completion = self.log.events.about(&id.0).find(|(_, event)| {
+                    matches!(&event.kind, EventKind::WaitCompleted(Some(WaitCompletedData { resume_at: Some(at) })) if *at != expected)
                 });
-                if let Some(index) = completion {
+                if let Some((index, _)) = completion {
                     let EventKind::WaitCompleted(Some(WaitCompletedData {
                         resume_at: Some(recorded),
                     })) = self.log.events[index].kind
@@ -2380,12 +2380,10 @@ impl OrchestratorDelivery {
     /// hold, or one it reached that the log leaves without an outcome.
     fn holds_steps(&self, pass: &Pass) -> bool {
         !pass.steps.is_empty()
-            || inline::log_steps(&self.log.events).iter().any(|step| {
-                !step.terminal
-                    && step
-                        .id
-                        .strip_prefix("step_")
-                        .is_some_and(|ulid| pass.reached.contains(ulid))
+            || self.log.events.open_steps().any(|step| {
+                step.id
+                    .strip_prefix("step_")
+                    .is_some_and(|ulid| pass.reached.contains(ulid))
             })
     }
 
@@ -2416,6 +2414,7 @@ impl OrchestratorDelivery {
         let run = self.run();
         latency::tracking(latency::Scheduling {
             events: &self.log.events,
+            ended_steps: self.log.events.ended_steps(),
             started_clean: self.started_clean == Some(true),
             // On the turbo path only the time in the run's ID is trusted,
             // as the SDK's turbo run is made up locally.
@@ -2436,10 +2435,18 @@ impl OrchestratorDelivery {
     /// hook it has not disposed of, as the Workflow SDK counts the waits and
     /// hooks of a suspension.
     fn holds_waits_and_hooks(&self, pass: &Pass) -> (bool, bool) {
-        let mut waits: HashSet<&str> = HashSet::new();
-        let mut hooks: HashSet<&str> = HashSet::new();
-        let mut aborts: HashSet<&str> = HashSet::new();
-        for event in &self.log.events {
+        let mut waits: HashSet<&str> = HashSet::default();
+        let mut hooks: HashSet<&str> = HashSet::default();
+        let mut aborts: HashSet<&str> = HashSet::default();
+        let events = self.log.events.of(&[
+            EventType::WaitCreated,
+            EventType::WaitCompleted,
+            EventType::HookCreated,
+            EventType::HookReceived,
+            EventType::HookDisposed,
+            EventType::HookConflict,
+        ]);
+        for (_, event) in events {
             let id = event.correlation_id.as_str();
             match &event.kind {
                 EventKind::WaitCreated(_) => {
@@ -2556,12 +2563,11 @@ impl OrchestratorDelivery {
         let redelivery = self.passes_resend_gate();
         let mut sent = Vec::new();
         let mut too_old = Vec::new();
-        let items = inline::log_steps(&self.log.events)
-            .into_iter()
+        let items = self
+            .log
+            .events
+            .open_steps()
             .filter_map(|step| {
-                if step.terminal {
-                    return None;
-                }
                 let own =
                     !step.inline && step.starts == 0 && self.own_creation(step.created_event_id);
                 let confirmed = !own && self.conflict_open(step.id);
@@ -2888,9 +2894,12 @@ impl OrchestratorDelivery {
     fn workflow_events(&self) -> usize {
         self.log.restored as usize
             + self.checkpoint.tail_events() as usize
-            + self.log.events[self.log.hydrated..]
-                .iter()
-                .filter(|event| !matches!(event.kind, EventKind::Noop))
+            + self.log.events[self.log.hydrated..].len()
+            - self
+                .log
+                .events
+                .of(&[EventType::Noop])
+                .filter(|(at, _)| *at >= self.log.hydrated)
                 .count()
     }
 
@@ -3260,10 +3269,10 @@ impl OrchestratorDelivery {
     fn unreached(&self, pass: &Pass) -> Option<Divergence> {
         let index = self
             .log
-            .declarations
-            .iter()
+            .events
+            .declarations()
             .filter(|(ulid, _)| !pass.reached.contains(*ulid))
-            .map(|(_, index)| *index)
+            .map(|(_, index)| index)
             .min()?;
         let event = &self.log.events[index];
         Some(Divergence {
@@ -4336,9 +4345,9 @@ impl OrchestratorDelivery {
         let started_at = self
             .log
             .events
-            .iter()
-            .find(|event| matches!(event.kind, EventKind::RunStarted(_)))
-            .map_or(self.start.now, |event| event.created_at);
+            .of(&[EventType::RunStarted])
+            .next()
+            .map_or(self.start.now, |(_, event)| event.created_at);
         run_info(&self.start, self.run(), started_at, self.keys.is_some())
     }
 
@@ -4470,11 +4479,7 @@ impl Log {
     /// Reports whether the log holds the run's `run_started`, or restored a
     /// checkpoint of a run that has one.
     fn has_started(&self) -> bool {
-        self.restored > 0
-            || self
-                .events
-                .iter()
-                .any(|event| matches!(event.kind, EventKind::RunStarted(_)))
+        self.restored > 0 || self.events.holds(&[EventType::RunStarted])
     }
 
     /// Reports whether the log holds nothing but the run's creation and
@@ -4504,7 +4509,7 @@ impl Log {
             base: self.base.clone(),
             ..Log::default()
         };
-        for event in self.events.drain(..self.hydrated) {
+        for event in self.events.split_off(0).into_iter().take(self.hydrated) {
             log.push(event);
         }
         log.hydrated = log.events.len();
@@ -4522,9 +4527,8 @@ impl Log {
         events.sort_by_key(|event| event.event_id.slot().unwrap_or(0));
         let count = events.len();
         let rest = self.events.split_off(self.hydrated);
-        let mut prefix = std::mem::take(&mut self.events);
+        let mut prefix = self.events.split_off(0);
         prefix.extend(events);
-        self.declarations.clear();
         for event in prefix.into_iter().chain(rest) {
             self.push(event);
         }
@@ -4533,10 +4537,7 @@ impl Log {
 
     /// Takes the last `count` events off the log.
     fn take_last(&mut self, count: usize) -> Vec<Event> {
-        let taken = self.events.split_off(self.events.len() - count);
-        let held = self.events.len();
-        self.declarations.retain(|_, index| *index < held);
-        taken
+        self.events.split_off(self.events.len() - count)
     }
 
     /// Drops the events from the first that is not at the slot after the one
@@ -4591,27 +4592,6 @@ impl Log {
 
     /// Appends an event read in log order.
     fn push(&mut self, event: Event) {
-        let declares = match &event.kind {
-            EventKind::StepCreated(_)
-            | EventKind::WaitCreated(_)
-            | EventKind::HookCreated(_)
-            | EventKind::HookConflict(_)
-            | EventKind::RateCreated(_)
-            | EventKind::RateAcquired(_)
-            | EventKind::RateFailed(_)
-            | EventKind::LockCreated(_)
-            | EventKind::LockAcquired(_)
-            | EventKind::LockFailed(_) => true,
-            // An inline step's first step_started creates it.
-            EventKind::StepStarted(data) => data.creates_step(),
-            EventKind::AttrSet(_) => attributes::workflow_write(&event),
-            _ => false,
-        };
-        if declares && let Some(ulid) = event_correlation_ulid(&event) {
-            self.declarations
-                .entry(ulid.to_owned())
-                .or_insert(self.events.len());
-        }
         self.events.push(event);
     }
 

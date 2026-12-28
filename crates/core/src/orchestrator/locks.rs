@@ -11,9 +11,10 @@
 //! `lock_acquired` naming the request's slot. A lock write that hands slots
 //! to other runs' waiting calls wakes those runs.
 
+use super::events::Events;
+use crate::hash::HashSet;
 use crate::protocol::client::ResolveData;
 use crate::protocol::world::RunsGetInput;
-use std::collections::HashSet;
 
 use super::hooks::rejected;
 use super::{
@@ -117,7 +118,7 @@ impl OrchestratorDelivery {
         let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
         let id = format!("rate_{ulid}");
         pass.reached.insert(ulid.clone());
-        let Some(&index) = self.log.declarations.get(&ulid) else {
+        let Some(index) = self.log.events.declaration(&ulid) else {
             call.creator_message_id = self.message_id();
             let pass = self
                 .pass
@@ -164,7 +165,7 @@ impl OrchestratorDelivery {
         let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
         let id = format!("lock_{ulid}");
         pass.reached.insert(ulid.clone());
-        let Some(&index) = self.log.declarations.get(&ulid) else {
+        let Some(index) = self.log.events.declaration(&ulid) else {
             call.creator_message_id = self.message_id();
             let pass = self
                 .pass
@@ -192,12 +193,11 @@ impl OrchestratorDelivery {
             return Ok(diverged);
         }
         // A held slot names its token and lease.
-        let unheld = self.log.events.iter().position(|event| {
-            event.correlation_id == id
-                && matches!(&event.kind, EventKind::LockAcquired(data)
+        let unheld = self.log.events.about(&id).find(|(_, event)| {
+            matches!(&event.kind, EventKind::LockAcquired(data)
                     if data.fencing_token.is_none() || data.lease_expires_at.is_none())
         });
-        if let Some(index) = unheld {
+        if let Some((index, _)) = unheld {
             let message = format!(
                 "Replay divergence: lock_acquired for {id} carries no fencing token or lease"
             );
@@ -211,10 +211,12 @@ impl OrchestratorDelivery {
         let Some((acquired, held)) = held_slot(&self.log.events, &lock_id) else {
             return Err(format!("lock call {lock_id} holds no slot to release"));
         };
-        let released = self.log.events.iter().position(|event| {
-            event.correlation_id == lock_id && matches!(event.kind, EventKind::LockReleased(_))
-        });
-        if let Some(index) = released {
+        let released = self
+            .log
+            .events
+            .about(&lock_id)
+            .find(|(_, event)| matches!(event.kind, EventKind::LockReleased(_)));
+        if let Some((index, _)) = released {
             let EventKind::LockReleased(data) = &self.log.events[index].kind else {
                 unreachable!("the event is a lock_released");
             };
@@ -302,7 +304,7 @@ impl OrchestratorDelivery {
                 next: 0,
                 sent: 1,
                 again: Vec::new(),
-                resends: super::HashMap::new(),
+                resends: super::HashMap::default(),
                 settled,
             },
         )
@@ -869,14 +871,11 @@ impl OrchestratorDelivery {
 }
 
 /// The token and `lock_acquired` index of the slot a lock call holds.
-pub(super) fn held_slot(events: &[Event], id: &str) -> Option<(usize, u64)> {
+pub(super) fn held_slot(events: &Events, id: &str) -> Option<(usize, u64)> {
     events
-        .iter()
-        .enumerate()
+        .about(id)
         .find_map(|(index, event)| match &event.kind {
-            EventKind::LockAcquired(data) if event.correlation_id == id => {
-                data.fencing_token.map(|token| (index, token))
-            }
+            EventKind::LockAcquired(data) => data.fencing_token.map(|token| (index, token)),
             _ => None,
         })
 }

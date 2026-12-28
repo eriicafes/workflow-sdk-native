@@ -98,9 +98,7 @@ impl OrchestratorDelivery {
             ));
         };
         let id = pass.hooks[index].id.0.clone();
-        let recorded = self.log.events.iter().any(|event| {
-            event.correlation_id == id && matches!(event.kind, EventKind::HookReceived(_))
-        });
+        let recorded = self.abort_recorded(&id);
         let hook = &mut self
             .pass
             .as_mut()

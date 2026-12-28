@@ -10,8 +10,9 @@
 //! the start of the log's, in the order the workflow consumes them, and
 //! boots it again otherwise.
 
+use crate::hash::HashSet;
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
 use super::children::Children;
 use super::hooks::PassHook;
@@ -337,8 +338,8 @@ impl OrchestratorDelivery {
         let mut held = std::mem::take(&mut self.sandbox_held);
         // The SDK's VM took what the last pass wrote before it logs.
         for held in held.iter_mut().filter(|held| !held.has_created_event) {
-            let mut events = self.log.events.iter();
-            held.has_created_event = events.any(|e| e.correlation_id == held.correlation_id);
+            let mut events = self.log.events.about(&held.correlation_id);
+            held.has_created_event = events.next().is_some();
         }
         let count = |kind| held.iter().filter(|held| held.kind == kind).count();
         let operations = held.iter().map(HeldOperation::record).collect();
@@ -368,7 +369,7 @@ impl OrchestratorDelivery {
         let message_id = self.message_id();
         let mut pass = Pass {
             seed,
-            reached: HashSet::new(),
+            reached: HashSet::default(),
             attributes: Vec::new(),
             rates: Vec::new(),
             locks: Vec::new(),
@@ -392,7 +393,7 @@ impl OrchestratorDelivery {
             clock: Timestamp(0),
             serial: false,
             children: Children::default(),
-            aborted: HashSet::new(),
+            aborted: HashSet::default(),
             state: RefCell::new(self.state_context()),
         };
         for operation in operations {
@@ -580,28 +581,27 @@ impl OrchestratorDelivery {
 
     /// Whether the log records the hook's creation with a retention.
     fn recorded_retention(&self, id: &str) -> bool {
-        self.log.events.iter().any(|event| {
-            event.correlation_id == id
-                && matches!(&event.kind, EventKind::HookCreated(data) if data.token_retention_until.is_some())
+        self.log.events.about(id).any(|(_, event)| {
+matches!(&event.kind, EventKind::HookCreated(data) if data.token_retention_until.is_some())
         })
     }
 
     /// Whether the log records the hook's disposal or conflict.
-    fn hook_settled(&self, id: &str) -> bool {
-        self.log.events.iter().any(|event| {
-            event.correlation_id == id
-                && matches!(
-                    event.kind,
-                    EventKind::HookDisposed(_) | EventKind::HookConflict(_)
-                )
+    pub(super) fn hook_settled(&self, id: &str) -> bool {
+        self.log.events.about(id).any(|(_, event)| {
+            matches!(
+                event.kind,
+                EventKind::HookDisposed(_) | EventKind::HookConflict(_)
+            )
         })
     }
 
     /// Whether the log records an abort controller's abort.
-    fn abort_recorded(&self, id: &str) -> bool {
-        self.log.events.iter().any(|event| {
-            event.correlation_id == id && matches!(event.kind, EventKind::HookReceived(_))
-        })
+    pub(super) fn abort_recorded(&self, id: &str) -> bool {
+        self.log
+            .events
+            .about(id)
+            .any(|(_, event)| matches!(event.kind, EventKind::HookReceived(_)))
     }
 }
 

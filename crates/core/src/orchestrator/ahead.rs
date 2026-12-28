@@ -42,16 +42,17 @@
 //! stops the channel, and the delivery with it writes nothing more from
 //! what it decided.
 
-use std::collections::{HashSet, VecDeque};
+use crate::hash::HashSet;
+use std::collections::VecDeque;
 
-use super::inline::{InlineRun, log_steps, runnable, step_telemetry};
+use super::inline::{InlineRun, LogStep, runnable, step_telemetry};
 use super::timers::HANDOFF;
 use super::{
     BATCH_EVENT_ALLOWANCE, IN_BAND_SUPERSEDED, MAX_BATCH_BYTES, OrchestratorDelivery, Pass,
     SPECULATIVE_BATCH_EVENTS, State, Then, event_type_name, payload_size, stamped_spec,
 };
 use crate::delivery::{Action, Appended, devalue_text};
-use crate::protocol::event::{Event, EventKind, NewEvent, StepResultData};
+use crate::protocol::event::{Event, EventKind, EventType, NewEvent, StepResultData};
 use crate::protocol::ids::EventId;
 use crate::protocol::status::Status;
 use crate::protocol::time::Timestamp;
@@ -252,7 +253,7 @@ impl OrchestratorDelivery {
             .hooks
             .iter()
             .any(|hook| hook.create.is_some() && hook.awaited);
-        let steps = log_steps(&self.log.events);
+        let steps: Vec<LogStep<'_>> = self.log.events.open_steps().collect();
         let open: Vec<&str> = steps
             .iter()
             .filter(|step| runnable(step) && !self.ran_inline.contains(step.id))
@@ -276,7 +277,6 @@ impl OrchestratorDelivery {
             (!awaiting_creation && !open.is_empty()) || (slots > 0 && !pass.steps.is_empty());
         seen.external_steps = steps
             .iter()
-            .filter(|step| !step.terminal)
             .map(|step| step.id)
             .chain(pass.steps.iter().map(|step| step.id.0.as_str()))
             .filter(|id| !seen.self_steps.contains(*id))
@@ -348,7 +348,12 @@ impl OrchestratorDelivery {
         {
             open.push((id.0, hook.token, false));
         }
-        for event in &self.log.events {
+        let events = self.log.events.of(&[
+            EventType::HookCreated,
+            EventType::HookDisposed,
+            EventType::HookConflict,
+        ]);
+        for (_, event) in events {
             let id = &event.correlation_id;
             match &event.kind {
                 EventKind::HookCreated(data) => open.push((
@@ -799,8 +804,8 @@ impl OrchestratorDelivery {
             creation: false,
             start: true,
             slots,
-            sensitive_hooks: HashSet::new(),
-            self_steps: HashSet::new(),
+            sensitive_hooks: HashSet::default(),
+            self_steps: HashSet::default(),
             boundary: 0,
         }]);
     }
@@ -1639,14 +1644,13 @@ impl OrchestratorDelivery {
             .and_then(|step| {
                 self.log
                     .events
-                    .iter()
+                    .about(step)
                     .rev()
-                    .find(|known| {
-                        known.correlation_id == step
-                            && matches!(known.kind, EventKind::StepStarted(_))
+                    .find(|(_, known)| {
+                        matches!(known.kind, EventKind::StepStarted(_))
                             && self.own.contains(&known.event_id)
                     })
-                    .and_then(|known| known.event_id.slot())
+                    .and_then(|(_, known)| known.event_id.slot())
             })
             .unwrap_or(0);
         Some(

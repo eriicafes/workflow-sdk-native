@@ -33,7 +33,8 @@
 //! [`Job::ChildRunCompleted`]: crate::protocol::worker::Job::ChildRunCompleted
 //! [`Job::ChildRunFailed`]: crate::protocol::worker::Job::ChildRunFailed
 
-use std::collections::{HashMap, VecDeque};
+use crate::hash::HashMap;
+use std::collections::VecDeque;
 
 use super::OrchestratorDelivery;
 use crate::devalue;

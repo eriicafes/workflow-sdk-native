@@ -25,6 +25,7 @@ pub mod envelope;
 pub mod error;
 mod feed;
 pub mod formats;
+mod hash;
 pub mod health;
 mod lock_tick;
 pub mod orchestrator;

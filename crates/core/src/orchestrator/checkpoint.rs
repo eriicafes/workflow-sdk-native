@@ -3,7 +3,8 @@
 //! whether the log after a snapshot's cursor lets the delivery resume from
 //! it, as the SDK's `snapshot-tail.ts` decides.
 
-use std::collections::{BTreeMap, HashSet};
+use crate::hash::HashSet;
+use std::collections::BTreeMap;
 
 use super::{OrchestratorDelivery, State};
 use crate::delivery::{Action, retry};
@@ -831,7 +832,7 @@ impl OrchestratorDelivery {
         }
         let held = |id: &str| {
             id.split_once('_')
-                .is_some_and(|(_, ulid)| self.log.declarations.contains_key(ulid))
+                .is_some_and(|(_, ulid)| self.log.events.declaration(ulid).is_some())
         };
         // Open steps, as the SDK reads them to run them again; and waits
         // when one is due and another open one may share its timer chain.
@@ -1022,14 +1023,13 @@ impl OrchestratorDelivery {
             return false;
         };
         let held = |id: &str| {
-            self.log.events.iter().any(|event| {
-                event.correlation_id == id
-                    && matches!(
-                        event.kind,
-                        EventKind::WaitCreated(_)
-                            | EventKind::RateCreated(_)
-                            | EventKind::LockCreated(_)
-                    )
+            self.log.events.about(id).any(|(_, event)| {
+                matches!(
+                    event.kind,
+                    EventKind::WaitCreated(_)
+                        | EventKind::RateCreated(_)
+                        | EventKind::LockCreated(_)
+                )
             })
         };
         let waits: Vec<super::timers::OpenWait> = operations
@@ -1172,12 +1172,7 @@ impl OrchestratorDelivery {
         {
             return None;
         }
-        let ended = self.log.events.iter().any(|event| {
-            matches!(
-                event.kind,
-                EventKind::RunCompleted(_) | EventKind::RunFailed(_) | EventKind::RunCancelled(_)
-            )
-        });
+        let ended = self.end_seen();
         if ended {
             return None;
         }
@@ -1231,12 +1226,7 @@ impl OrchestratorDelivery {
             parked_miss: self.checkpoint.parked_miss.take(),
             ..Default::default()
         };
-        let ended = self.log.events.iter().any(|event| {
-            matches!(
-                event.kind,
-                EventKind::RunCompleted(_) | EventKind::RunFailed(_) | EventKind::RunCancelled(_)
-            )
-        });
+        let ended = self.end_seen();
         let policy = self.policy_threshold();
         let total = self.total_events();
         let restored_parked = self.checkpoint.restored == Some(CheckpointSource::Parked)
@@ -1335,8 +1325,7 @@ impl Log0 {
     /// holds, as if the delivery had read the log after the cursor.
     fn cut(&mut self, count: u64, cursor: String) {
         let rest = self.events.split_off(count as usize);
-        self.events.clear();
-        self.declarations.clear();
+        self.events.split_off(0);
         for event in rest {
             self.push(event);
         }

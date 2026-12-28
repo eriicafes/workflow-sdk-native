@@ -12,7 +12,7 @@
 //! and an orchestrator that finds an inline attempt whose delivery stopped
 //! before its result runs the next attempt.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use super::{
     OrchestratorDelivery, RUN_EXPIRED, State, Then, carried_input, latency, step_message_key,
@@ -118,7 +118,6 @@ pub(super) struct LogStep<'a> {
     pub(super) creation_time: Timestamp,
     pub(super) starts: u32,
     pub(super) last_started_at: Option<Timestamp>,
-    pub(super) terminal: bool,
     pub(super) retried: bool,
     /// The last of its events is a `step_retrying`, and the message of the
     /// orchestrator that wrote it, when an orchestrator did.
@@ -140,8 +139,10 @@ impl OrchestratorDelivery {
     /// left.
     pub(super) fn plan_inline(&self, now: Timestamp, policies: &[InlinePolicy]) -> Vec<bool> {
         let in_window = now.0 < self.inline_cutoff();
-        let open = log_steps(&self.log.events)
-            .iter()
+        let open = self
+            .log
+            .events
+            .open_steps()
             .filter(|step| runnable(step) && !self.ran_inline.contains(step.id))
             .count();
         let mut slots = if in_window {
@@ -172,7 +173,7 @@ impl OrchestratorDelivery {
     /// this delivery has not run: a stopped delivery started it.
     pub(super) fn queue_open_inline(&mut self) -> Result<(), Action> {
         let mut open = Vec::new();
-        for step in log_steps(&self.log.events) {
+        for step in self.log.events.open_steps() {
             if !runnable(&step) || self.ran_inline.contains(step.id) {
                 continue;
             }
@@ -743,8 +744,7 @@ impl OrchestratorDelivery {
                     ..Default::default()
                 });
                 let run_info = self.run();
-                let steps = log_steps(&self.log.events);
-                let created = steps.iter().find(|step| step.id == run.id.0);
+                let created = self.log.events.step(&run.id.0);
                 let handoff = self.queue_input(
                     &run_info.workflow_name,
                     WorkflowInvokePayload {
@@ -753,7 +753,9 @@ impl OrchestratorDelivery {
                         step_id: Some(run.id.clone()),
                         step_name: run.name.clone(),
                         step_attempt: Some(run.attempt + 1),
-                        step_created_event_id: created.map(|step| step.created_event_id.clone()),
+                        step_created_event_id: created
+                            .as_ref()
+                            .map(|step| step.created_event_id.clone()),
                         step_input: created.and_then(|step| carried_input(run_info, step.input)),
                         run_context: Some(run_context(run_info)),
                         ..Default::default()
@@ -1059,10 +1061,7 @@ impl OrchestratorDelivery {
     }
 
     fn step_events<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Event> + 'a {
-        self.log
-            .events
-            .iter()
-            .filter(move |event| event.correlation_id == id)
+        self.log.events.about(id).map(|(_, event)| event)
     }
 }
 
@@ -1082,35 +1081,29 @@ pub(super) fn step_telemetry(run: &InlineRun) -> StepTelemetry {
     latency::telemetry(tracking, &attempt).unwrap_or_default()
 }
 
-/// Returns the log's steps in the order they were created, as the Workflow
-/// SDK's log analysis reads them.
-pub(super) fn log_steps(events: &[Event]) -> Vec<LogStep<'_>> {
-    let mut order: Vec<&str> = Vec::new();
-    let mut steps: HashMap<&str, LogStep<'_>> = HashMap::new();
-    for event in events {
-        let id = event.correlation_id.as_str();
-        if id.is_empty() {
-            continue;
-        }
-        if !steps.contains_key(id) {
-            let creation = match &event.kind {
-                EventKind::StepCreated(data) => Some((
-                    data.step_name.as_str(),
-                    data.inline,
-                    Some(event.created_at),
-                    Some(&data.input),
-                )),
-                EventKind::StepStarted(data) if data.creates_step() => {
-                    Some((data.step_name.as_str(), true, None, data.input.as_ref()))
-                }
-                _ => None,
-            };
-            if let Some((name, inline, created_at, input)) = creation {
-                order.push(id);
-                steps.insert(
-                    id,
-                    LogStep {
-                        id,
+impl<'a> LogStep<'a> {
+    /// Reads a step from the events of its correlation ID, as the Workflow
+    /// SDK's log analysis does.
+    pub(super) fn read(events: impl Iterator<Item = &'a Event>) -> Option<Self> {
+        let mut step: Option<Self> = None;
+        for event in events {
+            let step = match &mut step {
+                Some(step) => step,
+                None => {
+                    let (name, inline, created_at, input) = match &event.kind {
+                        EventKind::StepCreated(data) => (
+                            data.step_name.as_str(),
+                            data.inline,
+                            Some(event.created_at),
+                            Some(&data.input),
+                        ),
+                        EventKind::StepStarted(data) if data.creates_step() => {
+                            (data.step_name.as_str(), true, None, data.input.as_ref())
+                        }
+                        _ => continue,
+                    };
+                    step.insert(LogStep {
+                        id: &event.correlation_id,
                         name,
                         inline,
                         created_at,
@@ -1119,46 +1112,33 @@ pub(super) fn log_steps(events: &[Event]) -> Vec<LogStep<'_>> {
                         creation_time: event.created_at,
                         starts: 0,
                         last_started_at: None,
-                        terminal: false,
                         retried: false,
                         retrying: None,
-                    },
-                );
+                    })
+                }
+            };
+            match &event.kind {
+                EventKind::StepStarted(_) => {
+                    step.starts += 1;
+                    step.last_started_at = Some(event.created_at);
+                    step.retrying = None;
+                }
+                EventKind::StepRetrying(data) => {
+                    step.retried = true;
+                    step.retrying = Some((event.created_at, data.creator_message_id.as_str()));
+                }
+                EventKind::StepCompleted(_) | EventKind::StepFailed(_) => break,
+                _ => {}
             }
         }
-        if matches!(event.kind, EventKind::StepCreated(_)) {
-            continue;
-        }
-        let Some(step) = steps.get_mut(id) else {
-            continue;
-        };
-        if step.terminal {
-            continue;
-        }
-        match &event.kind {
-            EventKind::StepStarted(_) => {
-                step.starts += 1;
-                step.last_started_at = Some(event.created_at);
-                step.retrying = None;
-            }
-            EventKind::StepRetrying(data) => {
-                step.retried = true;
-                step.retrying = Some((event.created_at, data.creator_message_id.as_str()));
-            }
-            EventKind::StepCompleted(_) | EventKind::StepFailed(_) => step.terminal = true,
-            _ => {}
-        }
+        step
     }
-    order
-        .into_iter()
-        .map(|id| steps.remove(id).expect("every ordered step is held"))
-        .collect()
 }
 
 /// Reports whether an orchestrator runs a step's next attempt inline: an inline
-/// step with no result whose attempts never retried.
+/// step, with no result, whose attempts never retried.
 pub(super) fn runnable(step: &LogStep<'_>) -> bool {
-    step.inline && !step.terminal && !step.retried
+    step.inline && !step.retried
 }
 
 /// An attempt's input, or a stand-in for one that failed to decrypt with the

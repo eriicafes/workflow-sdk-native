@@ -27,7 +27,10 @@
 //! are its own once the workflow took the jobs before them, so it hands the
 //! workflow one job at a time.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use super::consumed::RUN_ENDS;
+use crate::hash::{HashMap, HashSet};
+use std::collections::VecDeque;
+use std::collections::hash_map::Entry;
 
 use super::children::{ChildJob, Children, OwnJob};
 use super::inline::InlineRun;
@@ -36,7 +39,7 @@ use crate::delivery::{Action, retry};
 use crate::devalue;
 use crate::envelope;
 use crate::protocol::client::ResolveData;
-use crate::protocol::event::{Event, EventKind, LockAcquiredData, WaitCompletedData};
+use crate::protocol::event::{Event, EventKind, EventType, LockAcquiredData, WaitCompletedData};
 use crate::protocol::ids::{HookId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::sandbox::WorkflowVm;
@@ -58,15 +61,11 @@ impl OrchestratorDelivery {
         if !matches!(self.engine(), Ok(WorkflowVm::Node)) {
             return None;
         }
-        let event = self.log.events.iter().find(|event| {
-            event.run_id == self.message.run_id
-                && matches!(
-                    event.kind,
-                    EventKind::RunCompleted(_)
-                        | EventKind::RunFailed(_)
-                        | EventKind::RunCancelled(_)
-                )
-        })?;
+        let (_, event) = self
+            .log
+            .events
+            .of(&RUN_ENDS)
+            .find(|(_, event)| event.run_id == self.message.run_id)?;
         let record = LogRecord::new(LogLevel::Debug, "Run reached terminal event, exiting")
             .with("workflowRunId", self.message.run_id.0.clone())
             .with("eventType", event.kind.event_type().as_str())
@@ -90,7 +89,7 @@ impl OrchestratorDelivery {
             self.passes -= 1;
             // The log is whole again, so they may go ahead in it.
             let retains = !self.restart && self.start.optimizations.retains_workflow();
-            let jobs = self.job_events();
+            let jobs = self.log.events.activations();
             let retained = self
                 .pass
                 .as_ref()
@@ -128,7 +127,7 @@ impl OrchestratorDelivery {
             Ok(engine) => return self.sandbox_replay(now, engine),
             Err(message) => return self.fail_setup(message),
         }
-        let jobs = self.job_events();
+        let jobs = self.log.events.activations();
         let restart = std::mem::take(&mut self.restart);
         self.replay_began = now;
         if let Some(resume) = &mut self.resume {
@@ -201,7 +200,7 @@ impl OrchestratorDelivery {
         let serial = self.holds_completion_hook();
         self.pass = Some(Pass {
             seed,
-            reached: HashSet::new(),
+            reached: HashSet::default(),
             attributes: Vec::new(),
             rates: Vec::new(),
             locks: Vec::new(),
@@ -228,9 +227,10 @@ impl OrchestratorDelivery {
             clock: started,
             serial,
             children: Children::default(),
-            aborted: HashSet::new(),
+            aborted: HashSet::default(),
             state: std::cell::RefCell::new(self.state_context()),
         });
+        self.log.events.mark();
         self.add_source(&state_source_id(None), &input);
         self.unseen_events = false;
         self.state = State::Replaying;
@@ -258,15 +258,21 @@ impl OrchestratorDelivery {
         pass.queued.extend(late);
         pass.queued
             .extend(&indexes[pass.taken.len() + late.len()..]);
-        pass.taken = indexes
-            .iter()
-            .map(|&index| self.log.events[index].event_id.clone())
-            .collect();
-        for event in &self.log.events {
+        // What the log held as the pass last took it needs no other look.
+        let (seen, taken) = self.log.events.unchanged();
+        let taken = taken.min(pass.taken.len());
+        pass.taken.truncate(taken);
+        pass.taken.extend(
+            indexes[taken..]
+                .iter()
+                .map(|&index| self.log.events[index].event_id.clone()),
+        );
+        for event in &self.log.events[seen..] {
             if !pass.seen.contains(&event.event_id) {
                 pass.seen.insert(event.event_id.clone());
             }
         }
+        self.log.events.mark();
         pass.serial = pass.serial || self.holds_completion_hook();
         let observed_hooks = pass
             .observed
@@ -470,13 +476,10 @@ impl OrchestratorDelivery {
     /// The name the log creates a step with: its step_created, or an
     /// inline step's first step_started.
     fn declared_step(&self, id: &str) -> Option<&str> {
-        self.log.events.iter().find_map(|event| match &event.kind {
-            EventKind::StepCreated(data) if event.correlation_id == id => {
-                Some(data.step_name.as_str())
-            }
-            EventKind::StepStarted(data) if data.inline && event.correlation_id == id => {
-                Some(data.step_name.as_str())
-            }
+        let mut events = self.log.events.about(id);
+        events.find_map(|(_, event)| match &event.kind {
+            EventKind::StepCreated(data) => Some(data.step_name.as_str()),
+            EventKind::StepStarted(data) if data.inline => Some(data.step_name.as_str()),
             _ => None,
         })
     }
@@ -505,9 +508,10 @@ impl OrchestratorDelivery {
 
     /// The token the log creates a hook with.
     fn hook_token(&self, id: &str) -> Option<String> {
-        self.log.events.iter().find_map(|event| match &event.kind {
-            EventKind::HookCreated(data) if event.correlation_id == id => Some(data.token.clone()),
-            EventKind::HookConflict(data) if event.correlation_id == id => Some(data.token.clone()),
+        let mut events = self.log.events.about(id);
+        events.find_map(|(_, event)| match &event.kind {
+            EventKind::HookCreated(data) => Some(data.token.clone()),
+            EventKind::HookConflict(data) => Some(data.token.clone()),
             _ => None,
         })
     }
@@ -519,7 +523,8 @@ impl OrchestratorDelivery {
             return false;
         }
         let own = self.completion_token();
-        self.log.events.iter().any(|event| match &event.kind {
+        let mut hooks = (self.log.events).of(&[EventType::HookCreated, EventType::HookConflict]);
+        hooks.any(|(_, event)| match &event.kind {
             EventKind::HookCreated(data) => data.token == own,
             EventKind::HookConflict(data) => data.token == own,
             _ => false,
@@ -537,9 +542,12 @@ impl OrchestratorDelivery {
         if pass.divergence.is_some() || indexes.len() < pass.taken.len() {
             return None;
         }
+        // The workflow took the log's unchanged start as it stands.
+        let (seen, same) = self.log.events.unchanged();
+        let same = same.min(pass.taken.len());
         let mut late = Vec::new();
-        let mut taken = pass.taken.iter().peekable();
-        for &index in indexes {
+        let mut taken = pass.taken[same..].iter().peekable();
+        for &index in &indexes[same..] {
             let Some(id) = taken.peek() else { break };
             let event = &self.log.events[index];
             if event.event_id == **id {
@@ -558,8 +566,12 @@ impl OrchestratorDelivery {
             .iter()
             .map(|hook| (hook.id.0.as_str(), hook.token.as_str()))
             .collect();
-        let mut disposed = HashSet::new();
-        for (index, event) in self.log.events.iter().enumerate() {
+        let mut disposed: HashSet<&str> = (self.log.events)
+            .of(&[EventType::HookDisposed])
+            .filter(|(index, _)| *index < seen)
+            .map(|(_, event)| event.correlation_id.as_str())
+            .collect();
+        for (index, event) in self.log.events.iter().enumerate().skip(seen) {
             if !pass.seen.contains(&event.event_id)
                 && !self.leaves_replies(pass, &tokens, &disposed, index, event)
             {
@@ -592,7 +604,7 @@ impl OrchestratorDelivery {
             // matched against the log as it stands then.
             return true;
         }
-        let declared = self.log.declarations.get(ulid).copied();
+        let declared = self.log.events.declaration(ulid);
         // A declaration the workflow was answered without, other than one
         // of the delivery's own writes of it.
         if declared == Some(index) && !self.own.contains(&event.event_id) {
@@ -629,18 +641,7 @@ impl OrchestratorDelivery {
         }
     }
 
-    /// Returns the indexes of the log's events that activate the workflow,
-    /// in the order it takes them.
-    fn job_events(&self) -> Vec<usize> {
-        let mut disposed = HashSet::new();
-        let mut resumes = HashSet::new();
-        consumption_order(&self.log.events)
-            .into_iter()
-            .filter(|&index| activates(&self.log.events[index], &mut disposed, &mut resumes))
-            .collect()
-    }
-
-    /// Returns the job of an event [`activates`] picked, opening its
+    /// Returns the job of an event [`Activations`] picked, opening its
     /// payload.
     fn job(&self, index: usize) -> Result<Job, Action> {
         let event = &self.log.events[index];
@@ -778,51 +779,80 @@ fn job_error(action: Action) -> String {
     }
 }
 
-/// Reports whether an event activates the workflow, walking the log in the
-/// order the workflow takes it. `over` holds the hooks whose disposal
-/// and the steps whose outcome the walk passed, which take nothing after it, and `resumes` the resumes
-/// it passed, each taken once.
-fn activates(
-    event: &Event,
-    over: &mut HashSet<String>,
-    resumes: &mut HashSet<(String, String)>,
-) -> bool {
-    match &event.kind {
-        // A step's first outcome is the one the workflow takes.
-        EventKind::StepCompleted(_) | EventKind::StepFailed(_) => {
-            over.insert(event.correlation_id.clone())
-        }
-        EventKind::WaitCompleted(_)
-        | EventKind::RateAcquired(_)
-        | EventKind::RateFailed(_)
-        | EventKind::LockFailed(_)
-        | EventKind::LockReleased(_) => true,
-        EventKind::AttrSet(_) => attributes::workflow_write(event),
-        EventKind::LockAcquired(data) => {
-            data.fencing_token.is_some() && data.lease_expires_at.is_some()
-        }
-        EventKind::HookCreated(_)
-        | EventKind::HookReceived(_)
-        | EventKind::HookConflict(_)
-        | EventKind::HookDisposed(_) => {
-            let hook = &event.correlation_id;
-            if over.contains(hook) {
-                return false;
+/// Tells which events activate the workflow, on a walk through the log in the
+/// order the workflow takes it.
+#[derive(Default, Debug, PartialEq)]
+pub(super) struct Activations {
+    /// The hooks whose disposal and the steps whose outcome the walk passed,
+    /// which take nothing after it, with the event's position.
+    over: HashMap<String, usize>,
+    /// The resumes it passed, each taken once, with the event's position.
+    resumes: HashMap<(String, String), usize>,
+}
+
+impl Activations {
+    /// Passes the event at `at`, and reports whether it activates the
+    /// workflow.
+    pub(super) fn take(&mut self, at: usize, event: &Event) -> bool {
+        let id = &event.correlation_id;
+        match &event.kind {
+            // A step's first outcome is the one the workflow takes.
+            EventKind::StepCompleted(_) | EventKind::StepFailed(_) => self.end(at, id),
+            EventKind::WaitCompleted(_)
+            | EventKind::RateAcquired(_)
+            | EventKind::RateFailed(_)
+            | EventKind::LockFailed(_)
+            | EventKind::LockReleased(_) => true,
+            EventKind::AttrSet(_) => attributes::workflow_write(event),
+            EventKind::LockAcquired(data) => {
+                data.fencing_token.is_some() && data.lease_expires_at.is_some()
             }
-            match &event.kind {
-                EventKind::HookReceived(_) => event
-                    .resume_id
-                    .as_ref()
-                    .is_none_or(|resume| resumes.insert((hook.clone(), resume.clone()))),
-                EventKind::HookDisposed(data) => {
-                    over.insert(hook.clone());
-                    data.as_ref()
+            EventKind::HookCreated(_) | EventKind::HookConflict(_) => !self.over.contains_key(id),
+            EventKind::HookReceived(_) => {
+                !self.over.contains_key(id)
+                    && event.resume_id.as_ref().is_none_or(|resume| {
+                        let resume = (id.clone(), resume.clone());
+                        first(&mut self.resumes, resume, at)
+                    })
+            }
+            EventKind::HookDisposed(data) => {
+                self.end(at, id)
+                    && data
+                        .as_ref()
                         .is_some_and(|data| data.force_claimed_by.is_some())
-                }
-                _ => true,
+            }
+            _ => false,
+        }
+    }
+
+    /// Goes back before the event at `at`, the last the walk passed.
+    pub(super) fn give_back(&mut self, at: usize, event: &Event) {
+        let id = &event.correlation_id;
+        if self.over.get(id) == Some(&at) {
+            self.over.remove(id);
+        }
+        if let Some(resume) = &event.resume_id {
+            let resume = (id.clone(), resume.clone());
+            if self.resumes.get(&resume) == Some(&at) {
+                self.resumes.remove(&resume);
             }
         }
-        _ => false,
+    }
+
+    fn end(&mut self, at: usize, id: &str) -> bool {
+        first(&mut self.over, id.to_owned(), at)
+    }
+}
+
+/// Adds `key` at the event at `at`, unless `passed` holds it, and reports
+/// whether it did.
+fn first<K: Eq + std::hash::Hash>(passed: &mut HashMap<K, usize>, key: K, at: usize) -> bool {
+    match passed.entry(key) {
+        Entry::Occupied(_) => false,
+        Entry::Vacant(entry) => {
+            entry.insert(at);
+            true
+        }
     }
 }
 

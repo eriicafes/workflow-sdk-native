@@ -25,7 +25,8 @@
 //! answer dropped whenever it comes, and the poll counts as failed, with the
 //! SDK's "Event log read timed out" warning.
 
-use std::collections::{BTreeMap, HashSet};
+use crate::hash::HashSet;
+use std::collections::BTreeMap;
 
 use crate::orchestrator::warnings::read_timed_out;
 use crate::protocol::client::{Pagination, ResolveData};
@@ -110,7 +111,7 @@ impl LogWatch {
             .map_or(READ_TIMEOUT, |timeout| timeout.0 as i64);
         LogWatch {
             run_id,
-            known: HashSet::new(),
+            known: HashSet::default(),
             known_slot: 0,
             unseen: Vec::new(),
             poll_interval,
@@ -216,7 +217,7 @@ impl LogWatch {
             },
             timer: None,
             poll: None,
-            abandoned: HashSet::new(),
+            abandoned: HashSet::default(),
         });
         let mut actions = Vec::new();
         if push {

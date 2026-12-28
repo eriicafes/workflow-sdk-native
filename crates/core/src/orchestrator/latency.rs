@@ -66,6 +66,8 @@ impl Tracking {
 pub(super) struct Scheduling<'a> {
     /// The log as the replay saw it, before the pass's own writes.
     pub(super) events: &'a [Event],
+    /// How many steps of it hold an outcome.
+    pub(super) ended_steps: usize,
     /// The delivery's first read of the log held nothing but the run's
     /// creation and start and attribute writes.
     pub(super) started_clean: bool,
@@ -131,14 +133,7 @@ pub(super) fn tracking(scheduling: Scheduling<'_>) -> Option<Tracking> {
         && is_outcome(&last.kind)
     {
         prev_step_end = Some(event_time(last));
-        let mut ended: Vec<&str> = events
-            .iter()
-            .filter(|event| is_outcome(&event.kind))
-            .map(|event| event.correlation_id.as_str())
-            .collect();
-        ended.sort_unstable();
-        ended.dedup();
-        step_count = Some(ended.len() as u32);
+        step_count = Some(scheduling.ended_steps as u32);
         event_count = Some(events.len() as u32);
     }
     if !ttfs && prev_step_end.is_none() {

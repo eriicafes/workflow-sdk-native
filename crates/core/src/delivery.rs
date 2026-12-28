@@ -6,7 +6,8 @@
 //! turns its actions into the protocol's turns, answers them from the
 //! host's feeds, and tells it when its waits are over.
 
-use std::collections::{BTreeMap, HashSet};
+use crate::hash::HashSet;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -287,7 +288,7 @@ impl Delivery {
             attributes: BTreeMap::new(),
             next_id: 1,
             deadline: None,
-            abandoned: HashSet::new(),
+            abandoned: HashSet::default(),
             effects: Vec::new(),
             background: None,
             beside: Vec::new(),

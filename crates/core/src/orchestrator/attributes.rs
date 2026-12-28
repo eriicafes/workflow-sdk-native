@@ -53,7 +53,7 @@ impl OrchestratorDelivery {
             },
             allow_reserved_attributes,
         };
-        let recorded = self.log.declarations.get(&ulid).copied();
+        let recorded = self.log.events.declaration(&ulid);
         if let Err((message, bytes)) = check_size(&data) {
             // A write the log already holds stands, as the SDK keeps old
             // histories replaying.
@@ -184,7 +184,7 @@ fn check_changes_coded(changes: &[AttributeChange], allow_reserved: bool) -> Res
             )));
         }
     }
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = crate::hash::HashSet::default();
     let mut count = 0;
     for change in changes {
         if !seen.insert(change.key.as_str()) {

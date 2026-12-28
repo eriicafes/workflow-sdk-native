@@ -14,7 +14,7 @@
 //! chain's waits, which first arms the chain's next, and a redelivery of the
 //! chain's timer.
 
-use std::collections::HashSet;
+use crate::hash::HashSet;
 
 use super::{
     ENTITY_CONFLICT, OrchestratorDelivery, Pass, QUEUE_DELAY_UNSUPPORTED, State, USER_ERROR,
@@ -22,7 +22,7 @@ use super::{
 };
 use crate::delivery::{Action, delay_seconds, retry, retry_call};
 use crate::protocol::client::ResolveData;
-use crate::protocol::event::{EventKind, WaitCompletedData};
+use crate::protocol::event::{EventKind, EventType, WaitCompletedData};
 use crate::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WaitContinuation, WorkflowInvokePayload,
 };
@@ -898,21 +898,22 @@ impl OrchestratorDelivery {
         let completed: HashSet<&str> = self
             .log
             .events
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event.kind,
-                    EventKind::WaitCompleted(_)
-                        | EventKind::RateAcquired(_)
-                        | EventKind::RateFailed(_)
-                        | EventKind::LockAcquired(_)
-                        | EventKind::LockFailed(_)
-                )
-            })
-            .map(|event| event.correlation_id.as_str())
+            .of(&[
+                EventType::WaitCompleted,
+                EventType::RateAcquired,
+                EventType::RateFailed,
+                EventType::LockAcquired,
+                EventType::LockFailed,
+            ])
+            .map(|(_, event)| event.correlation_id.as_str())
             .collect();
         let mut open: Vec<OpenWait> = Vec::new();
-        for event in &self.log.events {
+        let created = self.log.events.of(&[
+            EventType::WaitCreated,
+            EventType::RateCreated,
+            EventType::LockCreated,
+        ]);
+        for (_, event) in created {
             if event.correlation_id.is_empty() || completed.contains(event.correlation_id.as_str())
             {
                 continue;

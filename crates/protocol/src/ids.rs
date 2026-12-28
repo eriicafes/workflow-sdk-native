@@ -94,6 +94,14 @@ impl EventId {
         if body.len() != 26 || !body.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
+        // Nineteen digits fit without a check of each.
+        let bytes = body.as_bytes();
+        if bytes[..7].iter().all(|b| *b == b'0') {
+            let slot = bytes[7..].iter().fold(0u64, |n, b| {
+                n.wrapping_mul(10).wrapping_add(u64::from(b - b'0'))
+            });
+            return Some(slot).filter(|slot| *slot > 0);
+        }
         body.parse().ok().filter(|slot| *slot > 0)
     }
 }
@@ -111,6 +119,11 @@ mod tests {
         let id = EventId::for_slot(42);
         assert_eq!(id.as_str(), "evnt_00000000000000000000000042");
         assert_eq!(id.slot(), Some(42));
+        assert_eq!(EventId::for_slot(u64::MAX).slot(), Some(u64::MAX));
+        assert_eq!(
+            EventId::from("evnt_00000018446744073709551616").slot(),
+            None
+        );
         assert_eq!(EventId::from("evnt_0").slot(), None);
         assert_eq!(
             EventId::from("evnt_00000000000000000000000000").slot(),
