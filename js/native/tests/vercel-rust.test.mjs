@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildStep, WEBHOOK_REWRITE, withWorkflow } from "../vercel/rust/index.mjs";
-import { cargoManifest, linkedPackages, sdkPackage, source } from "../vercel/rust/cargo.mjs";
+import { buildStep, WEBHOOK_REWRITE, withWorkflow } from "@eriicafes/workflow-native/vercel/rust";
+import { cargoManifest, linkedPackages, sdkPackage, source } from "../dist/vercel/rust/cargo.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 

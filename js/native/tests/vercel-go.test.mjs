@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { buildStep, defaultBuildCommand, MODULE, WEBHOOK_REWRITE, withWorkflow } from "../vercel/go/index.mjs";
+import { buildStep, defaultBuildCommand, MODULE, WEBHOOK_REWRITE, withWorkflow } from "@eriicafes/workflow-native/vercel/go";
 
 test("withWorkflow appends the build step and keeps the config", () => {
   const config = withWorkflow(

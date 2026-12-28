@@ -2,7 +2,7 @@
 // decodes to (bytes as Uint8Array, times as Unix milliseconds), from its
 // JSON Schema:
 //
-//	node scripts/typegen.mjs ../../spec/schema/protocol.json protocol.d.ts
+//	node scripts/typegen.mjs ../../spec/schema/protocol.json src/protocol.ts
 //
 // It knows the keywords the schema uses: $ref, oneOf, anyOf, const, enum,
 // type, properties, required, additionalProperties, items and

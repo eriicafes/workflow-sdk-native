@@ -10,12 +10,12 @@ export class ModuleNotPackagedError extends Error {
   }
 }
 
-let compiled;
+let compiled: Promise<WebAssembly.Module> | undefined;
 
 /** Compiles the packaged module, once. A failed load is tried again. */
-export function loadModule() {
+export function loadModule(): Promise<WebAssembly.Module> {
   if (!compiled) {
-    compiled = readModule().then((module) => {
+    compiled = (readModule() as Promise<WebAssembly.Module | undefined>).then((module) => {
       if (!module) throw new ModuleNotPackagedError();
       return module;
     });

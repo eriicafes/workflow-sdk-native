@@ -2,15 +2,39 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
-import { defaultOutput, shellQuote, TRIGGER_TOPIC, withBuildStep } from "../shared.mjs";
+import { defaultOutput, shellQuote, TRIGGER_TOPIC, type VercelConfig, withBuildStep } from "../shared.js";
+import { cargoManifest, type Metadata, linkedPackages, sdkPackage, VERCEL_RUNTIME } from "./cargo.js";
 
-import { cargoManifest, linkedPackages, sdkPackage, VERCEL_RUNTIME } from "./cargo.mjs";
+export { defaultBuildCommand, type Rewrite, type VercelConfig, WEBHOOK_REWRITE } from "../shared.js";
+export { SDK_PACKAGE, VERCEL_RUNTIME } from "./cargo.js";
 
-export { defaultBuildCommand, WEBHOOK_REWRITE } from "../shared.mjs";
-export { SDK_PACKAGE, VERCEL_RUNTIME } from "./cargo.mjs";
+/** Options of the Rust build step. */
+export interface WorkflowOptions {
+  /**
+   * The packages whose library crates hold the workflows and steps the
+   * deployment executes: workspace members, or packages the project depends
+   * on. The functions link each of them, and the crates each one uses.
+   * Default: the workspace's root package.
+   */
+  packages?: string[];
+  /**
+   * The features to build the packages with: a feature of every package, or,
+   * written `package/feature`, of that package.
+   */
+  features?: string[];
+  /** The directory of the Cargo project, relative to the project. Default `.`. */
+  dir?: string;
+  /**
+   * The Build Output API directory, relative to the project. Default
+   * `.next/output` when the Next.js adapter wrote one, else `.vercel/output`.
+   */
+  output?: string;
+  /** The flow function's maxDuration, in seconds or `"max"`. Default `"max"`. */
+  maxDuration?: number | "max";
+}
 
 /** The target the functions run on: Vercel's x86_64 Amazon Linux 2023. */
-export const TARGET = "x86_64-unknown-linux-gnu";
+export const TARGET: string = "x86_64-unknown-linux-gnu";
 
 /** The directory, under the Build Output API directory, of the functions the build writes. */
 const FUNCTIONS_PATH = join("functions", ".well-known", "workflow", "v1");
@@ -22,21 +46,19 @@ const FUNCTIONS_PATH = join("functions", ".well-known", "workflow", "v1");
  * with the package manager its lockfile names, or runs on its own when there
  * is none. A config with legacy routes, which Vercel does not combine with
  * rewrites, gets the webhook's route first instead.
- *
- * @param {Record<string, unknown> & { buildCommand?: string, rewrites?: unknown[], routes?: unknown[] }} [config]
- * @param {import("./index.d.ts").WorkflowOptions} [options]
  */
-export function withWorkflow(config = {}, options = {}) {
+export function withWorkflow<Config extends VercelConfig>(
+  config: Config = {} as Config,
+  options: WorkflowOptions = {},
+): Config & { buildCommand: string } {
   return withBuildStep(config, buildStep(options));
 }
 
 /**
  * Returns the shell command of the build step for options, which runs
  * {@link build} with Node from the project's own install of this package.
- *
- * @param {import("./index.d.ts").WorkflowOptions} [options]
  */
-export function buildStep(options = {}) {
+export function buildStep(options: WorkflowOptions = {}): string {
   const args = Object.keys(options).length ? JSON.stringify(options) : "";
   const script = `const { build } = await import("@eriicafes/workflow-native/vercel/rust"); await build(${args});`;
   return `node --input-type=module -e ${shellQuote(script)}`;
@@ -56,10 +78,8 @@ export function buildStep(options = {}) {
  * directory, which depends on the packages and on the Rust SDK the
  * project's lockfile resolves, so the project's files stay as they are. It
  * installs Rust with rustup when cargo is missing.
- *
- * @param {import("./index.d.ts").WorkflowOptions} [options]
  */
-export async function build(options = {}) {
+export async function build(options: WorkflowOptions = {}): Promise<void> {
   const project = process.cwd();
   const dir = resolve(project, options.dir ?? ".");
   const output = options.output === undefined ? defaultOutput(project) : resolve(project, options.output);
@@ -67,7 +87,7 @@ export async function build(options = {}) {
   const env = rustEnv();
   ensureCargo(env);
 
-  const metadata = JSON.parse(run("cargo", ["metadata", "--format-version", "1"], { cwd: dir, env }));
+  const metadata: Metadata = JSON.parse(run("cargo", ["metadata", "--format-version", "1"], { cwd: dir, env }));
   const packages = linkedPackages(metadata, options.packages);
   const sdk = sdkPackage(metadata, packages);
 
@@ -96,14 +116,12 @@ export async function build(options = {}) {
   writeConfig(output);
 }
 
-
-
 /**
  * Builds the functions' crate for {@link TARGET}, with cargo on a host of
  * that target and with cargo-zigbuild on any other, and returns the paths of
  * its executables.
  */
-function cargoBuild({ crate, cwd, env }) {
+function cargoBuild({ crate, cwd, env }: { crate: string; cwd: string; env: NodeJS.ProcessEnv }): Record<string, string> {
   const host = /^host:\s*(\S+)/m.exec(run("rustc", ["-vV"], { cwd, env }))?.[1];
   const args = ["--release", "--message-format=json-render-diagnostics", "--manifest-path", join(crate, "Cargo.toml")];
   let command;
@@ -117,7 +135,7 @@ function cargoBuild({ crate, cwd, env }) {
   const result = spawnSync("cargo", command, { cwd, env, stdio: ["ignore", "pipe", "inherit"], maxBuffer: 1 << 30 });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`workflow: cargo ${command[0]} of the Vercel functions failed`);
-  const executables = {};
+  const executables: Record<string, string> = {};
   for (const line of result.stdout.toString().split("\n")) {
     if (!line.startsWith("{")) continue;
     const message = JSON.parse(line);
@@ -136,7 +154,7 @@ function cargoBuild({ crate, cwd, env }) {
  * puts it in dir's place, so a failed write leaves the function that was
  * there.
  */
-function writeFunction(dir, executable, config) {
+function writeFunction(dir: string, executable: string, config: object): void {
   mkdirSync(dirname(dir), { recursive: true });
   const staging = mkdtempSync(join(dirname(dir), `.${basename(dir)}-`));
   try {
@@ -156,28 +174,28 @@ function writeFunction(dir, executable, config) {
  * output when it has none, so Vercel takes the directory as the build's
  * output, and leaves one the app's build wrote as it is.
  */
-function writeConfig(output) {
+function writeConfig(output: string): void {
   try {
     writeFileSync(join(output, "config.json"), '{\n  "version": 3\n}\n', { flag: "wx" });
   } catch (error) {
-    if (error.code !== "EEXIST") throw error;
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
 }
 
 /** Returns maxDuration when it is a positive number of seconds or "max". */
-function checkMaxDuration(maxDuration) {
+function checkMaxDuration(maxDuration: number | "max"): number | "max" {
   if (maxDuration === "max" || (Number.isInteger(maxDuration) && maxDuration > 0)) return maxDuration;
   throw new Error(`workflow: maxDuration must be a positive number of seconds or "max", not ${JSON.stringify(maxDuration)}`);
 }
 
 /** Returns the environment of cargo, with rustup's directory on PATH. */
-function rustEnv() {
+function rustEnv(): NodeJS.ProcessEnv {
   const cargoHome = process.env.CARGO_HOME ?? join(homedir(), ".cargo");
   return { ...process.env, PATH: `${join(cargoHome, "bin")}${delimiter}${process.env.PATH ?? ""}` };
 }
 
 /** Installs Rust with rustup when env has no cargo. */
-function ensureCargo(env) {
+function ensureCargo(env: NodeJS.ProcessEnv): void {
   if (spawnSync("cargo", ["--version"], { env, stdio: "ignore" }).status === 0) return;
   const install = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal";
   const result = spawnSync("sh", ["-c", install], { env, stdio: "inherit" });
@@ -187,7 +205,7 @@ function ensureCargo(env) {
 }
 
 /** Runs a command and returns its output, failing with its errors. */
-function run(command, args, options) {
+function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }): string {
   const result = spawnSync(command, args, { ...options, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 30 });
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -200,7 +218,7 @@ function run(command, args, options) {
  * The main of a function that serves handler, an expression of the handler
  * built from world, and links the packages app_0 to app_{links - 1}.
  */
-function functionMain(doc, handler, links = 0) {
+function functionMain(doc: string, handler: string, links = 0): string {
   const uses = Array.from({ length: links }, (_, index) => `use app_${index} as _;\n`).join("");
   return `// Generated by @eriicafes/workflow-native. DO NOT EDIT.
 
@@ -228,7 +246,7 @@ async fn main() -> Result<(), Error> {
 }
 
 /** The flow function's main, which links every package's workflows and steps. */
-function flowMain(links) {
+function flowMain(links: number): string {
   return functionMain(
     "The Vercel Queues consumer that executes the deployment's workflows and steps.",
     "workflow::worlds::vercel::queue(world, workflow::Registry::registered())",

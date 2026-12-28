@@ -10,6 +10,7 @@ Cargo.lock.bak
 /js/native/digest.mjs
 /js/node_modules
 /js/native/node_modules
+/js/native/dist
 /js/world-remote/node_modules
 /js/world-remote/dist
 /js/*.tgz

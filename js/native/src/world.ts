@@ -4,21 +4,36 @@
 // where the SDK keeps them as `Date`s, so values pass through as they are:
 // this module only calls the World's methods and turns its errors into
 // `WorldError`s.
+import type { Capabilities, EventBatchResult, EventsCreateBatchInput, Limits, Optimizations, QueueBatchInput, QueueResult, WorldCall, WorldError, WorldErrorCode, WorldResult } from "./protocol.js";
+
+type Env = Record<string, string | undefined>;
+
+// What a World holds, answers and throws. The core reads its values as the
+// protocol's, so they are passed on unchecked: a World may be of any version
+// of the SDK.
+type Untyped = any;
+
+/** What `describeWorld` reads from a World: fields of a `Host`. */
+export interface WorldDescription {
+  capabilities?: Capabilities;
+  specVersion?: number;
+  methods: string[];
+  environment?: string;
+}
 
 /**
  * Describes a World for a `Host`: its `capabilities` as it declares
  * them, the spec version it declares, its methods by their dotted names,
- * and the environment it writes in. It declares no queue limit, as the Workflow SDK's Worlds declare
- * none: a wait's timer hops at the SDK's 23 hours, or the host's
- * `waitContinuationMaxDelay`.
- *
- * @param {any} world
+ * and the environment it writes in. It declares no queue limit, as the
+ * Workflow SDK's Worlds declare none: a wait's timer hops at the SDK's 23
+ * hours, or the host's `waitContinuationMaxDelay`.
  */
-export function describeWorld(world) {
-  const description = { methods: methods(world) };
-  if (world?.capabilities) description.capabilities = world.capabilities;
-  if (typeof world?.specVersion === "number") description.specVersion = world.specVersion;
-  const environment = world?.getEnvironment?.();
+export function describeWorld(world: object): WorldDescription {
+  const described: Untyped = world;
+  const description: WorldDescription = { methods: methods(world) };
+  if (described?.capabilities) description.capabilities = described.capabilities;
+  if (typeof described?.specVersion === "number") description.specVersion = described.specVersion;
+  const environment = described?.getEnvironment?.();
   if (typeof environment === "string" && environment !== "") description.environment = environment;
   return description;
 }
@@ -88,11 +103,9 @@ export function describeWorld(world) {
  * and value. A warning threshold that isn't a nonnegative integer is ignored
  * with the SDK's warning too. Unset limits are left out, for the core's
  * defaults.
- *
- * @param {Record<string, string | undefined>} [env]
  */
-export function limits(env = process.env) {
-  const out = {};
+export function limits(env: Env = process.env): Partial<Limits> {
+  const out: Partial<Limits> = {};
   const maxDelay = envSeconds(env, "WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", 82_800, { integer: true, min: 1 });
   if (maxDelay !== undefined) out.waitContinuationMaxDelay = maxDelay;
   const threshold = envSeconds(env, "WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", 2, { min: 0 });
@@ -158,11 +171,9 @@ export function limits(env = process.env) {
  *   every replay of an orchestrator delivery.
  *
  * Letter case is ignored. A setting that leaves the SDK's default is left out.
- *
- * @param {Record<string, string | undefined>} [env]
  */
-export function optimizations(env = process.env) {
-  const out = {};
+export function optimizations(env: Env = process.env): Partial<Optimizations> {
+  const out: Partial<Optimizations> = {};
   if (flag(env.WORKFLOW_TURBO) === false) out.turbo = false;
   if (flag(env.WORKFLOW_OPTIMISTIC_INLINE_START) === false) out.optimisticInlineStart = false;
   if (flag(env.WORKFLOW_OPTIMISTIC_BACKGROUND_START) === true) out.optimisticBackgroundStart = true;
@@ -171,7 +182,7 @@ export function optimizations(env = process.env) {
 }
 
 // Reads `0` or `false` as false and `1` or `true` as true, in any case.
-function flag(raw) {
+function flag(raw: string | undefined): boolean | undefined {
   const value = raw?.toLowerCase();
   if (value === "0" || value === "false") return false;
   if (value === "1" || value === "true") return true;
@@ -179,7 +190,7 @@ function flag(raw) {
 }
 
 // Reads a nonnegative number of milliseconds; anything else is ignored.
-function envMillis(env, name) {
+function envMillis(env: Env, name: string): number | undefined {
   const raw = env[name];
   if (raw === undefined || raw === "") return undefined;
   const parsed = Number(raw);
@@ -187,9 +198,11 @@ function envMillis(env, name) {
   return Math.floor(parsed);
 }
 
+type Bounds = { min?: number; max?: number; integer?: boolean };
+
 // Reads an integer: one above the maximum is clamped to it, and one below
 // the minimum is ignored.
-function envInteger(env, name, { min = 0, max = Infinity }) {
+function envInteger(env: Env, name: string, { min = 0, max = Infinity }: Bounds): number | undefined {
   const raw = env[name];
   if (raw === undefined || raw === "") return undefined;
   const parsed = Number(raw);
@@ -200,7 +213,7 @@ function envInteger(env, name, { min = 0, max = Infinity }) {
 // Reads a number as the SDK's `envNumber` does, with its warnings: a value
 // that isn't a finite number (or integer) is ignored, for the default
 // `fallback`, and one out of `[min, max]` is clamped.
-function envNumber(env, name, fallback, { min = 0, max, integer = false }) {
+function envNumber(env: Env, name: string, fallback: number, { min = 0, max, integer = false }: Bounds): number | undefined {
   const raw = env[name];
   if (raw === undefined || raw === "") return undefined;
   const parsed = Number(raw);
@@ -220,7 +233,7 @@ function envNumber(env, name, fallback, { min = 0, max, integer = false }) {
 }
 
 // Reads seconds as the SDK's `envNumber` does, in milliseconds.
-function envSeconds(env, name, fallback, options) {
+function envSeconds(env: Env, name: string, fallback: number, options: Bounds): number | undefined {
   const seconds = envNumber(env, name, fallback, options);
   return seconds === undefined ? undefined : Math.floor(seconds * 1000);
 }
@@ -228,7 +241,7 @@ function envSeconds(env, name, fallback, options) {
 // Reads a warning threshold as the SDK's repeated-step and retry-exhaustion
 // warnings read theirs: a value that isn't a nonnegative integer is ignored,
 // for the default `fallback`, with the SDK's warning once per value.
-function envThreshold(env, name, fallback) {
+function envThreshold(env: Env, name: string, fallback: number): number | undefined {
   const raw = env[name];
   if (!raw) return undefined;
   const parsed = Number(raw);
@@ -241,11 +254,11 @@ function envThreshold(env, name, fallback) {
 
 // The `name=value` pairs this process warned about, shared with the SDK's
 // `@workflow/world` `warnOnce`, so a value warns once per process.
-const warnedEnvValues = (globalThis[Symbol.for("@workflow/world//warnedEnvValues/v1")] ??= new Set());
+const warnedEnvValues: Set<string> = ((globalThis as Untyped)[Symbol.for("@workflow/world//warnedEnvValues/v1")] ??= new Set());
 
 // Warns `[workflow] <message>` once per process for `key`, as the SDK's
 // `warnOnce`; `attributes` are logged with it.
-function warnOnce(key, message, prefix = "[workflow]", attributes) {
+function warnOnce(key: string, message: string, prefix = "[workflow]", attributes?: object): void {
   if (warnedEnvValues.has(key)) return;
   warnedEnvValues.add(key);
   if (attributes === undefined) console.warn(`${prefix} ${message}`);
@@ -256,12 +269,10 @@ function warnOnce(key, message, prefix = "[workflow]", attributes) {
  * Lists a World's methods by their dotted names, as `events.createBatch`:
  * its own and those of the objects it holds, such as `runs` and `events`,
  * and of theirs, such as `analytics.runs.list`.
- *
- * @param {any} world
  */
-export function methods(world) {
-  const names = [];
-  const walk = (object, prefix, depth) => {
+export function methods(world: object): string[] {
+  const names: string[] = [];
+  const walk = (object: Untyped, prefix: string, depth: number) => {
     for (const key of keys(object)) {
       const value = object[key];
       if (typeof value === "function") {
@@ -282,16 +293,16 @@ export function methods(world) {
  * message at a time without `queueBatch`, as the SDK does,
  * `streams.writeMulti`, which writes one chunk at a time without
  * `writeMulti`, and `runs.getEncryptionKey`, which answers no key without
- * `getEncryptionKeyForRun`.
- *
- * @param {object} world The World: an object with the SDK's `runs`, `events` and `queue`.
- * @param {{method: string, input: any}} call The World call.
- * @param {(thrown: unknown, err: object) => void} [onError] Called with the
- *   error the World threw and the `WorldError` the core gets, so a host can
- *   rethrow the World's own error when the delivery fails on it.
- * @param {AbortSignal} [signal] Aborts a read of a run's log.
+ * `getEncryptionKeyForRun`. `onError` gets the error the World threw and
+ * the `WorldError` the core gets, so a host can rethrow the World's own
+ * error when the delivery fails on it. `signal` aborts a read of a run's log.
  */
-export async function callWorld(world, call, onError, signal) {
+export async function callWorld(
+  world: object,
+  call: WorldCall,
+  onError?: (thrown: unknown, err: WorldError) => void,
+  signal?: AbortSignal,
+): Promise<{ ok: WorldResult } | { err: WorldError }> {
   try {
     return { ok: await answer(world, call, signal) };
   } catch (error) {
@@ -303,19 +314,18 @@ export async function callWorld(world, call, onError, signal) {
 
 /**
  * Converts an error a World threw to the protocol's `WorldError`.
- *
- * @param {any} error
  */
-export function worldError(error) {
+export function worldError(thrown: unknown): WorldError {
+  const error: Untyped = thrown;
   const status = typeof error?.status === "number" ? error.status : undefined;
   const sdkCode = typeof error?.code === "string" ? error.code : undefined;
   const known = KNOWN_ERRORS[error?.name];
-  const out = {
+  const out: WorldError = {
     code: error?.worldCode ?? known?.code ?? codeOfStatus(status),
     message: String(error?.message ?? error),
   };
   // The SDK's code names a conflict more precisely than its class.
-  const sentinel = error?.sentinel ?? SDK_CODES[sdkCode] ?? known?.sentinel ?? sdkCode;
+  const sentinel = error?.sentinel ?? (sdkCode && SDK_CODES[sdkCode]) ?? known?.sentinel ?? sdkCode;
   if (sentinel) out.sentinel = sentinel;
   if (status !== undefined) out.status = status;
   if (isContractError(error, status)) Object.assign(out, { code: "invalid_argument", sentinel: "world_contract" });
@@ -340,7 +350,7 @@ export function worldError(error) {
  * `isWorldContractError`: a body it could not parse or that does not match
  * its schema, which no other delivery reads better.
  */
-function isContractError(error, status) {
+function isContractError(error: Untyped, status: number | undefined): boolean {
   if (error?.name !== "WorkflowWorldError" || status !== undefined) return false;
   const message = String(error.message);
   return (
@@ -356,7 +366,7 @@ const CONTRACT_CODES = new Set(["PARSE_ERROR", "SCHEMA_VALIDATION", "WORLD_CONTR
 // The errors that refuse a hook for a token another run holds.
 const HOOK_REFUSALS = new Set(["HookConflictError", "HookForceClaimedError"]);
 
-const KNOWN_ERRORS = {
+const KNOWN_ERRORS: Record<string, { code: WorldErrorCode; sentinel: string } | undefined> = {
   EntityConflictError: { code: "conflict", sentinel: "entity_conflict" },
   RunExpiredError: { code: "conflict", sentinel: "run_expired" },
   InBandSupersededError: { code: "conflict", sentinel: "in_band_superseded" },
@@ -376,9 +386,10 @@ const SPEC_VERSION_LEGACY = 1;
 const SINGLE_ORCHESTRATOR_SPEC = 9;
 
 // The SDK's error codes the core branches on, by their sentinels.
-const SDK_CODES = { "run-already-started": "run_already_started" };
+const SDK_CODES: Record<string, string | undefined> = { "run-already-started": "run_already_started" };
 
-async function answer(world, { method, input }, signal) {
+async function answer(world: Untyped, call: WorldCall, signal?: AbortSignal): Promise<WorldResult> {
+  const { method, input }: { method: string; input: Untyped } = call;
   switch (method) {
     case "runs.get": {
       const run = await world.runs.get(input.runId, { resolveData: input.resolveData ?? "all" });
@@ -451,7 +462,7 @@ async function answer(world, { method, input }, signal) {
       // Only a World that runs lock ticks has `locks`.
       if (typeof world.locks?.tick !== "function") throw unimplemented("locks.tick is not implemented");
       const result = await world.locks.tick({ id: input.id, deploymentId: input.deploymentId });
-      const lockTick = { lockHandoffs: result.lockHandoffs ?? [] };
+      const lockTick: Untyped = { lockHandoffs: result.lockHandoffs ?? [] };
       if (result.next) lockTick.next = { id: input.id, at: result.next.at };
       return { lockTick };
     }
@@ -463,23 +474,23 @@ async function answer(world, { method, input }, signal) {
 // Appends a batch of events with the World's `events.createBatch` and
 // answers its EventBatchResult. A World without it has no
 // `events.createBatch` method, so the core writes one event at a time.
-async function createBatch(world, input) {
+async function createBatch(world: Untyped, input: EventsCreateBatchInput): Promise<EventBatchResult> {
   if (typeof world.events.createBatch !== "function") throw unimplemented("events.createBatch is not implemented");
   const requests = input.events.map((newEvent) => {
     const { occurredAt, consumedThrough, ...event } = worldEvent(newEvent);
-    const request = { event };
+    const request: Untyped = { event };
     if (occurredAt) request.occurredAt = occurredAt;
     if (consumedThrough !== undefined) request.consumedThrough = consumedThrough;
     return request;
   });
-  const params = {};
+  const params: Untyped = {};
   if (input.inBand) Object.assign(params, { inBand: true, expectedSeqInBand: input.expectedSeqInBand });
   if (input.eventCount !== undefined) params.eventCount = input.eventCount;
   const batch = await world.events.createBatch(input.runId, requests, params);
   return {
     ...batch,
     events: withoutSealedData(batch.events),
-    results: batch.results.map((item, i) => {
+    results: batch.results.map((item: Untyped, i: number) => {
       if (item.event || (item.error === undefined && (item.status ?? 200) === 200)) return { ok: withWrittenEvent(withMaxEvents(item), input.runId, requests[i].event) };
       return { err: worldError(Object.assign(new Error(item.message ?? item.error), { status: item.status, code: item.error })) };
     }),
@@ -493,7 +504,7 @@ const UNBOUNDED_EVENTS = 0xffffffff;
 // World marks a run without a ceiling with a larger number
 // (`Number.MAX_SAFE_INTEGER`), which reads as the protocol's own unbounded
 // ceiling.
-function withMaxEvents(result) {
+function withMaxEvents(result: Untyped): Untyped {
   if (result?.run) result = { ...result, run: storedRun(result.run) };
   for (const entity of ["step", "hook"]) {
     if (result?.[entity]) result = { ...result, [entity]: withSpecVersion(result[entity]) };
@@ -516,7 +527,7 @@ const PAYLOAD_FIELDS = ["input", "output", "result", "error", "metadata", "paylo
 // of the bytes: the core takes the payloads the write sent instead. An event
 // the World answers without its ID, its run or its type is the one sent, and
 // joins no log.
-function withWrittenEvent(result, runId, sent) {
+function withWrittenEvent(result: Untyped, runId: string, sent: object): Untyped {
   if (result?.event && !(result.event.eventId && result.event.runId && result.event.eventType)) {
     result = { ...result, event: { ...sent, createdAt: new Date(), ...result.event, runId: result.event.runId ?? runId, eventId: result.event.eventId ?? "" } };
   }
@@ -533,13 +544,13 @@ function withWrittenEvent(result, runId, sent) {
 
 // A page of a log whose sealed slots, `noop` events, hold no data, also when
 // the World kept the refused event's.
-function withoutNoopData(page) {
+function withoutNoopData(page: Untyped): Untyped {
   const data = withoutSealedData(page?.data);
   return data === page?.data ? page : { ...page, data };
 }
 
 // The events a write reports, as `withoutNoopData` has them.
-function withoutSealedData(events) {
+function withoutSealedData(events: Untyped[] | undefined): Untyped {
   if (!events?.some((event) => event.eventType === "noop" && event.eventData !== undefined)) return events;
   return events.map((event) => {
     if (event.eventType !== "noop") return event;
@@ -551,7 +562,7 @@ function withoutSealedData(events) {
 // A run with the fields the protocol requires. One a World reads without a
 // spec version is on record with none (`0`), which tells nothing of the
 // orchestrator that runs it, as the SDK's `handOffToRunOrchestrator` has it.
-function storedRun(run) {
+function storedRun(run: Untyped): Untyped {
   if (!run || (run.specVersion !== undefined && run.workflowName !== undefined && run.status !== undefined && run.createdAt && run.updatedAt)) return run;
   const createdAt = run.createdAt ?? new Date();
   return { specVersion: 0, workflowName: "", status: "running", ...run, createdAt, updatedAt: run.updatedAt ?? createdAt };
@@ -559,20 +570,20 @@ function storedRun(run) {
 
 // A step or hook a World stores without a spec version is a legacy one,
 // as the SDK reads it (`run.specVersion ?? SPEC_VERSION_LEGACY`).
-function withSpecVersion(entity) {
+function withSpecVersion(entity: Untyped): Untyped {
   if (!entity || entity.specVersion !== undefined) return entity;
   return { ...entity, specVersion: SPEC_VERSION_LEGACY };
 }
 
 // A new event in the World's form: its data as `eventData`.
-function worldEvent({ data, ...event }) {
+function worldEvent({ data, ...event }: Untyped): Untyped {
   return data === undefined ? event : { ...event, eventData: data };
 }
 
 // Queues messages with the World's `queueBatch`, or one at a time with
 // `queue`, as the SDK does on a World without it, and answers each item's
 // outcome.
-async function queueBatch(world, queueName, items) {
+async function queueBatch(world: Untyped, queueName: string, items: QueueBatchInput["items"]): Promise<Untyped> {
   if (typeof world.queueBatch !== "function") {
     return Promise.all(
       items.map(async ({ message, opts }) => {
@@ -589,20 +600,20 @@ async function queueBatch(world, queueName, items) {
     // An omitted result can't be told from a message never queued.
     throw new Error(`queueBatch answered ${results?.length} results for ${items.length} messages`);
   }
-  return results.map((result) => {
+  return results.map((result: Untyped) => {
     if (result.error === undefined || result.error === null) return { ok: queueResult(result) };
     // A retryable failure may pass if the batch is queued again.
     return { err: { code: result.retryable ? "internal" : "invalid_argument", message: String(result.error) } };
   });
 }
 
-function queueResult(queued) {
+function queueResult(queued: Untyped): QueueResult {
   return queued?.messageId ? { messageId: String(queued.messageId) } : {};
 }
 
 // The names of an object's properties, its prototypes' included.
-function keys(value) {
-  const names = new Set();
+function keys(value: object): Set<string> {
+  const names = new Set<string>();
   for (let object = value; object && object !== Object.prototype && object !== Function.prototype; ) {
     for (const name of Object.getOwnPropertyNames(object)) {
       if (name !== "constructor") names.add(name);
@@ -612,11 +623,11 @@ function keys(value) {
   return names;
 }
 
-function unimplemented(message) {
+function unimplemented(message: string): Error {
   return Object.assign(new Error(message), { worldCode: "unimplemented" });
 }
 
-function codeOfStatus(status) {
+function codeOfStatus(status: number | undefined): WorldErrorCode {
   switch (status) {
     case 400:
     case 422:

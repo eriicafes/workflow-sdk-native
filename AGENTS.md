@@ -78,21 +78,23 @@ run of the Workflow SDK's e2e suite check the core from Go.
   over the CBOR reader and writer in `cbor.go`, without reflection.
 - `js/`: a pnpm workspace with a folder for each npm package.
 - `js/native/`: the package JavaScript SDKs build on
-  (`@eriicafes/workflow-native`): the wasm module (`core.wasm`) and its digest, its
-  loader for each runtime (`module/`, chosen by the `#module` import
-  conditions), the protocol's CBOR codec, the protocol types
-  (`protocol.d.ts`), generated from the schema by `scripts/typegen.mjs`,
-  and the World adapter (`world.mjs`), which answers World calls with a
-  Workflow SDK World. Its tests are in `js/native/tests/`.
+  (`@eriicafes/workflow-native`), in TypeScript that `pnpm build` compiles to
+  `dist/`, which its tests in `tests/` and the vector generators read. `src/`
+  holds the protocol's CBOR codec and types (`protocol.ts`, generated from the
+  schema by `scripts/typegen.mjs`) and the World adapter (`world.ts`), which
+  answers World calls with a Workflow SDK World. The wasm module (`core.wasm`),
+  its digest and its loader for each runtime (`module/`, chosen by the
+  package's import conditions) are published as they are, so bundlers see the
+  loaders' imports as written.
 - `js/world-remote/`: `@eriicafes/workflow-world-remote`, the Workflow SDK World that
   calls a World Remote server.
-- `js/native/vercel/`: the Vercel build steps of the native SDKs, exported from
+- `js/native/src/vercel/`: the Vercel build steps of the native SDKs, exported from
   `@eriicafes/workflow-native` by language: `./vercel/go` holds `withWorkflow` for
   `vercel.ts`, which appends go-workflow's `workflow vercel` build to the
   build command and adds the webhook's rewrite, and `./vercel/rust` the
-  same for the Rust SDK, whose build itself is in JavaScript
-  (`vercel/rust/index.mjs`): it builds the functions as binaries of a crate
-  it writes under the Cargo target directory. `vercel/shared.mjs` holds what
+  same for the Rust SDK, whose build itself is in TypeScript
+  (`rust/index.ts`): it builds the functions as binaries of a crate
+  it writes under the Cargo target directory. `shared.ts` holds what
   both share. Their tests are `js/native/tests/vercel-*.test.mjs`.
 - `e2e/`: the Workflow SDK's e2e suite run against the Rust SDK, a package
   outside the workspace that depends on the published crates and
@@ -131,6 +133,7 @@ cbindgen --config crates/ffi/cbindgen.toml --crate workflow-sdk-rs-ffi --output 
 scripts/build-wasm.sh
 (cd go && go generate ./... && go vet ./... && go test ./...)
 (cd js && pnpm install && pnpm --filter ./native generate && pnpm -r build && pnpm -r check && pnpm -r test)
+(cd js/native && pnpm build)
 (cd spec/vectors/generate && pnpm install && pnpm generate)
 ```
 

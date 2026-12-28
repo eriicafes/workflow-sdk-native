@@ -1,14 +1,34 @@
 import { dirname } from "node:path";
 
+/** What a build reads of `cargo metadata`. */
+export interface Metadata {
+  packages: Package[];
+  workspace_members: string[];
+  workspace_root: string;
+  target_directory: string;
+  resolve: { root: string | null; nodes: { id: string; deps: { pkg: string; dep_kinds: { kind: string | null }[] }[] }[] };
+}
+
+/** A package of `cargo metadata`. */
+export interface Package {
+  id: string;
+  name: string;
+  version: string;
+  /** Where the package comes from, null for a path. */
+  source: string | null;
+  manifest_path: string;
+  targets: { kind: string[] }[];
+}
+
 /** The Rust SDK's package, which the functions serve their handlers with. */
-export const SDK_PACKAGE = "workflow-sdk-rs";
+export const SDK_PACKAGE: string = "workflow-sdk-rs";
 
 /**
  * Vercel's Rust runtime crate, which the functions serve their handlers
  * through, and the version a build adds when the project's lockfile holds
  * none.
  */
-export const VERCEL_RUNTIME = { name: "vercel_runtime", version: "2.4.1" };
+export const VERCEL_RUNTIME: { name: string; version: string } = { name: "vercel_runtime", version: "2.4.1" };
 
 /**
  * Returns the packages the functions link: the ones named, or else the
@@ -16,9 +36,9 @@ export const VERCEL_RUNTIME = { name: "vercel_runtime", version: "2.4.1" };
  * workspace member, or else the one package of that name the project
  * depends on.
  */
-export function linkedPackages(metadata, names) {
+export function linkedPackages(metadata: Metadata, names?: string[]): Package[] {
   if (names === undefined) {
-    const root = metadata.packages.find((pkg) => pkg.id === metadata.resolve?.root);
+    const root = metadata.packages.find((pkg) => pkg.id === metadata.resolve.root);
     if (!root) throw new Error("workflow: the workspace has no root package; name the packages whose workflows the functions execute with the packages option");
     names = [root.name];
   }
@@ -43,8 +63,8 @@ export function linkedPackages(metadata, names) {
  * Returns the Rust SDK the packages depend on, which must be one copy of
  * it, so the functions register every package's workflows in one place.
  */
-export function sdkPackage(metadata, packages) {
-  let sdk;
+export function sdkPackage(metadata: Metadata, packages: Package[]): Package {
+  let sdk: Package | undefined;
   for (const pkg of packages) {
     const found = pkg.name === SDK_PACKAGE ? pkg : dependency(metadata, pkg, SDK_PACKAGE);
     if (found && sdk && found.id !== sdk.id) {
@@ -57,13 +77,13 @@ export function sdkPackage(metadata, packages) {
 }
 
 /** Returns the package named name that pkg depends on, directly or not. */
-export function dependency(metadata, pkg, name) {
+export function dependency(metadata: Metadata, pkg: Package, name: string): Package | undefined {
   const nodes = new Map(metadata.resolve.nodes.map((node) => [node.id, node]));
   const packages = new Map(metadata.packages.map((p) => [p.id, p]));
   const seen = new Set([pkg.id]);
   const queue = [pkg.id];
   while (queue.length) {
-    for (const dep of nodes.get(queue.shift())?.deps ?? []) {
+    for (const dep of nodes.get(queue.shift()!)?.deps ?? []) {
       if (seen.has(dep.pkg) || !dep.dep_kinds.some((kind) => kind.kind === null)) continue;
       const found = packages.get(dep.pkg);
       if (found?.name === name) return found;
@@ -79,9 +99,14 @@ export function dependency(metadata, pkg, name) {
  * app_0, app_1 and so on. A feature applies to every package, or, written
  * package/feature, to that package.
  */
-export function cargoManifest({ packages, sdk, features, runtime }) {
+export function cargoManifest({ packages, sdk, features, runtime }: {
+  packages: Package[];
+  sdk: Package;
+  features: string[];
+  runtime: string;
+}): string {
   const toml = JSON.stringify;
-  const list = (items) => `[${items.map((item) => toml(item)).join(", ")}]`;
+  const list = (items: string[]) => `[${items.map((item) => toml(item)).join(", ")}]`;
   for (const feature of features) {
     const [name] = feature.split("/");
     if (feature.includes("/") && !packages.some((pkg) => pkg.name === name)) {
@@ -127,7 +152,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
  * Returns the dependency keys that name pkg's source as the project resolved
  * it, so the functions link the same copy of it as the library crate.
  */
-export function source(pkg) {
+export function source(pkg: Package): string {
   const toml = JSON.stringify;
   if (pkg.source === null) return `path = ${toml(dirname(pkg.manifest_path))}`;
   if (pkg.source === "registry+https://github.com/rust-lang/crates.io-index") {

@@ -2,20 +2,24 @@
 // module, and the worker protocol's CBOR codec. See spec/worker-protocol.md
 // for the messages. The module is the caller's to load, so a bundler that
 // follows this file emits no copy of it.
-import { Decoder, Encoder } from "cbor-x";
+import { Decoder, Encoder, type Options } from "cbor-x";
+import type { Host as HostDescription } from "./protocol.js";
+
+export type * from "./protocol.js";
+export type { HostDescription };
 
 /** The worker protocol version the packaged module and these types speak. */
-export const PROTOCOL_VERSION = 0;
+export const PROTOCOL_VERSION: number = 0;
 
 const encoder = new Encoder({ useRecords: false, tagUint8Array: false });
-const decoder = new Decoder({ useRecords: false, mapsAsObjects: true, int64AsNumber: true });
+const decoder = new Decoder({ useRecords: false, mapsAsObjects: true, int64AsNumber: true } as Options);
 
 /**
  * Encodes a protocol message in CBOR, as the core reads it. Fields left
  * undefined are left out, and undefined array items written as null, as
  * JSON.stringify does.
  */
-export function encode(message) {
+export function encode(message: unknown): Uint8Array {
   return encoder.encode(message);
 }
 
@@ -26,8 +30,11 @@ export function encode(message) {
  * has and starts every delivery on it.
  */
 export class Host {
+  /** @internal */
+  readonly encoded: Uint8Array;
+
   /** `description` is the protocol's `Host` message. */
-  constructor(description) {
+  constructor(description: HostDescription) {
     this.encoded = encode(description);
   }
 }
@@ -37,7 +44,7 @@ export class Host {
 const MAX_HOSTS = 8;
 
 /** Decodes a protocol message from CBOR, as the core writes it. */
-export function decode(bytes) {
+export function decode<T = unknown>(bytes: Uint8Array): T {
   return decoder.decode(bytes);
 }
 
@@ -47,12 +54,44 @@ export function decode(bytes) {
  * order, and 4 when the core panicked.
  */
 export class CoreError extends Error {
-  constructor(status, message, options) {
+  readonly status: number;
+
+  constructor(status: number, message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "CoreError";
     this.status = status;
   }
 }
+
+/** The functions the module exports (crates/ffi), as a session calls them. */
+type Exports = {
+  memory: WebAssembly.Memory;
+  wdk_alloc(size: number): number;
+  wdk_free(pointer: number, size: number): void;
+  wdk_protocol_version(): number;
+  wdk_panic_message?(): bigint;
+  wdk_host_new(format: number): number;
+  wdk_host_describe: Call;
+  wdk_host_free(handle: number): void;
+  wdk_delivery_new(format: number): number;
+  wdk_delivery_start: Call;
+  wdk_delivery_feed: Call;
+  wdk_delivery_command: Call;
+  wdk_delivery_step_command: Call;
+  wdk_delivery_free(handle: number): void;
+  wdk_call_new(format: number): number;
+  wdk_call_start: Call;
+  wdk_call_send: Call;
+  wdk_call_free(handle: number): void;
+  wdk_pure_new(format: number): number;
+  wdk_pure_call: Call;
+};
+
+// A call on a handle: its own arguments, then the input's address and length.
+type Call = (handle: number, ...args: number[]) => bigint;
+
+// What a call is made on.
+type Callee = { instance: Instance; handle: number; trapped?: boolean };
 
 /**
  * An instance of the module. Its sessions are independent, so one instance
@@ -63,35 +102,52 @@ export class Instance {
    * Instantiates `module` with `node:zlib`'s zstd as its zstd where the
    * runtime has it.
    */
-  static async create(module) {
-    let exports;
+  static async create(module: WebAssembly.Module): Promise<Instance> {
+    let exports: Exports;
     const instance = await WebAssembly.instantiate(module, {
       wfn: zstdImports(() => exports),
     });
-    exports = instance.exports;
+    exports = instance.exports as unknown as Exports;
     return new Instance(exports);
   }
 
-  constructor(exports) {
+  /** @internal */
+  exports: Exports;
+  /**
+   * The handles of the hosts the module holds, the one used longest ago
+   * first.
+   *
+   * @internal
+   */
+  readonly hosts: Map<Host, number> = new Map();
+  /**
+   * The trap that left the instance's memory in doubt.
+   *
+   * @internal
+   */
+  trap: unknown = undefined;
+  /**
+   * Whether a call into the instance trapped.
+   *
+   * @internal
+   */
+  trapped: boolean = false;
+  private input = 0;
+  private inputCap = 0;
+  private pureSession: Callee | undefined;
+
+  /** @internal */
+  constructor(exports: Exports) {
     this.exports = exports;
-    this.input = 0;
-    this.inputCap = 0;
-    // The handles of the hosts the module holds, the one used longest ago
-    // first.
-    this.hosts = new Map();
-    // The trap that left the instance's memory in doubt.
-    this.trap = undefined;
-    // Whether a call into the instance trapped.
-    this.trapped = false;
   }
 
   /** The size of the instance's memory in bytes, which grows and never shrinks. */
-  memorySize() {
+  memorySize(): number {
     return this.exports.memory.buffer.byteLength;
   }
 
   /** The worker protocol version the module speaks. */
-  protocolVersion() {
+  protocolVersion(): number {
     return this.exports.wdk_protocol_version();
   }
 
@@ -99,13 +155,13 @@ export class Instance {
    * Starts a delivery on `host` from an encoded DeliveryStart; returns its
    * session and the encoded first Turn.
    */
-  start(host, bytes) {
+  start(host: Host, start: Uint8Array): [Session, Uint8Array] {
     const described = this.host(host);
     const handle = this.exports.wdk_delivery_new(0);
     if (handle === 0) throw new Error("internal error: the core module does not support CBOR");
     const session = new Session(this, handle);
     try {
-      return [session, session.call(this.exports.wdk_delivery_start, bytes, described)];
+      return [session, session.call(this.exports.wdk_delivery_start, start, described)];
     } catch (error) {
       session.free();
       throw error;
@@ -114,12 +170,12 @@ export class Instance {
 
   // The handle of `host` in the module, which it is described to on its
   // first use. The deliveries started on a host go on when it is freed.
-  host(host) {
+  private host(host: Host): number {
     let handle = this.hosts.get(host);
     if (handle === undefined) {
       handle = this.exports.wdk_host_new(0);
       if (handle === 0) throw new Error("internal error: the core module does not support CBOR");
-      const described = { instance: this, handle };
+      const described: Callee = { instance: this, handle };
       try {
         call(described, this.exports.wdk_host_describe, host.encoded);
       } catch (error) {
@@ -127,7 +183,7 @@ export class Instance {
         throw error;
       }
       if (this.hosts.size === MAX_HOSTS) {
-        const [[oldest, freed]] = this.hosts;
+        const [oldest, freed] = this.hosts.entries().next().value!;
         this.hosts.delete(oldest);
         this.exports.wdk_host_free(freed);
       }
@@ -142,12 +198,12 @@ export class Instance {
    * Starts a call session, a client's write decided on a Store, from an
    * encoded CallStart; returns its session and the encoded first CallNext.
    */
-  startCall(bytes) {
+  startCall(start: Uint8Array): [CallSession, Uint8Array] {
     const handle = this.exports.wdk_call_new(0);
     if (handle === 0) throw new Error("internal error: the core module does not support CBOR");
     const session = new CallSession(this, handle);
     try {
-      return [session, session.call(this.exports.wdk_call_start, bytes)];
+      return [session, session.call(this.exports.wdk_call_start, start)];
     } catch (error) {
       session.free();
       throw error;
@@ -155,10 +211,11 @@ export class Instance {
   }
 
   /**
-   * Answers an encoded PureCall, one of the core's pure functions; returns
-   * the encoded PureReply.
+   * Answers an encoded PureCall, one of the core's pure functions (a
+   * queue's routing, stream names and frames, run keys, the payload
+   * envelope); returns the encoded PureReply.
    */
-  pure(bytes) {
+  pure(bytes: Uint8Array): Uint8Array {
     if (!this.pureSession) {
       const handle = this.exports.wdk_pure_new(0);
       if (handle === 0) throw new Error("internal error: the core module does not support CBOR");
@@ -167,8 +224,12 @@ export class Instance {
     return call(this.pureSession, this.exports.wdk_pure_call, bytes);
   }
 
-  // Copies bytes into the module's input buffer, growing it as needed.
-  write(bytes) {
+  /**
+   * Copies bytes into the module's input buffer, growing it as needed.
+   *
+   * @internal
+   */
+  write(bytes: Uint8Array): number {
     if (bytes.length > this.inputCap) {
       if (this.input) this.exports.wdk_free(this.input, this.inputCap);
       this.inputCap = Math.max(bytes.length, 4096);
@@ -186,6 +247,8 @@ const MAX_SESSIONS = 64;
 // The largest memory an instance takes new sessions at.
 const LARGE_INSTANCE_BYTES = 16 << 20;
 
+type PoolEntry = { sessions: number; instance: Promise<Instance> };
+
 /**
  * Instances shared by the sessions a process runs at once. A session takes
  * one with `acquire` and gives it back with `release`. An instance that
@@ -194,14 +257,14 @@ const LARGE_INSTANCE_BYTES = 16 << 20;
  */
 export class InstancePool {
   // The instances that take new sessions, each with how many it runs.
-  open = [];
-  held = new Map();
+  private open: PoolEntry[] = [];
+  private held: Map<Instance, PoolEntry> = new Map();
 
   /**
    * An instance for a new session. `load` returns the module of a new
    * instance.
    */
-  async acquire(load) {
+  async acquire(load: () => Promise<WebAssembly.Module>): Promise<Instance> {
     let entry = this.open.find((entry) => entry.sessions < MAX_SESSIONS);
     if (!entry) {
       entry = { sessions: 0, instance: create(load) };
@@ -219,7 +282,7 @@ export class InstancePool {
   }
 
   /** Gives back an instance `acquire` returned, once for each session. */
-  release(instance) {
+  release(instance: Instance): void {
     const entry = this.held.get(instance);
     if (!entry) return;
     entry.sessions--;
@@ -229,68 +292,86 @@ export class InstancePool {
     if (entry.sessions === 0 && !this.open.includes(entry)) this.held.delete(instance);
   }
 
-  close(entry) {
+  private close(entry: PoolEntry): void {
     const index = this.open.indexOf(entry);
     if (index >= 0) this.open.splice(index, 1);
   }
 }
 
-async function create(load) {
+async function create(load: () => Promise<WebAssembly.Module>): Promise<Instance> {
   return Instance.create(await load());
 }
 
 /** One delivery's session. */
 export class Session {
-  constructor(instance, handle) {
+  /** @internal */
+  readonly instance: Instance;
+  /** @internal */
+  handle: number;
+  /** @internal */
+  trapped?: boolean;
+
+  /** @internal */
+  constructor(instance: Instance, handle: number) {
     this.instance = instance;
     this.handle = handle;
   }
 
   /** Feeds the session an encoded Feed of answers; returns the encoded next Turn. */
-  feed(bytes) {
+  feed(bytes: Uint8Array): Uint8Array {
     return this.call(this.instance.exports.wdk_delivery_feed, bytes);
   }
 
   /** Answers a Command the workflow sent; returns the encoded CommandReply. */
-  command(bytes) {
+  command(bytes: Uint8Array): Uint8Array {
     return this.call(this.instance.exports.wdk_delivery_command, bytes);
   }
 
   /** Answers a StepCommand a running step sent; returns the encoded CommandReply. */
-  stepCommand(bytes) {
+  stepCommand(bytes: Uint8Array): Uint8Array {
     return this.call(this.instance.exports.wdk_delivery_step_command, bytes);
   }
 
   /** Releases the session. One whose call trapped stays in the instance. */
-  free() {
+  free(): void {
     if (this.handle !== 0 && !this.trapped) this.instance.exports.wdk_delivery_free(this.handle);
     this.handle = 0;
   }
 
-  call(fn, bytes, ...args) {
+  /** @internal */
+  call(fn: Call, bytes: Uint8Array, ...args: number[]): Uint8Array {
     return call(this, fn, bytes, ...args);
   }
 }
 
 /** One call session: a client's write decided on a Store. */
 export class CallSession {
-  constructor(instance, handle) {
+  /** @internal */
+  readonly instance: Instance;
+  /** @internal */
+  handle: number;
+  /** @internal */
+  trapped?: boolean;
+
+  /** @internal */
+  constructor(instance: Instance, handle: number) {
     this.instance = instance;
     this.handle = handle;
   }
 
   /** Answers a read or a commit with an encoded StoreAnswer; returns the encoded CallNext. */
-  send(bytes) {
+  send(bytes: Uint8Array): Uint8Array {
     return this.call(this.instance.exports.wdk_call_send, bytes);
   }
 
   /** Releases the session. One whose call trapped stays in the instance. */
-  free() {
+  free(): void {
     if (this.handle !== 0 && !this.trapped) this.instance.exports.wdk_call_free(this.handle);
     this.handle = 0;
   }
 
-  call(fn, bytes) {
+  /** @internal */
+  call(fn: Call, bytes: Uint8Array): Uint8Array {
     return call(this, fn, bytes);
   }
 }
@@ -298,7 +379,7 @@ export class CallSession {
 // node:zlib, where the runtime has its zstd: Node from 22.15, Bun and Deno.
 // It is resolved without a static import, so bundles for workerd and
 // browsers load without it.
-const zlib = (() => {
+const zlib: typeof import("node:zlib") | undefined = (() => {
   try {
     const zlib = globalThis.process?.getBuiltinModule?.("node:zlib");
     return typeof zlib?.zstdCompressSync === "function" && typeof zlib.zstdDecompressSync === "function"
@@ -316,10 +397,10 @@ const zstdOptions = zlib && { params: { [zlib.constants.ZSTD_c_compressionLevel]
 // Without it the imports answer -1, and the module compresses payloads with
 // gzip, as the Workflow SDK does where its runtime has no zstd, and opens
 // zstd payloads with its own decoder.
-function zstdImports(exports) {
+function zstdImports(exports: () => Exports) {
   // Copies bytes into memory the module allocates, and stores its address
   // at out.
-  function give(bytes, out) {
+  function give(bytes: Uint8Array, out: number) {
     const length = bytes.length;
     if (length > 0) {
       const { wdk_alloc, memory } = exports();
@@ -329,11 +410,11 @@ function zstdImports(exports) {
     }
     return length;
   }
-  function view(data, length) {
+  function view(data: number, length: number) {
     return new Uint8Array(exports().memory.buffer, data >>> 0, length >>> 0);
   }
   return {
-    zstd_compress(data, length, out) {
+    zstd_compress(data: number, length: number, out: number) {
       if (!zlib) return -1;
       try {
         return give(zlib.zstdCompressSync(view(data, length), zstdOptions), out);
@@ -341,13 +422,13 @@ function zstdImports(exports) {
         return -1;
       }
     },
-    zstd_decompress(data, length, max, out) {
+    zstd_decompress(data: number, length: number, max: number, out: number) {
       if (!zlib) return -1;
-      let bytes;
+      let bytes: Uint8Array;
       try {
         bytes = zlib.zstdDecompressSync(view(data, length), { maxOutputLength: max >>> 0 });
       } catch (error) {
-        return error?.code === "ERR_BUFFER_TOO_LARGE" ? -3 : -2;
+        return (error as NodeJS.ErrnoException | undefined)?.code === "ERR_BUFFER_TOO_LARGE" ? -3 : -2;
       }
       return give(bytes, out);
     },
@@ -357,12 +438,12 @@ function zstdImports(exports) {
 // Calls a session's fn with bytes as its input, and returns a copy of its
 // reply. fn returns where its output is, the address in the low 32 bits and
 // the length in the high 32: a status byte, then the reply or the error.
-function call(session, fn, bytes, ...args) {
+function call(session: Callee, fn: Call, bytes: Uint8Array, ...args: number[]): Uint8Array {
   const { instance } = session;
   // Its memory may be another session's by now.
   if (session.handle === 0) throw new CoreError(STATUS_MISUSE, "the session was released");
   if (instance.trap) throw new Error("internal error: another session's call trapped the core", { cause: instance.trap });
-  let output;
+  let output: bigint;
   try {
     output = fn(session.handle, ...args, instance.write(bytes), bytes.length);
   } catch (error) {
@@ -392,7 +473,7 @@ const STATUS_PANIC = 4;
 
 // The message of the panic the module trapped on, or "" when it did not
 // panic.
-function panicMessage(exports) {
+function panicMessage(exports: Exports): string {
   if (!exports.wdk_panic_message) return "";
   const output = exports.wdk_panic_message();
   const start = Number(output & 0xffffffffn);

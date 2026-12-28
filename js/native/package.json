@@ -11,34 +11,32 @@
   "type": "module",
   "exports": {
     ".": {
-      "types": "./index.d.ts",
-      "default": "./index.mjs"
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
     },
     "./world": {
-      "types": "./world.d.ts",
-      "default": "./world.mjs"
+      "types": "./dist/world.d.mts",
+      "default": "./dist/world.mjs"
     },
     "./vercel/go": {
-      "types": "./vercel/go/index.d.ts",
-      "default": "./vercel/go/index.mjs"
+      "types": "./dist/vercel/go/index.d.mts",
+      "default": "./dist/vercel/go/index.mjs"
     },
     "./vercel/rust": {
-      "types": "./vercel/rust/index.d.ts",
-      "default": "./vercel/rust/index.mjs"
+      "types": "./dist/vercel/rust/index.d.mts",
+      "default": "./dist/vercel/rust/index.mjs"
     },
     "./module": {
-      "types": "./module/index.d.ts",
-      "default": "./module/index.mjs"
+      "types": "./dist/module.d.mts",
+      "default": "./dist/module.mjs"
     },
     "./precompiled": {
-      "types": "./module/precompiled.d.ts",
-      "workerd": "./module/precompiled.mjs",
-      "edge-light": "./module/precompiled.mjs",
-      "default": "./module/not-precompiled.mjs"
+      "types": "./dist/precompiled.d.mts",
+      "default": "./dist/precompiled.mjs"
     },
     "./digest": {
-      "types": "./digest.d.ts",
-      "default": "./digest.mjs"
+      "types": "./dist/digest.d.mts",
+      "default": "./dist/digest.mjs"
     },
     "./core.wasm": "./core.wasm"
   },
@@ -50,33 +48,36 @@
       "bun": "./module/node.mjs",
       "deno": "./module/node.mjs",
       "default": "./module/fetch.mjs"
-    }
+    },
+    "#precompiled": {
+      "workerd": "./module/precompiled.mjs",
+      "edge-light": "./module/precompiled.mjs",
+      "default": "./module/not-precompiled.mjs"
+    },
+    "#digest": "./digest.mjs"
   },
   "files": [
-    "index.mjs",
-    "index.d.ts",
-    "protocol.d.ts",
-    "world.mjs",
-    "world.d.ts",
-    "vercel/",
+    "dist",
     "module/",
     "core.wasm",
     "digest.mjs",
-    "digest.d.ts",
     "README.md"
   ],
   "scripts": {
-    "generate": "node scripts/typegen.mjs ../../spec/schema/protocol.json protocol.d.ts",
-    "check": "tsc --noEmit --strict --module nodenext --target es2022 index.d.ts protocol.d.ts world.d.ts digest.d.ts module/index.d.ts module/precompiled.d.ts vercel/go/index.d.ts vercel/rust/index.d.ts",
+    "generate": "node scripts/typegen.mjs ../../spec/schema/protocol.json src/protocol.ts",
+    "build": "tsdown",
+    "check": "tsc",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "cbor-x": "^1.6.0"
   },
   "devDependencies": {
+    "@types/node": "^22.0.0",
     "@workflow/world": "^5.5.2",
     "ajv": "^8.20.0",
     "esbuild": "^0.28.2",
+    "tsdown": "^0.21.10",
     "typescript": "^5.9.0",
     "workerd": "^1.20261217.1"
   },

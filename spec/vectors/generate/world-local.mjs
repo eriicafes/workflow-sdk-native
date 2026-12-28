@@ -2,7 +2,7 @@
 // locks, and what the Workflow SDK's Local World answers them with. world-sim,
 // the reference World of spec/vectors/world, keeps no rate limits or locks;
 // `@workflow/world-local`'s storage does. It is driven through
-// @eriicafes/workflow-native's World adapter (js/native/world.mjs), as world.mjs drives
+// @eriicafes/workflow-native's World adapter (js/native/src/world.ts), as world.mjs drives
 // world-sim, and its answers are written in the protocol's form, as the core
 // reads them (protocol-form.mjs). world-local
 // reads its clock from `Date`, so the generator replaces `Date` with one that
@@ -21,7 +21,7 @@ installClock();
 const worldPkg = await import(`${SDK}/@workflow/world/dist/index.js`);
 const { createStorage } = await import(`${SDK}/@workflow/world-local/dist/storage.js`);
 const { databaseFor } = await import(`${SDK}/@workflow/world-local/dist/db/index.js`);
-const { callWorld } = await import('../../../js/native/world.mjs');
+const { callWorld } = await import('../../../js/native/dist/world.mjs');
 
 const OUT = `${VECTORS}/world-local`;
 const VERSION = JSON.parse(readFileSync(`${SDK}/@workflow/world-local/package.json`, 'utf8')).version;

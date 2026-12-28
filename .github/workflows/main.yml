@@ -112,6 +112,7 @@ jobs:
         working-directory: spec/vectors/generate
         run: |
           pnpm --dir ../../../js install --frozen-lockfile
+          pnpm --dir ../../../js/native build
           pnpm install --frozen-lockfile
           pnpm generate
           git diff --exit-code ..
@@ -130,7 +131,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter ./native generate
-          git diff --exit-code native/protocol.d.ts
+          git diff --exit-code native/src/protocol.ts
           pnpm -r build
           pnpm -r check
           pnpm -r test
