@@ -19,11 +19,10 @@ default = []
 json = ["dep:serde_json"]
 
 [dependencies]
-cbor4ii.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 workflow-sdk-rs-core.workspace = true
-workflow-sdk-rs-protocol = { workspace = true, features = ["cbor"] }
+workflow-sdk-rs-protocol.workspace = true
 
 # The WebAssembly module decodes zstd itself when its host has no zstd.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

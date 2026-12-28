@@ -1,22 +1,14 @@
-//! The protocol's CBOR, with times as CBOR times: written by serde over
-//! `cbor4ii`, and read in one pass by a reader of its own.
+//! The protocol's CBOR, with times as CBOR times: written by a serde
+//! serializer and read in one pass by a reader, both of its own.
 //!
-//! [`to_writer`] writes each [`Timestamp`] as a tag 1 time, epoch seconds,
+//! [`write`] writes each [`Timestamp`] as a tag 1 time, epoch seconds,
 //! as `cbor-x` writes a JavaScript `Date`. [`from_slice`] reads tag 1 times
 //! and tag 0 RFC 3339 times, as `cbor-x` and World Remote write them,
 //! wherever a [`Timestamp`] is read. Everything else is plain serde CBOR.
 
-#[cfg(feature = "cbor")]
-use std::io;
-
-#[cfg(feature = "cbor")]
-use serde::Serialize;
-
-#[cfg(feature = "cbor")]
-use crate::time;
-
 mod decode;
 mod read;
+mod write;
 
 pub use decode::Decode;
 pub(crate) use decode::{
@@ -24,18 +16,10 @@ pub(crate) use decode::{
 };
 pub use read::{Error, Reader};
 pub(crate) use workflow_sdk_rs_protocol_macros::Decode;
+pub use write::{WriteError, write};
 
 #[cfg(doc)]
 use crate::time::Timestamp;
-
-/// Writes `value` to `writer`, with its times as tag 1 times.
-#[cfg(feature = "cbor")]
-pub fn to_writer<W: io::Write, T: Serialize>(
-    writer: W,
-    value: &T,
-) -> Result<(), cbor4ii::serde::EncodeError<io::Error>> {
-    time::date_tags(|| cbor4ii::serde::to_writer(DateTags(writer), value))
-}
 
 /// Reads a `T` from `input`, taking tag 1 and tag 0 times as the
 /// [`Timestamp`]s they are.
@@ -46,44 +30,20 @@ pub fn from_slice<T: Decode>(input: &[u8]) -> Result<T, Error> {
     Ok(value)
 }
 
-/// A writer that writes tag 1 before each time: `cbor4ii` writes each scalar
-/// in one write, and a [`Timestamp`] reports when it is the next one.
-#[cfg(feature = "cbor")]
-struct DateTags<W>(W);
-
-#[cfg(feature = "cbor")]
-impl<W: io::Write> io::Write for DateTags<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.write_all(buf)?;
-        Ok(buf.len())
-    }
-
-    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
-        if time::take_date_tag() {
-            self.0.write_all(&[0xc1])?;
-        }
-        self.0.write_all(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
-    }
-}
-
-#[cfg(all(test, feature = "cbor"))]
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
     use serde_json::json;
 
-    use super::{from_slice, to_writer};
+    use super::{from_slice, write};
     use crate::event::Event;
     use crate::time::Timestamp;
     use crate::value::Value;
 
     fn written(value: &Timestamp) -> Vec<u8> {
         let mut out = Vec::new();
-        to_writer(&mut out, value).unwrap();
+        write(&mut out, value).unwrap();
         out
     }
 
@@ -98,6 +58,40 @@ mod tests {
                 Timestamp(ms)
             );
         }
+    }
+
+    #[test]
+    fn items_are_written_in_as_few_bytes_as_hold_them() {
+        let written = |value: &dyn Fn(&mut Vec<u8>)| {
+            let mut out = Vec::new();
+            value(&mut out);
+            out
+        };
+        for n in [
+            0,
+            23,
+            24,
+            255,
+            256,
+            65_535,
+            65_536,
+            u32::MAX.into(),
+            1 << 32,
+        ] {
+            for n in [n, -1 - n, n + 1, i64::MAX - n, i64::MIN + n] {
+                let mut want = Vec::new();
+                ciborium::into_writer(&n, &mut want).unwrap();
+                assert_eq!(written(&|out| write(out, &n).unwrap()), want, "{n}");
+            }
+        }
+        let text = "x".repeat(300);
+        let value = (Some(&text), None::<u8>, [true, false], 0.5_f64, 'a', ());
+        let read: (Option<String>, Option<u8>, [bool; 2], f64, char, [u8; 0]) =
+            ciborium::from_reader(&*written(&|out| write(out, &value).unwrap())).unwrap();
+        assert_eq!(
+            read,
+            (Some(text.clone()), None, [true, false], 0.5, 'a', [])
+        );
     }
 
     #[test]
@@ -198,8 +192,8 @@ mod tests {
     {
         let mut bytes = vec![0xa0 | input.len() as u8];
         for (key, value) in input {
-            to_writer(&mut bytes, key).unwrap();
-            to_writer(&mut bytes, value).unwrap();
+            write(&mut bytes, key).unwrap();
+            write(&mut bytes, value).unwrap();
         }
         let read = from_slice::<T>(&bytes).map_err(|error| error.to_string());
         let serde = T::deserialize(&mut super::Reader::new(&bytes));
@@ -256,7 +250,7 @@ mod tests {
         .into_iter()
         .collect::<BTreeMap<_, _>>();
         let value = Value::Object(value);
-        to_writer(&mut message, &value).unwrap();
+        write(&mut message, &value).unwrap();
         assert_eq!(from_slice::<Value>(&message).unwrap(), value);
         for end in 0..message.len() {
             assert!(from_slice::<Value>(&message[..end]).is_err());

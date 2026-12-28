@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Line::Client(outcome) => serde_json::to_string(&outcome)?,
             Line::Call(call) => {
                 let mut cbor = Vec::new();
-                workflow_sdk_rs_protocol::cbor::to_writer(&mut cbor, &call)?;
+                workflow_sdk_rs_protocol::cbor::write(&mut cbor, &call)?;
                 serde_json::json!({ "cbor": hex(&cbor) }).to_string()
             }
         };

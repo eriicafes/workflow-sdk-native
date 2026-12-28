@@ -11,13 +11,9 @@ repository.workspace = true
 # JSON Schemas of the wire types (`spec/schema/protocol.json`), from which
 # hosts generate their types.
 schema = ["dep:schemars", "schemars/preserve_order"]
-# The protocol's CBOR codec (`cbor`), which writes and reads times as CBOR
-# times.
-cbor = ["dep:cbor4ii"]
 
 [dependencies]
 base64.workspace = true
-cbor4ii = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 workflow-sdk-rs-protocol-macros.workspace = true
@@ -28,7 +24,3 @@ serde_json.workspace = true
 
 [lints]
 workspace = true
-
-[[example]]
-name = "protocol_form"
-required-features = ["cbor"]

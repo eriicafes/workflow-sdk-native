@@ -24,11 +24,10 @@ x25519-dalek.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]
-cbor4ii.workspace = true
 ciborium.workspace = true
 hex.workspace = true
 serde.workspace = true
-workflow-sdk-rs-protocol = { workspace = true, features = ["cbor"] }
+workflow-sdk-rs-protocol.workspace = true
 
 [lints]
 workspace = true

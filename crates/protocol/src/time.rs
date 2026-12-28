@@ -3,9 +3,8 @@
 //! A time crosses the boundary in one encoding, shared with World Remote:
 //!
 //! - In CBOR it is written as a tag 1 time (epoch seconds), as `cbor-x`
-//!   writes a JavaScript `Date`, while [`date_tags`] is on, as the core's
-//!   CBOR codec turns it on. Elsewhere it is an integer of Unix milliseconds.
-//! - In JSON it is an integer of Unix milliseconds.
+//!   writes a JavaScript `Date`.
+//! - In JSON, and any codec but the protocol's CBOR, it is an integer of Unix milliseconds.
 //! - Readers accept every form a World hands over: an integer, a float with
 //!   no fractional part (`cbor-x` writes integers past 32 bits as floats),
 //!   RFC 3339 text (a JSON `Date`, and World Remote's tag 0 times once the
@@ -16,7 +15,6 @@
 //! message's `stepCreatedAt`, are written as integers in every format
 //! ([`number`]).
 
-use std::cell::Cell;
 use std::fmt;
 
 use serde::de::{self, Visitor};
@@ -113,42 +111,14 @@ impl Timestamp {
 #[serde(transparent)]
 pub struct Millis(pub u64);
 
-thread_local! {
-    static DATE_TAGS: Cell<bool> = const { Cell::new(false) };
-    static DATE_PENDING: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Runs `encode` with tag 1 times on: each [`Timestamp`] it serializes in a
-/// binary format is written as epoch seconds, after the codec's writer has
-/// written the tag that [`take_date_tag`] reports. The core's CBOR codec
-/// writes its messages this way, so a JavaScript host decodes them to
-/// `Date`s.
-pub fn date_tags<R>(encode: impl FnOnce() -> R) -> R {
-    let outer = DATE_TAGS.replace(true);
-    let result = encode();
-    DATE_TAGS.set(outer);
-    DATE_PENDING.set(false);
-    result
-}
-
-/// Reports, once, that the value about to be written is a time whose tag 1
-/// the writer writes first. A codec's writer calls it before each write while
-/// [`date_tags`] is on.
-pub fn take_date_tag() -> bool {
-    DATE_PENDING.replace(false)
-}
+/// The name a [`Timestamp`] gives its milliseconds, by which the protocol's
+/// CBOR knows a time and writes it as a tag 1 time, which a JavaScript host
+/// decodes to a `Date`. Every other codec writes the milliseconds.
+pub(crate) const TIME: &str = "$workflow::time";
 
 impl Serialize for Timestamp {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if serializer.is_human_readable() || !DATE_TAGS.get() {
-            return serializer.serialize_i64(self.0);
-        }
-        DATE_PENDING.set(true);
-        if self.0 % 1000 == 0 {
-            serializer.serialize_i64(self.0 / 1000)
-        } else {
-            serializer.serialize_f64(self.0 as f64 / 1000.0)
-        }
+        serializer.serialize_newtype_struct(TIME, &self.0)
     }
 }
 

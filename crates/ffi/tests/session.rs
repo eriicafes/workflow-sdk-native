@@ -137,13 +137,14 @@ fn a_call_over_the_c_abi() {
     }))
     .unwrap();
     // As the core's own encoder writes it: whole floats stay floats.
-    let start = cbor4ii::serde::to_vec(Vec::new(), &start).unwrap();
+    let mut encoded = Vec::new();
+    workflow_sdk_rs_protocol::cbor::write(&mut encoded, &start).unwrap();
     let session = wdk_call_new(0);
     assert!(!session.is_null());
     let mut committed = None;
     // SAFETY: the session is live and the buffers are the test's.
     unsafe {
-        let mut output = wdk_call_start(session, start.as_ptr(), start.len());
+        let mut output = wdk_call_start(session, encoded.as_ptr(), encoded.len());
         assert_eq!(status(output), 0, "{}", message(output));
         let result = loop {
             let answer = match reply(output) {

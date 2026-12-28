@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use workflow_sdk_rs_ffi::session::{Format, Host, Session, Status};
+use workflow_sdk_rs_protocol::cbor;
 use workflow_sdk_rs_protocol::worker::{self, Command, DeliveryStart, Feed};
 
 const BUDGET: Duration = Duration::from_secs(2);
@@ -146,7 +147,7 @@ fn encode<T: serde::Serialize>(format: Format, value: &T) -> Vec<u8> {
 
 fn decode(format: Format, bytes: &[u8]) {
     let message: Feed = match format {
-        Format::Cbor => cbor4ii::serde::from_slice(bytes).unwrap(),
+        Format::Cbor => cbor::from_slice(bytes).unwrap(),
         Format::Json => serde_json::from_slice(bytes).unwrap(),
     };
     black_box(message);

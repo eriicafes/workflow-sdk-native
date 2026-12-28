@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use workflow_sdk_rs_core::rules::Rules;
 use workflow_sdk_rs_ffi::session::{CallSession, Format, Status};
+use workflow_sdk_rs_protocol::cbor;
 use workflow_sdk_rs_protocol::entities::Step;
 use workflow_sdk_rs_protocol::event::{
     EventKind, NewEvent, RunCreatedData, StepCreatedData, StepResultData, StepStartedData,
@@ -226,7 +227,8 @@ impl World {
                 conditions: false,
             },
         };
-        let message = cbor4ii::serde::to_vec(Vec::new(), &start).unwrap();
+        let mut message = Vec::new();
+        cbor::write(&mut message, &start).unwrap();
         let called = Instant::now();
         let mut status = session.start(&message);
         self.core += called.elapsed();
@@ -247,7 +249,8 @@ impl World {
                     return;
                 }
             };
-            let message = cbor4ii::serde::to_vec(Vec::new(), &answer).unwrap();
+            let mut message = Vec::new();
+            cbor::write(&mut message, &answer).unwrap();
             let called = Instant::now();
             status = session.send(&message);
             self.core += called.elapsed();

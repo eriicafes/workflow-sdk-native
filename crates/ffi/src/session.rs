@@ -404,8 +404,9 @@ pub(crate) fn encode<T: Serialize>(
     output: &mut Vec<u8>,
 ) -> Result<(), String> {
     match format {
-        Format::Cbor => workflow_sdk_rs_protocol::cbor::to_writer(output, value)
-            .map_err(|error| error.to_string()),
+        Format::Cbor => {
+            workflow_sdk_rs_protocol::cbor::write(output, value).map_err(|error| error.to_string())
+        }
         #[cfg(feature = "json")]
         Format::Json => serde_json::to_writer(output, value).map_err(|error| error.to_string()),
     }

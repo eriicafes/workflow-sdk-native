@@ -274,15 +274,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
-name = "cbor4ii"
-version = "1.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdf8ceac45b2b267e889b7210129e47d3b82f3020877f24473ea0fc055488ffa"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "cc"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3695,7 +3686,6 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
- "cbor4ii",
  "ciborium",
  "flate2",
  "hex",
@@ -3715,7 +3705,6 @@ name = "workflow-sdk-rs-ffi"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "cbor4ii",
  "ciborium",
  "ruzstd",
  "serde",
@@ -3738,7 +3727,6 @@ name = "workflow-sdk-rs-protocol"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "cbor4ii",
  "ciborium",
  "schemars",
  "serde",

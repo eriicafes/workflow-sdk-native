@@ -154,7 +154,7 @@ impl Wire {
             return;
         }
         let mut cbor = Vec::new();
-        cbor::to_writer(&mut cbor, value).unwrap();
+        cbor::write(&mut cbor, value).unwrap();
         self.messages
             .entry(name)
             .or_default()
