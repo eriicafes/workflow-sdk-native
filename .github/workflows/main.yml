@@ -126,7 +126,7 @@ jobs:
           git diff --exit-code .
           go vet ./...
           go test ./...
-      - name: JavaScript packages
+      - name: npm packages
         working-directory: js
         run: |
           pnpm install --frozen-lockfile
@@ -136,12 +136,7 @@ jobs:
           pnpm -r check
           pnpm -r test
       - name: Versions match
-        run: |
-          crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "workflow-sdk-rs-core") | .version')
-          js=$(node -p 'require("./js/native/package.json").version')
-          test "$crates" = "$js" || { echo "the crates are at $crates, the JavaScript package at $js"; exit 1; }
-          remote=$(node -p 'require("./js/world-remote/package.json").version')
-          test "$remote" = "$js" || { echo "world-remote is at $remote, the JavaScript package at $js"; exit 1; }
+        run: node scripts/sync-version.mjs --check
 
   # Installs the published crates and world-remote package, as an app does, so
   # it fails while the versions e2e/ asks for aren't published.
@@ -204,3 +199,33 @@ jobs:
         run: e2e/e2e-suite.sh run
         env:
           SDK_APP: rust
+
+  release:
+    name: Version Releases
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'push' }}
+    needs: [check, postgres, msrv, packages]
+    concurrency: version-releases
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - name: Create Release Pull Request
+        id: changesets
+        uses: changesets/action@v2
+        with:
+          version-script: pnpm ci:version
+          publish-script: pnpm ci:publish
+          create-github-releases: false
+      - name: Release the tag
+        if: ${{ steps.changesets.outputs.published == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release.yml --ref "v$(node -p 'require("./package.json").version')"

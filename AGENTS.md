@@ -104,8 +104,11 @@ run of the Workflow SDK's e2e suite check the core from Go.
   `e2e-conformance.json` lists the fixtures ported and the tests the Rust SDK
   can't express, each with its reason.
 - `scripts/build-wasm.sh` builds the wasm module into `go/core/wasm/`, for
-  size, and `js/native/`, for speed, where git ignores it; releases add it. JavaScript packages use
+  size, and `js/native/`, for speed, where git ignores it; releases add it. npm packages use
   pnpm.
+- `package.json`, `.changeset/`: the version every crate and package shares,
+  bumped by changesets. `scripts/sync-version.mjs` copies it to the crates and
+  the npm packages.
 - `spec/`: the written protocol. `data-model.md` (the World data),
   `worker-protocol.md` (how a delivery executes), `world-rules.md` (how a
   World decides its writes) and `conformance.md` (the
@@ -150,12 +153,16 @@ CI (`.github/workflows/main.yml`) runs all of these. The JavaScript
 tests in `js/native/tests/` also run the package in Bun and workerd, and skip a
 runtime that isn't installed.
 
-The crates and the JavaScript packages share one version. A tag `vX.Y.Z` at
+The crates and the npm packages share the version in the root
+`package.json`. While changesets are pending on `main`, CI keeps a "Version
+Packages" pull request open that bumps it. Once that is merged, CI tags the
+version and starts its release. `e2e/` names published versions, so raise those
+by hand after a release. A tag `vX.Y.Z` at
 a commit where all have version `X.Y.Z` releases the core
 (`.github/workflows/release.yml`): it tags the Go module `go/vX.Y.Z` on a
-commit that adds its wasm module, publishes the JavaScript packages to npm
+commit that adds its wasm module, publishes the npm packages
 and the crates to crates.io (ffi and wasm aren't published), both as a
-trusted publisher over OIDC, and publishes a GitHub release of the module, the JavaScript packages' tarballs, the C header and the schema. SDKs
+trusted publisher over OIDC, and publishes a GitHub release of the module, the npm packages' tarballs, the C header and the schema. SDKs
 consume these, never build the core.
 
 ## Rules
@@ -178,6 +185,13 @@ consume these, never build the core.
 - Keep `spec/` describing the system as it is, and change it with the code.
   Open design questions go in the spec's "Open questions" sections, not in
   code comments.
+
+## Changesets
+
+- Add a changeset (`.changeset/*.md`, for the `workflow-sdk-native` package)
+  only for a change to the public API, written as one short sentence. Bug fixes
+  and internal changes get none.
+- Never edit `CHANGELOG.md` or the versions by hand; changesets writes them.
 
 ## Code conventions
 

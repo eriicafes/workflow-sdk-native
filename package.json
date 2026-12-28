@@ -1,0 +1,20 @@
+{
+  "name": "workflow-sdk-native",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A shared runtime for the Workflow SDK, whose version the crates and packages share.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eriicafes/workflow-sdk-native.git"
+  },
+  "scripts": {
+    "changeset": "changeset",
+    "ci:version": "changeset version && node scripts/sync-version.mjs",
+    "ci:publish": "changeset publish"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.0.3"
+  },
+  "packageManager": "pnpm@10.28.0"
+}
