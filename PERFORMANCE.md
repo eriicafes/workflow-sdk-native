@@ -127,13 +127,18 @@ An in-band batch of `step_created` costs the machine 4.2 µs for one event,
 25 µs for 8 and 202 µs for 64: about 3.2 µs an event.
 
 `scripts/build-wasm.sh` builds Go's module for size (`opt-level` "z",
-2.1 MB) and JavaScript's for speed (2.9 MB). wazero compiles the whole module
+1.9 MB) and JavaScript's for speed (2.4 MB). wazero compiles the whole module
 when it loads, so without a cached one a process's first delivery finishes
-after 0.62 s with Go's build and 1.03 s with the other. Once warm, go-workflow
-runs of 10 and 100 steps in turn take about 30% longer with it (10.8 ms
-against 8.3 ms, and 134 ms against 101 ms). JavaScript engines compile what
+after 0.57 s with Go's build and 0.87 s with the other. Once warm, go-workflow
+runs of 10 and 100 steps in turn take about 22% longer with it (11.9 ms
+against 9.8 ms, and 113 ms against 92 ms). JavaScript engines compile what
 they call, so the smaller build starts no sooner there and makes the same
-runs take 12% and 15% longer. Taken on 2026-12-28 on the local World.
+runs take 9% and 11% longer. Taken on 2026-12-28 on the local World.
+
+The orchestrator keeps an index of the log, so a pass reads only the events
+it asks about. A JavaScript run of 400 steps in turn spends 80 ms in the
+module, against 240 ms when each pass read the whole log, and takes 469 ms
+against 670 ms.
 
 Compiling an earlier, 3.8 MB module for wazero takes 820 ms. `go/core` caches the
 compiled module on disk, so a process's first delivery (compiling,

@@ -35,6 +35,9 @@ run of the Workflow SDK's e2e suite check the core from Go.
   `session` module the sessions that run them on a Store World: a
   delivery's own writes, and a client's in a call session
   (`spec/world-rules.md`).
+  Its own ordered maps and sorts by a number are those of `ordered.rs`: each
+  type a `BTreeMap` or a standard sort is used with adds about 10 KB or 4 KB
+  to the wasm module.
 - `crates/sdk`: the Rust SDK (`workflow-sdk-rs`, imported as `workflow`):
   `#[workflow]` and `#[step]` functions, the worker that runs them through
   the core, devalue (`workflow::devalue`), and the World trait with the
