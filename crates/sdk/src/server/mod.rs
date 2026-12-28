@@ -120,6 +120,7 @@ fn client_routes(world: Arc<dyn World>, options: Options) -> Router {
             ),
         )
         .with_state(rpc.clone());
+    let world = rpc.server().world.clone();
     let streams = Router::new()
         .route("/runs/{run_id}/streams/{name}", routing::get(streams::read))
         .route("/runs/{run_id}/events", routing::get(streams::events))
@@ -127,7 +128,11 @@ fn client_routes(world: Arc<dyn World>, options: Options) -> Router {
             "/websockets/v1/runs/{run_id}/streams/{name}",
             routing::get(streams::socket),
         )
-        .with_state(rpc.server().clone());
+        .with_state(rpc.server().clone())
+        .layer(from_fn(move |request: Request, next: Next| {
+            world.use_request(request.headers());
+            next.run(request)
+        }));
     client = client.merge(streams);
     for middleware in options.client_middleware.into_iter().rev() {
         client = client.layer(from_fn(move |request: Request, next: Next| {

@@ -1014,6 +1014,24 @@ let flow = workflow::worlds::vercel::queue(world.clone(), workflow::Registry::re
 let response = flow.handle(request).await;
 ```
 
+Vercel sends a function its OIDC token in each request's
+`x-vercel-oidc-token` header. The World's handlers take it from there. An
+app's own routes give each request to the World `set_world` set with
+`workflow::use_request`, or to a client's with `Client::use_request`, such as
+in an axum layer:
+
+```rust
+let app = app.layer(axum::middleware::from_fn(|request: Request, next: Next| {
+    workflow::use_request(request.headers());
+    next.run(request)
+}));
+```
+
+Without a request that brought a token, the World reads the file
+`VERCEL_OIDC_TOKEN_FILE` names, or else the `VERCEL_OIDC_TOKEN` variable, as
+the Workflow SDK does. It does not refresh an expired token with the Vercel
+CLI's login, as the SDK does in development.
+
 Or let `@eriicafes/workflow-native/vercel/rust` build the flow route and the webhook
 route as Vercel functions after the app's build, with the trigger, from the
 workflows and steps of library crates:
@@ -1080,6 +1098,7 @@ optional have defaults a World overrides when its backend does better:
 | `Events::subscribe` | No live feed: deliveries poll the log's tail. |
 | `World::record_step_execution` | Nothing. Called before each step attempt runs, in the delivery's task. |
 | `World::start`, `World::close` | Nothing. |
+| `World::use_request` | Nothing. Called with a request's headers before a handler answers it. |
 | `World::base_url` | `https://$VERCEL_URL` on Vercel, otherwise `http://localhost:$PORT`, port 3000 when unset. |
 
 The Local World waits for a run and has a live feed; Vercel's World reads

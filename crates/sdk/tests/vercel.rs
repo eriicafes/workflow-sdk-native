@@ -602,7 +602,6 @@ impl Fake {
             server_url: base.clone(),
             api_url: base.clone(),
             queue_url: format!("{base}/queue"),
-            oidc_token: Some("oidc-1".into()),
             project_id: "prj_test".into(),
             deployment_id: "dpl_test".into(),
             environment: "preview".into(),
@@ -611,6 +610,11 @@ impl Fake {
             deployment_key: Some([7; 32]),
             ..Options::default()
         });
+        let request = http::Request::get("/")
+            .header("x-vercel-oidc-token", "oidc-1")
+            .body(())
+            .unwrap();
+        world.use_request(request.headers());
         let flow = workflow::worlds::vercel::queue(world.clone(), Registry::registered());
         let client = Client::new(world.clone());
         state

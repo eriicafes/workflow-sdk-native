@@ -339,9 +339,9 @@ pub use api::{
     set_attributes, set_attributes_with, sleep, sleep_until, uuid,
 };
 pub use cancel::{AbortController, AbortOnDrop, AbortSignal, Aborted};
-#[cfg(feature = "handlers")]
-pub use client::resume_webhook;
 pub use client::{Client, Run, WorkflowRunStatus, get_run, resume_hook, set_world};
+#[cfg(feature = "handlers")]
+pub use client::{resume_webhook, use_request};
 pub use define_hook::{TypedHook, define_hook};
 pub use devalue::Frozen;
 pub use error::{

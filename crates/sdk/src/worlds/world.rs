@@ -92,6 +92,14 @@ pub trait World: Storage + Queue + Streamer + 'static {
         default_base_url()
     }
 
+    /// Takes what the platform sends the World with each request to the app,
+    /// from the request's `headers`, as the World's handlers do before they
+    /// answer. Nothing by default. The Vercel World takes its OIDC token.
+    #[cfg(feature = "handlers")]
+    fn use_request(&self, headers: &http::HeaderMap) {
+        let _ = headers;
+    }
+
     /// Starts the World's background work, such as its queue's workers, as
     /// the Workflow SDK's `World.start` does. Nothing by default.
     fn start(&self) -> BoxFuture<'_, Result<(), WorldError>> {
@@ -217,6 +225,11 @@ impl<W: World + ?Sized> World for Arc<W> {
 
     fn base_url(&self) -> String {
         (**self).base_url()
+    }
+
+    #[cfg(feature = "handlers")]
+    fn use_request(&self, headers: &http::HeaderMap) {
+        (**self).use_request(headers)
     }
 
     fn start(&self) -> BoxFuture<'_, Result<(), WorldError>> {

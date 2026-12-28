@@ -101,6 +101,7 @@ impl RpcHandler {
     /// Answers an RPC request: 405 for a method other than `POST`, 413 for
     /// a body over [`MAX_RPC_BODY`], and the call's CBOR answer otherwise.
     pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Bytes> {
+        self.server.world.use_request(request.headers());
         rpc::handle(&self.server, request).await
     }
 }
@@ -140,6 +141,7 @@ impl StreamReadHandler {
         run_id: &str,
         name: &str,
     ) -> http::Response<StreamReadBody> {
+        self.world.use_request(request.headers());
         stream_read::read(self.world.clone(), run_id, name, request.uri())
     }
 
@@ -153,6 +155,7 @@ impl StreamReadHandler {
         request: &http::Request<B>,
         run_id: &str,
     ) -> http::Response<StreamReadBody> {
+        self.world.use_request(request.headers());
         events_feed::feed(self.world.clone(), run_id, request.uri())
     }
 }
@@ -184,6 +187,7 @@ impl WebhookHandler {
     /// 404 when no active webhook holds the token and 413 for a body over
     /// [`MAX_WEBHOOK_BODY`].
     pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Bytes> {
+        self.server.world.use_request(request.headers());
         webhook::handle(&self.server, request).await
     }
 }

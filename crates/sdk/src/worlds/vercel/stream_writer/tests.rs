@@ -181,9 +181,9 @@ async fn open(backend: Backend) -> (Box<dyn StreamWriteSession>, Shared) {
     tokio::spawn(async move { axum::serve(listener, router).await });
     let world = VercelWorld::new(Options {
         server_url: format!("http://{address}"),
-        oidc_token: Some("t".into()),
         ..Options::default()
     });
+    world.set_oidc_token("t");
     let input = StreamsCreateWriteSessionInput {
         run_id: RunId("wrun_1".into()),
         name: "out".into(),

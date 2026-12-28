@@ -67,6 +67,34 @@ use workflow_sdk_rs_core::protocol::world::{
     Features, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 
+/// The OIDC token in the file `VERCEL_OIDC_TOKEN_FILE` names, else in
+/// `VERCEL_OIDC_TOKEN`. As in the Workflow SDK, a file that is empty or
+/// cannot be read gives no token, whatever the variable holds.
+fn environment_oidc_token() -> Option<String> {
+    let var = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
+    match var("VERCEL_OIDC_TOKEN_FILE") {
+        Some(file) => read_token_file(&file),
+        None => var("VERCEL_OIDC_TOKEN"),
+    }
+}
+
+fn read_token_file(file: &str) -> Option<String> {
+    match std::fs::read_to_string(file) {
+        Ok(token) if !token.trim().is_empty() => Some(token.trim().to_owned()),
+        Ok(_) => {
+            tracing::warn!(file, "the Vercel OIDC token file is empty");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(file, %error, "reading the Vercel OIDC token file failed");
+            None
+        }
+    }
+}
+
+/// The header Vercel sends a function its OIDC token in.
+const OIDC_TOKEN_HEADER: &str = "x-vercel-oidc-token";
+
 /// Returns the handler of the flow route Vercel Queues pushes `world`'s
 /// messages to, which executes each with `executor`.
 pub fn queue(world: VercelWorld, executor: impl Executor) -> QueueHandler {
@@ -151,9 +179,6 @@ pub struct Options {
     /// A Vercel token, which authorizes requests in place of the OIDC
     /// token. `from_env` reads `VERCEL_TOKEN`.
     pub token: Option<String>,
-    /// The deployment's OIDC token, until a pushed request brings a newer
-    /// one. `from_env` reads `VERCEL_OIDC_TOKEN`.
-    pub oidc_token: Option<String>,
     /// The project a client acts for. With a project and a team ID and a
     /// token, requests go through Vercel's API, as the Workflow SDK's
     /// tooling sends them.
@@ -212,7 +237,6 @@ impl Options {
             api_url: String::new(),
             queue_url: String::new(),
             token: some("VERCEL_TOKEN"),
-            oidc_token: some("VERCEL_OIDC_TOKEN"),
             project: None,
             project_id: var("VERCEL_PROJECT_ID"),
             deployment_id: var("VERCEL_DEPLOYMENT_ID"),
@@ -250,7 +274,7 @@ struct Inner {
     options: Options,
     http: reqwest::Client,
     run_ids: Mutex<RunIds>,
-    /// The latest OIDC token.
+    /// The OIDC token of the latest request that brought one.
     oidc_token: RwLock<Option<String>>,
     /// Run keys fetched from Vercel's API, by deployment and run.
     keys: Mutex<RunKeys>,
@@ -286,7 +310,7 @@ impl VercelWorld {
             .expect("the HTTP client builds");
         VercelWorld {
             inner: Arc::new(Inner {
-                oidc_token: RwLock::new(options.oidc_token.clone()),
+                oidc_token: RwLock::new(None),
                 options,
                 http,
                 run_ids: Mutex::new(RunIds::new()),
@@ -321,15 +345,8 @@ impl VercelWorld {
                 Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
             })
             .collect();
-        if let Some((_, token)) = headers
-            .iter()
-            .find(|(name, value)| name == "x-vercel-oidc-token" && !value.is_empty())
-        {
-            *self
-                .inner
-                .oidc_token
-                .write()
-                .unwrap_or_else(|p| p.into_inner()) = Some(token.clone());
+        if let Some((_, token)) = headers.iter().find(|(name, _)| name == OIDC_TOKEN_HEADER) {
+            self.set_oidc_token(token);
         }
         let delivery = match queue::read_push(&headers, request.body(), &self.inner.options.region)
         {
@@ -646,17 +663,39 @@ impl VercelWorld {
         }
     }
 
+    /// Takes the deployment's OIDC token from the `headers` of a request to
+    /// the app, for this World's requests from then on. Vercel sends a
+    /// function its token with each request, so a route that uses the World
+    /// calls this first; the World's own handlers do. Outside a deployment,
+    /// where any client could send the header, it does nothing.
+    pub fn use_request(&self, headers: &http::HeaderMap) {
+        if self.inner.options.inside_vercel
+            && let Some(token) = headers.get(OIDC_TOKEN_HEADER)
+            && let Ok(token) = token.to_str()
+        {
+            self.set_oidc_token(token);
+        }
+    }
+
+    fn set_oidc_token(&self, token: &str) {
+        if !token.is_empty() {
+            *self
+                .inner
+                .oidc_token
+                .write()
+                .unwrap_or_else(|p| p.into_inner()) = Some(token.to_owned());
+        }
+    }
+
+    /// The deployment's OIDC token, found where the Workflow SDK finds it: in
+    /// the latest request to the app, else in the environment.
     fn oidc_token(&self) -> Option<String> {
         self.inner
             .oidc_token
             .read()
             .unwrap_or_else(|p| p.into_inner())
             .clone()
-            .or_else(|| {
-                std::env::var("VERCEL_OIDC_TOKEN")
-                    .ok()
-                    .filter(|token| !token.is_empty())
-            })
+            .or_else(environment_oidc_token)
     }
 
     /// Sends a message, retrying failures Vercel Queues may not repeat.
@@ -937,6 +976,10 @@ impl World for VercelWorld {
         self.inner.options.environment.clone()
     }
 
+    fn use_request(&self, headers: &http::HeaderMap) {
+        VercelWorld::use_request(self, headers)
+    }
+
     fn resolve_latest_deployment_id(&self) -> Option<BoxFuture<'_, Result<String, WorldError>>> {
         Some(Box::pin(self.latest_deployment_id()))
     }
@@ -1179,10 +1222,10 @@ mod tests {
         };
         let options = Options {
             server_url: "http://127.0.0.1:9".into(),
-            oidc_token: Some("t".into()),
             ..Options::default()
         };
         let world = VercelWorld::new(options.clone());
+        world.set_oidc_token("t");
         assert!(world.write_session(input.clone()).is_some());
         world.inner.declined.note(STREAM_SOCKET_PAUSE);
         assert!(world.write_session(input.clone()).is_some());
@@ -1191,6 +1234,76 @@ mod tests {
             ..options
         });
         assert!(over_http.write_session(input).is_none());
+    }
+
+    #[test]
+    fn requests_bring_the_oidc_token_inside_vercel() {
+        let world = |inside_vercel| {
+            let world = VercelWorld::new(Options {
+                inside_vercel,
+                ..Options::default()
+            });
+            world.set_oidc_token("first");
+            world
+        };
+        let mut headers = http::HeaderMap::new();
+        let deployed = world(true);
+        deployed.use_request(&headers);
+        assert_eq!(deployed.oidc_token().as_deref(), Some("first"));
+        headers.insert(OIDC_TOKEN_HEADER, "second".parse().unwrap());
+        deployed.use_request(&headers);
+        assert_eq!(deployed.oidc_token().as_deref(), Some("second"));
+        headers.insert(OIDC_TOKEN_HEADER, "".parse().unwrap());
+        deployed.use_request(&headers);
+        assert_eq!(deployed.oidc_token().as_deref(), Some("second"));
+
+        headers.insert(OIDC_TOKEN_HEADER, "forged".parse().unwrap());
+        let elsewhere = world(false);
+        elsewhere.use_request(&headers);
+        assert_eq!(elsewhere.oidc_token().as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn token_files_are_read_each_time() {
+        let file = std::env::temp_dir().join(format!("workflow-oidc-{}", std::process::id()));
+        let path = file.to_str().unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(read_token_file(path), None);
+        for content in ["first\n", "rotated"] {
+            std::fs::write(&file, content).unwrap();
+            assert_eq!(read_token_file(path).as_deref(), Some(content.trim()));
+        }
+        std::fs::write(&file, " \n").unwrap();
+        assert_eq!(read_token_file(path), None);
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[tokio::test]
+    async fn handlers_take_the_request_token() {
+        let world = VercelWorld::new(Options {
+            server_url: "http://127.0.0.1:9".into(),
+            inside_vercel: true,
+            ..Options::default()
+        });
+        let request = |token: &str| {
+            http::Request::post("/.well-known/workflow/v1/webhook/t")
+                .header(OIDC_TOKEN_HEADER, token)
+                .body(Bytes::new())
+                .unwrap()
+        };
+        rpc(world.clone()).handle(request("rpc")).await;
+        assert_eq!(world.oidc_token().as_deref(), Some("rpc"));
+        webhook(world.clone()).handle(request("webhook")).await;
+        assert_eq!(world.oidc_token().as_deref(), Some("webhook"));
+        drop(stream_read(world.clone()).handle(&request("stream"), "wrun_1", "out"));
+        assert_eq!(world.oidc_token().as_deref(), Some("stream"));
+        drop(stream_read(world.clone()).handle_events(&request("events"), "wrun_1"));
+        assert_eq!(world.oidc_token().as_deref(), Some("events"));
+        crate::Client::new(world.clone()).use_request(request("client").headers());
+        assert_eq!(world.oidc_token().as_deref(), Some("client"));
+        crate::set_world(world.clone());
+        crate::use_request(request("free").headers());
+        assert_eq!(world.oidc_token().as_deref(), Some("free"));
     }
 
     #[test]

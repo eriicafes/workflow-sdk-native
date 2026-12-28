@@ -486,11 +486,12 @@ mod tests {
     }
 
     fn direct(server: &str) -> VercelWorld {
-        VercelWorld::new(Options {
+        let world = VercelWorld::new(Options {
             server_url: server.to_owned(),
-            oidc_token: Some("oidc".into()),
             ..Options::default()
-        })
+        });
+        world.set_oidc_token("oidc");
+        world
     }
 
     #[test]

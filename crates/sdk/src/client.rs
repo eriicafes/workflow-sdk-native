@@ -44,6 +44,13 @@ impl Client {
         Client { world }
     }
 
+    /// Gives the client's World the `headers` of a request to the app. A route
+    /// calls it before it uses the client.
+    #[cfg(feature = "handlers")]
+    pub fn use_request(&self, headers: &http::HeaderMap) {
+        self.world.use_request(headers);
+    }
+
     /// Starts a run of a workflow with `args` in the client's World, as
     /// [`start`](crate::start()) does in its own: await the [`Start`] for
     /// the run's handle. `#[workflow]` functions also take their arguments
@@ -518,6 +525,16 @@ pub async fn resume_webhook(
         ));
     }
     default_client()?.resume_webhook(token, request).await
+}
+
+/// Gives the `headers` of a request to the app to the World [`set_world`]
+/// set, as [`Client::use_request`] does. A route calls it before it uses the
+/// free functions. It does nothing when no World is set.
+#[cfg(feature = "handlers")]
+pub fn use_request(headers: &http::HeaderMap) {
+    if let Ok(client) = default_client() {
+        client.use_request(headers);
+    }
 }
 
 /// Sets the World the free functions [`start`](crate::start()),
