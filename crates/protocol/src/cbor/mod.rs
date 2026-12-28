@@ -1,7 +1,7 @@
 //! The protocol's CBOR, with times as CBOR times: written by a serde
 //! serializer and read in one pass by a reader, both of its own.
 //!
-//! [`write`] writes each [`Timestamp`] as a tag 1 time, epoch seconds,
+//! [`write()`] writes each [`Timestamp`] as a tag 1 time, epoch seconds,
 //! as `cbor-x` writes a JavaScript `Date`. [`from_slice`] reads tag 1 times
 //! and tag 0 RFC 3339 times, as `cbor-x` and World Remote write them,
 //! wherever a [`Timestamp`] is read. Everything else is plain serde CBOR.

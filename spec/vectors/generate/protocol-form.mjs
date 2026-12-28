@@ -12,7 +12,7 @@ import { decode } from '../../../js/index.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const TARGET = process.env.CARGO_TARGET_DIR ?? join(ROOT, 'target');
-const ARGS = ['-q', '-p', 'workflow-sdk-rs-protocol', '--features', 'cbor', '--example', 'protocol_form'];
+const ARGS = ['-q', '-p', 'workflow-sdk-rs-protocol', '--example', 'protocol_form'];
 execFileSync('cargo', ['build', ...ARGS], { cwd: ROOT, stdio: 'inherit' });
 const BIN = join(TARGET, 'debug', 'examples', 'protocol_form');
 
