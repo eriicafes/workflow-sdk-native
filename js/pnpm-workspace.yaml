@@ -1,5 +1,5 @@
 packages:
-  - "."
+  - "native"
   - "world-remote"
 ignoredBuiltDependencies:
   - cbor-extract

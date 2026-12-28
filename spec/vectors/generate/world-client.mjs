@@ -3,7 +3,7 @@
 // answers them with. The World is `@workflow/world-sim`'s in-memory store
 // and streamer (world-sim/store.ts and world-sim/streams.ts, copied from
 // vercel/workflow). World calls set the World up through @eriicafes/workflow-native's
-// World adapter (js/world.mjs); client calls go to the store's own `runs`,
+// World adapter (js/native/world.mjs); client calls go to the store's own `runs`,
 // `steps`, `events`, `hooks` and `streams` methods, converted to the
 // protocol's form as the adapter converts its answers.
 import { writeFileSync, mkdirSync, readdirSync, unlinkSync, readFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ import { SDK, VECTORS } from './paths.mjs';
 import { asSent, inProtocolForm } from './protocol-form.mjs';
 import { createSimStore } from './world-sim/store.ts';
 import { createSimStreamer } from './world-sim/streams.ts';
-import { callWorld, worldError } from '../../../js/world.mjs';
+import { callWorld, worldError } from '../../../js/native/world.mjs';
 
 const worldPkg = await import(`${SDK}/@workflow/world/dist/index.js`);
 const OUT = `${VECTORS}/world-client`;

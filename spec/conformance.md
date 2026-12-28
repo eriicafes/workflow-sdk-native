@@ -46,7 +46,7 @@ their first source.
   frames, run keys, the envelope's compression choice and health checks
   (the flow route's answer, the probe and the reading of its answer). Rust
   (`crates/core/tests/pure_vectors.rs`), Go (`go/core`) and JavaScript
-  (`js/tests`) call them through the core each host links, so the three
+  (`js/native/tests`) call them through the core each host links, so the three
   give the same answers.
 - **World vectors** (`vectors/world/`): World calls, each with the time it
   is made at and the answer of the Workflow SDK's reference World. They pin

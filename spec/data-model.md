@@ -358,7 +358,7 @@ Fields the schema doesn't mark as bytes or times keep their JSON values.
 
 ### The SDK's World interface
 
-`@eriicafes/workflow-native/world` (`js/world.mjs`) answers World calls with a World
+`@eriicafes/workflow-native/world` (`js/native/world.mjs`) answers World calls with a World
 that implements `@workflow/world`'s `Storage`, passing the World's values
 through: the core reads the SDK's shapes as they are, ignoring fields the
 protocol doesn't define (`ownerId`, `projectId`, `environment` on hooks),

@@ -12,7 +12,7 @@ import { describeWorld } from "@eriicafes/workflow-native/world";
 import { build } from "esbuild";
 import { completeStep, play, playSteps } from "./play.mjs";
 
-const dir = new URL("../../spec/vectors/delivery/", import.meta.url);
+const dir = new URL("../../../spec/vectors/delivery/", import.meta.url);
 const vectors = readdirSync(dir)
   .sort()
   .map((name) => JSON.parse(readFileSync(new URL(name, dir), "utf8")));
@@ -194,7 +194,7 @@ test("without the host's zstd, payloads are compressed with gzip and zstd opens 
 
 test("the pure vectors answer through the package as through every host's core", async () => {
   const instance = await Instance.create(await loadModule());
-  const dir = new URL("../../spec/vectors/pure/", import.meta.url);
+  const dir = new URL("../../../spec/vectors/pure/", import.meta.url);
   const names = readdirSync(dir).sort();
   assert.ok(names.length > 0, "no pure vectors");
   // Byte strings as the vectors write them, in base64.

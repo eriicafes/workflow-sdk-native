@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const vectorDir = join(here, "../../spec/vectors/delivery");
+const vectorDir = join(here, "../../../spec/vectors/delivery");
 const vectorCount = readdirSync(vectorDir).length;
 
 const bun = spawnSync("bun", ["--version"]).status === 0;

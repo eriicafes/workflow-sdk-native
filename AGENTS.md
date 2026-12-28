@@ -76,24 +76,24 @@ run of the Workflow SDK's e2e suite check the core from Go.
   `go/protocol` holds the protocol types and their CBOR codec
   (`protocol_gen.go`), generated from the schema by `go/internal/protogen`
   over the CBOR reader and writer in `cbor.go`, without reflection.
-- `js/`: the JavaScript package JavaScript SDKs build on
-  (`@eriicafes/workflow-native`): the wasm module (`js/core.wasm`) and its digest, its
+- `js/`: a pnpm workspace with a folder for each npm package.
+- `js/native/`: the package JavaScript SDKs build on
+  (`@eriicafes/workflow-native`): the wasm module (`core.wasm`) and its digest, its
   loader for each runtime (`module/`, chosen by the `#module` import
   conditions), the protocol's CBOR codec, the protocol types
-  (`protocol.d.ts`), generated from the schema by `js/scripts/typegen.mjs`,
+  (`protocol.d.ts`), generated from the schema by `scripts/typegen.mjs`,
   and the World adapter (`world.mjs`), which answers World calls with a
-  Workflow SDK World, walking the shapes `js/scripts/shapes.mjs` generates.
-  Its tests are in `js/tests/`.
+  Workflow SDK World. Its tests are in `js/native/tests/`.
 - `js/world-remote/`: `@eriicafes/workflow-world-remote`, the Workflow SDK World that
   calls a World Remote server.
-- `js/vercel/`: the Vercel build steps of the native SDKs, exported from
+- `js/native/vercel/`: the Vercel build steps of the native SDKs, exported from
   `@eriicafes/workflow-native` by language: `./vercel/go` holds `withWorkflow` for
   `vercel.ts`, which appends go-workflow's `workflow vercel` build to the
   build command and adds the webhook's rewrite, and `./vercel/rust` the
   same for the Rust SDK, whose build itself is in JavaScript
   (`vercel/rust/index.mjs`): it builds the functions as binaries of a crate
   it writes under the Cargo target directory. `vercel/shared.mjs` holds what
-  both share. Their tests are `js/tests/vercel-*.test.mjs`.
+  both share. Their tests are `js/native/tests/vercel-*.test.mjs`.
 - `e2e/`: the Workflow SDK's e2e suite run against the Rust SDK, a package
   outside the workspace that depends on the published crates and
   `@eriicafes/workflow-world-remote`. `e2e-suite.sh` runs the suite on the SDK's
@@ -102,7 +102,7 @@ run of the Workflow SDK's e2e suite check the core from Go.
   `e2e-conformance.json` lists the fixtures ported and the tests the Rust SDK
   can't express, each with its reason.
 - `scripts/build-wasm.sh` builds the wasm module into `go/core/wasm/`, for
-  size, and `js/`, for speed, where git ignores it; releases add it. JavaScript packages use
+  size, and `js/native/`, for speed, where git ignores it; releases add it. JavaScript packages use
   pnpm.
 - `spec/`: the written protocol. `data-model.md` (the World data),
   `worker-protocol.md` (how a delivery executes), `world-rules.md` (how a
@@ -130,7 +130,7 @@ cargo build -p workflow-sdk-rs-ffi --release
 cbindgen --config crates/ffi/cbindgen.toml --crate workflow-sdk-rs-ffi --output crates/ffi/include/workflow_sdk_rs.h
 scripts/build-wasm.sh
 (cd go && go generate ./... && go vet ./... && go test ./...)
-(cd js && pnpm install && pnpm generate && pnpm check && pnpm test)
+(cd js && pnpm install && pnpm --filter ./native generate && pnpm -r build && pnpm -r check && pnpm -r test)
 (cd spec/vectors/generate && pnpm install && pnpm generate)
 ```
 
@@ -144,7 +144,7 @@ this repository. `HARNESS_WORLD` is `local` or `postgres`, and arguments after
 `run` go to vitest.
 
 CI (`.github/workflows/main.yml`) runs all of these. The JavaScript
-tests in `js/tests/` also run the package in Bun and workerd, and skip a
+tests in `js/native/tests/` also run the package in Bun and workerd, and skip a
 runtime that isn't installed.
 
 The crates and the JavaScript packages share one version. A tag `vX.Y.Z` at

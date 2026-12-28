@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { buildStep, WEBHOOK_REWRITE, withWorkflow } from "../vercel/rust/index.mjs";
 import { cargoManifest, linkedPackages, sdkPackage, source } from "../vercel/rust/cargo.mjs";
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 test("withWorkflow appends the build step and keeps the config", () => {
   const options = { packages: ["orders"], features: ["vercel"], maxDuration: 300 };
@@ -89,7 +89,7 @@ test("the build step builds the functions of the packages' library crates", { sk
   const project = mkdtempSync(join(tmpdir(), "workflow-vercel-rust-"));
   mkdirSync(join(project, "src"));
   mkdirSync(join(project, "node_modules", "@eriicafes"), { recursive: true });
-  symlinkSync(join(repo, "js"), join(project, "node_modules", "@eriicafes", "workflow-native"));
+  symlinkSync(join(repo, "js/native"), join(project, "node_modules", "@eriicafes", "workflow-native"));
   writeFileSync(
     join(project, "Cargo.toml"),
     `[package]\nname = "orders"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nworkflow = { package = "workflow-sdk-rs", path = ${JSON.stringify(join(repo, "crates", "sdk"))} }\nshipping = { path = "shipping" }\n`,

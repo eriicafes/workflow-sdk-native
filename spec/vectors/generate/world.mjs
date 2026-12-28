@@ -1,14 +1,14 @@
 // Generates spec/vectors/world/*.json: World calls and what the Workflow
 // SDK's reference World answers them with. The World is `@workflow/world-sim`'s
 // in-memory store (world-sim/store.ts, copied from vercel/workflow), driven
-// through @eriicafes/workflow-native's World adapter (js/world.mjs), and its answers
+// through @eriicafes/workflow-native's World adapter (js/native/world.mjs), and its answers
 // are written in the protocol's form, as the core reads them
 // (protocol-form.mjs).
 import { writeFileSync, mkdirSync, readdirSync, unlinkSync, readFileSync } from 'node:fs';
 import { SDK, VECTORS } from './paths.mjs';
 import { asSent, inProtocolForm } from './protocol-form.mjs';
 import { createSimStore } from './world-sim/store.ts';
-import { callWorld } from '../../../js/world.mjs';
+import { callWorld } from '../../../js/native/world.mjs';
 
 const worldPkg = await import(`${SDK}/@workflow/world/dist/index.js`);
 const OUT = `${VECTORS}/world`;

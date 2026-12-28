@@ -50,7 +50,7 @@ jobs:
       - name: The tag names the release's version
         run: |
           crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "workflow-sdk-rs-core") | .version')
-          js=$(node -p 'require("./js/package.json").version')
+          js=$(node -p 'require("./js/native/package.json").version')
           test "v$crates" = "$GITHUB_REF_NAME" || { echo "the crates are at $crates, the tag is $GITHUB_REF_NAME"; exit 1; }
           test "v$js" = "$GITHUB_REF_NAME" || { echo "the JavaScript package is at $js, the tag is $GITHUB_REF_NAME"; exit 1; }
           remote=$(node -p 'require("./js/world-remote/package.json").version')
@@ -68,14 +68,12 @@ jobs:
         working-directory: js
         run: |
           pnpm install --frozen-lockfile
-          pnpm check
-          pnpm test
           pnpm -r build
           pnpm -r check
           pnpm -r test
-          cp ../LICENSE .
+          cp ../LICENSE native/
           cp ../LICENSE world-remote/
-          pnpm pack
+          pnpm --dir native pack --pack-destination "$PWD"
           pnpm --dir world-remote pack --pack-destination "$PWD"
       - name: Tag the Go module
         run: |
@@ -115,7 +113,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
-          cp js/core.wasm dist/workflow_sdk_rs.wasm
+          cp js/native/core.wasm dist/workflow_sdk_rs.wasm
           cp js/*.tgz dist/
           cp crates/ffi/include/workflow_sdk_rs.h dist/
           cp spec/schema/protocol.json dist/

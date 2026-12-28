@@ -6,12 +6,13 @@ Cargo.lock.bak
 .DS_Store
 /go/core/wasm/*
 !/go/core/wasm/.gitkeep
-/js/core.wasm
-/js/digest.mjs
+/js/native/core.wasm
+/js/native/digest.mjs
 /js/node_modules
+/js/native/node_modules
 /js/world-remote/node_modules
 /js/world-remote/dist
 /js/*.tgz
-/js/LICENSE
+/js/native/LICENSE
 /js/world-remote/LICENSE
 /spec/vectors/generate/node_modules

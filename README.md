@@ -9,7 +9,7 @@ read in the SDK's web UI, because every language records it the same way.
 
 | Language | SDK |
 | --- | --- |
-| JavaScript | The Workflow SDK, with the core as `@eriicafes/workflow-native` ([`js/`](js/)) |
+| JavaScript | The Workflow SDK, with the core as `@eriicafes/workflow-native` ([`js/native`](js/native/)) |
 | Go | [go-workflow](https://github.com/eriicafes/go-workflow) |
 | Rust | [`workflow-sdk-rs`](crates/sdk/) |
 

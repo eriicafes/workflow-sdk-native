@@ -10,7 +10,7 @@ import { loadModule } from "@eriicafes/workflow-native/module";
 import { callWorld, describeWorld, limits, methods, optimizations, worldError } from "@eriicafes/workflow-native/world";
 import { CreateEventSchema, QueuePayloadSchema } from "@workflow/world";
 
-const vectorDir = new URL("../../spec/vectors/delivery/", import.meta.url);
+const vectorDir = new URL("../../../spec/vectors/delivery/", import.meta.url);
 const vector = (name) => JSON.parse(readFileSync(new URL(`${name}.json`, vectorDir), "utf8"));
 const firstVector = JSON.parse(readFileSync(new URL(readdirSync(vectorDir).sort()[0], vectorDir), "utf8"));
 
