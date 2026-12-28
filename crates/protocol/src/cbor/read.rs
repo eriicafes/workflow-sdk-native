@@ -59,6 +59,23 @@ impl Head {
     }
 }
 
+/// An item: a value without others in it, or the head of a list or map.
+enum Item<'de> {
+    Unsigned(u64),
+    Signed(i64),
+    /// A number below `i64::MIN`.
+    Large(i128),
+    Bytes(&'de [u8]),
+    Chunks(Vec<u8>),
+    Text(&'de str),
+    TextChunks(String),
+    List(Head),
+    Map(Head),
+    Bool(bool),
+    None,
+    Float(f64),
+}
+
 /// An entry of a map: the index of its key among those looked for, and where
 /// it starts and ends.
 type Found = (usize, (usize, usize));
@@ -257,6 +274,42 @@ impl<'de> Reader<'de> {
         Ok(found)
     }
 
+    /// Reads the next item, of a list or map only its head.
+    #[inline(never)]
+    fn item(&mut self) -> Result<Item<'de>, Error> {
+        loop {
+            let initial = self.peek()?;
+            let head = self.head()?;
+            return Ok(match head.major {
+                0 => Item::Unsigned(head.arg),
+                1 => match i64::try_from(head.arg) {
+                    Ok(n) => Item::Signed(-1 - n),
+                    Err(_) => Item::Large(-1 - i128::from(head.arg)),
+                },
+                2 if head.indefinite() => Item::Chunks(self.chunks(2)?),
+                2 => Item::Bytes(self.take(head.arg)?),
+                3 if head.indefinite() => Item::TextChunks(text(&self.chunks(3)?)?.to_owned()),
+                3 => Item::Text(text(self.take(head.arg)?)?),
+                4 => Item::List(head),
+                5 => Item::Map(head),
+                6 => match head.arg {
+                    1 => match self.date()? {
+                        Some(millis) => Item::Signed(millis),
+                        None => continue,
+                    },
+                    _ => continue,
+                },
+                _ => match initial {
+                    0xf4 => Item::Bool(false),
+                    0xf5 => Item::Bool(true),
+                    NULL | UNDEFINED => Item::None,
+                    0xf9..=0xfb => Item::Float(float(&head)),
+                    _ => return Err(unexpected(initial, "item")),
+                },
+            });
+        }
+    }
+
     fn list<V: Visitor<'de>>(&mut self, head: Head, visitor: V) -> Result<V::Value, Error> {
         self.nested(|reader| {
             let mut items = Items::new(reader, &head);
@@ -334,36 +387,19 @@ impl<'de> de::Deserializer<'de> for &mut Reader<'de> {
     type Error = Error;
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        loop {
-            let initial = self.peek()?;
-            let head = self.head()?;
-            return match head.major {
-                0 => visitor.visit_u64(head.arg),
-                1 => match i64::try_from(head.arg) {
-                    Ok(n) => visitor.visit_i64(-1 - n),
-                    Err(_) => visitor.visit_i128(-1 - i128::from(head.arg)),
-                },
-                2 if head.indefinite() => visitor.visit_byte_buf(self.chunks(2)?),
-                2 => visitor.visit_borrowed_bytes(self.take(head.arg)?),
-                3 if head.indefinite() => visitor.visit_str(text(&self.chunks(3)?)?),
-                3 => visitor.visit_borrowed_str(text(self.take(head.arg)?)?),
-                4 => self.list(head, visitor),
-                5 => self.map(head, visitor),
-                6 => match head.arg {
-                    1 => match self.date()? {
-                        Some(millis) => visitor.visit_i64(millis),
-                        None => continue,
-                    },
-                    _ => continue,
-                },
-                _ => match initial {
-                    0xf4 => visitor.visit_bool(false),
-                    0xf5 => visitor.visit_bool(true),
-                    NULL | UNDEFINED => visitor.visit_none(),
-                    0xf9..=0xfb => visitor.visit_f64(float(&head)),
-                    _ => Err(unexpected(initial, "item")),
-                },
-            };
+        match self.item()? {
+            Item::Unsigned(n) => visitor.visit_u64(n),
+            Item::Signed(n) => visitor.visit_i64(n),
+            Item::Large(n) => visitor.visit_i128(n),
+            Item::Bytes(bytes) => visitor.visit_borrowed_bytes(bytes),
+            Item::Chunks(bytes) => visitor.visit_byte_buf(bytes),
+            Item::Text(text) => visitor.visit_borrowed_str(text),
+            Item::TextChunks(text) => visitor.visit_string(text),
+            Item::List(head) => self.list(head, visitor),
+            Item::Map(head) => self.map(head, visitor),
+            Item::Bool(value) => visitor.visit_bool(value),
+            Item::None => visitor.visit_none(),
+            Item::Float(n) => visitor.visit_f64(n),
         }
     }
 

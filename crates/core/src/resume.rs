@@ -174,11 +174,6 @@ impl Tracking {
             "workflow.resume.step_execution",
             self.step_execution.as_str().into(),
         ));
-        Some(
-            attributes
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), value))
-                .collect(),
-        )
+        Some(JsonValue::fields(attributes))
     }
 }

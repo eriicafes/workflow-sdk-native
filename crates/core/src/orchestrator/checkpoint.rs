@@ -1292,7 +1292,7 @@ impl OrchestratorDelivery {
                 // scan through the events the heap consumed.
                 scan: (park && self.retry_warning_threshold() > 0)
                     .then(|| self.retry_scan(fed_through_slot))
-                    .and_then(|scan| scan.to_value()),
+                    .map(|scan| scan.to_value()),
             });
             if persist {
                 self.checkpoint.stored = true;

@@ -175,7 +175,7 @@ pub fn parse_health_check_response(chunks: &[Payload]) -> Option<HealthCheckResu
         .collect();
     let text = String::from_utf8_lossy(&bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let response: Value = match serde_json::from_str(text) {
+    let response: Value = match serde_json::from_slice(text.as_bytes()) {
         Ok(response) => response,
         Err(_) if !text.is_empty() => {
             return Some(HealthCheckResult {

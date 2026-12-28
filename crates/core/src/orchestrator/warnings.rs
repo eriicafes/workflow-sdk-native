@@ -7,11 +7,12 @@
 //! logs it once per process by; and the info records of how the delivery
 //! went.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use serde_json::{Map, Value as Json, json};
+#[cfg(test)]
+use serde_json::json;
 
 use super::OrchestratorDelivery;
+use crate::hash::HashSet;
+use crate::ordered::{Map, sort_by_number};
 use crate::protocol::event::JsonValue;
 use crate::protocol::event::{Event, EventKind, EventType};
 use crate::protocol::sandbox::WorkflowVm;
@@ -278,8 +279,8 @@ impl OrchestratorDelivery {
     /// The steps of each name that failed after using every attempt: the
     /// counts of [`Self::retry_scan`], which only the events of the steps
     /// that failed change.
-    fn retry_exhaustions(&self) -> BTreeMap<String, u32> {
-        let failed: BTreeSet<&str> = self
+    fn retry_exhaustions(&self) -> Map<String, u32> {
+        let failed: HashSet<&str> = self
             .log
             .events
             .of(&[EventType::StepFailed])
@@ -290,7 +291,7 @@ impl OrchestratorDelivery {
             .flat_map(|id| self.log.events.about(id))
             .filter(|(at, _)| *at >= self.log.hydrated)
             .collect();
-        events.sort_unstable_by_key(|(at, _)| *at);
+        sort_by_number(&mut events, |(at, _)| *at as u64);
         self.scan_retries(events.into_iter().map(|(_, event)| event))
             .counts
     }
@@ -366,13 +367,13 @@ pub(crate) fn read_timed_out(
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct RetryScan {
     /// The steps of each name that ran out of retries.
-    pub(crate) counts: BTreeMap<String, u32>,
+    pub(crate) counts: Map<String, u32>,
     /// The steps that retried, with their name when an event carried it.
-    retried: BTreeMap<String, Option<String>>,
+    retried: Map<String, Option<String>>,
     /// The last lifecycle event of each step that retried.
-    last_step_event: BTreeMap<String, String>,
+    last_step_event: Map<String, String>,
     /// The `step_started` events of each open step.
-    starts: BTreeMap<String, StartCounts>,
+    starts: Map<String, StartCounts>,
     /// The highest log position scanned: a continuing scan skips events at
     /// or below it.
     through_slot: Option<u64>,
@@ -385,71 +386,94 @@ struct StartCounts {
     bare: u32,
     /// Starts by the message that owned them. The core's events carry no
     /// owner, so only a scan the SDK carried fills it.
-    by_owner: BTreeMap<String, u32>,
+    by_owner: Map<String, u32>,
+}
+
+fn count(value: &JsonValue) -> Option<u32> {
+    match value {
+        JsonValue::Integer(n) => u32::try_from(*n).ok(),
+        _ => None,
+    }
+}
+
+/// An object of a map's entries.
+fn object<V>(map: &Map<String, V>, value: impl Fn(&V) -> JsonValue) -> JsonValue {
+    let fields = map.iter().map(|(key, v)| (key.as_str(), value(v)));
+    JsonValue::Object(JsonValue::fields(fields.collect()))
+}
+
+/// The entries of an object whose values `read` reads, and none of anything
+/// else.
+fn entries<V>(value: Option<&JsonValue>, read: impl Fn(&JsonValue) -> Option<V>) -> Map<String, V> {
+    let mut map = Map::default();
+    if let Some(JsonValue::Object(entries)) = value {
+        for (key, value) in entries {
+            if let Some(value) = read(value) {
+                map.insert(key.clone(), value);
+            }
+        }
+    }
+    map
 }
 
 impl RetryScan {
     /// The scan as the SDK's parked cache holds it, with each map as an
     /// object.
-    pub(crate) fn to_value(&self) -> Option<JsonValue> {
-        let starts: Map<String, Json> = self
-            .starts
-            .iter()
-            .map(|(id, starts)| {
-                (
-                    id.clone(),
-                    json!({ "bare": starts.bare, "byOwner": starts.by_owner }),
-                )
-            })
-            .collect();
-        let mut scan = json!({
-            "counts": self.counts,
-            "retried": self.retried,
-            "lastStepEvent": self.last_step_event,
-            "starts": starts,
-        });
+    pub(crate) fn to_value(&self) -> JsonValue {
+        let mut scan = vec![
+            ("counts", object(&self.counts, |n| (*n).into())),
+            (
+                "retried",
+                object(&self.retried, |name| {
+                    name.as_deref().map_or(JsonValue::Null, Into::into)
+                }),
+            ),
+            (
+                "lastStepEvent",
+                object(&self.last_step_event, |event| event.as_str().into()),
+            ),
+            (
+                "starts",
+                object(&self.starts, |starts| {
+                    JsonValue::Object(JsonValue::fields(vec![
+                        ("bare", starts.bare.into()),
+                        ("byOwner", object(&starts.by_owner, |n| (*n).into())),
+                    ]))
+                }),
+            ),
+        ];
         if let Some(through) = self.through_slot {
-            scan["throughSlot"] = through.into();
+            scan.push(("throughSlot", through.into()));
         }
-        serde_json::from_value(scan).ok()
+        JsonValue::Object(JsonValue::fields(scan))
     }
 
     /// Reads a scan a parked heap carried; `None` when it isn't one.
     fn from_value(value: &JsonValue) -> Option<Self> {
-        let value = serde_json::to_value(value).ok()?;
-        let object = value.as_object()?;
-        let map = |key: &str| {
-            object
-                .get(key)
-                .and_then(Json::as_object)
-                .into_iter()
-                .flatten()
+        let JsonValue::Object(scan) = value else {
+            return None;
         };
-        let count = |value: &Json| value.as_u64().and_then(|n| u32::try_from(n).ok());
+        let text = |value: &JsonValue| match value {
+            JsonValue::String(text) => Some(text.clone()),
+            _ => None,
+        };
         Some(Self {
-            counts: map("counts")
-                .filter_map(|(name, n)| Some((name.clone(), count(n)?)))
-                .collect(),
-            retried: map("retried")
-                .map(|(id, name)| (id.clone(), name.as_str().map(str::to_owned)))
-                .collect(),
-            last_step_event: map("lastStepEvent")
-                .filter_map(|(id, event)| Some((id.clone(), event.as_str()?.to_owned())))
-                .collect(),
-            starts: map("starts")
-                .map(|(id, starts)| {
-                    let by_owner = starts
-                        .get("byOwner")
-                        .and_then(Json::as_object)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|(owner, n)| Some((owner.clone(), count(n)?)))
-                        .collect();
-                    let bare = starts.get("bare").and_then(count).unwrap_or(0);
-                    (id.clone(), StartCounts { bare, by_owner })
+            counts: entries(scan.get("counts"), count),
+            retried: entries(scan.get("retried"), |name| Some(text(name))),
+            last_step_event: entries(scan.get("lastStepEvent"), text),
+            starts: entries(scan.get("starts"), |starts| {
+                let JsonValue::Object(starts) = starts else {
+                    return Some(StartCounts::default());
+                };
+                Some(StartCounts {
+                    bare: starts.get("bare").and_then(count).unwrap_or(0),
+                    by_owner: entries(starts.get("byOwner"), count),
                 })
-                .collect(),
-            through_slot: object.get("throughSlot").and_then(Json::as_u64),
+            }),
+            through_slot: scan.get("throughSlot").and_then(|slot| match slot {
+                JsonValue::Integer(slot) => u64::try_from(*slot).ok(),
+                _ => None,
+            }),
         })
     }
 
@@ -495,7 +519,7 @@ impl RetryScan {
                         .insert(id.to_owned(), "step_retrying".to_owned());
                 }
                 EventType::StepStarted => {
-                    self.starts.entry(id.to_owned()).or_default().bare += 1;
+                    self.starts.or_default(id.to_owned()).bare += 1;
                     if let Some(known) = self.retried.get_mut(id) {
                         self.last_step_event
                             .insert(id.to_owned(), "step_started".to_owned());
@@ -558,7 +582,7 @@ impl RetryScan {
     /// Counts a failure of `name` on `attempt` when it used every attempt.
     fn count(&mut self, name: String, attempt: u32, max_retries: &impl Fn(&str) -> Option<u32>) {
         if max_retries(&name).is_none_or(|retries| attempt > retries) {
-            *self.counts.entry(name).or_default() += 1;
+            *self.counts.or_default(name) += 1;
         }
     }
 }

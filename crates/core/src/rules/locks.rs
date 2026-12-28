@@ -7,6 +7,7 @@
 //! it ended. A lock tick ([`decide_tick`]) is a decision of no call: the
 //! key's housekeeping alone.
 
+use crate::ordered::sort_by_number;
 use crate::protocol::event::EventKind;
 use crate::protocol::event::{LockAcquiredData, LockCreatedData, LockFailedData};
 use crate::protocol::ids::RunId;
@@ -471,7 +472,7 @@ impl Draft {
             .iter()
             .filter(|(_, entry)| entry.status == EntryStatus::Queued)
             .collect();
-        queued.sort_by_key(|(_, entry)| entry.seq.unwrap_or(0));
+        sort_by_number(&mut queued, |(_, entry)| entry.seq.unwrap_or(0));
         queued.into_iter().map(|(id, _)| id.clone()).collect()
     }
 

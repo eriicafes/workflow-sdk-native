@@ -66,17 +66,14 @@ impl HeldOperation {
 
     fn record(&self) -> JsonValue {
         let mut fields = vec![
-            ("type".to_owned(), self.kind.into()),
-            (
-                "correlationId".to_owned(),
-                self.correlation_id.clone().into(),
-            ),
-            ("hasCreatedEvent".to_owned(), self.has_created_event.into()),
+            ("type", self.kind.into()),
+            ("correlationId", self.correlation_id.clone().into()),
+            ("hasCreatedEvent", self.has_created_event.into()),
         ];
         if let Some(step) = &self.step {
-            fields.push(("stepId".to_owned(), step.clone().into()));
+            fields.push(("stepId", step.clone().into()));
         }
-        JsonValue::Object(fields.into_iter().collect())
+        JsonValue::Object(JsonValue::fields(fields))
     }
 }
 

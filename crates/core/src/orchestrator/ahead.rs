@@ -43,6 +43,7 @@
 //! what it decided.
 
 use crate::hash::HashSet;
+use crate::ordered::sort_by_number;
 use std::collections::VecDeque;
 
 use super::inline::{InlineRun, LogStep, runnable, step_telemetry};
@@ -1081,7 +1082,7 @@ impl OrchestratorDelivery {
             .iter()
             .all(|(event, _)| event.event_id.slot().is_some())
         {
-            landed.sort_by_key(|(event, _)| event.event_id.slot());
+            sort_by_number(&mut landed, |(event, _)| event.event_id.slot().unwrap_or(0));
         }
         if has_more {
             self.reload_log = true;

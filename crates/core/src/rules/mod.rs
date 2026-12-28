@@ -28,9 +28,11 @@ mod tick;
 mod tx;
 mod ulid;
 
-use std::collections::BTreeMap;
 use std::fmt;
 
+use std::collections::BTreeMap;
+
+use crate::ordered::Map;
 use crate::protocol::entities::{HookResumeContext, Run};
 use crate::protocol::event::{EventKind, EventType, JsonValue, NewEvent};
 use crate::protocol::ids::{HookId, RunId, StepId};
@@ -72,7 +74,7 @@ impl std::error::Error for RulesError {}
 pub struct Rules {
     start: RulesStart,
     /// Every record read so far, by its read.
-    cache: BTreeMap<RulesRead, RulesRecord>,
+    cache: Map<RulesRead, RulesRecord>,
     /// Whether the machine has asked for its first round of reads.
     asked: bool,
     /// A batch's progress: the outcomes of the events decided so far and
@@ -107,12 +109,12 @@ struct Batch {
 impl Rules {
     /// Starts deciding a call.
     pub fn start(start: RulesStart) -> Self {
-        Rules::seeded(start, BTreeMap::new())
+        Rules::seeded(start, Map::default())
     }
 
     /// Starts deciding a call from records already known, which the
     /// machine reads as though the World had answered them.
-    pub fn seeded(start: RulesStart, records: BTreeMap<RulesRead, RulesRecord>) -> Self {
+    pub(crate) fn seeded(start: RulesStart, records: Map<RulesRead, RulesRecord>) -> Self {
         let mut rules = Rules {
             start,
             cache: records,
@@ -130,7 +132,7 @@ impl Rules {
     }
 
     /// Every record the machine has read, by its read.
-    pub fn records(&self) -> &BTreeMap<RulesRead, RulesRecord> {
+    pub(crate) fn records(&self) -> &Map<RulesRead, RulesRecord> {
         &self.cache
     }
 
@@ -170,9 +172,9 @@ impl Rules {
         }
         for (read, record) in reads.iter().zip(&answer.answers) {
             if !answers(read, record) {
-                return Err(RulesError(format!(
-                    "the read {read:?} cannot be answered with {record:?}"
-                )));
+                return Err(RulesError(
+                    "a read was answered with a record of another type".into(),
+                ));
             }
         }
         for (read, record) in std::mem::take(reads).into_iter().zip(answer.answers) {
@@ -216,7 +218,7 @@ impl Rules {
 /// call's start.
 #[derive(Clone, Copy)]
 struct Seen<'a> {
-    cache: &'a BTreeMap<RulesRead, RulesRecord>,
+    cache: &'a Map<RulesRead, RulesRecord>,
     start: &'a RulesStart,
 }
 
@@ -697,15 +699,15 @@ pub fn resume_context(run: &Run) -> HookResumeContext {
         workflow_core_version: recorded("workflowCoreVersion"),
         node_version: recorded("nodeVersion"),
         trace_carrier: match run.execution_context.get("traceCarrier") {
-            Some(JsonValue::Object(carrier)) => Some(
-                carrier
-                    .iter()
-                    .filter_map(|(key, value)| match value {
-                        JsonValue::String(value) => Some((key.clone(), value.clone())),
-                        _ => None,
-                    })
-                    .collect(),
-            ),
+            Some(JsonValue::Object(carrier)) => {
+                let mut texts = BTreeMap::new();
+                for (key, value) in carrier {
+                    if let JsonValue::String(value) = value {
+                        texts.insert(key.clone(), value.clone());
+                    }
+                }
+                Some(texts)
+            }
             _ => None,
         },
     }

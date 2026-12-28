@@ -43,6 +43,7 @@ mod ops;
 mod text;
 mod value;
 
+use crate::ordered::sort_by_number;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
@@ -2550,9 +2551,9 @@ impl<'a> Outline<'a> {
             .collect::<Option<Vec<_>>>()?;
         // serde_json's map sorts its keys; the order written is the text's.
         let mut root = root;
-        root.sort_by_key(|(key, _)| {
+        sort_by_number(&mut root, |(key, _)| {
             let quoted = serde_json::to_string(key).unwrap_or_default();
-            find(&text[start..end], quoted.as_bytes()).unwrap_or(usize::MAX)
+            find(&text[start..end], quoted.as_bytes()).map_or(u64::MAX, |at| at as u64)
         });
         Some(Outline { text, spans, root })
     }
@@ -2845,7 +2846,7 @@ fn unwrap_frozen(items: &mut Items) -> Option<Marks> {
     marked.sort_unstable();
     marked.dedup();
     let mut tokens: Vec<(i64, Str)> = tokens.into_iter().collect();
-    tokens.sort_unstable_by_key(|(at, _)| *at);
+    sort_by_number(&mut tokens, |(at, _)| *at as u64);
     Some(Marks {
         targets: marked,
         tokens,

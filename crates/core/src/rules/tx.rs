@@ -12,8 +12,7 @@
 //! point ([`Tx::mark`], [`Tx::rollback`]) by undoing the changes made since,
 //! without copying what it wrote before.
 
-use std::collections::{BTreeMap, BTreeSet};
-
+use crate::ordered::{Map, sort_by_number};
 use crate::protocol::entities::{Hook, Run, Step, Wait};
 use crate::protocol::event::{Event, EventType};
 use crate::protocol::ids::{EventId, HookId, RunId, StepId};
@@ -72,7 +71,7 @@ enum Undo {
     Wait((String, String), Option<Wait>),
     ClearWaits {
         run_id: String,
-        waits: BTreeMap<(String, String), Wait>,
+        waits: Map<(String, String), Wait>,
         order: Vec<Dirty>,
         cleared: bool,
     },
@@ -99,21 +98,21 @@ pub(crate) struct Mark {
 /// from its first write, and in its map with its last value.
 #[derive(Debug, Default)]
 pub(crate) struct Overlay {
-    runs: BTreeMap<String, RunRecord>,
+    runs: Map<String, RunRecord>,
     /// The event count of each run the decision appended to.
-    counts: BTreeMap<String, u64>,
-    steps: BTreeMap<(String, String), Step>,
-    waits: BTreeMap<(String, String), Wait>,
+    counts: Map<String, u64>,
+    steps: Map<(String, String), Step>,
+    waits: Map<(String, String), Wait>,
     /// Runs whose waits were all deleted.
-    cleared_waits: BTreeSet<String>,
-    hooks: BTreeMap<String, Option<Hook>>,
-    tokens: BTreeMap<String, Option<TokenOwner>>,
-    disposals: BTreeMap<String, HookDisposal>,
-    resumes: BTreeMap<(String, String), HookResume>,
-    rejections: BTreeMap<String, StartHookRejection>,
-    lock_keys: BTreeMap<(String, String), LockKeyState>,
-    lock_calls: BTreeMap<(String, String), LockCallRecord>,
-    rate_keys: BTreeMap<String, RateKeyState>,
+    cleared_waits: Map<String, ()>,
+    hooks: Map<String, Option<Hook>>,
+    tokens: Map<String, Option<TokenOwner>>,
+    disposals: Map<String, HookDisposal>,
+    resumes: Map<(String, String), HookResume>,
+    rejections: Map<String, StartHookRejection>,
+    lock_keys: Map<(String, String), LockKeyState>,
+    lock_calls: Map<(String, String), LockCallRecord>,
+    rate_keys: Map<String, RateKeyState>,
     events: Vec<Event>,
     purges: Vec<RulesWrite>,
     order: Vec<Dirty>,
@@ -262,7 +261,7 @@ impl Overlay {
 
 /// One decision's view of the World's records.
 pub(crate) struct Tx<'a> {
-    cache: &'a BTreeMap<RulesRead, RulesRecord>,
+    cache: &'a Map<RulesRead, RulesRecord>,
     overlay: Overlay,
     /// The World's clock.
     pub(crate) now: Timestamp,
@@ -274,7 +273,7 @@ pub(crate) struct Tx<'a> {
 
 impl<'a> Tx<'a> {
     pub(crate) fn new(
-        cache: &'a BTreeMap<RulesRead, RulesRecord>,
+        cache: &'a Map<RulesRead, RulesRecord>,
         overlay: Overlay,
         now: Timestamp,
         limits: &'a RulesLimits,
@@ -570,7 +569,7 @@ impl<'a> Tx<'a> {
                 events.push(event.clone());
             }
         }
-        events.sort_by_key(|event| event.event_id.slot());
+        sort_by_number(&mut events, |event| event.event_id.slot().unwrap_or(0));
         Ok(events)
     }
 
@@ -610,7 +609,7 @@ impl<'a> Tx<'a> {
         {
             return Ok(Some(wait.clone()));
         }
-        if self.overlay.cleared_waits.contains(run_id) {
+        if self.overlay.cleared_waits.contains_key(run_id) {
             return Ok(None);
         }
         Ok(
@@ -644,7 +643,7 @@ impl<'a> Tx<'a> {
         overlay
             .order
             .retain(|dirty| !matches!(dirty, Dirty::Wait(run, _) if run == run_id));
-        let first = overlay.cleared_waits.insert(run_id.into());
+        let first = overlay.cleared_waits.insert(run_id.into(), ()).is_none();
         let undo = Undo::ClearWaits {
             run_id: run_id.into(),
             waits,
@@ -916,7 +915,7 @@ impl<'a> Tx<'a> {
             RulesRecord::LockCalls { calls } => calls.clone(),
             _ => Vec::new(),
         };
-        for ((run, correlation_id), written) in &self.overlay.lock_calls {
+        for ((run, correlation_id), written) in self.overlay.lock_calls.iter() {
             if run != run_id {
                 continue;
             }
@@ -928,8 +927,11 @@ impl<'a> Tx<'a> {
                 None => calls.push(written.clone()),
             }
         }
-        calls.sort_by(|a, b| a.correlation_id.cmp(&b.correlation_id));
-        Ok(calls)
+        let calls: Map<String, LockCallRecord> = calls
+            .into_iter()
+            .map(|call| (call.correlation_id.clone(), call))
+            .collect();
+        Ok(calls.into_iter().map(|(_, call)| call).collect())
     }
 
     pub(crate) fn put_lock_call(&mut self, call: LockCallRecord) {
@@ -1005,7 +1007,7 @@ fn written<T>(value: Option<T>) -> T {
 
 /// Puts back the value a key held before a change: removes the key when it
 /// held none.
-fn restore<K: Ord, V>(map: &mut BTreeMap<K, V>, key: K, old: Option<V>) {
+fn restore<K: Ord, V>(map: &mut Map<K, V>, key: K, old: Option<V>) {
     match old {
         Some(value) => {
             map.insert(key, value);

@@ -28,6 +28,18 @@ pub enum Value {
     Object(BTreeMap<String, Value>),
 }
 
+impl Value {
+    /// Returns the fields of an object, each inserted on its own, which is
+    /// less code than collecting them.
+    pub fn fields<K: Into<String>>(fields: Vec<(K, Value)>) -> BTreeMap<String, Value> {
+        let mut object = BTreeMap::new();
+        for (name, value) in fields {
+            object.insert(name.into(), value);
+        }
+        object
+    }
+}
+
 impl<'de> Deserialize<'de> for Value {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct ValueVisitor;

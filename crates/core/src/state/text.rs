@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use super::StateError;
+use crate::ordered::sort_by_number;
 
 /// A string as UTF-16 code units.
 pub(crate) type Str = Arc<[u16]>;
@@ -195,7 +196,7 @@ fn item(value: Json) -> Result<Item, StateError> {
                         .ok_or_else(|| StateError::invalid("a sparse array's value"))?;
                     slots.push((index as u32, as_ref(&value)?));
                 }
-                slots.sort_by_key(|(index, _)| *index);
+                sort_by_number(&mut slots, |(index, _)| u64::from(*index));
                 slots.dedup_by_key(|(index, _)| *index);
                 Item::Array { len, slots }
             }
@@ -291,7 +292,9 @@ pub(crate) fn js_order<V>(entries: Vec<(Str, V)>) -> Vec<(Str, V)> {
     }
     if unique.iter().any(|(k, _)| array_index(k).is_some()) {
         // Stable: the other keys keep the order they were set in.
-        unique.sort_by_key(|(k, _)| array_index(k).map_or(u64::MAX, u64::from));
+        sort_by_number(&mut unique, |(k, _)| {
+            array_index(k).map_or(u64::MAX, u64::from)
+        });
     }
     unique
 }

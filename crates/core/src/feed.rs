@@ -26,7 +26,7 @@
 //! SDK's "Event log read timed out" warning.
 
 use crate::hash::HashSet;
-use std::collections::BTreeMap;
+use crate::ordered::Map;
 
 use crate::orchestrator::warnings::read_timed_out;
 use crate::protocol::client::{Pagination, ResolveData};
@@ -75,7 +75,7 @@ struct LiveFeed {
     live: bool,
     next_slot: u64,
     cursor: Option<String>,
-    pending: BTreeMap<u64, PushedEvent>,
+    pending: Map<u64, PushedEvent>,
     /// The interval of the next poll.
     current: i64,
     /// The poll's timer, while one is armed.
@@ -209,7 +209,7 @@ impl LogWatch {
             live: push,
             next_slot: after_slot + 1,
             cursor: (after_slot > 0).then(|| EventId::for_slot(after_slot).0),
-            pending: BTreeMap::new(),
+            pending: Map::default(),
             current: if push {
                 self.feed_poll_interval
             } else {

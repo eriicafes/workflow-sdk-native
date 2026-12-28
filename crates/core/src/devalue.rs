@@ -130,7 +130,7 @@ impl Spliceable {
         let Some(Node::Leaf(text)) = item(items, *text) else {
             return None;
         };
-        serde_json::from_str(text).ok()
+        serde_json::from_slice(text.as_bytes()).ok()
     }
 
     /// Appends the value's items to `items` as devalue flattens a value
@@ -384,7 +384,7 @@ fn object_key(items: &[Node], object: i64, key: &str) -> Option<i64> {
 /// The string at an index.
 fn string_at(items: &[Node], index: i64) -> Option<String> {
     match item(items, index)? {
-        Node::Leaf(leaf) if leaf.starts_with('"') => serde_json::from_str(leaf).ok(),
+        Node::Leaf(leaf) if leaf.starts_with('"') => serde_json::from_slice(leaf.as_bytes()).ok(),
         _ => None,
     }
 }

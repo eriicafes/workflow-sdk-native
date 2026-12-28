@@ -25,10 +25,9 @@
 //!
 //! `spec/world-rules.md` describes the session.
 
-use std::collections::BTreeMap;
-
 use sha2::{Digest, Sha256};
 
+use crate::ordered::Map;
 use crate::protocol::entities::Run;
 use crate::protocol::event::{Event, EventKind, EventType};
 use crate::protocol::ids::RunId;
@@ -81,7 +80,7 @@ pub(crate) struct Answered {
 /// decide from without reading them again.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Committed {
-    pub(crate) records: BTreeMap<RulesRead, RulesRecord>,
+    pub(crate) records: Map<RulesRead, RulesRecord>,
 }
 
 /// One call decided on a Store.
@@ -92,7 +91,7 @@ pub(crate) struct StoreCall {
     call: RulesCall,
     /// Records known before the first read, with the conditions that hold
     /// them.
-    seed: BTreeMap<RulesRead, RulesRecord>,
+    seed: Map<RulesRead, RulesRecord>,
     conditions: Vec<StoreCondition>,
     conflicts: u32,
     stage: Stage,
@@ -172,7 +171,7 @@ impl StoreCall {
                     .collect();
                 (seed.records.clone(), conditions)
             }
-            _ => (BTreeMap::new(), Vec::new()),
+            _ => (Map::default(), Vec::new()),
         };
         let mut session = StoreCall {
             caller,
@@ -313,14 +312,14 @@ impl StoreCall {
                 self.decide(call);
                 Ok(())
             }
-            (stage, answer) => {
+            (stage, _) => {
                 let asked = match &stage {
                     Stage::Commit { .. } => "a commit",
                     Stage::Done(_) => "nothing",
                     _ => "records",
                 };
                 self.stage = stage;
-                Err(format!("{answer:?} does not answer {asked}"))
+                Err(format!("the Store answered {asked} with something else"))
             }
         }
     }
@@ -801,7 +800,7 @@ impl StoreCall {
     fn name_lock_tick(
         &self,
         call: &RulesCall,
-        records: &BTreeMap<RulesRead, RulesRecord>,
+        records: &Map<RulesRead, RulesRecord>,
         writes: &mut Vec<RulesWrite>,
     ) -> Option<LockTickRef> {
         let RulesCall::EventsCreate(input) = call else {
@@ -873,10 +872,7 @@ fn call_run(call: &RulesCall) -> Option<&RunId> {
 }
 
 /// The record of a run the rules read.
-fn run_of<'a>(
-    records: &'a BTreeMap<RulesRead, RulesRecord>,
-    run_id: &RunId,
-) -> Option<&'a RunRecord> {
+fn run_of<'a>(records: &'a Map<RulesRead, RulesRecord>, run_id: &RunId) -> Option<&'a RunRecord> {
     let read = |read: RulesRead| match records.get(&read) {
         Some(RulesRecord::Run { record }) => Some(record.as_ref()),
         _ => None,
@@ -895,11 +891,11 @@ fn run_of<'a>(
 /// what they read, with its writes applied. `None` when it wrote something
 /// those records cannot follow, such as a purge.
 fn left(
-    records: &BTreeMap<RulesRead, RulesRecord>,
+    records: &Map<RulesRead, RulesRecord>,
     events: &[Event],
     writes: &[RulesWrite],
 ) -> Option<Committed> {
-    let mut left: BTreeMap<RulesRead, RulesRecord> = records
+    let mut left: Map<RulesRead, RulesRecord> = records
         .iter()
         .filter(|(read, _)| matches!(read, RulesRead::Run { .. } | RulesRead::Step { .. }))
         .map(|(read, record)| (read.clone(), record.clone()))
@@ -953,7 +949,7 @@ fn left(
 }
 
 fn left_has_run(
-    records: &BTreeMap<RulesRead, RulesRecord>,
+    records: &Map<RulesRead, RulesRecord>,
     writes: &[RulesWrite],
     run_id: &RunId,
 ) -> bool {

@@ -11,6 +11,7 @@
 use self::events::Events;
 use crate::delivery::Start;
 use crate::hash::{HashMap, HashSet};
+use crate::ordered::sort_by_number;
 use crate::protocol::pure::Codec;
 use crate::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
 use std::collections::{BTreeMap, VecDeque};
@@ -4524,7 +4525,7 @@ impl Log {
                 .iter()
                 .any(|known| known.event_id == event.event_id)
         });
-        events.sort_by_key(|event| event.event_id.slot().unwrap_or(0));
+        sort_by_number(&mut events, |event| event.event_id.slot().unwrap_or(0));
         let count = events.len();
         let rest = self.events.split_off(self.hydrated);
         let mut prefix = self.events.split_off(0);

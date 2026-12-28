@@ -5,15 +5,15 @@
 //! QuickJS orchestrator has it (`settleConflictedSteps`).
 
 use super::*;
-use std::collections::BTreeMap;
+use crate::ordered::Map;
 
 /// The refused creations whose steps have no message yet.
 #[derive(Default)]
 pub(super) struct Conflicts {
     /// The steps refused since the last read, by ID, with their names.
-    refused: BTreeMap<String, String>,
+    refused: Map<String, String>,
     /// Those a read did not find.
-    open: BTreeMap<String, String>,
+    open: Map<String, String>,
     /// Those the pass's own read did not find, whose messages wait for the
     /// next pass or the delivery's end.
     missed: HashSet<String>,

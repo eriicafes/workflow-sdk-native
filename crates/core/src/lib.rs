@@ -29,6 +29,7 @@ mod hash;
 pub mod health;
 mod lock_tick;
 pub mod orchestrator;
+mod ordered;
 pub mod pure;
 mod resend;
 mod resume;
