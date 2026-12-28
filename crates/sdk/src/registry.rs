@@ -82,7 +82,6 @@ pub static WORKFLOWS: [WorkflowEntry];
 pub static STEPS: [StepEntry];
 
 /// The workflows and steps a World executes, an [`Executor`](crate::worlds::Executor).
-#[derive(Default)]
 pub struct Registry {
     workflows: BTreeMap<&'static str, &'static WorkflowEntry>,
     steps: BTreeMap<&'static str, &'static StepEntry>,
@@ -100,7 +99,11 @@ impl Registry {
         if cfg!(feature = "client") {
             panic!("Registry::new is unavailable in a build with the `client` feature");
         }
-        let mut registry = Self::default();
+        let mut registry = Self {
+            workflows: BTreeMap::new(),
+            steps: BTreeMap::new(),
+            limits: Limits::default(),
+        };
         for entry in crate::builtin_steps::BUILTIN_STEPS.iter() {
             registry.add_step(entry);
         }
@@ -205,5 +208,23 @@ impl Registry {
         {
             panic!("two steps are registered as {:?}", entry.name);
         }
+    }
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(all(test, not(feature = "client")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_registry_has_the_built_in_steps() {
+        let steps: Vec<_> = Registry::default().step_names().collect();
+        assert!(!steps.is_empty());
+        assert_eq!(steps, Registry::new().step_names().collect::<Vec<_>>());
     }
 }
