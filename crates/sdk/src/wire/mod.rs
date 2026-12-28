@@ -83,7 +83,7 @@ pub(crate) fn incoming(value: Value, key: Option<&str>) -> Value {
             let nanos = i128::from(nanos);
             int(((nanos + NANOS_PER_MILLI - 1).div_euclid(NANOS_PER_MILLI)) as i64)
         }
-        // JavaScript's CBOR encoders write a whole number as an integer.
+        // The SDK's CBOR encoders write a whole number as an integer.
         Value::Integer(number) if key.is_some_and(is_float_key) => {
             Value::Float(i128::from(number) as f64)
         }

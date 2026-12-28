@@ -10,7 +10,7 @@ import (
 )
 
 // Each pure vector's call, made through the embedded core, answers with the
-// vector's reply, as the Rust and JavaScript hosts' cores answer. A wrapped
+// vector's reply, as the other hosts' cores answer. A wrapped
 // payload's compressed bytes are its codec's implementation's, so a payload
 // is compared by its format and the value it opens to.
 func TestPureVectors(t *testing.T) {

@@ -25,8 +25,7 @@ const maxNestedLevels = 512
 // DevaluePrefix is the prefix of an EncodedValue's devalue text.
 const DevaluePrefix = "devl"
 
-// FrozenTag is the devalue type an SDK wraps a value in to mark it frozen,
-// as a JavaScript workflow freezes one with Object.freeze or immer:
+// FrozenTag is the devalue type an SDK wraps a value in to mark it frozen:
 // ["Frozen", index], in a step's input and a step's output. The core
 // writes a frozen value, and everything it holds, as a state reference to
 // the versions the run's log holds, as the Workflow SDK writes frozen

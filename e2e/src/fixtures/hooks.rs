@@ -106,7 +106,7 @@ async fn hookDisposeTestWorkflow(token: String, custom_data: String) -> Result<V
 }
 
 /// What the `getConflict` fixtures return. A struct, since a missing owner
-/// must read as JavaScript's null, which `None` is written as and a
+/// must read as null, which `None` is written as and a
 /// `serde_json` null is not.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

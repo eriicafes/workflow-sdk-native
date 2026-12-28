@@ -442,7 +442,7 @@ fn reference_index(raw: &Json) -> Result<i64, Error> {
     }
 }
 
-/// Writes a number as JavaScript's `String(number)` does.
+/// Writes a number as devalue does.
 fn js_number(value: f64) -> String {
     let magnitude = value.abs();
     if magnitude != 0.0 && !(1e-6..1e21).contains(&magnitude) {

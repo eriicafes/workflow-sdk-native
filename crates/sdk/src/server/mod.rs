@@ -3,7 +3,7 @@
 //! another process.
 //!
 //! [`handler`] turns any [`World`] into the RPC, stream reads and the stream
-//! socket, so the Workflow SDK's web UI and CLI, a JavaScript app with
+//! socket, so the Workflow SDK's web UI and CLI, an app with
 //! `@eriicafes/workflow-world-remote`, and a
 //! [`RemoteWorld`](crate::worlds::remote::RemoteWorld) use it as their own.
 //! [`webhooks`] serves webhook requests at the Workflow SDK's app route, and

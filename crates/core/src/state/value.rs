@@ -33,7 +33,7 @@ pub(crate) enum Value {
     Primitive(Primitive),
     /// An array; `None` is a hole.
     Array(Arc<[Option<Id>]>),
-    /// A plain object, in JavaScript's key order.
+    /// A plain object, its array-index keys first.
     Object {
         null_proto: bool,
         entries: Arc<[(Str, Id)]>,
@@ -98,8 +98,7 @@ pub(crate) struct Arena {
     facts: Vec<Facts>,
     json: Vec<Option<Json>>,
     contents: Vec<Cid>,
-    /// Frozen, as `Object.freeze` leaves an object; freezing can't be
-    /// undone.
+    /// Frozen; freezing can't be undone.
     frozen: Vec<bool>,
     /// Found to hold only frozen state, as the Workflow SDK's
     /// `isFrozenState` caches what it found.

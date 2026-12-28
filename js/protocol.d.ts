@@ -1747,7 +1747,7 @@ export type CommandReply = {
 } | {
   type: "rejected";
   /**
-   * Why, as the Workflow SDK words it, with its JavaScript API names.
+   * Why, as the Workflow SDK words it, with its own API names.
    */
   message: string;
   /**
@@ -1996,8 +1996,7 @@ export type DeliveryStart = {
    * handed. The core then hands it each object of a value it rebuilds
    * from the run's state records wrapped as `["Frozen", index, token]`
    * ([`FROZEN_TAG`]), and the host wraps the object with the same token
-   * when it passes it on, so the core knows it for the same object, as a
-   * JavaScript workflow passes on the object it got back from a step.
+   * when it passes it on, so the core knows it for the same object.
    */
   frozenIdentity?: boolean;
   /**

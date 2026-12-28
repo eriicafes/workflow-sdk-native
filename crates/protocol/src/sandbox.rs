@@ -17,8 +17,8 @@ use crate::time::Timestamp;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum WorkflowVm {
-    /// The SDK's default engine, `node:vm` in JavaScript: the language's
-    /// own runtime, which takes jobs and sends commands
+    /// The SDK's default engine: the language's own
+    /// runtime, which takes jobs and sends commands
     /// ([`Action::Replay`](crate::worker::Action::Replay)).
     #[default]
     Node,

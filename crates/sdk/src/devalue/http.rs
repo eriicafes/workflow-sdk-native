@@ -6,7 +6,7 @@ use serde::ser::{Serialize, SerializeStruct, Serializer};
 use super::types::{deserialize_typed, token};
 use super::{Headers, Value};
 
-/// A JavaScript `Request`, as the Workflow SDK reduces one: a webhook's
+/// A `Request`, as the Workflow SDK reduces one: a webhook's
 /// payload, or a request a workflow passes to a step.
 ///
 /// Its body is a `ReadableStream` reference, `null` when it has none; the
@@ -23,7 +23,7 @@ pub struct Request {
     pub headers: Headers,
     /// The body's `ReadableStream`, or `None` for no body.
     pub body: Option<Value>,
-    /// The body's duplex mode; JavaScript's requests are `half`.
+    /// The body's duplex mode; the Workflow SDK's requests are `half`.
     pub duplex: String,
     /// The `WritableStream` a webhook's response is written to, when the
     /// request is a webhook's.
@@ -107,7 +107,7 @@ impl<'de> Deserialize<'de> for Request {
     }
 }
 
-/// A JavaScript `Response`, as the Workflow SDK reduces one.
+/// A `Response`, as the Workflow SDK reduces one.
 ///
 /// Its body is a `ReadableStream` reference, `null` when it has none.
 #[derive(Clone, Debug, PartialEq)]

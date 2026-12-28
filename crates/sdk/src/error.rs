@@ -115,7 +115,7 @@ impl RetryableError {
 }
 
 impl Error {
-    /// Returns an error with a message, recorded as a JavaScript `Error`.
+    /// Returns an error with a message, recorded as an `Error`.
     pub fn new(message: impl Into<String>) -> Self {
         Error::named("Error", message)
     }

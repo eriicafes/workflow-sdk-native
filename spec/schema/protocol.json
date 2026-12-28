@@ -3770,7 +3770,7 @@
             },
             "message": {
               "type": "string",
-              "description": "Why, as the Workflow SDK words it, with its JavaScript API names."
+              "description": "Why, as the Workflow SDK words it, with its own API names."
             },
             "name": {
               "$ref": "#/$defs/ErrorClass",
@@ -4182,7 +4182,7 @@
         },
         "frozenIdentity": {
           "type": "boolean",
-          "description": "Reports that the host keeps the identity of the frozen values it is\nhanded. The core then hands it each object of a value it rebuilds\nfrom the run's state records wrapped as `[\"Frozen\", index, token]`\n([`FROZEN_TAG`]), and the host wraps the object with the same token\nwhen it passes it on, so the core knows it for the same object, as a\nJavaScript workflow passes on the object it got back from a step."
+          "description": "Reports that the host keeps the identity of the frozen values it is\nhanded. The core then hands it each object of a value it rebuilds\nfrom the run's state records wrapped as `[\"Frozen\", index, token]`\n([`FROZEN_TAG`]), and the host wraps the object with the same token\nwhen it passes it on, so the core knows it for the same object."
         },
         "awaitsRuns": {
           "type": "boolean",
@@ -14335,7 +14335,7 @@
         {
           "type": "string",
           "const": "node",
-          "description": "The SDK's default engine, `node:vm` in JavaScript: the language's\nown runtime, which takes jobs and sends commands\n([`Action::Replay`](crate::worker::Action::Replay))."
+          "description": "The SDK's default engine: the language's own\nruntime, which takes jobs and sends commands\n([`Action::Replay`](crate::worker::Action::Replay))."
         },
         {
           "type": "string",

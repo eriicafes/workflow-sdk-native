@@ -1495,7 +1495,7 @@ type CommandReplyAttributesScheduled struct {
 }
 
 type CommandReplyRejected struct {
-	// Why, as the Workflow SDK words it, with its JavaScript API names.
+	// Why, as the Workflow SDK words it, with its own API names.
 	Message string `cbor:"message"`
 	// The class of the error the SDK throws.
 	Name ErrorClass `cbor:"name"`
@@ -1665,8 +1665,7 @@ type DeliveryStart struct {
 	// handed. The core then hands it each object of a value it rebuilds
 	// from the run's state records wrapped as `["Frozen", index, token]`
 	// (FROZEN_TAG), and the host wraps the object with the same token
-	// when it passes it on, so the core knows it for the same object, as a
-	// JavaScript workflow passes on the object it got back from a step.
+	// when it passes it on, so the core knows it for the same object.
 	FrozenIdentity bool `cbor:"frozenIdentity,omitempty"`
 	// Execution limits; defaults apply to unset fields.
 	Limits *Limits `cbor:"limits,omitempty"`
@@ -5482,8 +5481,8 @@ type WorkflowInvokePayload struct {
 type WorkflowVm string
 
 const (
-	// The SDK's default engine, `node:vm` in JavaScript: the language's
-	// own runtime, which takes jobs and sends commands
+	// The SDK's default engine: the language's own
+	// runtime, which takes jobs and sends commands
 	// (Action::Replay(crate::worker::Action::Replay)).
 	WorkflowVmNode WorkflowVm = "node"
 	// The SDK's QuickJS VM, a sandboxed engine

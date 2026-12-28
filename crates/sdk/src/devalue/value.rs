@@ -8,11 +8,11 @@ use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 use super::Error;
 use super::node::{self, Node};
 
-/// Any value devalue holds: JavaScript's primitives, arrays and objects,
+/// Any value devalue holds: primitives, arrays and objects,
 /// and reduced types such as a `Date`, an `Error` or a class instance,
 /// with their type.
 ///
-/// A `Value` reads whatever a JavaScript workflow or step wrote, keeping
+/// A `Value` reads whatever a workflow or step wrote, keeping
 /// each reduced value's type, and writes back exactly what it holds. A
 /// Map is [`Value::Typed`] `"Map"` of an array of `[key, value]` arrays,
 /// a Set `"Set"` of an array, a BigInt `"BigInt"` of its digits, and

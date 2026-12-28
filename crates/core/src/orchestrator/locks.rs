@@ -46,7 +46,8 @@ const MAX_RATE_PERIOD_MS: u64 = 24 * 60 * 60 * 1000;
 /// Lease bounds of a lock call.
 const MIN_LOCK_LEASE_MS: u64 = 60_000;
 const MAX_LOCK_LEASE_MS: u64 = 24 * 60 * 60_000;
-/// JavaScript's largest safe integer, which the SDK's checks bound counts by.
+/// 2^53 - 1: an `f64` holds every integer up to it exactly. The
+/// SDK's checks bound counts by it.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 /// The finest step of a lock call's timer grid, and the most it doubles.
 const LOCK_TIMER_GRID: i64 = 60_000;

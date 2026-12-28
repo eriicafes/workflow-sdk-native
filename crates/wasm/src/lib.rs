@@ -1,5 +1,5 @@
-//! WebAssembly build of the Workflow SDK native core, for JavaScript runtimes
-//! and for Go through wazero.
+//! WebAssembly build of the Workflow SDK native core, for hosts that
+//! run WebAssembly, and for Go through wazero.
 //!
 //! The module exports the C ABI of `workflow-sdk-rs-ffi` over linear memory,
 //! plus `wdk_alloc` and `wdk_free`, so a host can place its input in the

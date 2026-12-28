@@ -51,7 +51,7 @@ pub(crate) fn resolve(
     }
 }
 
-/// A value as a JavaScript template literal writes it.
+/// A value as the Workflow SDK's messages write it.
 pub(super) fn template_string(value: &JsonValue) -> String {
     match value {
         JsonValue::Null => "null".to_owned(),

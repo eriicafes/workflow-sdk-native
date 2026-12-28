@@ -68,8 +68,8 @@ async fn longStep(signal: AbortSignal, ready_hook_token: Option<String>) -> Resu
 #[derive(Serialize, Deserialize)]
 struct SignalState {
     aborted: bool,
-    /// The message of the reason, which is an error in Rust. JavaScript's
-    /// string reasons read as errors with the string for a message.
+    /// The message of the reason, which is an error in Rust. The
+    /// suite's string reasons read as errors with the string for a message.
     reason: Option<String>,
 }
 

@@ -5,8 +5,7 @@
 //! A step's output and a step input's arguments may hold tracked values:
 //! plain objects and arrays holding only primitives, `Date`s, `Map`s,
 //! `Set`s, byte views, `ArrayBuffer`s and more such values, that are deeply
-//! frozen. A JavaScript workflow freezes a value with `Object.freeze` or
-//! immer; an SDK in another language marks it with devalue's [`FROZEN_TAG`]
+//! frozen. An SDK marks a frozen value with devalue's [`FROZEN_TAG`]
 //! type, which the core removes before it writes the payload. A tracked value
 //! is written as one of three records under devalue's `StateRefV1` tag: a
 //! `ref` to a version this context knows, a `patch` holding only its
@@ -135,8 +134,8 @@ impl fmt::Display for StateError {
 
 impl std::error::Error for StateError {}
 
-/// The devalue type an SDK wraps a value in to mark it frozen, as a
-/// JavaScript workflow freezes one: `["Frozen", index]`, or
+/// The devalue type an SDK wraps a value in to mark it frozen:
+/// `["Frozen", index]`, or
 /// `["Frozen", index, token]` for an object the core handed the host with
 /// that token. The core tracks the value and everything it holds, and
 /// writes the payload without the type.
@@ -1289,7 +1288,7 @@ struct Tentative {
     nodes: HashSet<Id>,
 }
 
-/// devalue's `stringify`, over a payload as JavaScript would hold it, with
+/// devalue's `stringify`, over a payload's values, with
 /// the Workflow SDK's state reducer.
 struct Emit<'a, 'b> {
     items: &'a Items,

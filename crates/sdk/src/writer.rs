@@ -255,7 +255,7 @@ impl<T> Run<T> {
 /// A handle of a run's stream that steps write, as the Workflow SDK's
 /// `WritableStream` passes between workflow code and steps: it holds the
 /// stream's name and the run that owns it, and serializes as the SDK's
-/// `WritableStream` value, so JavaScript steps write it too.
+/// `WritableStream` value, so the SDK's steps write it too.
 ///
 /// Get one with [`get_writable`] in workflow code or [`Run::get_writable`]
 /// elsewhere, pass it to a step, and write it there with

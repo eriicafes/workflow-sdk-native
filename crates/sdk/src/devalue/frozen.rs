@@ -13,8 +13,7 @@ use serde::ser::{Serialize, Serializer};
 
 use super::types::token;
 
-/// A value the workflow freezes, as a JavaScript workflow freezes one with
-/// `Object.freeze` or immer: the state it passes from step to step.
+/// A value the workflow freezes: the state it passes from step to step.
 ///
 /// A frozen step argument or step result is stored as the Workflow SDK
 /// stores frozen values: as a reference to a version the run's log already
@@ -42,7 +41,7 @@ use super::types::token;
 /// written as the value itself. Reading a frozen value reads the value
 /// itself, so a step can take as `Frozen<T>` a value written as `T`.
 ///
-/// A frozen value has an identity, as a JavaScript object has: a clone is
+/// A frozen value has an identity: a clone is
 /// the same frozen value, and a value frozen with [`Frozen::new`] is a new
 /// one, however equal. The native core knows a frozen value a step returned
 /// or took for the version it was read as when it is passed on, as the

@@ -63,7 +63,7 @@ pub fn decode(doc: &str) -> Result<Value, serde_json::Error> {
     Ok(value)
 }
 
-/// Formats milliseconds since the epoch as JavaScript's `toISOString` does.
+/// Formats milliseconds since the epoch as the Workflow SDK writes a time.
 pub fn iso(millis: i64) -> String {
     let days = millis.div_euclid(86_400_000);
     let rest = millis.rem_euclid(86_400_000);

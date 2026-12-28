@@ -289,8 +289,7 @@ impl<'de> de::Deserializer<'de> for Node {
             return value.deserialize_tuple(len, visitor);
         }
         match self {
-            // Missing trailing items read as undefined, as JavaScript reads
-            // arguments a caller left out.
+            // Missing trailing items read as undefined.
             Node::Array(items) => visitor.visit_seq(SeqAccess::new(items, Some(len))),
             other => Err(mismatch(&other, "an array")),
         }

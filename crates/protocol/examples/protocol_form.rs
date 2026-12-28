@@ -7,7 +7,7 @@
 //!   reads it.
 //! - `{"call": call}`, a World call in the protocol's JSON, is written as
 //!   `{"cbor": hex}`, the CBOR the core sends it in, whose times a host's
-//!   CBOR decoder reads as its own times (JavaScript `Date`s).
+//!   CBOR decoder reads as its own times (`Date`s).
 //!
 //! The vector generators use it to play the World vectors' calls and write
 //! their answers:

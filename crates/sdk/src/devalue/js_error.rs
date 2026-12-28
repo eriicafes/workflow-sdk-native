@@ -1,4 +1,4 @@
-//! [`JsError`], a JavaScript `Error` as the Workflow SDK reduces it.
+//! [`JsError`], an `Error` as the Workflow SDK reduces it.
 
 use std::fmt;
 
@@ -8,7 +8,7 @@ use serde::ser::{Serialize, SerializeMap, Serializer};
 use super::{Undefined, Value};
 
 /// The error types the Workflow SDK reduces under their own name, with no
-/// `name` property: JavaScript's built-in `Error` subclasses and the SDK's
+/// `name` property: the built-in `Error` subclasses and the SDK's
 /// own errors. Any other error is reduced as an `Error` with its name.
 pub const ERROR_TYPES: &[&str] = &[
     "AggregateError",
@@ -32,7 +32,7 @@ pub const ERROR_TYPES: &[&str] = &[
     "StreamError",
 ];
 
-/// A JavaScript `Error`, of any of the types the Workflow SDK serializes:
+/// An `Error`, of any of the types the Workflow SDK serializes:
 /// `Error`, its built-in subclasses such as `TypeError`, `DOMException`,
 /// and the SDK's own errors such as `FatalError` and `RetryableError`.
 ///
@@ -192,7 +192,7 @@ fn kind_of(value: &Value) -> String {
 }
 
 impl fmt::Display for JsError {
-    /// Writes the error as JavaScript's `Error.prototype.toString` does.
+    /// Writes the error as `name: message`, or the one that isn't empty.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (self.name.is_empty(), self.message.is_empty()) {
             (_, true) => f.write_str(&self.name),

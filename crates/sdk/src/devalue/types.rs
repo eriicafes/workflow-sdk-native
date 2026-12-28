@@ -1,4 +1,4 @@
-//! JavaScript's built-in types as the Workflow SDK reduces them: Date, Set,
+//! devalue's types as the Workflow SDK reduces them: Date, Set,
 //! Map, URL, URLSearchParams, Headers, RegExp, BigInt, ArrayBuffer and the
 //! typed arrays.
 
@@ -82,11 +82,11 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Inner<T> {
 
 // ---- Date ----
 
-/// The largest distance from the epoch a JavaScript `Date` holds, in
+/// The largest distance from the epoch a `Date` holds, in
 /// milliseconds: 100,000,000 days.
 const MAX_DATE_MILLIS: i64 = 8_640_000_000_000_000;
 
-/// A JavaScript `Date`: milliseconds since the Unix epoch, or an invalid
+/// A `Date`: milliseconds since the Unix epoch, or an invalid
 /// date.
 ///
 /// It is written as the Workflow SDK writes a Date, as `toISOString` text,
@@ -97,7 +97,7 @@ pub struct Date(Option<i64>);
 
 impl Date {
     /// Returns the date a number of milliseconds after the epoch; one out
-    /// of JavaScript's range is invalid.
+    /// of a `Date`'s range is invalid.
     pub fn from_millis(millis: i64) -> Date {
         if millis.unsigned_abs() > MAX_DATE_MILLIS as u64 {
             return Date(None);
@@ -105,7 +105,7 @@ impl Date {
         Date(Some(millis))
     }
 
-    /// Returns an invalid date, JavaScript's `new Date(NaN)`.
+    /// Returns an invalid date.
     pub fn invalid() -> Date {
         Date(None)
     }
@@ -160,7 +160,7 @@ impl Date {
         ))
     }
 
-    /// Parses ISO 8601 text as JavaScript's `Date` parses it: a date, or a
+    /// Parses ISO 8601 text: a date, or a
     /// date and time with `Z` or an offset. Returns `None` for text it does
     /// not read.
     pub fn parse(text: &str) -> Option<Date> {
@@ -241,7 +241,7 @@ impl From<SystemTime> for Date {
             Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
             Err(before) => {
                 let before = before.duration();
-                // Round toward negative infinity, as JavaScript's milliseconds do.
+                // Round toward negative infinity.
                 let millis =
                     before.as_millis() + u128::from(before.subsec_nanos() % 1_000_000 != 0);
                 -i64::try_from(millis).unwrap_or(i64::MAX)
@@ -335,7 +335,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 
 // ---- Set and Map ----
 
-/// A JavaScript `Set` of a collection's items, such as a `Vec`, a
+/// A `Set` of a collection's items, such as a `Vec`, a
 /// `BTreeSet` or a `HashSet`.
 ///
 /// Any sequence reads as a Set's items, and a Set reads as a sequence, so
@@ -355,7 +355,7 @@ impl<'de, C: Deserialize<'de>> Deserialize<'de> for Set<C> {
     }
 }
 
-/// A JavaScript `Map` of a map's entries, such as a `BTreeMap` or a
+/// A `Map` of a map's entries, such as a `BTreeMap` or a
 /// `HashMap`.
 ///
 /// A map whose keys are not strings is written as a Map on its own; the
@@ -378,9 +378,9 @@ impl<'de, M: Deserialize<'de>> Deserialize<'de> for Map<M> {
 
 // ---- URL and URLSearchParams ----
 
-/// A JavaScript `URL`, as its `href`.
+/// A `URL`, as its `href`.
 ///
-/// The text is kept as given; JavaScript parses it when it reads the URL,
+/// The text is kept as given; the SDK parses it when it reads the URL,
 /// and fails to read one that is not absolute.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Url(String);
@@ -432,7 +432,7 @@ impl<'de> Deserialize<'de> for Url {
     }
 }
 
-/// A JavaScript `URLSearchParams`: name and value pairs, in order.
+/// A `URLSearchParams`: name and value pairs, in order.
 ///
 /// It is written as `application/x-www-form-urlencoded` text, as
 /// `URLSearchParams.prototype.toString` writes it, or `.` when empty.
@@ -586,9 +586,9 @@ fn form_decode(text: &str) -> String {
 
 // ---- Headers ----
 
-/// JavaScript `Headers`: name and value pairs, names in lowercase.
+/// `Headers`: name and value pairs, names in lowercase.
 ///
-/// It is written as JavaScript iterates `Headers`: names sorted, the values
+/// It is written as the SDK writes `Headers`: names sorted, the values
 /// of a name joined with `, `, and each `set-cookie` value on its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Headers(Vec<(String, String)>);
@@ -651,7 +651,7 @@ impl Headers {
         self.0.is_empty()
     }
 
-    /// Returns the entries as JavaScript iterates them: names sorted, a
+    /// Returns the entries as they are written: names sorted, a
     /// name's values joined with `, `, and each `set-cookie` value on its
     /// own.
     pub fn entries(&self) -> Vec<(String, String)> {
@@ -686,7 +686,7 @@ impl<K: AsRef<str>, V: Into<String>> FromIterator<(K, V)> for Headers {
 #[cfg(feature = "handlers")]
 impl From<&http::HeaderMap> for Headers {
     /// Returns the headers of an `http` map; values that are not text are
-    /// read as Latin-1, as JavaScript reads them.
+    /// read as Latin-1.
     fn from(map: &http::HeaderMap) -> Self {
         map.iter()
             .map(|(name, value)| {
@@ -733,7 +733,7 @@ impl<'de> Deserialize<'de> for Headers {
 
 // ---- RegExp ----
 
-/// A JavaScript `RegExp`: its source and flags.
+/// A `RegExp`: its source and flags.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct RegExp {
     /// The pattern, as `RegExp.prototype.source` writes it.
@@ -780,10 +780,10 @@ impl<'de> Deserialize<'de> for RegExp {
 
 // ---- BigInt ----
 
-/// A JavaScript `BigInt` of any size, as its decimal digits.
+/// A `BigInt` of any size, as its decimal digits.
 ///
 /// `i128` and `u128` are written as BigInts on their own, and so are other
-/// integers a JavaScript number cannot hold exactly; a BigInt reads into
+/// integers an `f64` cannot hold exactly; a BigInt reads into
 /// any integer type it fits.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BigInt(String);
@@ -921,80 +921,80 @@ macro_rules! byte_array {
 }
 
 byte_array!(
-    /// A JavaScript `ArrayBuffer`.
+    /// An `ArrayBuffer`.
     ArrayBuffer,
     u8,
     "ArrayBuffer"
 );
 byte_array!(
-    /// A JavaScript `DataView`, as the bytes it views.
+    /// A `DataView`, as the bytes it views.
     DataView,
     u8,
     "DataViewBytes"
 );
 byte_array!(
-    /// A JavaScript `Int8Array`.
+    /// An `Int8Array`.
     Int8Array,
     i8,
     "Int8Array"
 );
 byte_array!(
-    /// A JavaScript `Uint8Array`. `serde_bytes` bytes are written as one
+    /// A `Uint8Array`. `serde_bytes` bytes are written as one
     /// too.
     Uint8Array,
     u8,
     "Uint8Array"
 );
 byte_array!(
-    /// A JavaScript `Uint8ClampedArray`.
+    /// A `Uint8ClampedArray`.
     Uint8ClampedArray,
     u8,
     "Uint8ClampedArray"
 );
 byte_array!(
-    /// A JavaScript `Int16Array`.
+    /// An `Int16Array`.
     Int16Array,
     i16,
     "Int16Array"
 );
 byte_array!(
-    /// A JavaScript `Uint16Array`.
+    /// A `Uint16Array`.
     Uint16Array,
     u16,
     "Uint16Array"
 );
 byte_array!(
-    /// A JavaScript `Int32Array`.
+    /// An `Int32Array`.
     Int32Array,
     i32,
     "Int32Array"
 );
 byte_array!(
-    /// A JavaScript `Uint32Array`.
+    /// A `Uint32Array`.
     Uint32Array,
     u32,
     "Uint32Array"
 );
 byte_array!(
-    /// A JavaScript `Float32Array`.
+    /// A `Float32Array`.
     Float32Array,
     f32,
     "Float32Array"
 );
 byte_array!(
-    /// A JavaScript `Float64Array`.
+    /// A `Float64Array`.
     Float64Array,
     f64,
     "Float64Array"
 );
 byte_array!(
-    /// A JavaScript `BigInt64Array`.
+    /// A `BigInt64Array`.
     BigInt64Array,
     i64,
     "BigInt64Array"
 );
 byte_array!(
-    /// A JavaScript `BigUint64Array`.
+    /// A `BigUint64Array`.
     BigUint64Array,
     u64,
     "BigUint64Array"

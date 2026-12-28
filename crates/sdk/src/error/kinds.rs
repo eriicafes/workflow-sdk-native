@@ -301,10 +301,10 @@ sdk_errors! {
     NotInWorkflowOrStepContext(NotInWorkflowOrStepContextError) {}
     /// An operation that timed out, such as a
     /// [`future::timeout`](crate::future::timeout) or what an
-    /// [`AbortSignal::timeout`](crate::AbortSignal::timeout) stopped, as
-    /// JavaScript's `TimeoutError` `DOMException`.
+    /// [`AbortSignal::timeout`](crate::AbortSignal::timeout) stopped:
+    /// a `TimeoutError` `DOMException`.
     Timeout(TimeoutError) {}
-    /// An operation an [`AbortSignal`](crate::AbortSignal) stopped, as
-    /// JavaScript's `AbortError` `DOMException`.
+    /// An operation an [`AbortSignal`](crate::AbortSignal) stopped:
+    /// an `AbortError` `DOMException`.
     Abort(AbortError) {}
 }

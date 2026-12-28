@@ -41,7 +41,7 @@ const LOCK_MAX_BACKSTOP_MS: i64 = 60 * 60_000;
 const LOCK_TICK_HEARTBEAT_MS: i64 = LOCK_NEAR_HEAD_BACKSTOP_MS;
 /// The longest lock tick ID.
 const MAX_LOCK_TICK_ID_LEN: usize = 256;
-/// JavaScript's largest safe integer.
+/// 2^53 - 1: an `f64` holds every integer up to it exactly.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 /// The refusal codes of lock writes that hold on every replay.
@@ -654,8 +654,7 @@ fn entry_id(run_id: &str, correlation_id: &str) -> String {
     format!("{run_id}#{correlation_id}")
 }
 
-/// A key's entries by ID in the order they were added, as a JavaScript
-/// object keeps its keys.
+/// A key's entries by ID in the order they were added.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Entries(Vec<(String, LockEntry)>);
 

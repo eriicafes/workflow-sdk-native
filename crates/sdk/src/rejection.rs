@@ -1,6 +1,6 @@
 //! The SDK's errors for the commands the core rejects.
 //!
-//! The core words a rejection as the Workflow SDK does, with its JavaScript
+//! The core words a rejection as the Workflow SDK does, with its own
 //! API names, and names the check that refused the command with a code and
 //! the values the message names. This module words each code with the
 //! Rust SDK's own API names, and falls back to the core's message for a

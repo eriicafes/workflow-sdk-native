@@ -9,14 +9,14 @@ use serde::ser::{Serialize, SerializeStruct, Serializer};
 use super::Value;
 use super::types::{deserialize_typed, token};
 
-/// A Rust type that stands for a JavaScript class with custom
+/// A Rust type that stands for a Workflow SDK class with custom
 /// serialization: a class with static `WORKFLOW_SERIALIZE` and
 /// `WORKFLOW_DESERIALIZE` methods and a `classId`, registered with the
 /// Workflow SDK's `registerSerializationClass`.
 ///
 /// The type serializes with serde to the data the class's
 /// `WORKFLOW_SERIALIZE` returns, and [`Instance`] writes it as an instance
-/// of the class, which JavaScript revives with `WORKFLOW_DESERIALIZE`.
+/// of the class, which the SDK revives with `WORKFLOW_DESERIALIZE`.
 ///
 /// ```
 /// use serde::{Deserialize, Serialize};

@@ -1,4 +1,4 @@
-//! The JavaScript types against the Workflow SDK's own serializer
+//! devalue's types against the Workflow SDK's own serializer
 //! (`testdata/sdk.json`, written by `testdata/generate.mjs`) and
 //! go-workflow's devalue.
 

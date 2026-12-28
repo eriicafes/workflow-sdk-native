@@ -19,7 +19,7 @@ const RATE_GRACE_MAX_DOUBLING: f64 = 4.0;
 pub const RATE_MAX_LATE_WAKES: u32 = 2;
 /// The longest a call waits for its slot: 30 days.
 pub const MAX_RATE_WAIT_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-/// JavaScript's largest safe integer.
+/// 2^53 - 1: an `f64` holds every integer up to it exactly.
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 /// What a rate limit call asks for.

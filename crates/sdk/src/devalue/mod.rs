@@ -2,9 +2,9 @@
 //!
 //! Workflow arguments and results, step arguments and results, and hook
 //! payloads are serialized with serde to devalue, the format the Workflow
-//! SDK's runtime and its web UI read. Rust values map onto JavaScript's:
+//! SDK's runtime and its web UI read. Rust values map onto devalue's:
 //!
-//! | Rust | JavaScript |
+//! | Rust | devalue |
 //! | --- | --- |
 //! | `bool`, strings, `char` | boolean, string |
 //! | integers a number holds exactly, floats | number, including `NaN`, infinities and `-0` |
@@ -23,16 +23,15 @@
 //! | [`Instance`], [`AnyInstance`], [`Class`] | an instance, or a class, with custom serialization |
 //! | [`Value`] | any value, reduced types included |
 //!
-//! The JavaScript types are written as the Workflow SDK's serializer
-//! writes them, so a JavaScript workflow or step revives them as the
+//! devalue's types are written as the Workflow SDK's serializer
+//! writes them, so a Workflow SDK workflow or step revives them as the
 //! types themselves. With other serde formats they are written as the
 //! value they reduce to: a [`Date`] as its ISO text, for example.
 //!
 //! Reading is more lenient: null and undefined both read as `None` and
 //! `()`, a Set reads as a sequence, a Date or URL as its text, a BigInt as
 //! an integer, an Error as the object of its properties, and a tuple reads
-//! the items an array lacks as undefined, as JavaScript reads arguments a
-//! caller left out.
+//! the items an array lacks as undefined.
 
 mod class;
 mod de;
@@ -79,7 +78,7 @@ pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, Error> {
     from_node(node::parse(text)?)
 }
 
-/// JavaScript's `undefined`, for a field or argument that must be undefined
+/// devalue's `undefined`, for a field or argument that must be undefined
 /// rather than null.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Undefined;

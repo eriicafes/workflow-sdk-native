@@ -207,8 +207,7 @@ pub struct DeliveryStart {
     /// handed. The core then hands it each object of a value it rebuilds
     /// from the run's state records wrapped as `["Frozen", index, token]`
     /// ([`FROZEN_TAG`]), and the host wraps the object with the same token
-    /// when it passes it on, so the core knows it for the same object, as a
-    /// JavaScript workflow passes on the object it got back from a step.
+    /// when it passes it on, so the core knows it for the same object.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub frozen_identity: bool,
     /// Reports that the host's workflow code waits for the runs it started
@@ -1554,8 +1553,7 @@ pub const READ_RETURN_VALUE_STEP: &str = concat!(
     "//Run#readReturnValue"
 );
 
-/// The devalue type an SDK wraps a value in to mark it frozen, as a
-/// JavaScript workflow freezes a value with `Object.freeze` or immer:
+/// The devalue type an SDK wraps a value in to mark it frozen:
 /// `["Frozen", index]`, in a step's input and a step's output. The core
 /// writes a frozen value, and everything it holds, as a state reference to
 /// the versions the run's log holds, as the Workflow SDK writes frozen
@@ -1685,7 +1683,7 @@ pub enum CommandReply {
     /// The command is invalid: the SDK throws an error of the class `name`
     /// with the message where the workflow made the call.
     Rejected {
-        /// Why, as the Workflow SDK words it, with its JavaScript API names.
+        /// Why, as the Workflow SDK words it, with its own API names.
         message: String,
         /// The class of the error the SDK throws.
         name: ErrorClass,

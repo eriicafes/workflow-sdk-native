@@ -98,14 +98,14 @@ impl App {
     }
 }
 
-/// A time as JavaScript's `Date.now()` gives it.
+/// A time in milliseconds since the Unix epoch.
 fn millis(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
 }
 
-/// JavaScript's `Date.now()`: the replay's time in workflow code.
+/// The replay's time in workflow code.
 fn date_now() -> u64 {
     millis(workflow::now())
 }

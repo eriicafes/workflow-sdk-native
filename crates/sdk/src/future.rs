@@ -156,7 +156,7 @@ pub async fn select_all<F: Future>(futures: impl IntoIterator<Item = F>) -> (F::
 }
 
 /// Waits for the first ready future, in argument order, and returns its
-/// output, as JavaScript's `Promise.race` does. The others are dropped: see
+/// output. The others are dropped: see
 /// [Losers](self#losers). For futures of different types, use
 /// [`select!`](crate::select).
 ///
@@ -167,8 +167,8 @@ pub async fn race<F: Future>(futures: impl IntoIterator<Item = F>) -> F::Output 
     select_all(futures).await.0
 }
 
-/// Waits for the first future that succeeds and returns its value, as
-/// JavaScript's `Promise.any` does; the others are dropped: see
+/// Waits for the first future that succeeds and returns its value;
+/// the others are dropped: see
 /// [Losers](self#losers). Among futures that succeed at the same poll, the
 /// first in argument order wins. When every future fails, returns an
 /// [`AggregateError`] of their errors in argument order.
@@ -225,8 +225,7 @@ pub async fn timeout<F: std::future::IntoFuture>(
     }
 }
 
-/// Every error of an [`any`] whose futures all failed, in argument order,
-/// as JavaScript's `AggregateError` holds them.
+/// Every error of an [`any`] whose futures all failed, in argument order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AggregateError<E> {
     errors: Vec<E>,

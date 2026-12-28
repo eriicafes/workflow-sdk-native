@@ -5,7 +5,7 @@
 //! their text, which is how a [`Timestamp`](crate::time::Timestamp) reads
 //! them; any other tag is skipped. A map's entries whose value is
 //! `undefined` are left out and other `undefined` values read as null, so a
-//! JavaScript host encodes its objects as they are.
+//! host encodes its objects as they are.
 
 use std::fmt;
 
@@ -330,7 +330,7 @@ impl<'de> Reader<'de> {
 
     /// Skips the next entry of a map when its value is `undefined`.
     pub(super) fn skip_undefined(&mut self) -> bool {
-        // Any key but short text is of no JavaScript object.
+        // Any key but short text is no field's.
         let len = match self.input.get(self.pos) {
             Some(initial @ 0x60..=0x77) => usize::from(initial & 0x1f) + 1,
             Some(0x78) => match self.input.get(self.pos + 1) {

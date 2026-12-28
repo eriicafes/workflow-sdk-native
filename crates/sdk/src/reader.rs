@@ -871,7 +871,7 @@ fn bytes_value<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
 /// A handle of a run's stream that steps read, as the Workflow SDK's
 /// `ReadableStream` passes between steps and workflow code: it holds the
 /// stream's name, and serializes as the SDK's `ReadableStream` value, so
-/// JavaScript steps and clients read it too.
+/// the SDK's steps and clients read it too.
 ///
 /// A step makes one with [`readable_stream`](crate::stream::readable_stream) and
 /// returns it, and workflow code passes it on to other steps, which read it
@@ -906,7 +906,7 @@ fn bytes_value<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
 /// another run. [`piped`](Self::piped) waits for the copy the latest start
 /// made.
 ///
-/// A handle a JavaScript step made of a body in memory (`bodyInit`), such
+/// A handle a Workflow SDK step made of a body in memory (`bodyInit`), such
 /// as a `Response`'s, reads that body as one chunk.
 pub struct ReadableStream<T = Value> {
     name: Option<String>,

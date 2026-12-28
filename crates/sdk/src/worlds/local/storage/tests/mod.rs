@@ -526,7 +526,7 @@ fn reopening_releases_steps_an_earlier_process_owned() {
             .unwrap();
     }
     drop(world);
-    // The JavaScript SDK stamps a spec 8 inline start with its queue
+    // The Workflow SDK stamps a spec 8 inline start with its queue
     // message; the protocol's events don't carry the stamp.
     let db = rusqlite::Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
     db.execute(

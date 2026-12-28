@@ -132,8 +132,7 @@ async fn errorWorkflowThrowFatalRoundTrip() -> Result<()> {
     Err(Error::from(FatalError::msg("workflow exploded")).with_cause(root))
 }
 
-/// A value serde can't serialize, as a class without a serializer is in
-/// JavaScript.
+/// A value serde can't serialize.
 #[derive(Deserialize)]
 struct UnserializableValue;
 

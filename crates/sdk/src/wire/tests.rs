@@ -18,7 +18,7 @@ use super::delivery::{has_bearer, outcome_response, read_delivery};
 use super::{from_wire, incoming};
 use crate::worlds::remote::{End, FeedRead, StreamRead};
 
-/// JavaScript's CBOR encoders write a whole number as an integer.
+/// The SDK's CBOR encoders write a whole number as an integer.
 #[test]
 fn whole_numbers_read_as_floats() {
     let options = Value::Map(vec![

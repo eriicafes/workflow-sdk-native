@@ -3,7 +3,7 @@
 //! A time crosses the boundary in one encoding, shared with World Remote:
 //!
 //! - In CBOR it is written as a tag 1 time (epoch seconds), as `cbor-x`
-//!   writes a JavaScript `Date`.
+//!   writes a `Date`.
 //! - In JSON, and any codec but the protocol's CBOR, it is an integer of Unix milliseconds.
 //! - Readers accept every form a World hands over: an integer, a float with
 //!   no fractional part (`cbor-x` writes integers past 32 bits as floats),
@@ -82,7 +82,7 @@ impl Timestamp {
         Some(Self(seconds * 1000 + millis))
     }
 
-    /// Formats the time as JavaScript's `Date.prototype.toISOString` does:
+    /// Formats the time as the Workflow SDK writes one:
     /// `2025-03-26T10:15:05.076Z`, with a signed six-digit year outside
     /// 0 to 9999.
     pub fn to_iso_string(self) -> String {
@@ -112,7 +112,7 @@ impl Timestamp {
 pub struct Millis(pub u64);
 
 /// The name a [`Timestamp`] gives its milliseconds, by which the protocol's
-/// CBOR knows a time and writes it as a tag 1 time, which a JavaScript host
+/// CBOR knows a time and writes it as a tag 1 time, which `cbor-x`
 /// decodes to a `Date`. Every other codec writes the milliseconds.
 pub(crate) const TIME: &str = "$workflow::time";
 

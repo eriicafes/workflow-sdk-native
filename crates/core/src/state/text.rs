@@ -1,8 +1,8 @@
-//! The text of a devalue payload: its items as JavaScript reads them, and
+//! The text of a devalue payload: its items, and
 //! strings and numbers written the way devalue and `JSON.stringify` write
 //! them.
 //!
-//! Strings are kept as UTF-16 code units, as JavaScript holds them, so
+//! Strings are kept as UTF-16 code units, so
 //! lengths and escapes come out as the Workflow SDK computes them, unpaired
 //! surrogates included.
 
@@ -44,7 +44,7 @@ pub(crate) enum Item {
     Primitive(Primitive),
     /// An array: its length and its populated slots, by position.
     Array { len: u32, slots: Vec<(u32, i64)> },
-    /// An object, its keys in JavaScript's order; `null_proto` for one
+    /// An object, its array-index keys first; `null_proto` for one
     /// devalue writes as `["null", ...]`.
     Object {
         null_proto: bool,
@@ -257,7 +257,7 @@ pub(crate) fn number_bits(n: f64) -> u64 {
     }
 }
 
-/// Sets a key on an object held in JavaScript's key order: array-index keys
+/// Sets a key on an object held in devalue's key order: array-index keys
 /// first, ascending, then the others in the order they were added.
 pub(crate) fn set_key<V>(entries: &mut Vec<(Str, V)>, key: Str, value: V) {
     if let Some(entry) = entries.iter_mut().find(|(k, _)| **k == *key) {
@@ -276,7 +276,7 @@ pub(crate) fn set_key<V>(entries: &mut Vec<(Str, V)>, key: Str, value: V) {
     }
 }
 
-/// An object's entries in JavaScript's key order, as setting them one by one
+/// An object's entries in devalue's key order, as setting them one by one
 /// leaves them: a repeated key keeps its first place and its last value.
 pub(crate) fn js_order<V>(entries: Vec<(Str, V)>) -> Vec<(Str, V)> {
     let mut seen: std::collections::HashMap<Str, usize> = std::collections::HashMap::new();
@@ -584,7 +584,7 @@ pub(crate) fn json_string_len(s: &[u16]) -> u64 {
     len
 }
 
-/// A finite number as JavaScript's `Number.prototype.toString` writes it.
+/// A finite number as devalue writes it.
 pub(crate) fn js_number(n: f64) -> String {
     if n.is_nan() {
         return "NaN".into();
@@ -596,7 +596,7 @@ pub(crate) fn js_number(n: f64) -> String {
         return "0".into();
     }
     // Rust writes the shortest digits that read back as the same number,
-    // as JavaScript does; only the layout differs.
+    // as devalue does; only the layout differs.
     let sci = format!("{:e}", n.abs());
     let (mantissa, exponent) = sci.split_once('e').expect("exponent notation");
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();

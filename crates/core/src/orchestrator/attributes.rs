@@ -223,7 +223,7 @@ fn check_size(data: &AttrSetData) -> Result<(), (String, usize)> {
     Ok(())
 }
 
-/// Writes UTF-16 code units as JavaScript's `JSON.stringify` writes a
+/// Writes UTF-16 code units as a JSON
 /// string, lone surrogates included.
 fn json_string(units: &[u16]) -> String {
     let mut out = String::from("\"");

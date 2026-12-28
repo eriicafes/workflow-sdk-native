@@ -1369,7 +1369,7 @@ pub(crate) fn wake_message(prefix: &str, run: &crate::protocol::entities::Run) -
     )
 }
 
-/// Formats a time as JavaScript's `Date.prototype.toISOString` does.
+/// Formats a time as the Workflow SDK writes one.
 pub(crate) fn iso_8601(time: Timestamp) -> String {
     time.to_iso_string()
 }

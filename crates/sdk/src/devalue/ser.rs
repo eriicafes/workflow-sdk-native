@@ -365,7 +365,7 @@ impl ser::SerializeStructVariant for Variant<Object> {
     }
 }
 
-/// The largest integer a JavaScript number holds exactly, 2^53 - 1.
+/// 2^53 - 1: an `f64` holds every integer up to it exactly.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 fn big_int(digits: String) -> Node {

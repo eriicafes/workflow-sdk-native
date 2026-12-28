@@ -128,7 +128,7 @@ pub fn webhook_url(base_url: &str, token: &str) -> String {
     )
 }
 
-/// Percent-encodes text as JavaScript's `encodeURIComponent` does.
+/// Percent-encodes text as the Workflow SDK encodes a webhook's token.
 fn encode_component(text: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(text.len());

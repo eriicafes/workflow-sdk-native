@@ -220,8 +220,8 @@
 //! Arguments and results are serialized with serde to [`devalue`], the
 //! format the Workflow SDK stores values in, so they must be owned types
 //! that implement `Serialize` and `DeserializeOwned`. Wrap the state a
-//! workflow passes from step to step in [`Frozen`], as a JavaScript workflow
-//! freezes it, to store each step's change rather than the whole value.
+//! workflow passes from step to step in [`Frozen`]
+//! to store each step's change rather than the whole value.
 //!
 //! # Streams
 //!

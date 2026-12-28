@@ -10,7 +10,7 @@
 //!   an object of `message`, `stack`, its own fields and, when it has one,
 //!   `cause`.
 //!
-//! The core runs no JavaScript, so its stacks have no frames: `stack` is
+//! The core runs no user code, so its stacks have no frames: `stack` is
 //! the header V8 writes, `name: message` or the name alone when the message
 //! is empty, unless the error carries a stack of its own, such as the
 //! stack of the step error a `FatalError` wraps. The SDK's own runtime
@@ -72,7 +72,7 @@ pub enum Cause {
 pub enum FieldValue {
     /// A string.
     String(String),
-    /// An integer, within JavaScript's safe integers.
+    /// An integer an `f64` holds exactly.
     Int(i64),
     /// A boolean.
     Bool(bool),
