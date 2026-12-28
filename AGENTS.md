@@ -145,8 +145,7 @@ this repository. `HARNESS_WORLD` is `local` or `postgres`, and arguments after
 
 CI (`.github/workflows/main.yml`) runs all of these. The JavaScript
 tests in `js/tests/` also run the package in Bun and workerd, and skip a
-runtime that isn't installed. `PERFORMANCE.md` has the core's measured
-costs.
+runtime that isn't installed.
 
 The crates and the JavaScript packages share one version. A tag `vX.Y.Z` at
 a commit where all have version `X.Y.Z` releases the core

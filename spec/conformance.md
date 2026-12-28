@@ -76,7 +76,7 @@ their first source.
   QuickJS, and where it differs from a run on node:vm.
 - **Benchmark deliveries** (`vectors/bench/`): delivery vectors too large
   to read, written compactly, replayed to measure the core
-  (`PERFORMANCE.md`). They play as delivery vectors do.
+  (`cargo bench -p workflow-sdk-rs-ffi --features json`). They play as delivery vectors do.
 
 ## Format
 

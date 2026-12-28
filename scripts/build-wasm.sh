@@ -2,7 +2,9 @@
 # Builds the core's wasm module twice: for size where the Go module embeds it
 # (go/core/wasm/core.wasm), and for speed where the JavaScript package holds
 # it (js/core.wasm, with its digest in js/digest.mjs). Git ignores all three;
-# releases add them.
+# releases add them. wazero compiles the whole module when it loads, so a
+# smaller one starts sooner; JavaScript engines compile what they call, so
+# there the smaller build only runs slower.
 set -eu
 cd "$(dirname "$0")/.."
 target="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown"
