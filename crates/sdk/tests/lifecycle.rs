@@ -12,9 +12,7 @@ mod support;
 
 use support::AppendOnlyWorld;
 use workflow::worlds::{Queue, QueueInput, QueuePayload, WorkflowInvokePayload};
-use workflow::{
-    Client, Registry, WorkflowLifecycleHooks, register_lifecycle_hooks, step, workflow,
-};
+use workflow::{Registry, WorkflowLifecycleHooks, register_lifecycle_hooks, step, workflow};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::queue::{WORKFLOW_QUEUE_PREFIX, workflow_queue_name};
 
@@ -127,8 +125,7 @@ async fn reported(run_id: &str) -> Vec<String> {
 async fn completed_runs_are_reported_once_across_deliveries() {
     seen();
     let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    let run = client.start(slow_sum, (2, 3)).await.unwrap();
+    let run = workflow::start_on(&world, slow_sum, (2, 3)).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 5);
     let name = run.workflow_name().await.unwrap();
     assert_eq!(
@@ -157,8 +154,9 @@ async fn completed_runs_are_reported_once_across_deliveries() {
 async fn failed_runs_are_reported_with_their_error() {
     seen();
     let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    let run = client.start(refuses, "no".to_owned()).await.unwrap();
+    let run = workflow::start_on(&world, refuses, "no".to_owned())
+        .await
+        .unwrap();
     assert!(run.return_value().await.is_err());
     let name = run.workflow_name().await.unwrap();
     assert_eq!(
@@ -181,8 +179,7 @@ async fn unregistered_hooks_are_not_called() {
     .unwrap();
     registration.unregister();
     let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    let run = client.start(slow_sum, (1, 1)).await.unwrap();
+    let run = workflow::start_on(&world, slow_sum, (1, 1)).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 2);
     reported(run.run_id()).await;
     assert!(!counted.lock().unwrap().contains(&run.run_id().to_owned()));
@@ -192,7 +189,6 @@ async fn unregistered_hooks_are_not_called() {
 async fn hooks_cannot_be_registered_in_step_code() {
     seen();
     let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    let run = client.start(registers, ()).await.unwrap();
+    let run = workflow::start_on(&world, registers, ()).await.unwrap();
     assert!(run.return_value().await.unwrap());
 }

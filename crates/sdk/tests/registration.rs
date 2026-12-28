@@ -6,7 +6,7 @@
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::{Client, Registry, StepEntry, Workflow, step, step_entry, workflow};
+use workflow::{Registry, StepEntry, Workflow, step, step_entry, workflow};
 
 mod math {
     use workflow::{step, workflow};
@@ -38,8 +38,7 @@ async fn explicit_runners_run_what_they_list() {
         .workflow(double)
         .step(step_entry!(math::times_two));
     let world = AppendOnlyWorld::new(registry);
-    let client = Client::new(world.clone());
-    let run = client.start(double, 21).await.unwrap();
+    let run = workflow::start_on(&world, double, 21).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 42);
     workflow::worlds::World::close(&world).await.unwrap();
 }

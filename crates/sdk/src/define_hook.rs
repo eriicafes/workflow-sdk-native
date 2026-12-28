@@ -5,8 +5,10 @@ use std::marker::PhantomData;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::Error;
 use crate::api::{Hook, HookOptions, create_hook_with};
-use crate::{Client, Error};
+use crate::client::Client;
+use crate::worlds::World;
 
 /// A hook definition for payloads of type `T`: workflow code creates the
 /// hook with [`create`](Self::create), and callers send it payloads with
@@ -85,8 +87,8 @@ impl<T: Serialize + DeserializeOwned> TypedHook<T> {
     /// workflow, on the World [`resume_hook`](crate::resume_hook) picks:
     /// the step's in step code, else the one
     /// [`set_world`](crate::set_world) set. Workflow code, which replays,
-    /// cannot send one: it resumes hooks from its steps. Code with a
-    /// [`Client`] sends with [`resume_on`](Self::resume_on).
+    /// cannot send one: it resumes hooks from its steps. Code with
+    /// several Worlds sends with [`resume_on`](Self::resume_on).
     pub async fn resume(&self, token: &str, payload: &T) -> Result<(), Error> {
         self.check(payload)?;
         crate::client::default_client()?
@@ -94,10 +96,15 @@ impl<T: Serialize + DeserializeOwned> TypedHook<T> {
             .await
     }
 
-    /// Sends a payload to the hook that holds `token` on `client`'s World.
-    pub async fn resume_on(&self, client: &Client, token: &str, payload: &T) -> Result<(), Error> {
+    /// Sends a payload to the hook that holds `token` in `world`.
+    pub async fn resume_on(
+        &self,
+        world: &(impl World + Clone),
+        token: &str,
+        payload: &T,
+    ) -> Result<(), Error> {
         self.check(payload)?;
-        client.resume_hook(token, payload).await
+        Client::new(world.clone()).resume_hook(token, payload).await
     }
 
     fn check(&self, payload: &T) -> Result<(), Error> {

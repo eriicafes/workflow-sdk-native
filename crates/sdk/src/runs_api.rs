@@ -1,5 +1,4 @@
-//! What a [`Run`] handle and a [`Client`] do besides starting runs and
-//! waiting for them: cancel runs, wake their sleeps, delete their data,
+//! What the SDK does with runs besides starting and waiting for them: cancel runs, wake their sleeps, delete their data,
 //! read their metadata and look hooks up, as the Workflow SDK's `Run`,
 //! `cancelRuns`, `deleteRuns` and `getHookByToken` do.
 //!
@@ -12,18 +11,14 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use workflow_sdk_rs_core::protocol::client::ResolveData;
-use workflow_sdk_rs_core::protocol::entities;
 use workflow_sdk_rs_core::protocol::ids::RunId;
-use workflow_sdk_rs_core::protocol::world::{
-    EventsListInput, EventsPage, RunsGetInput, WorldErrorCode,
-};
+use workflow_sdk_rs_core::protocol::world::{RunsGetInput, WorldErrorCode};
 
 use crate::builtin_steps::{self, BUILTIN_STEPS};
 use crate::client::{Client, Run, default_client, world_failure};
 use crate::registry::StepEntry;
 use crate::worlds::{
-    BulkCancelWorkflowRunsResult, DeleteDataResult, DeleteRunDataResult, Hook,
-    HooksGetByTokenInput, HooksListInput, Page, RunRef, RunsListInput, Step, StepsListInput, World,
+    BulkCancelWorkflowRunsResult, DeleteDataResult, DeleteRunDataResult, Hook, HooksGetByTokenInput,
 };
 use crate::{Error, executor};
 
@@ -134,7 +129,7 @@ impl<T> Run<T> {
     }
 
     /// Deletes the stored data of the finished run, as
-    /// [`delete_runs`](Client::delete_runs) does, and returns its outcome. A
+    /// [`delete_runs`] does, and returns its outcome. A
     /// run that has not finished is `skipped`. In workflow code, in a step.
     pub async fn delete(&self) -> Result<DeleteRunDataResult, Error> {
         let client = self.client();
@@ -244,25 +239,7 @@ struct RunHandle {
 }
 
 impl Client {
-    /// The World the client calls, to read and list what it stores, such
-    /// as `client.world().runs().list(...)`.
-    pub fn world(&self) -> &std::sync::Arc<dyn World> {
-        &self.world
-    }
-
-    /// Cancels several runs and returns each one's outcome, in their order,
-    /// as the Workflow SDK's `cancelRuns` does: in one call on a World with
-    /// `runs.cancelMany`, after which the parent of each run it cancelled
-    /// is notified, and otherwise one run at a time as [`Run::cancel`]
-    /// does, at most 20 at once, reporting a cancellation that failed as
-    /// `failed` with the code `internal_error`.
-    /// [`options.cancel_reason`](CancelRunOptions::cancel_reason) is
-    /// recorded on each `run_cancelled`.
-    ///
-    /// It fails when `run_ids` is empty, holds an ID twice or holds more
-    /// than [`BULK_CANCEL_MAX_RUN_IDS`](crate::worlds::BULK_CANCEL_MAX_RUN_IDS)
-    /// IDs. In workflow code, in a step.
-    pub async fn cancel_runs<I, S>(
+    pub(crate) async fn cancel_runs<I, S>(
         &self,
         run_ids: I,
         options: CancelRunOptions,
@@ -278,21 +255,7 @@ impl Client {
         builtin_steps::client_call(&CANCEL_RUNS, self, input, cancel_runs_body).await
     }
 
-    /// Deletes the stored data of up to 100 finished runs, as the Workflow
-    /// SDK's `deleteRuns` does: their inputs, outputs and errors, and the
-    /// payloads of their steps, events, hooks and streams. Their metadata
-    /// stays, and their payloads read as expired. This can't be undone.
-    ///
-    /// A run that has not finished is answered `skipped` and left running.
-    /// Each run's outcome is returned, in their order. In a step, runs
-    /// that failed retryably are sent again once after a second, and the
-    /// step is retried when some still fail; elsewhere they are returned
-    /// for the caller to retry.
-    ///
-    /// It fails when `run_ids` is empty, holds an ID twice or more than 100
-    /// IDs, and when the World can't delete run data. In workflow code, in
-    /// a step.
-    pub async fn delete_runs<I, S>(&self, run_ids: I) -> Result<DeleteDataResult, Error>
+    pub(crate) async fn delete_runs<I, S>(&self, run_ids: I) -> Result<DeleteDataResult, Error>
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
@@ -301,11 +264,7 @@ impl Client {
         builtin_steps::client_call(&DELETE_RUNS, self, run_ids, delete_runs_body).await
     }
 
-    /// Reads the hook that holds `token`, as the Workflow SDK's
-    /// `getHookByToken` does. A hook kept by its token's retention is read
-    /// after its run ends, but can't be resumed. A token no hook holds
-    /// fails as `HookNotFoundError`. In workflow code, in a step.
-    pub async fn get_hook_by_token(&self, token: &str) -> Result<Hook, Error> {
+    pub(crate) async fn get_hook_by_token(&self, token: &str) -> Result<Hook, Error> {
         builtin_steps::client_call(
             &GET_HOOK_BY_TOKEN,
             self,
@@ -314,43 +273,24 @@ impl Client {
         )
         .await
     }
-
-    /// Lists runs, newest first unless the pagination says otherwise.
-    pub async fn list_runs(&self, input: RunsListInput) -> Result<Page<entities::Run>, Error> {
-        self.world.runs().list(input).await.map_err(world_failure)
-    }
-
-    /// Lists a run's steps.
-    pub async fn list_steps(&self, input: StepsListInput) -> Result<Page<Step>, Error> {
-        self.world.steps().list(input).await.map_err(world_failure)
-    }
-
-    /// Lists a run's events.
-    pub async fn list_events(&self, input: EventsListInput) -> Result<EventsPage, Error> {
-        self.world.events().list(input).await.map_err(world_failure)
-    }
-
-    /// Lists hooks.
-    pub async fn list_hooks(&self, input: HooksListInput) -> Result<Page<Hook>, Error> {
-        self.world.hooks().list(input).await.map_err(world_failure)
-    }
-
-    /// Lists the names of a run's streams.
-    pub async fn list_streams(&self, run_id: &str) -> Result<Vec<String>, Error> {
-        let input = RunRef {
-            run_id: RunId(run_id.to_owned()),
-        };
-        self.world
-            .streams()
-            .list(input)
-            .await
-            .map_err(world_failure)
-    }
 }
 
-/// Cancels several runs, as [`Client::cancel_runs`] does, on the World of
-/// the code that calls it: the run's World in workflow code and in a step,
-/// and the World [`set_world`](crate::set_world) set elsewhere.
+/// Cancels several runs and returns each one's outcome, in their order,
+/// as the Workflow SDK's `cancelRuns` does: in one call on a World with
+/// `runs.cancelMany`, after which the parent of each run it cancelled
+/// is notified, and otherwise one run at a time as [`Run::cancel`]
+/// does, at most 20 at once, reporting a cancellation that failed as
+/// `failed` with the code `internal_error`.
+/// [`options.cancel_reason`](CancelRunOptions::cancel_reason) is
+/// recorded on each `run_cancelled`.
+///
+/// It fails when `run_ids` is empty, holds an ID twice or holds more
+/// than [`BULK_CANCEL_MAX_RUN_IDS`](crate::worlds::BULK_CANCEL_MAX_RUN_IDS)
+/// IDs. In workflow code, in a step.
+///
+/// It uses the World of the code that calls it: the run's World in workflow
+/// code and in a step, and elsewhere the one of
+/// [`with_world`](crate::with_world) or [`set_world`](crate::set_world).
 pub async fn cancel_runs<I, S>(
     run_ids: I,
     options: CancelRunOptions,
@@ -362,8 +302,24 @@ where
     current_client()?.cancel_runs(run_ids, options).await
 }
 
-/// Deletes the stored data of finished runs, as [`Client::delete_runs`]
-/// does, on the World of the code that calls it.
+/// Deletes the stored data of up to 100 finished runs, as the Workflow
+/// SDK's `deleteRuns` does: their inputs, outputs and errors, and the
+/// payloads of their steps, events, hooks and streams. Their metadata
+/// stays, and their payloads read as expired. This can't be undone.
+///
+/// A run that has not finished is answered `skipped` and left running.
+/// Each run's outcome is returned, in their order. In a step, runs
+/// that failed retryably are sent again once after a second, and the
+/// step is retried when some still fail; elsewhere they are returned
+/// for the caller to retry.
+///
+/// It fails when `run_ids` is empty, holds an ID twice or more than 100
+/// IDs, and when the World can't delete run data. In workflow code, in
+/// a step.
+///
+/// It uses the World of the code that calls it: the run's World in workflow
+/// code and in a step, and elsewhere the one of
+/// [`with_world`](crate::with_world) or [`set_world`](crate::set_world).
 pub async fn delete_runs<I, S>(run_ids: I) -> Result<DeleteDataResult, Error>
 where
     I: IntoIterator<Item = S>,
@@ -372,8 +328,14 @@ where
     current_client()?.delete_runs(run_ids).await
 }
 
-/// Reads the hook that holds `token`, as [`Client::get_hook_by_token`] does, on
-/// the World of the code that calls it.
+/// Reads the hook that holds `token`, as the Workflow SDK's
+/// `getHookByToken` does. A hook kept by its token's retention is read
+/// after its run ends, but can't be resumed. A token no hook holds
+/// fails as `HookNotFoundError`. In workflow code, in a step.
+///
+/// It uses the World of the code that calls it: the run's World in workflow
+/// code and in a step, and elsewhere the one of
+/// [`with_world`](crate::with_world) or [`set_world`](crate::set_world).
 pub async fn get_hook_by_token(token: &str) -> Result<Hook, Error> {
     current_client()?.get_hook_by_token(token).await
 }

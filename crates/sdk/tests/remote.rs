@@ -14,9 +14,10 @@ use serde_json::Value as Json;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use workflow::server::{Middleware, Options, WEBHOOK_PATH};
+use workflow::rpc;
+use workflow::server::{WEBHOOK_PATH, webhooks};
 use workflow::worlds::local::LocalWorld;
-use workflow::worlds::remote::{self, Config, RemoteWorld};
+use workflow::worlds::remote::{self, Config, Middleware, RemoteWorld, ServeOptions};
 use workflow::worlds::{
     BoxFuture, Executor, HooksGetByTokenInput, Payload, Queue, QueueHandlerResult, QueueMeta,
     QueuePayload, Runtime, Storage, StreamRef, Streamer, StreamsCreateWriteSessionInput,
@@ -70,10 +71,10 @@ async fn script_vectors() {
 async fn requests_without_the_token_are_refused() {
     let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let http = reqwest::Client::new();
-    let body = cbor(&Value::Map(vec![text("method", "world.spec")]));
+    let body = Vec::new();
     for token in [None, Some("wrong")] {
         let mut request = http
-            .post(format!("{base}/rpc"))
+            .post(format!("{base}/rpc/world.spec"))
             .header("content-type", "application/cbor")
             .body(body.clone());
         if let Some(token) = token {
@@ -84,7 +85,7 @@ async fn requests_without_the_token_are_refused() {
         assert_eq!(response.headers()["www-authenticate"], "Bearer");
     }
     let response = http
-        .get(format!("{base}/runs/wrun_1/streams/out"))
+        .get(format!("{base}/rpc/streams.read?runId=wrun_1&name=out"))
         .send()
         .await
         .unwrap();
@@ -93,7 +94,7 @@ async fn requests_without_the_token_are_refused() {
     // An empty token refuses everything, even an empty bearer.
     let base = serve(LocalWorld::open_temp(Idle), Some("")).await;
     let response = http
-        .post(format!("{base}/rpc"))
+        .post(format!("{base}/rpc/world.spec"))
         .header("content-type", "application/cbor")
         .header("authorization", "Bearer ")
         .body(body.clone())
@@ -126,15 +127,15 @@ async fn client_middleware_decides_who_is_served() {
             }
         })
     });
-    let options = Options {
-        client_middleware: vec![session],
-        ..Options::default()
+    let options = ServeOptions {
+        middleware: vec![session],
+        ..ServeOptions::default()
     };
     let base = serve_with(LocalWorld::open_temp(Idle), options).await;
-    let body = cbor(&Value::Map(vec![text("method", "world.spec")]));
+    let body = Vec::new();
     let post = |session: Option<&str>| {
         let mut request = reqwest::Client::new()
-            .post(format!("{base}/rpc"))
+            .post(format!("{base}/rpc/world.spec"))
             .header("content-type", "application/cbor")
             .body(body.clone());
         if let Some(session) = session {
@@ -148,13 +149,10 @@ async fn client_middleware_decides_who_is_served() {
     // A remote World sends its headers with every request.
     let mut headers = http::HeaderMap::new();
     headers.insert("x-session", "ok".parse().unwrap());
-    let world = RemoteWorld::connect(Config {
-        url: base.clone(),
-        headers,
-        ..Config::default()
-    })
-    .await
-    .unwrap();
+    let client = rpc::Client::new(&base).headers(headers);
+    let world = RemoteWorld::connect(client, Config::default())
+        .await
+        .unwrap();
     assert!(world.features().create_batch);
     assert!(connect(&base, None).await.is_err());
 }
@@ -189,13 +187,19 @@ async fn the_flow_route_serves_only_the_server() {
     });
     assert_eq!(flow.handle(post(Some(&bearer))).await.status(), 401);
     assert_eq!(flow.handle(post(Some("Signed"))).await.status(), 400);
+
+    // Without a token nothing vouches for a delivery, so none is served.
+    let base = serve(LocalWorld::open_temp(Idle), None).await;
+    let flow = remote::queue(connect(&base, None).await.unwrap(), Idle);
+    assert_eq!(flow.handle(post(None)).await.status(), 401);
+    assert_eq!(flow.handle(post(Some("Bearer "))).await.status(), 401);
 }
 
 #[tokio::test]
 async fn bodies_that_are_not_cbor_are_refused() {
     let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let response = reqwest::Client::new()
-        .post(format!("{base}/rpc"))
+        .post(format!("{base}/rpc/world.spec"))
         .header("content-type", "application/json")
         .bearer_auth(TOKEN)
         .body("{}")
@@ -287,12 +291,22 @@ async fn stream_reads_answer_on_http_types() {
     let world = LocalWorld::open_temp(Idle);
     let base = serve(world.clone(), Some(TOKEN)).await;
     let run = create_run(&base, "streams").await;
-    let reads = workflow::handlers::StreamReadHandler::new(world.clone());
+    let server = rpc::Server::new(world.clone());
+    let get = |query: String| {
+        http::Request::get(format!("/any/base/rpc/{query}"))
+            .body(bytes::Bytes::new())
+            .unwrap()
+    };
 
-    let bad = http::Request::get("/runs/r/streams/out?startIndex=x")
-        .body(())
-        .unwrap();
-    assert_eq!(reads.handle(&bad, &run, "out").status(), 400);
+    for refused in [
+        format!("streams.read?runId={run}&name=out&startIndex=x"),
+        "streams.read?name=out".to_owned(),
+        format!("events.subscribe?runId={run}&afterSlot=-1"),
+        "events.subscribe".to_owned(),
+    ] {
+        let status = server.handle(get(refused.clone())).await.status();
+        assert_eq!(status, 400, "{refused}");
+    }
 
     // Writers through sessions share the stream; the read sees both and
     // ends when one closes it.
@@ -323,10 +337,8 @@ async fn stream_reads_answer_on_http_types() {
         .unwrap();
     sessions[1].close().await.unwrap();
 
-    let request = http::Request::get("/runs/r/streams/out?startIndex=-1")
-        .body(())
-        .unwrap();
-    let response = reads.handle(&request, &run, "out");
+    let request = get(format!("streams.read?runId={run}&name=out&startIndex=-1"));
+    let response = server.handle(request).await;
     assert_eq!(response.status(), 200);
     let mut body = response.into_body();
     let mut bytes = Vec::new();
@@ -360,15 +372,15 @@ async fn remote_worlds_write_streams_over_the_socket() {
     let upgrades = Arc::new(AtomicUsize::new(0));
     let counted = upgrades.clone();
     let count: Middleware = Arc::new(move |request, next| {
-        if request.uri().path().contains("/websockets/") {
+        if request.uri().path().ends_with("/rpc/streams.writeSession") {
             counted.fetch_add(1, Ordering::SeqCst);
         }
         Box::pin(async move { next.run(request).await })
     });
-    let options = Options {
+    let options = ServeOptions {
         token: Some(TOKEN.into()),
-        client_middleware: vec![count],
-        ..Options::default()
+        middleware: vec![count],
+        ..ServeOptions::default()
     };
     let base = serve_with(world.clone(), options).await;
     let remote: Arc<dyn World> = Arc::new(connect(&base, Some(TOKEN.into())).await.unwrap());
@@ -412,7 +424,7 @@ async fn the_stream_socket_writes_and_closes() {
     let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let run = create_run(&base, "socket").await;
     let url = format!(
-        "{}/websockets/v1/runs/{run}/streams/out?writerId=w1",
+        "{}/rpc/streams.writeSession?runId={run}&name=out&writerId=w1",
         base.replace("http://", "ws://")
     );
     let mut request = url.clone().into_client_request().unwrap();
@@ -472,7 +484,7 @@ async fn the_stream_socket_writes_and_closes() {
 
     // A socket without a writer is refused.
     let mut request = format!(
-        "{}/websockets/v1/runs/{run}/streams/out",
+        "{}/rpc/streams.writeSession?runId={run}&name=out",
         base.replace("http://", "ws://")
     )
     .into_client_request()
@@ -632,6 +644,7 @@ async fn the_client_handshakes_and_calls() {
     let local = LocalWorld::open_temp(Idle);
     assert_eq!(world.get_deployment_id(), local.get_deployment_id());
     assert!(world.features().create_batch);
+    assert!(world.features().stream_write_session);
     let missing = world
         .hooks()
         .get_by_token(HooksGetByTokenInput {
@@ -652,14 +665,12 @@ async fn the_optional_run_members_are_forwarded() {
     let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let run = RunId(create_run(&base, "wf").await);
     let missing = RunId("wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV".into());
-    let world = RemoteWorld::connect(Config {
-        url: base.clone(),
-        token: Some(TOKEN.into()),
+    let client = rpc::Client::new(base).token(TOKEN);
+    let config = Config {
         base_url: Some("https://app.example.com/".into()),
         ..Config::default()
-    })
-    .await
-    .unwrap();
+    };
+    let world = RemoteWorld::connect(client.clone(), config).await.unwrap();
     assert_eq!(world.base_url(), "https://app.example.com");
 
     let runs = world
@@ -700,30 +711,29 @@ async fn the_optional_run_members_are_forwarded() {
         .unwrap_err();
     assert_eq!(error.code, WorldErrorCode::Unimplemented, "{error:?}");
 
-    let bad = RemoteWorld::connect(Config {
-        url: base,
-        token: Some(TOKEN.into()),
+    let config = Config {
         base_url: Some("app.example.com".into()),
         ..Config::default()
-    })
-    .await;
-    assert!(bad.is_err());
+    };
+    assert!(RemoteWorld::connect(client, config).await.is_err());
 }
 
 /// Serves `world` on a local port and returns its base URL.
 async fn serve(world: LocalWorld, token: Option<&str>) -> String {
-    let options = Options {
+    let options = ServeOptions {
         token: token.map(str::to_owned),
-        ..Options::default()
+        ..ServeOptions::default()
     };
     serve_with(world, options).await
 }
 
 /// Serves `world` with `options` on a local port and returns its base URL.
-async fn serve_with(world: LocalWorld, options: Options) -> String {
+async fn serve_with(world: LocalWorld, options: ServeOptions) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let app = workflow::server::routes(world, options);
+    let app = axum::Router::new()
+        .nest("/v1/workflow", remote::serve(world.clone(), options))
+        .merge(webhooks(world));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     format!("http://{address}/v1/workflow")
 }
@@ -733,12 +743,8 @@ async fn connect(
     base: &str,
     token: Option<String>,
 ) -> Result<RemoteWorld, workflow::worlds::WorldError> {
-    RemoteWorld::connect(Config {
-        url: base.to_owned(),
-        token,
-        ..Config::default()
-    })
-    .await
+    let client = rpc::Client::new(base).token(token.unwrap_or_default());
+    RemoteWorld::connect(client, Config::default()).await
 }
 
 /// Creates a run and returns its ID.
@@ -770,12 +776,19 @@ async fn create_run(base: &str, workflow: &str) -> String {
     field(run, "runId").unwrap().as_text().unwrap().to_owned()
 }
 
-/// Posts an RPC envelope and returns the answer's envelope.
+/// Makes the call `envelope` describes, `{method, input?, rpcVersion?}`,
+/// and returns the answer's envelope.
 async fn rpc(base: &str, token: Option<&str>, envelope: &Value) -> Value {
+    let method = field(envelope, "method").unwrap().as_text().unwrap();
     let mut request = reqwest::Client::new()
-        .post(format!("{base}/rpc"))
-        .header("content-type", "application/cbor")
-        .body(cbor(envelope));
+        .post(format!("{base}/rpc/{method}"))
+        .header("content-type", "application/cbor");
+    if let Some(input) = field(envelope, "input") {
+        request = request.body(cbor(input));
+    }
+    if let Some(Value::Integer(version)) = field(envelope, "rpcVersion") {
+        request = request.header("x-workflow-rpc-version", i128::from(*version).to_string());
+    }
     if let Some(token) = token {
         request = request.bearer_auth(token);
     }

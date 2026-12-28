@@ -20,7 +20,7 @@ use tokio::net::TcpListener;
 use workflow::worlds::local::LocalWorld;
 use workflow::worlds::vercel::{Options, QueueHandler, VercelWorld};
 use workflow::worlds::{HooksGetByTokenInput, StepsListInput, Storage};
-use workflow::{Client, Registry, StartOptions, step, workflow};
+use workflow::{Registry, StartOptions, step, workflow};
 use workflow_sdk_rs_core::protocol::event::{EventType, NewEvent};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::queue::HealthCheckPayload;
@@ -94,7 +94,7 @@ async fn interrupted(request: String) -> Result<String, workflow::Error> {
 #[tokio::test(flavor = "multi_thread")]
 async fn steps_run_and_join() {
     let fake = Fake::start().await;
-    let run = fake.client.start(sum, (2, 3)).await.unwrap();
+    let run = workflow::start_on(&fake.world, sum, (2, 3)).await.unwrap();
     assert_eq!(timeout(run.return_value()).await.unwrap(), 13);
     let id = run.run_id().to_owned();
     assert!(id.starts_with("wrun_"), "{id}");
@@ -137,17 +137,17 @@ async fn the_latest_deployment_is_resolved_by_vercels_api() {
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_started_in_a_region_are_tagged_with_it() {
     let fake = Fake::start().await;
-    let run = fake
-        .client
-        .start_with(sum, (1, 1), StartOptions::new().region("iad1"))
-        .await
-        .unwrap();
+    let run = workflow::with_world(fake.world.clone(), async {
+        workflow::start_with(sum, (1, 1), StartOptions::new().region("iad1")).await
+    })
+    .await
+    .unwrap();
     assert_eq!(region_of(run.run_id()), Some("iad1"));
-    let unknown = fake
-        .client
-        .start_with(sum, (1, 1), StartOptions::new().region("nowhere"))
-        .await
-        .unwrap();
+    let unknown = workflow::with_world(fake.world.clone(), async {
+        workflow::start_with(sum, (1, 1), StartOptions::new().region("nowhere")).await
+    })
+    .await
+    .unwrap();
     assert_eq!(region_of(unknown.run_id()), Some("cdg1"));
     timeout(run.return_value()).await.unwrap();
     timeout(unknown.return_value()).await.unwrap();
@@ -161,22 +161,33 @@ async fn remote_worlds_ask_their_server_for_regional_run_ids() {
     let fake = Fake::start().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let app = workflow::server::routes(fake.world.clone(), workflow::server::Options::default());
+    let app = axum::Router::new().nest(
+        "/v1/workflow",
+        workflow::worlds::remote::serve(fake.world.clone(), Default::default()),
+    );
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let remote = workflow::worlds::remote::RemoteWorld::connect(workflow::worlds::remote::Config {
-        url: format!("http://{address}/v1/workflow"),
-        ..workflow::worlds::remote::Config::default()
-    })
+    let remote = workflow::worlds::remote::RemoteWorld::connect(
+        workflow::rpc::Client::new(format!("http://{address}/v1/workflow")),
+        Default::default(),
+    )
     .await
     .unwrap();
     let id = remote.create_run_id("iad1").await.unwrap();
     assert_eq!(region_of(&id), Some("iad1"));
+
+    // A child run's derived ID is tagged as the server's World tags it.
+    let derived = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX".to_owned();
+    let tagged = remote.tag_run_id(derived.clone(), "iad1").await.unwrap();
+    assert_eq!(region_of(&tagged), Some("iad1"));
+    let served = fake.world.tag_run_id(derived, "iad1").await.unwrap();
+    assert_eq!(tagged, served);
+    assert_eq!(remote.get_environment(), "preview");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn failed_steps_retry_through_the_queue() {
     let fake = Fake::start().await;
-    let run = fake.client.start(retries, 1).await.unwrap();
+    let run = workflow::start_on(&fake.world, retries, 1).await.unwrap();
     assert_eq!(
         timeout(run.return_value()).await.unwrap(),
         "ok on attempt 2"
@@ -191,17 +202,20 @@ async fn failed_steps_retry_through_the_queue() {
 #[tokio::test(flavor = "multi_thread")]
 async fn hooks_resume_and_waits_wake() {
     let fake = Fake::start().await;
-    let run = fake.client.start(approve, "r1".to_owned()).await.unwrap();
+    let run = workflow::start_on(&fake.world, approve, "r1".to_owned())
+        .await
+        .unwrap();
     let approval = Approval {
         approved: true,
         by: "ada".into(),
     };
     timeout(async {
-        while fake
-            .client
-            .resume_hook("approval:r1", &approval)
-            .await
-            .is_err()
+        while workflow::with_world(
+            fake.world.clone(),
+            workflow::resume_hook("approval:r1", &approval),
+        )
+        .await
+        .is_err()
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -218,9 +232,7 @@ async fn hooks_resume_and_waits_wake() {
 #[tokio::test(flavor = "multi_thread")]
 async fn messages_coalesced_into_a_delivery_run_it_again() {
     let fake = Fake::start().await;
-    let run = fake
-        .client
-        .start(interrupted, "r2".to_owned())
+    let run = workflow::start_on(&fake.world, interrupted, "r2".to_owned())
         .await
         .unwrap();
     let approval = Approval {
@@ -231,11 +243,12 @@ async fn messages_coalesced_into_a_delivery_run_it_again() {
     // the resume's message is coalesced into the delivery, whose
     // acknowledgment Vercel Queues refuses until it runs again.
     timeout(async {
-        while fake
-            .client
-            .resume_hook("interrupt:r2", &approval)
-            .await
-            .is_err()
+        while workflow::with_world(
+            fake.world.clone(),
+            workflow::resume_hook("interrupt:r2", &approval),
+        )
+        .await
+        .is_err()
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -307,17 +320,20 @@ async fn malformed_pushes_are_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn resumes_are_sealed_to_the_runs_public_key() {
     let fake = Fake::start().await;
-    let run = fake.client.start(approve, "r3".to_owned()).await.unwrap();
+    let run = workflow::start_on(&fake.world, approve, "r3".to_owned())
+        .await
+        .unwrap();
     let approval = Approval {
         approved: true,
         by: "ada".into(),
     };
     timeout(async {
-        while fake
-            .client
-            .resume_hook("approval:r3", &approval)
-            .await
-            .is_err()
+        while workflow::with_world(
+            fake.world.clone(),
+            workflow::resume_hook("approval:r3", &approval),
+        )
+        .await
+        .is_err()
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -349,7 +365,9 @@ async fn resumes_are_sealed_to_the_runs_public_key() {
 #[tokio::test(flavor = "multi_thread")]
 async fn stream_writers_outside_a_run_seal_their_frames() {
     let fake = Fake::start().await;
-    let run = fake.client.start(approve, "r9".to_owned()).await.unwrap();
+    let run = workflow::start_on(&fake.world, approve, "r9".to_owned())
+        .await
+        .unwrap();
     let notes = run.writer("notes").await.unwrap();
     for note in ["first", "second"] {
         notes.write_value(note).await.unwrap();
@@ -368,11 +386,12 @@ async fn stream_writers_outside_a_run_seal_their_frames() {
         by: "ada".into(),
     };
     timeout(async {
-        while fake
-            .client
-            .resume_hook("approval:r9", &approval)
-            .await
-            .is_err()
+        while workflow::with_world(
+            fake.world.clone(),
+            workflow::resume_hook("approval:r9", &approval),
+        )
+        .await
+        .is_err()
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -403,9 +422,7 @@ async fn streams_in_start_arguments_are_sealed_to_the_run() {
         ["first", "second"].map(|note| Ok::<_, workflow::Error>(note.to_owned())),
     );
     let notes = workflow::ReadableStream::from_stream(source);
-    let run = fake
-        .client
-        .start(names_stream, notes.clone())
+    let run = workflow::start_on(&fake.world, names_stream, notes.clone())
         .await
         .unwrap();
     timeout(notes.piped()).await.unwrap();
@@ -483,7 +500,9 @@ impl Fake {
 #[tokio::test(flavor = "multi_thread")]
 async fn copied_streams_are_sealed_to_the_run_they_are_copied_into() {
     let fake = Fake::start().await;
-    let source = fake.client.start(approve, "r11".to_owned()).await.unwrap();
+    let source = workflow::start_on(&fake.world, approve, "r11".to_owned())
+        .await
+        .unwrap();
     let notes = source.writer("notes").await.unwrap();
     for note in ["first", "second"] {
         notes.write_value(note).await.unwrap();
@@ -492,9 +511,7 @@ async fn copied_streams_are_sealed_to_the_run_they_are_copied_into() {
     let handle = source
         .readable::<String>(workflow::ReadOptions::new().namespace("notes"))
         .unwrap();
-    let run = fake
-        .client
-        .start(reads_notes, handle.clone())
+    let run = workflow::start_on(&fake.world, reads_notes, handle.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -516,9 +533,7 @@ async fn copied_streams_are_sealed_to_the_run_they_are_copied_into() {
     assert_ne!(source_chunks, copy.chunks);
     // A step that returns a handle of the stream returns a copy in its run,
     // sealed to it.
-    let borrower = fake
-        .client
-        .start(borrows_notes, source.run_id().to_owned())
+    let borrower = workflow::start_on(&fake.world, borrows_notes, source.run_id().to_owned())
         .await
         .unwrap();
     assert_eq!(
@@ -536,11 +551,12 @@ async fn copied_streams_are_sealed_to_the_run_they_are_copied_into() {
         by: "ada".into(),
     };
     timeout(async {
-        while fake
-            .client
-            .resume_hook("approval:r11", &approval)
-            .await
-            .is_err()
+        while workflow::with_world(
+            fake.world.clone(),
+            workflow::resume_hook("approval:r11", &approval),
+        )
+        .await
+        .is_err()
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -552,7 +568,9 @@ async fn copied_streams_are_sealed_to_the_run_they_are_copied_into() {
     let lent = workflow::ReadableStream::from_stream(futures_util::stream::iter(
         ["third", "fourth"].map(|note| Ok::<_, workflow::Error>(note.to_owned())),
     ));
-    let parent = fake.client.start(lends_notes, lent).await.unwrap();
+    let parent = workflow::start_on(&fake.world, lends_notes, lent)
+        .await
+        .unwrap();
     assert_eq!(
         timeout(parent.return_value()).await.unwrap(),
         ["third", "fourth"]
@@ -588,7 +606,6 @@ const SCALE_MS: u64 = 50;
 struct Fake {
     state: Arc<State>,
     flow: QueueHandler,
-    client: Client,
     world: VercelWorld,
 }
 
@@ -616,18 +633,12 @@ impl Fake {
             .unwrap();
         world.use_request(request.headers());
         let flow = workflow::worlds::vercel::queue(world.clone(), Registry::registered());
-        let client = Client::new(world.clone());
         state
             .pusher
             .set(flow.clone())
             .unwrap_or_else(|_| unreachable!());
         tokio::spawn(dispatch(state.clone()));
-        Fake {
-            state,
-            flow,
-            client,
-            world,
-        }
+        Fake { state, flow, world }
     }
 
     async fn run(&self, id: &str) -> workflow::worlds::Run {

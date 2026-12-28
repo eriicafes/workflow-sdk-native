@@ -54,11 +54,12 @@ run of the Workflow SDK's e2e suite check the core from Go.
   and its tests run on the database `DATABASE_URL` names), `vercel` (`worlds/vercel`:
   `@workflow/world-vercel`'s HTTP wire over reqwest, Vercel Queues, run
   keys and region-tagged run IDs, with the flow route's handler) and
-  `remote` (`worlds/remote`: `RemoteWorld`, the client over reqwest). Its
-  other features are `handlers` (the RPC and webhook handlers on `http`
-  types each World exports, in `src/handlers`), `server` (those on axum
-  with the stream routes, and the delivery executor) and `client`. Its
-  examples are in `examples/`.
+  `remote` (`worlds/remote`: `RemoteWorld`, over the RPC client in
+  `src/rpc`). Its other features are `handlers` (on `http` types: the RPC
+  server in `src/rpc` and the webhook handler each World exports, in
+  `src/handlers`), `server` (on axum: `worlds::remote::serve` with the
+  stream socket, the delivery executor and the webhook route) and `client`.
+  Its examples are in `examples/`.
 - `crates/sdk-macros`: the SDK's procedural macros
   (`workflow-sdk-rs-macros`).
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other

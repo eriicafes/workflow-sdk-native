@@ -46,8 +46,8 @@ const chunkBody = (chunks) => Buffer.concat(chunks.flatMap((chunk) => [u32(chunk
 const WIRE = [
   {
     file: 'wire-request',
-    name: 'a request envelope with inline input',
-    value: { method: 'runs.get', input: { runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX', resolveData: 'all' }, rpcVersion: 1 },
+    name: 'the body of a runs.get call',
+    value: { runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX', resolveData: 'all' },
   },
   {
     file: 'wire-response',
@@ -95,6 +95,7 @@ const WIRE = [
         rpcVersion: 1,
         specVersion: 9,
         deploymentId: 'dpl_1',
+        environment: 'production',
         capabilities: { hookRetention: { active: true }, atomicStartHook: { active: true }, maxConcurrency: true, inBandFence: true, hookForceClaim: true },
         features: {
           analytics: true,
@@ -104,6 +105,7 @@ const WIRE = [
           regionalRunIds: false,
           manifest: true,
           streamRead: true,
+          streamWriteSession: true,
           maxQueueDelayMs: 0,
           getMany: true,
           cancelMany: false,
@@ -114,25 +116,21 @@ const WIRE = [
   },
   {
     file: 'wire-queue',
-    name: 'a queue request, its message and options passed through',
+    name: 'the body of a queue.queue call, its message and options passed through',
     value: {
-      method: 'queue.queue',
-      input: {
-        queueName: '__wkf_workflow_order',
-        message: {
-          runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX',
-          runSpecVersion: 9,
-          runInput: { input: bytes('devl[[1]]'), deploymentId: 'dpl_a', workflowName: 'order', specVersion: 9 },
-        },
-        opts: { deploymentId: 'dpl_a', specVersion: 9 },
+      queueName: '__wkf_workflow_order',
+      message: {
+        runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX',
+        runSpecVersion: 9,
+        runInput: { input: bytes('devl[[1]]'), deploymentId: 'dpl_a', workflowName: 'order', specVersion: 9 },
       },
-      rpcVersion: 1,
+      opts: { deploymentId: 'dpl_a', specVersion: 9 },
     },
   },
   {
     file: 'wire-lock-tick',
-    name: 'a lock tick request',
-    value: { method: 'locks.tick', input: { id: 'tick_order', deploymentId: 'dpl_a' }, rpcVersion: 1 },
+    name: 'the body of a locks.tick call',
+    value: { id: 'tick_order', deploymentId: 'dpl_a' },
   },
   {
     file: 'wire-lock-tick-result',
@@ -445,12 +443,16 @@ vector('script-handshake', {
         rpcVersion: 1,
         specVersion: any,
         deploymentId: { $capture: 'deployment' },
+        environment: any,
         capabilities: any,
         // A Spec leaves out the features that are off.
         features: any,
       },
     },
     { call: { method: 'world.getDeploymentId' }, output: { $var: 'deployment' } },
+    { call: { method: 'world.resolveLatestDeploymentId' }, output: any },
+    { call: { method: 'world.createRunId', input: { region: '' } }, output: { $capture: 'run' } },
+    { call: { method: 'world.createRunId', input: { region: '', runId: { $var: 'run' } } }, output: { $var: 'run' } },
   ],
 });
 
@@ -525,7 +527,7 @@ vector('script-run', {
 });
 
 vector('script-hook', {
-  name: 'a hook is created, found by its token and resumed',
+  name: 'a hook is created, found by its token and received',
   kind: 'remoteScript',
   script: [
     { call: { method: 'events.create', input: { runId: '', event: { eventType: 'run_created', data: json({ workflowName: 'review' }) } } }, output: { run: { runId: { $capture: 'run' } } } },
@@ -535,12 +537,22 @@ vector('script-hook', {
       output: { hook: { hookId: 'hook_a', token: 'tok_review' } },
     },
     { call: { method: 'hooks.getByToken', input: { token: 'tok_review' } }, output: { runId: { $var: 'run' }, hookId: 'hook_a' } },
-    { call: { method: 'client.hooks.resume', input: { token: 'tok_review', data: bytes('devl[true]') } }, output: {} },
+    {
+      call: {
+        method: 'events.create',
+        input: {
+          runId: { $var: 'run' },
+          event: { eventType: 'hook_received', correlationId: 'hook_a', data: json({ token: 'tok_review', payload: bytes('devl[true]').$bytes }) },
+          options: {},
+        },
+      },
+      output: { event: { eventType: 'hook_received', correlationId: 'hook_a' } },
+    },
     {
       call: { method: 'events.listByCorrelationId', input: { runId: { $var: 'run' }, correlationId: 'hook_a' } },
       output: { data: [{ eventType: 'hook_created' }, { eventType: 'hook_received' }] },
     },
-    { call: { method: 'client.runs.cancel', input: { runId: { $var: 'run' } } }, output: {} },
+    { call: { method: 'events.create', input: { runId: { $var: 'run' }, event: { eventType: 'run_cancelled' }, options: {} } }, output: { run: { status: 'cancelled' } } },
     { call: { method: 'runs.get', input: { runId: { $var: 'run' } } }, output: { status: 'cancelled' } },
   ],
 });

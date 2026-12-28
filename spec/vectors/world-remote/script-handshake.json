@@ -15,6 +15,9 @@
         "deploymentId": {
           "$capture": "deployment"
         },
+        "environment": {
+          "$any": true
+        },
         "capabilities": {
           "$any": true
         },
@@ -29,6 +32,39 @@
       },
       "output": {
         "$var": "deployment"
+      }
+    },
+    {
+      "call": {
+        "method": "world.resolveLatestDeploymentId"
+      },
+      "output": {
+        "$any": true
+      }
+    },
+    {
+      "call": {
+        "method": "world.createRunId",
+        "input": {
+          "region": ""
+        }
+      },
+      "output": {
+        "$capture": "run"
+      }
+    },
+    {
+      "call": {
+        "method": "world.createRunId",
+        "input": {
+          "region": "",
+          "runId": {
+            "$var": "run"
+          }
+        }
+      },
+      "output": {
+        "$var": "run"
       }
     }
   ]

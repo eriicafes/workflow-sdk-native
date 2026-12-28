@@ -68,7 +68,8 @@ describe("remoteEventsFeed", () => {
 			fetch: async (input, init) => {
 				if (init?.method === "POST") return rpcResponse(handshake({ features: { eventsFeed: true } }));
 				const target = new URL(String(input));
-				expect(target.pathname).toBe("/v1/workflow/runs/wrun_1/events");
+				expect(target.pathname).toBe("/v1/workflow/rpc/events.subscribe");
+				expect(target.searchParams.get("runId")).toBe("wrun_1");
 				afterSlots.push(target.searchParams.get("afterSlot") ?? "");
 				const reads = (vector.reads as string[]).map(hex);
 				return new Response(

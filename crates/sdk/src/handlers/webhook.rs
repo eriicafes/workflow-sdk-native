@@ -15,7 +15,6 @@ use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::world::{StreamsWriteMultiInput, WorldError, WorldErrorCode};
 
-use super::rpc::Server;
 use crate::Error;
 use crate::client::{Client, world_failure};
 use crate::devalue::Node;
@@ -69,13 +68,13 @@ impl Refusal {
 
 /// Answers `/.well-known/workflow/v1/webhook/{token}`, any method, with
 /// the token read from the end of the request's path.
-pub(crate) async fn handle(server: &Server, request: http::Request<Bytes>) -> Response {
+pub(crate) async fn handle(client: &Client, request: http::Request<Bytes>) -> Response {
     let path = request.uri().path();
     let token = match path.rfind(super::WEBHOOK_PATH) {
         Some(at) => decode_component(&path[at + super::WEBHOOK_PATH.len()..]),
         None => String::new(),
     };
-    match resume(&server.client(), &token, request).await {
+    match resume(client, &token, request).await {
         Ok(response) => response,
         Err(refusal) => refusal.response(),
     }

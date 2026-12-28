@@ -1,8 +1,8 @@
 # `@eriicafes/workflow-world-remote`
 
 A [Workflow SDK](https://workflow-sdk.dev) World that calls a World another
-process serves over the World Remote protocol, such as a Go app serving
-go-workflow's `rpc.Handler`. The SDK's runtime, CLI and web UI use
+process serves over the World Remote protocol, such as a Rust app with the
+Workflow SDK's `worlds::remote::serve`. The SDK's runtime, CLI and web UI use
 the server's World as their own.
 
 ```sh
@@ -17,8 +17,8 @@ export WORKFLOW_REMOTE_URL=https://app.example.com/v1/workflow
 export WORKFLOW_REMOTE_TOKEN=...
 ```
 
-`WORKFLOW_REMOTE_URL` is the server's base URL, under which it serves
-`/rpc`. `WORKFLOW_REMOTE_TOKEN`, when set, is sent as a bearer token with
+`WORKFLOW_REMOTE_URL` is the server's base URL, which ends with the path the
+server mounts World Remote under. `WORKFLOW_REMOTE_TOKEN`, when set, is sent as a bearer token with
 every request to the server and is required on the deliveries the server
 sends to the app. Both can be passed to `createWorld` instead:
 
@@ -33,7 +33,7 @@ const world = await createWorld({
 
 `createWorld` makes the handshake, and the World has the optional members,
 such as `analytics`, usage, `getManifest`, `runs.getMany`,
-`runs.cancelMany` and `events.subscribe`, only for the features the server
+`runs.cancelMany`, `streams.createWriteSession` and `events.subscribe`, only for the features the server
 serves. Without the batches the Workflow SDK reads and cancels runs one at
 a time, and without the event feed it polls a run's log.
 
@@ -42,7 +42,7 @@ a time, and without the event feed it polls a run's log.
 The server's World pushes a run's deliveries to the app's flow route,
 `/.well-known/workflow/v1/flow`, which the Workflow SDK serves with the
 World's `createQueueHandler`. The handler refuses a delivery without the
-token with 401 and answers 500 when the workflow handler throws, which the
+token with 401, and every delivery when the World has no token, and answers 500 when the workflow handler throws, which the
 server retries. `authorizeDelivery` decides which deliveries are served in
 place of the token, such as by a signature or the caller's address:
 
@@ -63,6 +63,11 @@ Runs record the deployment that started them. A server that declares
 `deploymentAffinity` sends each run's deliveries to its deployment's flow
 route, so a run keeps running on the code that started it. Without a
 `deploymentId`, the World reports the server's deployment.
+
+## Run IDs
+
+The Workflow SDK makes run IDs synchronously, so the World can't ask the
+server for one: a run started with a `region` gets an ID without it.
 
 ## Servers
 

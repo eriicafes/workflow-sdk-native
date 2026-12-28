@@ -48,19 +48,18 @@ async fn expense(request: String) -> Result<String, workflow::Error> {
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
     let world = TestWorld::new();
-    let client = world.client();
 
     // The start claims the hook's token with the run, so the answer can be
     // sent at once, before the workflow reaches its hook.
     let options = StartOptions::new().hook(StartHookOptions::new("expense:travel-42"));
-    let run = client
+    let run = world
         .start_with(expense, "travel-42".into(), options)
         .await?;
     let decision = Decision {
         approved: true,
         by: "ada".into(),
     };
-    client.resume_hook("expense:travel-42", &decision).await?;
+    world.resume_hook("expense:travel-42", &decision).await?;
     println!("{}", run.return_value().await?);
     world.close().await
 }

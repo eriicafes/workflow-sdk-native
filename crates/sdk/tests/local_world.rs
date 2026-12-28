@@ -15,7 +15,7 @@ use workflow::worlds::{
     BoxFuture, EventsListInput, EventsSubscribeInput, Executor, QueueHandlerResult, QueueMeta,
     QueuePayload, ResolveData, RunsWaitForTerminalStatusInput, Runtime, Storage, World,
 };
-use workflow::{Client, Registry, StartOptions, workflow};
+use workflow::{Registry, StartOptions, workflow};
 use workflow_sdk_rs_core::protocol::event::EventType;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::status::Status;
@@ -29,8 +29,9 @@ async fn held(token: String) -> Result<bool, workflow::Error> {
 #[tokio::test(flavor = "multi_thread")]
 async fn waits_and_feeds_wake_on_the_worlds_writes() {
     let world = LocalWorld::open_temp(Registry::registered());
-    let client = Client::new(world.clone());
-    let run = client.start(held, "signal:1".to_owned()).await.unwrap();
+    let run = workflow::start_on(&world, held, "signal:1".to_owned())
+        .await
+        .unwrap();
     let id = RunId(run.run_id().to_owned());
     let mut feed = world
         .events()
@@ -69,7 +70,9 @@ async fn waits_and_feeds_wake_on_the_worlds_writes() {
         })
     };
     tokio::time::sleep(Duration::from_millis(50)).await;
-    client.resume_hook("signal:1", &true).await.unwrap();
+    workflow::with_world(world.clone(), workflow::resume_hook("signal:1", &true))
+        .await
+        .unwrap();
     let (ended, waited) = waiter.await.unwrap();
     assert_eq!(ended.status, Status::Completed);
     assert!(ended.output.is_some());
@@ -136,14 +139,16 @@ async fn analytics_can_be_turned_off() {
 async fn recovery_can_be_skipped_and_uses_the_runs_queue_namespace() {
     let dir = data_dir("recovery");
     let world = LocalWorld::open(&dir, Idle::default()).unwrap();
-    let run = Client::new(world.clone())
-        .start_with(
+    let run = workflow::with_world(world.clone(), async {
+        workflow::start_with(
             held,
             "recovery:1".to_owned(),
             StartOptions::new().namespace("tenant-a"),
         )
         .await
-        .unwrap();
+    })
+    .await
+    .unwrap();
     // Its delivery never ends, so it is dropped rather than closed.
     drop(world);
 
@@ -181,8 +186,9 @@ async fn recovery_can_be_skipped_and_uses_the_runs_queue_namespace() {
 #[tokio::test(flavor = "multi_thread")]
 async fn close_waits_for_running_deliveries_and_refuses_later_messages() {
     let world = LocalWorld::open_temp(Registry::registered());
-    let client = Client::new(world.clone());
-    let run = client.start(held, "close:1".to_owned()).await.unwrap();
+    let run = workflow::start_on(&world, held, "close:1".to_owned())
+        .await
+        .unwrap();
     let id = RunId(run.run_id().to_owned());
     // Once the hook exists the run has nothing in flight.
     loop {
@@ -200,7 +206,7 @@ async fn close_waits_for_running_deliveries_and_refuses_later_messages() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     World::close(&world).await.unwrap();
-    let Err(error) = client.start(held, "close:2".to_owned()).await else {
+    let Err(error) = workflow::start_on(&world, held, "close:2".to_owned()).await else {
         panic!("a closed World queues nothing");
     };
     assert!(error.to_string().contains("closed"), "{error}");

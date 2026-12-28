@@ -6,53 +6,37 @@ use std::time::Duration;
 use bytes::Bytes;
 use ciborium::value::Value;
 use futures_util::{FutureExt, StreamExt};
-use http::{StatusCode, Uri, header};
+use http::{StatusCode, Uri};
 use tokio::sync::mpsc;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 
-use super::stream_read::{StreamReadBody, query};
+use super::server::refuse;
+use super::stream_read::{Body, query};
 use crate::wire::{self, Failure, Frame, map, to_wire};
 use crate::worlds::{EventFeed, EventsSubscribeInput, World, WorldError, unsupported};
 
 /// How long the feed waits for an event before it sends a ping.
 const PING_INTERVAL: Duration = Duration::from_secs(10);
 
-/// Answers `GET <prefix>/runs/{runId}/events?afterSlot=N`: the run's events
-/// after slot `afterSlot` from the World's feed, in frames as they commit,
-/// until the World's feed ends or fails or the reader goes.
-pub(crate) fn feed(
-    world: Arc<dyn World>,
-    run_id: &str,
-    uri: &Uri,
-) -> http::Response<StreamReadBody> {
-    let after_slot = match query(uri, "afterSlot") {
+/// Answers `GET <base>/rpc/events.subscribe?runId=&afterSlot=`: the run's
+/// events after slot `afterSlot` from the World's feed, in frames as they
+/// commit, until the World's feed ends or fails or the reader goes.
+pub(super) fn feed(world: Arc<dyn World>, uri: &Uri) -> http::Response<Body> {
+    let Some(run_id) = query(uri, "runId").filter(|id| !id.is_empty()) else {
+        return refuse(StatusCode::BAD_REQUEST, "runId is required");
+    };
+    let after_slot = match query(uri, "afterSlot").map(|slot| slot.parse::<u64>()) {
         None => 0,
-        Some(value) => match value.parse::<u64>() {
-            Ok(slot) => slot,
-            Err(_) => {
-                return http::Response::builder()
-                    .status(StatusCode::BAD_REQUEST)
-                    .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-                    .body(StreamReadBody::once(Bytes::from_static(
-                        b"afterSlot must be a slot",
-                    )))
-                    .expect("a valid response");
-            }
-        },
+        Some(Ok(slot)) => slot,
+        Some(Err(_)) => return refuse(StatusCode::BAD_REQUEST, "afterSlot must be a slot"),
     };
     let (sender, receiver) = mpsc::channel::<Bytes>(16);
     let input = EventsSubscribeInput {
-        run_id: RunId(run_id.to_owned()),
+        run_id: RunId(run_id),
         after_slot,
     };
     tokio::spawn(send_feed(world, input, sender));
-    http::Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(header::CACHE_CONTROL, "no-store")
-        .header("x-accel-buffering", "no")
-        .body(StreamReadBody::new(receiver))
-        .expect("a valid response")
+    Body::streaming(receiver)
 }
 
 /// Sends the World's feed of a run in frames until it ends or fails, or the

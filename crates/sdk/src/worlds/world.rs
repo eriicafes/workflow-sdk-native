@@ -140,9 +140,13 @@ pub trait World: Storage + Queue + Streamer + 'static {
     /// when `region` is empty or not one. Tagging is deterministic, so a
     /// child run's ID derived from its start step stays the same across
     /// attempts. Worlds whose IDs carry no region return `id`.
-    fn tag_run_id(&self, id: String, region: &str) -> String {
+    fn tag_run_id<'a>(
+        &'a self,
+        id: String,
+        region: &'a str,
+    ) -> BoxFuture<'a, Result<String, WorldError>> {
         let _ = region;
-        id
+        Box::pin(std::future::ready(Ok(id)))
     }
 
     /// The lock tick method, on a World that declares `lockTicks`.
@@ -248,7 +252,11 @@ impl<W: World + ?Sized> World for Arc<W> {
         (**self).create_run_id(region)
     }
 
-    fn tag_run_id(&self, id: String, region: &str) -> String {
+    fn tag_run_id<'a>(
+        &'a self,
+        id: String,
+        region: &'a str,
+    ) -> BoxFuture<'a, Result<String, WorldError>> {
         (**self).tag_run_id(id, region)
     }
 

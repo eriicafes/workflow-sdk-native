@@ -1,29 +1,31 @@
-import { decode, encode } from "cbor-x";
+import { encode } from "cbor-x";
 import { USAGE_READ_FAILED, USAGE_UNAVAILABLE } from "@workflow/world";
 import { afterEach, expect, test, vi } from "vitest";
 import { createWorld } from "../src/index.js";
-import { type Call, fakeWorld, handshake, rpcContentType, rpcFailure, rpcResponse, url } from "./helpers.js";
+import { type Call, fakeWorld, handshake, readCall, rpcContentType, rpcFailure, rpcResponse, url } from "./helpers.js";
 
 afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
 test("makes the handshake first, with the protocol version, at the server's URL", async () => {
-	const requests: { url: string; headers: Headers; envelope: Call }[] = [];
+	const requests: { url: string; headers: Headers; body: unknown; call: Call }[] = [];
 	const world = await createWorld({
 		url: "https://workflow.example/v1/workflow/",
 		fetch: async (url, init) => {
-			const envelope = decode(init?.body as Uint8Array) as Call;
-			requests.push({ url: String(url), headers: new Headers(init?.headers), envelope });
-			return rpcResponse(envelope.method === "world.spec" ? handshake({ specVersion: 9 }) : { runId: "wrun_01", status: "completed" });
+			const call = readCall(url, init);
+			requests.push({ url: String(url), headers: new Headers(init?.headers), body: init?.body, call });
+			return rpcResponse(call.method === "world.spec" ? handshake({ specVersion: 9 }) : { runId: "wrun_01", status: "completed" });
 		},
 	});
 	await world.runs.get("wrun_01");
-	expect(requests.map((request) => request.envelope)).toEqual([
-		{ method: "world.spec", input: {}, rpcVersion: 1 },
-		{ method: "runs.get", input: { runId: "wrun_01" }, rpcVersion: 1 },
+	expect(requests.map((request) => request.call)).toEqual([
+		{ method: "world.spec", input: {} },
+		{ method: "runs.get", input: { runId: "wrun_01" } },
 	]);
-	expect(requests[0]?.url).toBe("https://workflow.example/v1/workflow/rpc");
+	expect(requests.map((request) => request.headers.get("X-Workflow-RPC-Version"))).toEqual(["1", "1"]);
+	expect(requests[0]?.url).toBe("https://workflow.example/v1/workflow/rpc/world.spec");
+	expect(requests[0]?.body).toBeUndefined();
 	expect(requests[0]?.headers.get("Content-Type")).toBe(rpcContentType);
 	expect(world.specVersion).toBe(9);
 	expect(world._spec).toMatchObject({ rpcVersion: 1, specVersion: 9, deploymentId: "dpl_1" });
@@ -39,6 +41,7 @@ test("leaves out the members of features the server does not serve", async () =>
 		regionalRunIds: false,
 		manifest: false,
 		streamRead: false,
+		streamWriteSession: false,
 		getMany: false,
 		cancelMany: false,
 		eventsFeed: false,
@@ -54,13 +57,16 @@ test("leaves out the members of features the server does not serve", async () =>
 	expect(world.runs.deleteDataMany).toBeUndefined();
 	expect(world.resolveLatestDeploymentId).toBeUndefined();
 	expect(world.capabilities).toEqual({});
+	expect(world.streams.createWriteSession).toBeUndefined();
 	expect(world).not.toHaveProperty("createRunId");
+	expect(world.getEnvironment).toBeUndefined();
 });
 
 test("builds the members of the features the server serves", async () => {
 	const { world } = await fakeWorld(() => undefined, {
+		environment: "preview",
 		capabilities: { deploymentAffinity: true },
-		features: { analytics: true, usage: true, setAttributes: true, deleteData: true, manifest: true, streamRead: true, getMany: true, cancelMany: true, eventsFeed: true, maxQueueDelayMs: 900_000 },
+		features: { streamWriteSession: true, analytics: true, usage: true, setAttributes: true, deleteData: true, manifest: true, streamRead: true, getMany: true, cancelMany: true, eventsFeed: true, maxQueueDelayMs: 900_000 },
 	});
 	expect(world.runs.getMany).toBeDefined();
 	expect(world.runs.cancelMany).toBeDefined();
@@ -72,6 +78,8 @@ test("builds the members of the features the server serves", async () => {
 	expect(world.runs.experimentalSetAttributes).toBeDefined();
 	expect(world.runs.deleteDataMany).toBeDefined();
 	expect(world.resolveLatestDeploymentId).toBeDefined();
+	expect(world.streams.createWriteSession).toBeDefined();
+	expect(world.getEnvironment?.()).toBe("preview");
 	expect(world._spec.features.maxQueueDelayMs).toBe(900_000);
 });
 
@@ -130,7 +138,7 @@ test("follows a run's events while subscribed, and stops at once on unsubscribe"
 	await new Promise((resolve) => setTimeout(resolve, 10));
 	expect(events).toEqual(["evnt_00000000000000000000000003"]);
 	expect(errors).toEqual([]);
-	expect(requests).toEqual([`${url}/runs/wrun%201/events?afterSlot=2 Bearer secret`]);
+	expect(requests).toEqual([`${url}/rpc/events.subscribe?runId=wrun+1&afterSlot=2 Bearer secret`]);
 });
 
 test("uses the server's capabilities as the World's, as the SDK parses them", async () => {
@@ -182,8 +190,8 @@ test("reads its URL and token from WORKFLOW_REMOTE_URL and WORKFLOW_REMOTE_TOKEN
 	vi.stubEnv("WORKFLOW_REMOTE_TOKEN", "");
 	await expect(authorization({})).rejects.toThrow("world-remote: url is required");
 	vi.stubEnv("WORKFLOW_REMOTE_URL", "https://env.example/v1/workflow");
-	expect(await authorization({})).toEqual({ url: "https://env.example/v1/workflow/rpc", header: null });
-	expect(await authorization({ url: "https://option.example/x" })).toMatchObject({ url: "https://option.example/x/rpc" });
+	expect(await authorization({})).toEqual({ url: "https://env.example/v1/workflow/rpc/world.spec", header: null });
+	expect(await authorization({ url: "https://option.example/x" })).toMatchObject({ url: "https://option.example/x/rpc/world.spec" });
 	expect(await authorization({ token: "option" })).toMatchObject({ header: "Bearer option" });
 
 	vi.stubEnv("WORKFLOW_REMOTE_TOKEN", "env");
@@ -204,6 +212,20 @@ test("checks deliveries against the token from WORKFLOW_REMOTE_TOKEN", async () 
 		});
 	expect((await route(delivery("Bearer other"))).status).toBe(401);
 	expect((await route(delivery("Bearer env"))).status).toBe(200);
+});
+
+test("refuses every delivery without a token or authorizeDelivery", async () => {
+	vi.stubEnv("WORKFLOW_REMOTE_TOKEN", "");
+	const delivery = () =>
+		new Request("http://app/.well-known/workflow/v1/flow", {
+			method: "POST",
+			headers: { Authorization: "Bearer ", "x-vqs-queue-name": "__wkf_workflow_x", "x-vqs-message-id": "msg_x" },
+			body: "{}",
+		});
+	const { world: closed } = await fakeWorld(() => undefined);
+	expect((await closed.createQueueHandler("__wkf_workflow_", async () => undefined)(delivery())).status).toBe(401);
+	const { world: open } = await fakeWorld(() => undefined, {}, { authorizeDelivery: () => true });
+	expect((await open.createQueueHandler("__wkf_workflow_", async () => undefined)(delivery())).status).toBe(200);
 });
 
 test("reports a run's event ceiling only when the World has one", async () => {
@@ -335,7 +357,7 @@ test("reads the manifest unchanged", async () => {
 	};
 	const { world, calls } = await fakeWorld(() => manifest, { features: { manifest: true } });
 	expect(await world.getManifest!()).toEqual(manifest);
-	expect(calls).toMatchObject([{ method: "client.manifest" }]);
+	expect(calls).toMatchObject([{ method: "world.getManifest" }]);
 });
 
 // feedFrame returns an event feed frame.

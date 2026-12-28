@@ -2,6 +2,9 @@ import { decode, encode } from "cbor-x";
 
 const rpcContentType = "application/cbor";
 
+/** The version of the world-remote RPC the client speaks. */
+export const RPC_VERSION = 1;
+
 export interface ClientOptions {
 	url?: string;
 	fetch?: typeof globalThis.fetch;
@@ -22,6 +25,8 @@ export namespace RPC {
 		specVersion: number;
 		/** The World's deployment when the handshake was made. */
 		deploymentId: string;
+		/** The World's environment, such as `production`, or empty. */
+		environment: string;
 		/** The Workflow SDK World capabilities the World implements, in the SDK's names. */
 		capabilities: unknown;
 		features: Features;
@@ -36,17 +41,19 @@ export namespace RPC {
 		setAttributes: boolean;
 		/** `runs.deleteDataMany`. */
 		deleteData: boolean;
-		/** Run IDs minted by `client.runs.newId`. */
+		/** Run IDs minted by `world.createRunId`, which the SDK's synchronous `createRunId` can't call. */
 		regionalRunIds: boolean;
-		/** `client.manifest`. */
+		/** `world.getManifest`. */
 		manifest: boolean;
-		/** Stream reads at `GET {url}/runs/{runId}/streams/{name}`. */
+		/** Stream reads at `GET {url}/rpc/streams.read`. */
 		streamRead: boolean;
+		/** The stream socket at `GET {url}/rpc/streams.writeSession`. */
+		streamWriteSession: boolean;
 		/** `runs.getMany`. */
 		getMany: boolean;
 		/** `runs.cancelMany`. */
 		cancelMany: boolean;
-		/** The event feed at `GET {url}/runs/{runId}/events`. */
+		/** The event feed at `GET {url}/rpc/events.subscribe`. */
 		eventsFeed: boolean;
 		/** The furthest ahead in milliseconds the World's queue accepts a message, or zero for no limit. */
 		maxQueueDelayMs: number;
@@ -389,7 +396,6 @@ export class RPCClient {
 	readonly url: string;
 	readonly fetch: typeof globalThis.fetch;
 	readonly headers: HeadersInit;
-	rpcVersion?: number;
 
 	constructor(options: ClientOptions) {
 		const { url, fetch: fetchImplementation = globalThis.fetch, headers = {} } = options;
@@ -404,18 +410,14 @@ export class RPCClient {
 		this.headers = headers;
 	}
 
-	async call<T = never>(method: string, input: unknown, options: CallOptions = {}): Promise<T> {
-		const encodedBody = encode({
-			method,
-			input: toWire(input),
-			...(this.rpcVersion === undefined ? {} : { rpcVersion: this.rpcVersion }),
-		});
-		const body = new Uint8Array(encodedBody.byteLength);
-		body.set(encodedBody);
+	/** Calls a method. One that takes no input has none. */
+	async call<T = never>(method: string, input?: unknown, options: CallOptions = {}): Promise<T> {
+		const body = input === undefined ? undefined : new Uint8Array(encode(toWire(input)));
 		const headers = new Headers(this.headers);
 		headers.set("Content-Type", rpcContentType);
 		headers.set("Accept", rpcContentType);
-		const response = await this.fetch(`${this.url}/rpc`, {
+		headers.set("X-Workflow-RPC-Version", String(RPC_VERSION));
+		const response = await this.fetch(`${this.url}/rpc/${method}`, {
 			method: "POST",
 			headers,
 			body,
@@ -439,6 +441,12 @@ export class RPCClient {
 			return undefined as T;
 		}
 		return fromWire(envelope.output) as T;
+	}
+
+	/** Returns the URL of a `GET` route, whose input is its query. */
+	route(method: string, query: Record<string, string | number>): string {
+		const search = new URLSearchParams(Object.entries(query).map(([key, value]) => [key, String(value)]));
+		return `${this.url}/rpc/${method}?${search}`;
 	}
 }
 

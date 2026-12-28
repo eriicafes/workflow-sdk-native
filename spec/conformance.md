@@ -351,11 +351,12 @@ base64}`, `{"$json": value}` for bytes holding JSON text and `{"$time": RFC
   handler receives, and, for each handler `outcome`, the response's
   `status` and `body`.
 - `remoteDeliveryRefused`: deliveries the route refuses, with their status.
-- `remoteScript`: RPC calls, each with the `output` or `error` a server
-  answers, against a new, empty World. An expected value matches when every
-  key it names matches: `{"$any": true}` matches any value, `{"$capture":
-  name}` any value, which it names, and `{"$var": name}` stands for the
-  captured value, in later calls too.
+- `remoteScript`: RPC calls, each a `method`, its `input` and the
+  `rpcVersion` to send when it is not 1, with the `output` or `error` a
+  server answers, against a new, empty World. An expected value matches when
+  every key it names matches: `{"$any": true}` matches any value,
+  `{"$capture": name}` any value, which it names, and `{"$var": name}`
+  stands for the captured value, in later calls too.
 
 ## Running them
 

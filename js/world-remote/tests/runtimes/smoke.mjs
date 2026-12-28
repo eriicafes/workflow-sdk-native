@@ -1,16 +1,15 @@
 // Constructs a RemoteWorld from the built package against a fake server and
 // makes a call and a delivery through it, as each runtime test does.
-import { decode, encode } from "cbor-x";
+import { encode } from "cbor-x";
 import { createWorld } from "../../dist/index.mjs";
 
 export async function smoke() {
   const world = await createWorld({
     url: "https://workflow.example/v1/workflow",
     token: "secret",
-    fetch: async (_url, init) => {
-      const { method } = decode(new Uint8Array(init.body));
+    fetch: async (url) => {
       const output =
-        method === "world.spec"
+        String(url).endsWith("/rpc/world.spec")
           ? { rpcVersion: 1, specVersion: 9, deploymentId: "dpl_1", capabilities: { inBandFence: true }, features: { streamRead: true } }
           : { runId: "wrun_1", status: "completed", input: new Uint8Array([1]), createdAt: new Date(0), updatedAt: new Date(0) };
       return new Response(encode({ output }), { headers: { "Content-Type": "application/cbor" } });

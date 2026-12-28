@@ -24,4 +24,4 @@ token stays in `WORKFLOW_REMOTE_TOKEN`, out of the URL.
 The web UI reads the app's `manifest.json` from disk, which a World served by
 another process doesn't have. An optional `getManifest()` on the `World`
 interface, which the web UI asks first, would let `@eriicafes/workflow-world-remote`
-return the manifest the server serves with `client.manifest`.
+return the manifest the server serves with `world.getManifest`.

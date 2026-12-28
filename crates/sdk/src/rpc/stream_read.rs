@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 use workflow_sdk_rs_core::protocol::client::StreamChunk;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 
+use super::server::refuse;
 use crate::reader::Pager;
 use crate::wire::{self, Failure, Frame, int, join_chunks, map};
 use crate::worlds::World;
@@ -20,71 +21,76 @@ use crate::worlds::World;
 /// How long a stream read waits for a chunk before it sends a ping.
 const PING_INTERVAL: Duration = Duration::from_secs(10);
 
-/// Answers `GET <prefix>/runs/{runId}/streams/{name}?startIndex=N`: the
+/// Answers `GET <base>/rpc/streams.read?runId=&name=&startIndex=`: the
 /// stream's chunks from `startIndex`, negative to count back from its end,
 /// in frames as they arrive, until the stream ends or the reader goes.
-pub(crate) fn read(
-    world: Arc<dyn World>,
-    run_id: &str,
-    name: &str,
-    uri: &Uri,
-) -> http::Response<StreamReadBody> {
-    let start_index = match query(uri, "startIndex") {
+pub(super) fn read(world: Arc<dyn World>, uri: &Uri) -> http::Response<Body> {
+    let Some(run_id) = query(uri, "runId").filter(|id| !id.is_empty()) else {
+        return refuse(StatusCode::BAD_REQUEST, "runId is required");
+    };
+    let start_index = match query(uri, "startIndex").map(|index| index.parse::<i64>()) {
         None => 0,
-        Some(value) => match value.parse::<i64>() {
-            Ok(index) => index,
-            Err(_) => {
-                return http::Response::builder()
-                    .status(StatusCode::BAD_REQUEST)
-                    .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-                    .body(StreamReadBody::once(Bytes::from_static(
-                        b"startIndex must be an integer",
-                    )))
-                    .expect("a valid response");
-            }
-        },
+        Some(Ok(index)) => index,
+        Some(Err(_)) => return refuse(StatusCode::BAD_REQUEST, "startIndex must be an integer"),
     };
     let (sender, receiver) = mpsc::channel::<Bytes>(16);
     tokio::spawn(send_stream(
         world,
-        RunId(run_id.to_owned()),
-        name.to_owned(),
+        RunId(run_id),
+        query(uri, "name").unwrap_or_default(),
         start_index,
         sender,
     ));
-    http::Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(header::CACHE_CONTROL, "no-store")
-        .header("x-accel-buffering", "no")
-        .body(StreamReadBody::new(receiver))
-        .expect("a valid response")
+    Body::streaming(receiver)
 }
 
-/// The body of a stream read or an event feed: a stream of its frames'
-/// bytes, which ends with the read. Dropping it stops the read.
-pub struct StreamReadBody {
-    receiver: mpsc::Receiver<Bytes>,
+/// The body of an RPC answer: a stream of byte chunks, one for a call's
+/// answer and one for each group of frames of a stream read or an event
+/// feed as they arrive, which a framework sends as they come, such as with
+/// axum's `Body::from_stream`. Dropping it stops the read.
+pub struct Body(Content);
+
+enum Content {
+    Full(Bytes),
+    Frames(mpsc::Receiver<Bytes>),
 }
 
-impl StreamReadBody {
-    /// Returns the body of the frames `receiver` gets.
-    pub(crate) fn new(receiver: mpsc::Receiver<Bytes>) -> Self {
-        StreamReadBody { receiver }
+impl Body {
+    pub(super) fn full(bytes: impl Into<Bytes>) -> Self {
+        Body(Content::Full(bytes.into()))
     }
 
-    pub(crate) fn once(bytes: Bytes) -> Self {
-        let (sender, receiver) = mpsc::channel(1);
-        sender.try_send(bytes).expect("an empty channel");
-        StreamReadBody { receiver }
+    /// Returns the response of the frames `receiver` gets.
+    pub(super) fn streaming(receiver: mpsc::Receiver<Bytes>) -> http::Response<Self> {
+        http::Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::CACHE_CONTROL, "no-store")
+            .header("x-accel-buffering", "no")
+            .body(Body(Content::Frames(receiver)))
+            .expect("a valid response")
     }
 }
 
-impl futures_util::Stream for StreamReadBody {
+impl futures_util::Stream for Body {
     type Item = Result<Bytes, Infallible>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.receiver.poll_recv(cx).map(|frame| frame.map(Ok))
+        match &mut self.0 {
+            Content::Full(bytes) if bytes.is_empty() => Poll::Ready(None),
+            Content::Full(bytes) => Poll::Ready(Some(Ok(std::mem::take(bytes)))),
+            Content::Frames(receiver) => receiver.poll_recv(cx).map(|frame| frame.map(Ok)),
+        }
+    }
+}
+
+#[cfg(feature = "server")]
+impl From<Body> for axum::body::Body {
+    fn from(body: Body) -> Self {
+        match body.0 {
+            Content::Full(bytes) => bytes.into(),
+            frames => axum::body::Body::from_stream(Body(frames)),
+        }
     }
 }
 

@@ -1,164 +1,25 @@
-//! The handlers every World serves, on `http` types so any framework
-//! serves them: [`RpcHandler`] answers the World Remote RPC
-//! (`spec/world-remote.md`), which the Workflow SDK's web UI and CLI, an
-//! app with `@eriicafes/workflow-world-remote` and a
-//! [`RemoteWorld`](crate::worlds::remote::RemoteWorld) call, and [`WebhookHandler`]
-//! answers webhook requests at the Workflow SDK's app route, and
-//! [`StreamReadHandler`] answers stream reads. Each World returns them from
-//! its `rpc`, `webhook` and `stream_read` functions; the `server` feature
-//! mounts them with the stream socket on an axum router.
-//!
-//! ```ignore
-//! let world = workflow::worlds::local::LocalWorld::open_default(workflow::Registry::registered())?;
-//! let rpc = workflow::worlds::local::rpc(world.clone());
-//! // In `POST /v1/workflow/rpc`, with the request as `http::Request<bytes::Bytes>`:
-//! let response = rpc.handle(request).await;
-//! ```
+//! The webhook handler every World serves, on `http` types so any framework
+//! serves it: [`WebhookHandler`] answers webhook requests at the Workflow
+//! SDK's app route. Each World returns it from its `webhook` function. The
+//! World Remote RPC is served by [`rpc::Server`](crate::rpc::Server).
 
-pub(crate) mod events_feed;
-pub(crate) mod rpc;
-pub(crate) mod stream_read;
-pub(crate) mod usage;
 pub(crate) mod webhook;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use bytes::Bytes;
 use ciborium::value::Value;
 
+use crate::client::Client;
 use crate::registry::Registry;
 use crate::wire;
 use crate::worlds::World;
-use rpc::Server;
 
 pub use crate::webhook::WEBHOOK_PATH;
-
-/// The path clients reach a World's RPC and stream routes under when no
-/// other is set.
-pub const DEFAULT_PREFIX: &str = "/v1/workflow";
-
-/// The largest RPC request body, which a framework should read at most.
-pub const MAX_RPC_BODY: usize = rpc::MAX_BODY;
 
 /// The largest webhook request body, which a framework should read at
 /// most.
 pub const MAX_WEBHOOK_BODY: usize = webhook::MAX_BODY;
-
-/// Answers a World's RPC, `POST <prefix>/rpc`. It does no path routing and
-/// no authorization: mount it at `<prefix>/rpc` behind the app's own check,
-/// since the RPC can read and change every run. Clones share it.
-#[derive(Clone)]
-pub struct RpcHandler {
-    server: Arc<Server>,
-}
-
-impl RpcHandler {
-    /// Returns the RPC of `world`.
-    pub fn new(world: impl World) -> Self {
-        Self::serving(Arc::new(world), None, false)
-    }
-
-    /// Answers `client.manifest` with `manifest`, the app's workflows and
-    /// steps. Without one, `client.manifest` is not served.
-    pub fn manifest(self, manifest: &Manifest) -> Self {
-        Self::serving(
-            self.server.world.clone(),
-            Some(manifest.to_wire()),
-            self.server.stream_read(),
-        )
-    }
-
-    pub(crate) fn serving(
-        world: Arc<dyn World>,
-        manifest: Option<Value>,
-        stream_read: bool,
-    ) -> Self {
-        RpcHandler {
-            server: Arc::new(Server::new(world, manifest, stream_read)),
-        }
-    }
-
-    /// Tells clients the World's stream reads, and its event feed when it
-    /// has one, are served, by a [`StreamReadHandler`] under the same
-    /// prefix, so they read streams as they are written and runs' events as
-    /// they commit rather than polling the RPC.
-    pub fn stream_read(self) -> Self {
-        RpcHandler {
-            server: Arc::new(Server::new(
-                self.server.world.clone(),
-                self.server.manifest.clone(),
-                true,
-            )),
-        }
-    }
-
-    #[cfg(feature = "server")]
-    pub(crate) fn server(&self) -> &Arc<Server> {
-        &self.server
-    }
-
-    /// Answers an RPC request: 405 for a method other than `POST`, 413 for
-    /// a body over [`MAX_RPC_BODY`], and the call's CBOR answer otherwise.
-    pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Bytes> {
-        self.server.world.use_request(request.headers());
-        rpc::handle(&self.server, request).await
-    }
-}
-
-/// Answers a World's stream reads,
-/// `GET <prefix>/runs/{runId}/streams/{name}?startIndex=N`, with the
-/// stream's chunks in frames as they arrive, and its event feed,
-/// `GET <prefix>/runs/{runId}/events?afterSlot=N`, with a run's events in
-/// frames as they commit (`spec/world-remote.md`). It does no path routing
-/// and no authorization: mount it behind the same check as the RPC, and
-/// pass the run ID and stream name from the path. The RPC of
-/// [`RpcHandler::stream_read`] tells clients it is served. Clones share it.
-#[derive(Clone)]
-pub struct StreamReadHandler {
-    world: Arc<dyn World>,
-}
-
-pub use stream_read::StreamReadBody;
-
-impl StreamReadHandler {
-    /// Returns the stream reads of `world`.
-    pub fn new(world: impl World) -> Self {
-        StreamReadHandler {
-            world: Arc::new(world),
-        }
-    }
-
-    /// Answers a stream read of the stream `name` of run `run_id`, from the
-    /// request's `startIndex`: 400 when it is not an integer, and otherwise
-    /// a body of the stream's frames, which ends when the stream does or
-    /// the read fails. Dropping the body stops the read. The body is a
-    /// stream of byte chunks, which a framework sends as they come, such as
-    /// with axum's `Body::from_stream`.
-    pub fn handle<B>(
-        &self,
-        request: &http::Request<B>,
-        run_id: &str,
-        name: &str,
-    ) -> http::Response<StreamReadBody> {
-        self.world.use_request(request.headers());
-        stream_read::read(self.world.clone(), run_id, name, request.uri())
-    }
-
-    /// Answers the event feed of run `run_id` after the request's
-    /// `afterSlot`: 400 when it is not a slot, and otherwise a body of the
-    /// run's events in frames from the World's feed, which ends when the
-    /// feed does or fails. On a World without a feed the body is an error
-    /// frame. Dropping the body unsubscribes.
-    pub fn handle_events<B>(
-        &self,
-        request: &http::Request<B>,
-        run_id: &str,
-    ) -> http::Response<StreamReadBody> {
-        self.world.use_request(request.headers());
-        events_feed::feed(self.world.clone(), run_id, request.uri())
-    }
-}
 
 /// Answers the requests of a World's webhooks at
 /// [`WEBHOOK_PATH`]`{token}`, any method, where the Workflow SDK makes
@@ -166,18 +27,14 @@ impl StreamReadHandler {
 /// any prefix, and authorizes the request. Clones share it.
 #[derive(Clone)]
 pub struct WebhookHandler {
-    server: Arc<Server>,
+    client: Client,
 }
 
 impl WebhookHandler {
     /// Returns the webhook handler of `world`.
     pub fn new(world: impl World) -> Self {
-        Self::serving(Arc::new(world))
-    }
-
-    pub(crate) fn serving(world: Arc<dyn World>) -> Self {
         WebhookHandler {
-            server: Arc::new(Server::new(world, None, false)),
+            client: Client::new(world),
         }
     }
 
@@ -187,8 +44,8 @@ impl WebhookHandler {
     /// 404 when no active webhook holds the token and 413 for a body over
     /// [`MAX_WEBHOOK_BODY`].
     pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Bytes> {
-        self.server.world.use_request(request.headers());
-        webhook::handle(&self.server, request).await
+        self.client.world.use_request(request.headers());
+        webhook::handle(&self.client, request).await
     }
 }
 
@@ -245,7 +102,7 @@ impl Manifest {
         self
     }
 
-    /// The manifest as `client.manifest` answers it.
+    /// The manifest as `world.getManifest` answers it.
     pub(crate) fn to_wire(&self) -> Value {
         let group = |entries: &BTreeMap<String, BTreeMap<String, String>>,
                      entry: fn(&str) -> Value| {

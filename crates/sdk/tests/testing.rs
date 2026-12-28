@@ -220,14 +220,10 @@ async fn scans(order: String) -> Result<u32, workflow::Error> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hook_is_a_stream_of_its_payloads() {
     let world = TestWorld::new();
-    let run = world.client().start(scans, "9".to_owned()).await.unwrap();
+    let run = world.start(scans, "9".to_owned()).await.unwrap();
     let hook = wait_for_hook(&run).await.unwrap();
     for scan in [1_u32, 2, 4] {
-        world
-            .client()
-            .resume_hook(&hook.token, &scan)
-            .await
-            .unwrap();
+        world.resume_hook(&hook.token, &scan).await.unwrap();
     }
     assert_eq!(run.return_value().await.unwrap(), 7);
 }

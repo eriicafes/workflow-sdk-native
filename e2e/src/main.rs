@@ -36,10 +36,12 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::OnceCell;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
-use workflow::server::{self, Manifest, Options, RemoteExecutor};
+use workflow::handlers::Manifest;
+use workflow::rpc;
+use workflow::server::webhooks;
 use workflow::worlds::local::LocalWorld;
 use workflow::worlds::postgres::PostgresWorld;
-use workflow::worlds::remote::{self, QueueHandler, RemoteWorld};
+use workflow::worlds::remote::{self, QueueHandler, RemoteExecutor, RemoteWorld, ServeOptions};
 use workflow::worlds::{Executor, World, local, postgres};
 use workflow::{Error, Registry};
 
@@ -58,16 +60,15 @@ async fn main() -> Result<()> {
     let address = var("HARNESS_ADDR").unwrap_or_else(|| "127.0.0.1:0".into());
     let listener = TcpListener::bind(address).await?;
     let base_url = format!("http://{}", listener.local_addr()?);
-    let mut options = Options {
-        prefix: PREFIX.into(),
-        token: var("WORKFLOW_REMOTE_TOKEN"),
-        ..Options::default()
-    };
+    let mut options = ServeOptions::default();
     let (executor, app): (Arc<dyn Executor>, Router) = match var("HARNESS_APP").as_deref() {
         Some("rust") => {
             let app = fixtures::App::new();
             options.manifest = Some(Manifest::of(&app.registry));
-            let routes = app_routes(app.manifest(), remote_config(&base_url, &options));
+            let routes = app_routes(
+                app.manifest(),
+                rpc::Client::new(format!("{base_url}{PREFIX}")),
+            );
             (Arc::new(app.registry), routes)
         }
         Some(app) => return Err(format!("unknown HARNESS_APP {app:?}").into()),
@@ -80,14 +81,14 @@ async fn main() -> Result<()> {
     match var("HARNESS_WORLD").as_deref().unwrap_or("local") {
         "local" => {
             let world = open_local(base_url.clone(), executor)?;
-            let routes = app.merge(server::routes(world.clone(), options));
+            let routes = app.merge(world_routes(world.clone(), options));
             serve(listener, &base_url, routes).await?;
             World::close(&world).await.map_err(|error| error.message)?;
             std::fs::remove_dir_all(world.data_dir())?;
         }
         "postgres" => {
             let world = open_postgres(base_url.clone(), executor).await?;
-            let routes = app.merge(server::routes(world.clone(), options));
+            let routes = app.merge(world_routes(world.clone(), options));
             serve(listener, &base_url, routes).await?;
             world.stop().await;
             drop_schemas(&world).await?;
@@ -116,13 +117,13 @@ async fn serve(listener: TcpListener, base_url: &str, routes: Router) -> Result<
 /// The routes an app serves beside its World's: the manifest the suite finds
 /// workflows in, and the flow route. Its World delivers in this process, so
 /// the route only answers health checks.
-fn app_routes(manifest: serde_json::Value, config: remote::Config) -> Router {
+fn app_routes(manifest: serde_json::Value, client: rpc::Client) -> Router {
     // The route's World is this process's own, which can only be connected
     // to once it is served.
     let flow = Arc::new(OnceCell::<QueueHandler>::new());
     let flow_route = move |request: Request| async move {
         let connected = flow.get_or_try_init(|| async {
-            let world = RemoteWorld::connect(config).await?;
+            let world = RemoteWorld::connect(client, remote::Config::default()).await?;
             Ok(remote::queue(world, Registry::new()))
         });
         match connected.await {
@@ -148,12 +149,11 @@ async fn respond(flow: &QueueHandler, request: Request) -> Response {
     response.await.map(Body::from)
 }
 
-fn remote_config(base_url: &str, options: &Options) -> remote::Config {
-    remote::Config {
-        url: format!("{base_url}{PREFIX}"),
-        token: options.token.clone(),
-        ..remote::Config::default()
-    }
+/// The routes the suite reaches a World at: its RPC and its webhooks.
+fn world_routes(world: impl World + Clone, options: ServeOptions) -> Router {
+    Router::new()
+        .nest(PREFIX, remote::serve(world.clone(), options))
+        .merge(webhooks(world))
 }
 
 fn open_local(base_url: String, executor: impl Executor) -> Result<LocalWorld, Error> {

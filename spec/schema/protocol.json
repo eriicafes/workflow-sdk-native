@@ -5414,6 +5414,10 @@
           "type": "boolean",
           "description": "The stream read calls."
         },
+        "streamWriteSession": {
+          "type": "boolean",
+          "description": "The stream write sessions a writer sends its chunks over. Without it\nchunks are written with `streams.writeMulti`."
+        },
         "usage": {
           "type": "boolean",
           "description": "`usage.*`."
@@ -12723,6 +12727,11 @@
         "deploymentId": {
           "type": "string",
           "description": "The World's deployment when it answered.",
+          "default": ""
+        },
+        "environment": {
+          "type": "string",
+          "description": "The World's environment, such as `production`, or empty.",
           "default": ""
         },
         "capabilities": {

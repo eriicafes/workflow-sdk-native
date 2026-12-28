@@ -1,8 +1,8 @@
-import { decode, encode } from "cbor-x";
+import { encode } from "cbor-x";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createWorld, type RemoteWorld } from "../src/index.js";
 import { streamReadRetry } from "../src/stream-reader.js";
-import { fakeWorld, handshake, rpcResponse, text, url } from "./helpers.js";
+import { fakeWorld, handshake, readCall, rpcResponse, text, url } from "./helpers.js";
 
 const retry = { ...streamReadRetry };
 beforeEach(() => {
@@ -67,7 +67,7 @@ test("reads a stream's frames however the network splits or packs them", async (
 	const { world, requests } = await streamWorld([reads]);
 	expect(await readAll(await world.streams.get("wrun_01", "a b/c", 0))).toEqual(["a", "bc", "d"]);
 	expect(requests).toHaveLength(1);
-	expect(requests[0]?.url).toBe(`${url}/runs/wrun_01/streams/a%20b%2Fc?startIndex=0`);
+	expect(requests[0]?.url).toBe(`${url}/rpc/streams.read?runId=wrun_01&name=a+b%2Fc&startIndex=0`);
 	expect(requests[0]?.authorization).toBe("Bearer secret");
 });
 
@@ -99,7 +99,7 @@ test("cancelling a stream read aborts its request", async () => {
 					signal?.addEventListener("abort", () => controller.error(signal?.reason));
 				},
 			});
-			expect(String(input)).toContain("/runs/wrun_01/streams/s");
+			expect(String(input)).toContain("/rpc/streams.read?runId=wrun_01&name=s&");
 			return new Response(body);
 		},
 	});
@@ -127,7 +127,7 @@ async function streamWorld(bodies: Uint8Array[][]): Promise<{ world: RemoteWorld
 		token: "secret",
 		fetch: async (input, init) => {
 			if (init?.method === "POST") {
-				expect((decode(init.body as Uint8Array) as { method: string }).method).toBe("world.spec");
+				expect(readCall(input, init).method).toBe("world.spec");
 				return rpcResponse(handshake({ features: { streamRead: true } }));
 			}
 			requests.push({ url: String(input), authorization: new Headers(init?.headers).get("Authorization") });

@@ -1,29 +1,25 @@
 {
-  "name": "a queue request, its message and options passed through",
+  "name": "the body of a queue.queue call, its message and options passed through",
   "source": "spec/world-remote.md",
   "kind": "remoteWire",
   "value": {
-    "method": "queue.queue",
-    "input": {
-      "queueName": "__wkf_workflow_order",
-      "message": {
-        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-        "runSpecVersion": 9,
-        "runInput": {
-          "input": {
-            "$bytes": "ZGV2bFtbMV1d"
-          },
-          "deploymentId": "dpl_a",
-          "workflowName": "order",
-          "specVersion": 9
-        }
-      },
-      "opts": {
+    "queueName": "__wkf_workflow_order",
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "runSpecVersion": 9,
+      "runInput": {
+        "input": {
+          "$bytes": "ZGV2bFtbMV1d"
+        },
         "deploymentId": "dpl_a",
+        "workflowName": "order",
         "specVersion": 9
       }
     },
-    "rpcVersion": 1
+    "opts": {
+      "deploymentId": "dpl_a",
+      "specVersion": 9
+    }
   },
-  "cbor": "b90003666d6574686f646b71756575652e717565756565696e707574b900036971756575654e616d65745f5f776b665f776f726b666c6f775f6f72646572676d657373616765b900036572756e4964781f7772756e5f30314a51385a354b334d344e35503651375238533954305657586e72756e5370656356657273696f6e096872756e496e707574b9000465696e707574496465766c5b5b315d5d6c6465706c6f796d656e7449646564706c5f616c776f726b666c6f774e616d65656f726465726b7370656356657273696f6e09646f707473b900026c6465706c6f796d656e7449646564706c5f616b7370656356657273696f6e096a72706356657273696f6e01"
+  "cbor": "b900036971756575654e616d65745f5f776b665f776f726b666c6f775f6f72646572676d657373616765b900036572756e4964781f7772756e5f30314a51385a354b334d344e35503651375238533954305657586e72756e5370656356657273696f6e096872756e496e707574b9000465696e707574496465766c5b5b315d5d6c6465706c6f796d656e7449646564706c5f616c776f726b666c6f774e616d65656f726465726b7370656356657273696f6e09646f707473b900026c6465706c6f796d656e7449646564706c5f616b7370656356657273696f6e09"
 }

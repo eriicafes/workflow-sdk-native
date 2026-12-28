@@ -1,66 +1,45 @@
-//! Stream reads, the event feed and the stream socket.
+//! The stream socket.
 
 use std::sync::Arc;
 
 use axum::body::Body;
+use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
 use axum::response::Response;
 use ciborium::value::Value;
-use http::{StatusCode, Uri};
+use http::{HeaderMap, StatusCode, Uri};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::world::WorldError;
 
-use crate::handlers::rpc::Server;
-use crate::handlers::stream_read::query;
+use crate::rpc::{self, query};
 use crate::wire::{self, Frame, FrameReader, get, int, map, split_chunks};
 use crate::worlds::{
     StreamWriteSession, StreamsCreateWriteSessionInput, World, create_write_session,
 };
 
-/// `GET /runs/{runId}/streams/{name}?startIndex=N`: the stream's chunks
-/// from `startIndex` as they arrive, in frames.
-pub(crate) async fn read(
-    State(server): State<Arc<Server>>,
-    Path((run_id, name)): Path<(String, String)>,
+/// Answers `GET /rpc/streams.writeSession?runId=&name=&writerId=`: a
+/// writer's socket.
+pub(super) async fn upgrade(
+    State(server): State<rpc::Server>,
     uri: Uri,
-) -> Response {
-    crate::handlers::stream_read::read(server.world.clone(), &run_id, &name, &uri)
-        .map(Body::from_stream)
-}
-
-/// `GET /runs/{runId}/events?afterSlot=N`: the run's events after the
-/// slot as they commit, in frames.
-pub(crate) async fn events(
-    State(server): State<Arc<Server>>,
-    Path(run_id): Path<String>,
-    uri: Uri,
-) -> Response {
-    crate::handlers::events_feed::feed(server.world.clone(), &run_id, &uri).map(Body::from_stream)
-}
-
-/// `GET /websockets/v1/runs/{runId}/streams/{name}?writerId=`: a writer's
-/// socket.
-pub(crate) async fn socket(
-    State(server): State<Arc<Server>>,
-    Path((run_id, name)): Path<(String, String)>,
-    uri: Uri,
+    headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let Some(writer_id) = query(&uri, "writerId").filter(|writer| !writer.is_empty()) else {
+    let required = |key| query(&uri, key).filter(|value| !value.is_empty());
+    let (Some(run_id), Some(writer_id)) = (required("runId"), required("writerId")) else {
         return Response::builder()
             .status(StatusCode::BAD_REQUEST)
-            .body(Body::from("writerId is required"))
+            .body(Body::from("runId and writerId are required"))
             .expect("a valid response");
     };
-    let world = server.world.clone();
+    server.world.use_request(&headers);
     let input = StreamsCreateWriteSessionInput {
         run_id: RunId(run_id),
-        name,
+        name: query(&uri, "name").unwrap_or_default(),
         writer_id,
     };
-    upgrade.on_upgrade(move |socket| serve_socket(world, input, socket))
+    upgrade.on_upgrade(move |socket| serve_socket(server.world, input, socket))
 }
 
 /// Answers a writer's requests, through one write session, until it

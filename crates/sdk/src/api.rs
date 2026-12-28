@@ -334,7 +334,7 @@ impl HookOptions {
 }
 
 /// Creates a hook with a token drawn from the run's seed. Payloads sent to
-/// its token with [`Client::resume_hook`](crate::Client::resume_hook)
+/// its token with [`resume_hook`](crate::resume_hook())
 /// resume the workflow.
 ///
 /// Outside workflow code the hook's [`next`](Hook::next) returns a
@@ -530,7 +530,7 @@ impl<T: DeserializeOwned + 'static> IntoFuture for Hook<T> {
     }
 }
 
-/// Serializes a hook payload for [`Client::resume_hook`](crate::Client::resume_hook).
+/// Serializes a hook payload for [`resume_hook`](crate::resume_hook()).
 pub(crate) fn encode_payload<T: Serialize + ?Sized>(payload: &T) -> Result<String, Error> {
     Ok(crate::devalue::to_string(payload)?)
 }

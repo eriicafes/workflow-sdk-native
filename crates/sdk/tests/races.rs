@@ -15,7 +15,7 @@ mod support;
 
 use support::AppendOnlyWorld;
 use workflow::worlds::{EventsListInput, Storage};
-use workflow::{Client, Limits, Registry, step, workflow};
+use workflow::{Limits, Registry, step, workflow};
 use workflow_sdk_rs_core::protocol::event::EventKind;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 
@@ -222,22 +222,23 @@ async fn starts(world: &AppendOnlyWorld, run_id: &str) -> usize {
         .count()
 }
 
-fn worker(max_inline_steps: u32) -> (AppendOnlyWorld, Client) {
+fn worker(max_inline_steps: u32) -> AppendOnlyWorld {
     let registry = Registry::registered().limits(Limits {
         max_inline_steps: Some(max_inline_steps),
         ..Limits::default()
     });
-    let world = AppendOnlyWorld::new(registry);
-    let client = Client::new(world.clone());
-    (world, client)
+    AppendOnlyWorld::new(registry)
 }
 
 async fn select_case(key: &str, inline: u32, step_ms: u64, sleep_ms: u64, winner: &str) {
-    let (world, client) = worker(inline);
-    let run = client
-        .start(select_then_await, (key.to_owned(), step_ms, sleep_ms))
-        .await
-        .unwrap();
+    let world = worker(inline);
+    let run = workflow::start_on(
+        &world,
+        select_then_await,
+        (key.to_owned(), step_ms, sleep_ms),
+    )
+    .await
+    .unwrap();
     let (won, value) = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the run ends")
@@ -274,11 +275,14 @@ async fn queued_step_loses_then_is_awaited() {
 }
 
 async fn combinators_case(key: &str, inline: u32, step_ms: u64, sleep_ms: u64, winner: &str) {
-    let (world, client) = worker(inline);
-    let run = client
-        .start(race_any_timeout, (key.to_owned(), step_ms, sleep_ms))
-        .await
-        .unwrap();
+    let world = worker(inline);
+    let run = workflow::start_on(
+        &world,
+        race_any_timeout,
+        (key.to_owned(), step_ms, sleep_ms),
+    )
+    .await
+    .unwrap();
     let trace = tokio::time::timeout(Duration::from_secs(60), run.return_value())
         .await
         .expect("the run ends")
@@ -321,8 +325,10 @@ async fn combinators_with_queued_steps_that_lose() {
 }
 
 async fn macros_case(key: &str, inline: u32) {
-    let (_world, client) = worker(inline);
-    let run = client.start(macros, key.to_owned()).await.unwrap();
+    let world = worker(inline);
+    let run = workflow::start_on(&world, macros, key.to_owned())
+        .await
+        .unwrap();
     let trace = tokio::time::timeout(Duration::from_secs(60), run.return_value())
         .await
         .expect("the run ends")
@@ -353,9 +359,8 @@ async fn macros_with_queued_steps() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn bare_macros_are_the_sdks_despite_tokio_imports() {
-    let (_world, client) = worker(3);
-    let run = client
-        .start(tokio_names::bare_macros, "bare-macros".to_owned())
+    let world = worker(3);
+    let run = workflow::start_on(&world, tokio_names::bare_macros, "bare-macros".to_owned())
         .await
         .unwrap();
     let trace = tokio::time::timeout(Duration::from_secs(60), run.return_value())

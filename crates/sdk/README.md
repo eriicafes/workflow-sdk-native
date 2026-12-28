@@ -41,13 +41,14 @@ async fn main() -> Result<(), workflow::Error> {
 `place_order.start(...)` and `workflow::start(place_order, args)` return a
 `Start`, the future of the run's handle. Outside workflow and step code
 they start the run in the World `workflow::set_world` set, and fail when
-none was set: creating a World does not set it. Code that holds a
-`workflow::Client`, such as a test or a server with several Worlds, starts
-runs there with `client.start(place_order, args)` or
-`place_order.start_on(&client, ...)`, so every call names its World.
+none was set: creating a World does not set it. Code with several Worlds,
+such as a test, names one with `workflow::start_on(&world, place_order, args)`
+or `place_order.start_on(&world, ...)`, or runs in its scope with
+`workflow::with_world(world, async { ... })`, where every function of the
+crate root uses it. A task spawned there does not inherit the scope.
 
-`workflow::start_with` and `Client::start_with` take the options of the
-Workflow SDK's `start` as a `StartOptions`, one method each:
+`workflow::start_with` takes the options of the Workflow SDK's `start` as a
+`StartOptions`, one method each:
 
 ```rust
 let options = workflow::StartOptions::new()
@@ -56,7 +57,7 @@ let options = workflow::StartOptions::new()
     .hook("approval:order_2")
     .region("iad1")
     .retention(workflow::RunRetention::None);
-let run = client.start_with(place_order, ("order_2".into(), 990), options).await?;
+let run = workflow::start_with(place_order, ("order_2".into(), 990), options).await?;
 ```
 
 In workflow code, `start` starts a child run in a step, scheduled at the
@@ -78,12 +79,11 @@ resuming the completion hook of the run that started it; `wake_up()` and
 `wake_up_with(StopSleepOptions)` end its sleeps early; and `delete()`
 deletes its data once it has finished. In workflow code each runs in a
 step, so a replay gets what the first delivery got. A handle serializes as
-its run's ID, so it can be a step's argument or result. `Client` and the
-crate root add `cancel_runs(ids, CancelRunOptions)`, which uses the World's
+its run's ID, so it can be a step's argument or result. The crate root adds
+`cancel_runs(ids, CancelRunOptions)`, which uses the World's
 `runs.cancelMany` when it has one, `delete_runs(ids)` and
-`get_hook_by_token(token)`; `client.world()` and `client.list_runs(...)`,
-`list_steps`, `list_events`, `list_hooks` and `list_streams` read what the
-World stores.
+`get_hook_by_token(token)`. The World itself lists what it stores, such as
+with `world.runs().list(...)`.
 
 ```rust
 let run = workflow::get_run::<String>(run_id)?;
@@ -526,9 +526,8 @@ async fn listen() -> Result<(), workflow::Error> {
 }
 ```
 
-`Client::resume_webhook(token, request)`, and `workflow::resume_webhook` on
-the World `set_world` set, are the SDK's `resumeWebhook`, for an app that serves
-webhooks at a route of its own: it takes an `http::Request<Bytes>` and
+`workflow::resume_webhook(token, request)` is the SDK's `resumeWebhook`, for
+an app that serves webhooks at a route of its own: it takes an `http::Request<Bytes>` and
 returns the webhook's `http::Response<Bytes>`. A token no active webhook
 holds, a `create_hook` hook's included, fails as `HookNotFoundError`, and a
 token another run took over as `HookForceClaimedError`; the World's
@@ -588,8 +587,8 @@ workflow.
 
 The `testing` feature adds `workflow::worlds::testing`, the Rust
 counterpart of the Workflow SDK's `@workflow/vitest`. A `TestWorld` is a
-Local World in a temporary directory with a `Client` of it, which it
-dereferences to: every
+Local World in a temporary directory, with methods that start runs and
+resume hooks in it: every
 delivery runs in the test's process, and the directory is removed once the
 World is dropped. Start a run and await it as in production:
 
@@ -871,8 +870,7 @@ Processes may share the database: each runs a worker unless
 
 ```rust
 let world = workflow::worlds::postgres::PostgresWorld::open_default(workflow::Registry::registered()).await?;
-let client = workflow::Client::new(world.clone());
-let run = place_order.start_on(&client, "order_1".into(), 2, 4_200).await?;
+let run = place_order.start_on(&world, "order_1".into(), 2, 4_200).await?;
 println!("{:?}", run.return_value().await?);
 world.close().await;
 ```
@@ -1017,8 +1015,7 @@ let response = flow.handle(request).await;
 Vercel sends a function its OIDC token in each request's
 `x-vercel-oidc-token` header. The World's handlers take it from there. An
 app's own routes give each request to the World `set_world` set with
-`workflow::use_request`, or to a client's with `Client::use_request`, such as
-in an axum layer:
+`workflow::use_request`, such as in an axum layer:
 
 ```rust
 let app = app.layer(axum::middleware::from_fn(|request: Request, next: Next| {
@@ -1043,33 +1040,18 @@ import { withWorkflow } from "@eriicafes/workflow-native/vercel/rust";
 export const config = withWorkflow({}, { packages: ["orders"] });
 ```
 
-## Serving a World
+## Webhooks
 
-Each World serves its RPC, which the Workflow SDK's web UI and CLI and
-remote Worlds call, and its webhooks, at the Workflow SDK's
+Each World serves its webhooks at the Workflow SDK's
 `/.well-known/workflow/v1/webhook/{token}`. `workflow::worlds::local`,
-`workflow::worlds::postgres` and `workflow::worlds::vercel` export them as framework-free handlers on `http` types,
-beside the Vercel World's `queue`:
+`workflow::worlds::postgres` and `workflow::worlds::vercel` export
+`webhook(world)`, a framework-free handler on `http` types that the hook
+token in the URL authorizes, and with the `server` feature
+`workflow::server::webhooks(world)` is an axum `Router` of it to merge at the
+root of the app.
 
-- **`rpc(world)`**: the RPC, to mount at `<prefix>/rpc` behind the app's
-  own check, since it can read and change every run.
-- **`webhook(world)`**: the webhooks, authorized by the hook token in the
-  URL.
-- **`stream_read(world)`**: stream reads, to mount at
-  `<prefix>/runs/{runId}/streams/{name}` behind the RPC's check, and the
-  event feed (`handle_events`), to mount at `<prefix>/runs/{runId}/events`.
-  Their bodies are streams of byte chunks that end with the stream or the
-  feed; `rpc(world).stream_read()` tells clients both are served.
-- **`http(world, options)`**, with the `server` feature: an axum `Router`
-  of the RPC, stream reads, the event feed and the stream socket under `options.prefix`,
-  `/v1/workflow` by default, protected as `options` says, and the webhooks
-  at the root.
-
-```rust
-let rpc = workflow::worlds::vercel::rpc(world.clone());
-// In `POST /v1/workflow/rpc`, with the request as `http::Request<bytes::Bytes>`:
-let response = rpc.handle(request).await;
-```
+An app serves its World's RPC only for other processes to use the World; see
+[World Remote](#world-remote).
 
 Runs started with `StartOptions::new().deployment_id(DeploymentId::Latest)` start on the newest
 ready deployment in the same environment, as the Workflow
@@ -1106,7 +1088,7 @@ many runs at once, waits on the backend, cancels many runs and has a live
 feed; the Remote World forwards the run members its server lists. A World
 that overrides `get_many`, `cancel_many` or `subscribe` reports it in
 `World::features` (`get_many`, `cancel_many`, `events_feed`): a World
-Remote server lists only those, and callers such as `Client::cancel_runs`
+Remote server lists only those, and callers such as `workflow::cancel_runs`
 choose by them. `base_url`
 is the app's absolute public URL, which webhook URLs are made under; `workflow::worlds::normalize_base_url` checks one a World is
 configured with.
@@ -1125,36 +1107,30 @@ A World crate checks itself with the World conformance suite; see
 World Remote serves a World to another process over HTTP (see
 [`spec/world-remote.md`](https://github.com/eriicafes/workflow-sdk-native/blob/main/spec/world-remote.md)).
 
-A `RemoteWorld` writes streams over the server's stream socket when the
-server serves it, and through the RPC while it opens or when it fails. A
-write whose socket fails before it is acknowledged is sent again through the
-RPC, so a chunk may be stored twice but is never lost.
+### Serving
 
-The `server` feature serves any Rust World. `workflow::server::handler`
-returns an axum `Router` to mount under a prefix, protected by a token, by
-middleware, or both, and `workflow::server::routes` adds the webhooks at
-the root, as each World's `http` does. A World whose workflows run in the app executes its
-deliveries with a `RemoteExecutor`, which posts each one to the app's flow
-route:
+With the `server` feature, `workflow::worlds::remote::serve` returns an axum
+`Router` that serves any Rust World, to nest under a path of the app's
+choosing. Its `ServeOptions` protect it with a token, which defaults to
+`WORKFLOW_REMOTE_TOKEN`, with middleware, or both. With neither it is open,
+and whoever reaches it can read and change every run. A World whose workflows
+run in another app executes its deliveries with a `RemoteExecutor`, which
+posts each one to that app's flow route:
 
 ```rust
-use workflow::server::{self, Manifest, Options, RemoteExecutor};
+use workflow::handlers::Manifest;
+use workflow::worlds::remote::{self, RemoteExecutor, ServeOptions};
 
 let flow = "http://localhost:3000/.well-known/workflow/v1/flow";
 let world = workflow::worlds::local::LocalWorld::open_default(RemoteExecutor::new(flow, Some(token.clone())))?;
-let options = Options {
+let options = ServeOptions {
     token: Some(token),
     manifest: Some(Manifest::registered()),
-    ..Options::default()
+    ..ServeOptions::default()
 };
-let app = axum::Router::new().nest("/v1/workflow", server::handler(world, options));
+let app = axum::Router::new().nest("/v1/workflow", remote::serve(world, options));
 axum::serve(tokio::net::TcpListener::bind("0.0.0.0:8080").await?, app).await?;
 ```
-
-Webhooks are the app's, at the Workflow SDK's
-`/.well-known/workflow/v1/webhook/{token}`: `workflow::server::webhooks`
-returns that route for a World, to merge at the root of the app, which can
-pass it a `RemoteWorld`.
 
 The flow route can also be a closure of the deployment a delivery is
 addressed to, such as `|deployment: &str| Ok(format!("https://{deployment}.app.example.com/.well-known/workflow/v1/flow"))`,
@@ -1162,21 +1138,45 @@ with the World declaring deployment affinity, as the Local World does with
 `Config::deployment_affinity`, so each run stays on the deployment that
 started it.
 
-The `remote` feature is the app's side. `RemoteWorld::connect` takes a
-`Config` with the server's URL, a token, headers, an HTTP client, the
-app's deployment and its base URL, and `RemoteWorld::from_env()` reads
-`WORKFLOW_REMOTE_URL`, `WORKFLOW_REMOTE_TOKEN`,
-`WORKFLOW_REMOTE_DEPLOYMENT_ID` and `WORKFLOW_REMOTE_BASE_URL`. It forwards
-`runs.waitForTerminalStatus` to the server, and `runs.getMany`,
-`runs.cancelMany` and `events.subscribe` when the server lists them, which
-it does only when its World has them. Otherwise it reads each run with
-`runs.get`, has no batch cancel, so `Client::cancel_runs` cancels one run
-at a time, and has no live feed. An app that also executes serves its flow
-route with `workflow::worlds::remote::queue`, which requires the World's token
-unless `authorize` decides instead:
+`workflow::rpc::Server` is the same RPC as a framework-free handler on `http`
+types, without the stream socket and without any check of its own.
+
+### Connecting
+
+With the `remote` feature, `RemoteWorld::connect` takes a
+`workflow::rpc::Client`, which holds the server's URL, token, headers and
+HTTP client, and a `Config` with the app's deployment and base URL. The URL
+ends with the path the server is nested under, and the token defaults to
+`WORKFLOW_REMOTE_TOKEN`. Connecting makes one request, which tells the World
+what the server's World supports:
 
 ```rust
-let world = workflow::worlds::remote::RemoteWorld::from_env().await?;
+use workflow::rpc;
+use workflow::worlds::remote::{Config, RemoteWorld};
+
+let client = rpc::Client::new("https://workflows.example.com/v1/workflow");
+let world = RemoteWorld::connect(client, Config::default()).await?;
+workflow::set_world(world.clone());
+```
+
+`RemoteWorld::from_env()` reads the URL from `WORKFLOW_REMOTE_URL`, and
+`Config::from_env` reads `WORKFLOW_REMOTE_DEPLOYMENT_ID` and
+`WORKFLOW_REMOTE_BASE_URL`.
+
+A member the server's World lacks falls back as it does on that World:
+without `runs.getMany` each run is read with `runs.get`, without
+`runs.cancelMany` `workflow::cancel_runs` cancels one run at a time, and
+without `events.subscribe` there is no live feed. Streams are written over the
+server's stream socket when it serves one, and through the RPC while the
+socket opens or when it fails. A write whose socket fails before it is
+acknowledged is sent again through the RPC, so a chunk may be stored twice but
+is never lost.
+
+An app that also executes serves its flow route with
+`workflow::worlds::remote::queue`, which requires the client's token. Without
+a token it refuses every delivery, unless `authorize` decides instead:
+
+```rust
 let flow = workflow::worlds::remote::queue(world.clone(), workflow::Registry::registered());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;

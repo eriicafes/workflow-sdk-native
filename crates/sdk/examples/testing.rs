@@ -39,11 +39,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_subscription_charges_again_after_a_month() {
         let world = TestWorld::new();
-        let run = world
-            .client()
-            .start(subscription, "c_1".to_owned())
-            .await
-            .unwrap();
+        let run = world.start(subscription, "c_1".to_owned()).await.unwrap();
         tokio::time::sleep(Duration::from_secs(30 * 24 * 60 * 60 + 60)).await;
         assert_eq!(run.status().await.unwrap(), WorkflowRunStatus::Completed);
         assert_eq!(run.return_value().await.unwrap().len(), 2);
@@ -55,7 +51,7 @@ mod tests {
     async fn a_sleep_can_be_ended_early() {
         let world = TestWorld::new();
         let run = subscription
-            .start_on(world.client(), "c_2".to_owned())
+            .start_on(world.world(), "c_2".to_owned())
             .await
             .unwrap();
         wait_for_sleep(&run).await.unwrap();

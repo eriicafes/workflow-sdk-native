@@ -35,12 +35,11 @@ async fn daily_digest(day: u32, last: u32) -> Result<Option<String>, workflow::E
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
     let world = TestWorld::new();
-    let client = world.client();
-    let mut run = daily_digest.start_on(client, 1, 3).await?;
+    let mut run = daily_digest.start_on(world.world(), 1, 3).await?;
     // Follow the chain from run to run.
     while let Some(next) = run.return_value().await? {
         println!("{} continued in {next}", run.run_id());
-        run = client.get_run(next);
+        run = world.get_run(next);
     }
     println!("{} was the last", run.run_id());
     world.close().await

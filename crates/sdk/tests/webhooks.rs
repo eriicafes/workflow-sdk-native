@@ -16,7 +16,7 @@ mod support;
 use support::AppendOnlyWorld;
 use workflow::worlds::{HooksListInput, Storage, World};
 use workflow::{
-    Client, HookOptions, Registry, RespondWith, WebhookOptions, WebhookRequest, create_hook_with,
+    HookOptions, Registry, RespondWith, WebhookOptions, WebhookRequest, create_hook_with,
     create_webhook, create_webhook_with, step, workflow,
 };
 use workflow_sdk_rs_core::protocol::ids::RunId;
@@ -109,10 +109,8 @@ async fn holds_a_plain_hook() -> Result<String, workflow::Error> {
     hook.await
 }
 
-fn worker() -> (AppendOnlyWorld, Client) {
-    let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    (world, client)
+fn worker() -> AppendOnlyWorld {
+    AppendOnlyWorld::new(Registry::registered())
 }
 
 /// Waits for the token of the run's first hook.
@@ -140,14 +138,18 @@ fn post(token: &str, body: &'static str) -> http::Request<Bytes> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn webhooks_receive_requests_and_accept_them() {
-    let (world, client) = worker();
-    let run = client.start(receives_an_order, ()).await.unwrap();
-    let token = token_of(&world, run.run_id()).await;
-
-    let response = client
-        .resume_webhook(&token, post(&token, r#"{"id":"o1","quantity":2}"#))
+    let world = worker();
+    let run = workflow::start_on(&world, receives_an_order, ())
         .await
         .unwrap();
+    let token = token_of(&world, run.run_id()).await;
+
+    let response = workflow::with_world(
+        world.clone(),
+        workflow::resume_webhook(&token, post(&token, r#"{"id":"o1","quantity":2}"#)),
+    )
+    .await
+    .unwrap();
     assert_eq!(response.status(), 202);
     assert!(response.body().is_empty());
 
@@ -171,17 +173,21 @@ async fn webhooks_receive_requests_and_accept_them() {
     assert!(received.refused.contains("manual"), "{}", received.refused);
 
     // The run ended, so its webhook is gone.
-    let gone = client
-        .resume_webhook(&token, post(&token, "{}"))
-        .await
-        .unwrap_err();
+    let gone = workflow::with_world(
+        world.clone(),
+        workflow::resume_webhook(&token, post(&token, "{}")),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(gone.name(), "HookNotFoundError");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn webhooks_answer_with_their_static_response() {
-    let (world, client) = worker();
-    let run = client.start(answers_statically, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, answers_statically, ())
+        .await
+        .unwrap();
     let token = token_of(&world, run.run_id()).await;
 
     // Through the World's webhook handler, as an app serves it.
@@ -200,15 +206,19 @@ async fn webhooks_answer_with_their_static_response() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn manual_webhooks_answer_with_the_response_a_step_sends() {
-    let (world, client) = worker();
-    let run = client.start(answers_manually, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, answers_manually, ())
+        .await
+        .unwrap();
     let token = token_of(&world, run.run_id()).await;
 
     for body in ["one", "two"] {
-        let response = client
-            .resume_webhook(&token, post(&token, body))
-            .await
-            .unwrap();
+        let response = workflow::with_world(
+            world.clone(),
+            workflow::resume_webhook(&token, post(&token, body)),
+        )
+        .await
+        .unwrap();
         assert_eq!(response.status(), 200);
         assert_eq!(response.headers()["content-type"], "text/plain");
         assert_eq!(response.body().as_ref(), format!("echo: {body}").as_bytes());
@@ -218,27 +228,35 @@ async fn manual_webhooks_answer_with_the_response_a_step_sends() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_webhooks_are_resumed_by_requests() {
-    let (world, client) = worker();
-    let run = client.start(holds_a_plain_hook, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, holds_a_plain_hook, ())
+        .await
+        .unwrap();
     let token = token_of(&world, run.run_id()).await;
     assert_eq!(token, "plain:webhooks");
 
-    let refused = client
-        .resume_webhook(&token, post(&token, "{}"))
-        .await
-        .unwrap_err();
+    let refused = workflow::with_world(
+        world.clone(),
+        workflow::resume_webhook(&token, post(&token, "{}")),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(refused.name(), "HookNotFoundError");
     assert_eq!(refused.message(), "Hook not found");
     let handler = workflow::handlers::WebhookHandler::new(world.clone());
     let response = handler.handle(post(&token, "{}")).await;
     assert_eq!(response.status(), 404);
 
-    let missing = client
-        .resume_webhook("tok_missing", post("tok_missing", ""))
-        .await
-        .unwrap_err();
+    let missing = workflow::with_world(
+        world.clone(),
+        workflow::resume_webhook("tok_missing", post("tok_missing", "")),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(missing.name(), "HookNotFoundError");
 
-    client.resume_hook(&token, "done").await.unwrap();
+    workflow::with_world(world.clone(), workflow::resume_hook(&token, "done"))
+        .await
+        .unwrap();
     assert_eq!(run.return_value().await.unwrap(), "done");
 }

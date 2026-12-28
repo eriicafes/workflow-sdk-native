@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use workflow::worlds::local::LocalWorld;
 use workflow::worlds::{BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime};
-use workflow::{Client, Registry, WorkflowRunStatus, step, workflow};
+use workflow::{Registry, WorkflowRunStatus, step, workflow};
 
 #[step]
 async fn shout(text: String) -> String {
@@ -26,14 +26,19 @@ async fn greet(name: String) -> String {
 async fn runs_are_stored_in_the_data_directory() {
     let dir = data_dir("stored");
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
-    let client = Client::new(world.clone());
-    let run = client.start(greet, "ada".to_owned()).await.unwrap();
+    let run = workflow::start_on(&world, greet, "ada".to_owned())
+        .await
+        .unwrap();
     assert_eq!(run.return_value().await.unwrap(), "HELLO ADA!");
     workflow::worlds::World::close(&world).await.unwrap();
-    drop((client, world));
+    drop(world);
 
     let reopened = LocalWorld::open(&dir, Registry::new()).unwrap();
-    let run = Client::new(reopened).get_run::<String>(run.run_id());
+    let run = workflow::with_world(reopened.clone(), async {
+        workflow::get_run::<String>(run.run_id())
+    })
+    .await
+    .unwrap();
     assert_eq!(run.status().await.unwrap(), WorkflowRunStatus::Completed);
     assert_eq!(run.return_value().await.unwrap(), "HELLO ADA!");
 
@@ -68,14 +73,16 @@ async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
 
     let dir = data_dir("latest");
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
-    let run = Client::new(world.clone())
-        .start_with(
+    let run = workflow::with_world(world.clone(), async {
+        workflow::start_with(
             greet,
             "di".to_owned(),
             StartOptions::new().deployment_id(DeploymentId::Latest),
         )
         .await
-        .unwrap();
+    })
+    .await
+    .unwrap();
     assert_eq!(run.return_value().await.unwrap(), "HELLO DI!");
     let stored = world
         .runs()
@@ -99,8 +106,9 @@ async fn a_run_is_created_from_its_first_message() {
 
     let dir = data_dir("resilient");
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
-    let client = Client::new(world.clone());
-    let started = client.start(greet, "eve".to_owned()).await.unwrap();
+    let started = workflow::start_on(&world, greet, "eve".to_owned())
+        .await
+        .unwrap();
     let run_id = RunId(started.run_id().to_owned());
     let input = RunsGetInput {
         run_id: run_id.clone(),
@@ -127,7 +135,11 @@ async fn a_run_is_created_from_its_first_message() {
         opts: QueueOptions::default(),
     };
     world.queue(queued).await.unwrap();
-    let created = client.get_run::<String>(&run_id.0);
+    let created = workflow::with_world(world.clone(), async {
+        workflow::get_run::<String>(&run_id.0)
+    })
+    .await
+    .unwrap();
     let output = async {
         loop {
             match created.return_value().await {
@@ -149,10 +161,9 @@ async fn start_options_are_set_on_the_created_run() {
 
     let dir = data_dir("options");
     let world = LocalWorld::open(&dir, Idle).unwrap();
-    let client = Client::new(world.clone());
     let source = "wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV";
-    let run = client
-        .start_with(
+    let run = workflow::with_world(world.clone(), async {
+        workflow::start_with(
             greet,
             "ed".to_owned(),
             StartOptions::new()
@@ -163,7 +174,9 @@ async fn start_options_are_set_on_the_created_run() {
                 .compress_arguments(false),
         )
         .await
-        .unwrap();
+    })
+    .await
+    .unwrap();
     let stored = world
         .runs()
         .get(RunsGetInput {
@@ -219,13 +232,16 @@ async fn start_options_are_set_on_the_created_run() {
 
     // Another run cannot claim the token.
     let options = StartOptions::new().region("ignored").hook("approval:ed");
-    let taken = client.start_with(greet, "fi".to_owned(), options).await;
+    let taken = workflow::with_world(world.clone(), async {
+        workflow::start_with(greet, "fi".to_owned(), options).await
+    })
+    .await;
     let taken = taken.err().expect("the token is taken").to_string();
     assert!(taken.contains(run.run_id()), "{taken}");
 
     // A run takes the spec version it names, which gates its options.
-    let stamped = client
-        .start_with(
+    let stamped = workflow::with_world(world.clone(), async {
+        workflow::start_with(
             greet,
             "gu".to_owned(),
             StartOptions::new()
@@ -233,7 +249,9 @@ async fn start_options_are_set_on_the_created_run() {
                 .attributes([("customer", "c_2")]),
         )
         .await
-        .unwrap();
+    })
+    .await
+    .unwrap();
     let stored = world
         .runs()
         .get(RunsGetInput {
@@ -244,13 +262,15 @@ async fn start_options_are_set_on_the_created_run() {
         .unwrap();
     assert_eq!(stored.spec_version, 4);
 
-    let reserved = client
-        .start_with(
+    let reserved = workflow::with_world(world.clone(), async {
+        workflow::start_with(
             greet,
             "x".to_owned(),
             StartOptions::new().attributes([("$own", "x")]),
         )
-        .await;
+        .await
+    })
+    .await;
     assert_eq!(
         reserved
             .err()
@@ -260,35 +280,43 @@ async fn start_options_are_set_on_the_created_run() {
     );
 
     for invalid in [
-        client
-            .start_with(greet, "x".to_owned(), StartOptions::new().hook(""))
-            .await,
-        client
-            .start_with(
+        workflow::with_world(world.clone(), async {
+            workflow::start_with(greet, "x".to_owned(), StartOptions::new().hook("")).await
+        })
+        .await,
+        workflow::with_world(world.clone(), async {
+            workflow::start_with(
                 greet,
                 "x".to_owned(),
                 StartOptions::new().replayed_from_run_id("run_1"),
             )
-            .await,
-        client
-            .start_with(greet, "x".to_owned(), StartOptions::new().spec_version(0))
-            .await,
-        client
-            .start_with(
+            .await
+        })
+        .await,
+        workflow::with_world(world.clone(), async {
+            workflow::start_with(greet, "x".to_owned(), StartOptions::new().spec_version(0)).await
+        })
+        .await,
+        workflow::with_world(world.clone(), async {
+            workflow::start_with(
                 greet,
                 "x".to_owned(),
                 StartOptions::new().spec_version(2).hook("t"),
             )
-            .await,
-        client
-            .start_with(
+            .await
+        })
+        .await,
+        workflow::with_world(world.clone(), async {
+            workflow::start_with(
                 greet,
                 "x".to_owned(),
                 StartOptions::new()
                     .spec_version(3)
                     .retention(RunRetention::None),
             )
-            .await,
+            .await
+        })
+        .await,
     ] {
         let error = invalid.err().expect("refused");
         assert!(
@@ -304,26 +332,19 @@ async fn start_options_are_set_on_the_created_run() {
 async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
     use bytes::Bytes;
     use ciborium::value::Value;
+    use futures_util::StreamExt;
 
     let dir = data_dir("handlers");
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
-    let rpc = workflow::worlds::local::rpc(world.clone());
-    let call = Value::Map(vec![
-        (
-            Value::Text("method".into()),
-            Value::Text("world.getDeploymentId".into()),
-        ),
-        (Value::Text("input".into()), Value::Map(Vec::new())),
-    ]);
-    let mut body = Vec::new();
-    ciborium::into_writer(&call, &mut body).unwrap();
-    let request = http::Request::post("/v1/workflow/rpc")
+    let rpc = workflow::rpc::Server::new(world.clone());
+    let request = http::Request::post("/v1/workflow/rpc/world.getDeploymentId")
         .header("content-type", "application/cbor")
-        .body(Bytes::from(body))
+        .body(Bytes::new())
         .unwrap();
-    let response = rpc.handle(request).await;
+    let mut response = rpc.handle(request).await;
     assert_eq!(response.status(), 200);
-    let answer: Value = ciborium::from_reader(response.body().as_ref()).unwrap();
+    let body = response.body_mut().next().await.unwrap().unwrap();
+    let answer: Value = ciborium::from_reader(body.as_ref()).unwrap();
     let output = match answer {
         Value::Map(entries) => entries
             .into_iter()
@@ -333,15 +354,19 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
     };
     let deployment = workflow::worlds::Queue::get_deployment_id(&world);
     assert_eq!(output, Some(Value::Text(deployment)));
-    let get = http::Request::get("/v1/workflow/rpc")
+    let get = http::Request::get("/v1/workflow/rpc/runs.get")
         .body(Bytes::new())
         .unwrap();
     assert_eq!(rpc.handle(get).await.status(), 405);
-    let json = http::Request::post("/v1/workflow/rpc")
+    let json = http::Request::post("/v1/workflow/rpc/runs.get")
         .header("content-type", "application/json")
         .body(Bytes::from_static(b"{}"))
         .unwrap();
     assert_eq!(rpc.handle(json).await.status(), 415);
+    let elsewhere = http::Request::post("/v1/workflow/runs.get")
+        .body(Bytes::new())
+        .unwrap();
+    assert_eq!(rpc.handle(elsewhere).await.status(), 404);
 
     let webhook = workflow::worlds::local::webhook(world.clone());
     let request = http::Request::post("/app/.well-known/workflow/v1/webhook/tok%5Fmissing")
@@ -359,15 +384,18 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
 async fn reopening_queues_runs_that_have_not_ended() {
     let dir = data_dir("recovered");
     let world = LocalWorld::open(&dir, Idle).unwrap();
-    let run = Client::new(world.clone())
-        .start(greet, "bo".to_owned())
+    let run = workflow::start_on(&world, greet, "bo".to_owned())
         .await
         .unwrap();
     // Its delivery never ends, so it is dropped rather than closed.
     drop(world);
 
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
-    let run = Client::new(world.clone()).get_run::<String>(run.run_id());
+    let run = workflow::with_world(world.clone(), async {
+        workflow::get_run::<String>(run.run_id())
+    })
+    .await
+    .unwrap();
     assert_eq!(run.return_value().await.unwrap(), "HELLO BO!");
     workflow::worlds::World::close(&world).await.unwrap();
 }
@@ -381,8 +409,7 @@ async fn client_calls_read_the_data_directory() {
 
     let dir = data_dir("client");
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
-    let run = Client::new(world.clone())
-        .start(greet, "cy".to_owned())
+    let run = workflow::start_on(&world, greet, "cy".to_owned())
         .await
         .unwrap();
     run.return_value().await.unwrap();
@@ -473,19 +500,16 @@ async fn limited(calls: u32) -> Result<u32, workflow::Error> {
 #[tokio::test(flavor = "multi_thread")]
 async fn locks_hand_their_slot_to_one_run_at_a_time() {
     let world = LocalWorld::open(data_dir("locks"), Registry::registered()).unwrap();
-    let client = Client::new(world.clone());
     let (a, b) = workflow::future::join(
         async {
-            client
-                .start(exclusive, "a".to_owned())
+            workflow::start_on(&world, exclusive, "a".to_owned())
                 .await
                 .unwrap()
                 .return_value()
                 .await
         },
         async {
-            client
-                .start(exclusive, "b".to_owned())
+            workflow::start_on(&world, exclusive, "b".to_owned())
                 .await
                 .unwrap()
                 .return_value()
@@ -497,8 +521,7 @@ async fn locks_hand_their_slot_to_one_run_at_a_time() {
     assert!(a.1 && !a.2 && b.1 && !b.2, "{a:?} {b:?}");
     let token = |entered: &str| entered.split(':').nth(1).unwrap().parse::<u64>().unwrap();
     assert_ne!(token(&a.0), token(&b.0));
-    let error = client
-        .start(too_many, ())
+    let error = workflow::start_on(&world, too_many, ())
         .await
         .unwrap()
         .return_value()
@@ -511,8 +534,7 @@ async fn locks_hand_their_slot_to_one_run_at_a_time() {
 #[tokio::test(flavor = "multi_thread")]
 async fn dropped_and_scoped_slots_are_released() {
     let world = LocalWorld::open(data_dir("relock"), Registry::registered()).unwrap();
-    let client = Client::new(world.clone());
-    let run = client.start(relock, ()).await.unwrap();
+    let run = workflow::start_on(&world, relock, ()).await.unwrap();
     let tokens = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("each slot is released before the next lock call")
@@ -531,8 +553,9 @@ async fn runs_older_than_locks_are_refused_them() {
         ..workflow::worlds::local::Config::new(data_dir("old-spec"))
     };
     let world = LocalWorld::open_with(config, Registry::registered()).unwrap();
-    let client = Client::new(world.clone());
-    let run = client.start(exclusive, "a".to_owned()).await.unwrap();
+    let run = workflow::start_on(&world, exclusive, "a".to_owned())
+        .await
+        .unwrap();
     let error = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the run fails")
@@ -549,8 +572,7 @@ async fn runs_older_than_locks_are_refused_them() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rate_limits_refuse_calls_past_their_longest_wait() {
     let world = LocalWorld::open(data_dir("rates"), Registry::registered()).unwrap();
-    let client = Client::new(world.clone());
-    let run = client.start(limited, 3).await.unwrap();
+    let run = workflow::start_on(&world, limited, 3).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 1);
     workflow::worlds::World::close(&world).await.unwrap();
 }
@@ -566,8 +588,9 @@ async fn optional_world_members_are_served() {
     use workflow_sdk_rs_core::protocol::status::Status;
 
     let world = LocalWorld::open_temp(Registry::registered());
-    let client = Client::new(world.clone());
-    let run = client.start(greet, "ada".to_owned()).await.unwrap();
+    let run = workflow::start_on(&world, greet, "ada".to_owned())
+        .await
+        .unwrap();
     let id = RunId(run.run_id().to_owned());
 
     // A wait that times out returns the run as it is.
@@ -680,4 +703,40 @@ async fn health_checks_are_answered_through_the_queue() {
     .await;
     assert!(!refused.healthy);
     assert!(refused.error.unwrap().contains("invalid queue namespace"));
+}
+
+/// Each task's free functions use the World it is scoped to, the innermost
+/// one, and a spawned task inherits none.
+#[tokio::test(flavor = "multi_thread")]
+async fn with_world_scopes_the_free_functions() {
+    use workflow::worlds::{RunsGetInput, Storage};
+    use workflow_sdk_rs_core::protocol::ids::RunId;
+
+    let outer = LocalWorld::open_temp(Registry::registered());
+    let inner = LocalWorld::open_temp(Registry::registered());
+    let started = |world: &LocalWorld, id: &str| {
+        let input = RunsGetInput {
+            run_id: RunId(id.to_owned()),
+            ..Default::default()
+        };
+        let world = world.clone();
+        async move { world.runs().get(input).await.is_ok() }
+    };
+    workflow::with_world(outer.clone(), async {
+        let run = workflow::with_world(inner.clone(), async {
+            greet.start("in".to_owned()).await.unwrap()
+        })
+        .await;
+        run.return_value().await.unwrap();
+        assert!(started(&inner, run.run_id()).await);
+        assert!(!started(&outer, run.run_id()).await);
+
+        let run = greet.start("out".to_owned()).await.unwrap();
+        run.return_value().await.unwrap();
+        assert!(started(&outer, run.run_id()).await);
+
+        let spawned = tokio::spawn(async { workflow::get_run::<String>("wrun_1").is_err() });
+        assert!(spawned.await.unwrap());
+    })
+    .await;
 }

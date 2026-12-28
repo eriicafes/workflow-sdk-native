@@ -355,20 +355,18 @@ async fn analytics_are_served_through_the_world_and_its_rpc() {
 
     // The RPC serves them too.
     api.reply(run());
-    let call = map(vec![
-        ("method", text("analytics.runs.get")),
-        ("input", map(vec![("runId", text(RUN))])),
-    ]);
+    let call = map(vec![("runId", text(RUN))]);
     let mut body = Vec::new();
     ciborium::into_writer(&call, &mut body).unwrap();
-    let request = http::Request::post("/rpc")
+    let request = http::Request::post("/rpc/analytics.runs.get")
         .header("content-type", "application/cbor")
         .body(bytes::Bytes::from(body))
         .unwrap();
-    let response = crate::handlers::RpcHandler::new(api.world.clone())
+    let mut response = crate::rpc::Server::new(api.world.clone())
         .handle(request)
         .await;
-    let answer: Value = ciborium::from_reader(response.body().as_ref()).unwrap();
+    let body = futures_util::StreamExt::next(response.body_mut()).await;
+    let answer: Value = ciborium::from_reader(body.unwrap().unwrap().as_ref()).unwrap();
     let Value::Map(answer) = answer else {
         panic!("{answer:?}");
     };

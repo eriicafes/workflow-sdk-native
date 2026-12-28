@@ -1,4 +1,4 @@
-//! The RPC.
+//! [`Server`]: answers the RPC of a World.
 
 use bytes::Bytes;
 use ciborium::value::Value;
@@ -9,19 +9,19 @@ use std::time::Duration;
 use workflow_sdk_rs_core::protocol::SPEC_VERSION;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
 use workflow_sdk_rs_core::protocol::entities::{self, Hook};
-use workflow_sdk_rs_core::protocol::event::RunCreatedData;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{QueueBatchInput, QueueInput};
 use workflow_sdk_rs_core::protocol::world::{EventsCreateOptions, Spec};
 
-use super::usage;
+use super::{Body, PATH, VERSION_HEADER, events_feed, stream_read, usage};
 use crate::DeploymentId;
-use crate::client::Client;
+use crate::handlers::Manifest;
+use crate::reader::get_chunks;
 use crate::start::start_deployment_id;
 use crate::wire::{
-    self, Failure, drop_empty, flag, from_wire, get, incoming, int, integer, invalid, map, set,
-    take, text, to_wire,
+    self, Failure, drop_empty, from_wire, get, incoming, int, integer, invalid, map, set, take,
+    text, to_wire,
 };
 use crate::worlds::{
     BulkCancelWorkflowRunsRequest, EventResult, EventsCreateBatchInput, EventsCreateInput,
@@ -34,38 +34,126 @@ use crate::worlds::{
 /// `streams.getChunks`.
 pub(crate) const MAX_WAIT: Duration = Duration::from_secs(30);
 
-/// The largest RPC request body.
-pub(crate) const MAX_BODY: usize = 8 << 20;
+/// The largest RPC request body, which a framework should read at most.
+pub const MAX_BODY: usize = 8 << 20;
 
-/// What the handlers serve.
-pub(crate) struct Server {
+/// Answers the RPC of a World: its calls at `POST <base>/rpc/{method}`, its
+/// stream reads at `GET <base>/rpc/streams.read` and, on a World with a
+/// feed, its event feed at `GET <base>/rpc/events.subscribe`.
+///
+/// It reads the method from the end of the request's path, so it works
+/// mounted under any base path, and does no authorization: mount it behind
+/// the app's own check, since the RPC can read and change every run. It
+/// doesn't serve the stream socket, which
+/// [`remote::serve`](crate::worlds::remote) does. Clones share the World.
+#[derive(Clone)]
+pub struct Server {
     pub(crate) world: Arc<dyn World>,
-    pub(crate) manifest: Option<Value>,
-    /// Whether stream reads, the stream socket and, on a World with a feed,
-    /// the event feed are served beside the RPC, which `world.spec`
-    /// announces as `streamRead` and `eventsFeed`.
-    stream_read: bool,
+    manifest: Option<Arc<Value>>,
+    /// Whether the stream socket is served beside the RPC, which
+    /// `world.spec` announces as `streamWriteSession`.
+    write_session: bool,
 }
 
 impl Server {
-    /// Returns the server of `world`, serving `manifest` at
-    /// `client.manifest` when there is one.
-    pub(crate) fn new(world: Arc<dyn World>, manifest: Option<Value>, stream_read: bool) -> Self {
+    /// Returns the server of `world`.
+    pub fn new(world: impl World) -> Self {
         Server {
-            world,
-            manifest,
-            stream_read,
+            world: Arc::new(world),
+            manifest: None,
+            write_session: false,
         }
     }
-}
 
-impl Server {
-    pub(crate) fn stream_read(&self) -> bool {
-        self.stream_read
+    /// Answers `world.getManifest` with `manifest`, the app's workflows and
+    /// steps. Without one, `world.getManifest` is not served.
+    pub fn manifest(mut self, manifest: &Manifest) -> Self {
+        self.manifest = Some(Arc::new(manifest.to_wire()));
+        self
     }
 
-    pub(crate) fn client(&self) -> Client {
-        Client::from_arc(self.world.clone())
+    /// Announces the stream socket, which the caller serves.
+    #[cfg(feature = "server")]
+    pub(crate) fn write_session(mut self) -> Self {
+        self.write_session = true;
+        self
+    }
+
+    /// Answers a request: a call's CBOR answer, or the frames of a stream
+    /// read or an event feed as they arrive. It answers 404 for a path
+    /// without a method, 405 for another HTTP method, 413 for a body over
+    /// [`MAX_BODY`], 415 for a body that is not CBOR and 400 for a read
+    /// whose query does not decode.
+    pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Body> {
+        self.world.use_request(request.headers());
+        let uri = request.uri();
+        let method = match uri.path().rfind(PATH) {
+            Some(at) => &uri.path()[at + PATH.len()..],
+            None => "",
+        };
+        match (request.method(), method) {
+            (_, "") => refuse(StatusCode::NOT_FOUND, "not an RPC path"),
+            (&http::Method::GET, "streams.read") => stream_read::read(self.world.clone(), uri),
+            (&http::Method::GET, "events.subscribe") => events_feed::feed(self.world.clone(), uri),
+            (&http::Method::POST, method) => self.call(method, &request).await,
+            _ => {
+                let mut response = refuse(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
+                response
+                    .headers_mut()
+                    .insert(header::ALLOW, http::HeaderValue::from_static("POST"));
+                response
+            }
+        }
+    }
+
+    /// Answers `POST /rpc/{method}`.
+    async fn call(&self, method: &str, request: &http::Request<Bytes>) -> http::Response<Body> {
+        if request.body().len() > MAX_BODY {
+            return refuse(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "RPC request body is too large",
+            );
+        }
+        let media_type = request
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .map(|value| value.trim().to_ascii_lowercase());
+        if media_type.as_deref() != Some(wire::CONTENT_TYPE) {
+            return refuse(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "Content-Type must be application/cbor",
+            );
+        }
+        let answer = match self.answer(method, request).await {
+            Ok(output) => map(vec![("output", output)]),
+            Err(failure) => map(vec![("error", wire::rpc_error(&failure))]),
+        };
+        http::Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, wire::CONTENT_TYPE)
+            .body(Body::full(wire::encode(&answer)))
+            .expect("a valid response")
+    }
+
+    async fn answer(&self, method: &str, request: &http::Request<Bytes>) -> Result<Value, Failure> {
+        if let Some(version) = request.headers().get(VERSION_HEADER)
+            && version.as_bytes() != wire::RPC_VERSION.to_string().as_bytes()
+        {
+            return Err(invalid(format!(
+                "RPC version does not match server: client={} server={}",
+                String::from_utf8_lossy(version.as_bytes()),
+                wire::RPC_VERSION
+            )));
+        }
+        let input = if request.body().is_empty() {
+            Value::Null
+        } else {
+            wire::decode(request.body()).map_err(invalid)?
+        };
+        let input = if input.is_null() { empty() } else { input };
+        self.dispatch(method, input).await
     }
 
     /// Answers an RPC request.
@@ -74,6 +162,25 @@ impl Server {
         match method {
             "world.spec" => Ok(self.spec()),
             "world.getDeploymentId" => Ok(Value::Text(world.get_deployment_id())),
+            "world.resolveLatestDeploymentId" => Ok(Value::Text(
+                start_deployment_id(&**world, DeploymentId::Latest).await?,
+            )),
+            "world.createRunId" => {
+                let region = text(&input, "region").unwrap_or_default();
+                let id = match text(&input, "runId") {
+                    Some(id) if !id.is_empty() => world.tag_run_id(id.to_owned(), region).await?,
+                    _ => world.create_run_id(region).await?,
+                };
+                Ok(Value::Text(id))
+            }
+            "world.getManifest" => match &self.manifest {
+                Some(manifest) => Ok(Value::clone(manifest)),
+                None => {
+                    let mut error = unsupported("world.getManifest");
+                    error.message = "the server has no manifest".into();
+                    Err(error.into())
+                }
+            },
             "runs.get" => {
                 let input = incoming(input, None);
                 let run_id = run_id(&input)?;
@@ -227,10 +334,7 @@ impl Server {
                 let locks = world.locks().ok_or_else(|| unsupported("locks.tick"))?;
                 Ok(to_wire(&locks.tick(input).await?))
             }
-            "streams.write"
-            | "streams.writeMulti"
-            | "client.streams.write"
-            | "client.streams.writeMulti" => {
+            "streams.write" | "streams.writeMulti" => {
                 let input = incoming(input, None);
                 let chunks = match get(&input, "chunks") {
                     Some(Value::Array(chunks)) => chunks.clone(),
@@ -251,9 +355,8 @@ impl Server {
                 world.streams().write_multi(write).await?;
                 Ok(empty())
             }
-            "streams.close" | "client.streams.close" => {
-                self.client_call("streams.close", incoming(input, None))
-                    .await?;
+            "streams.close" => {
+                self.client_call(method, incoming(input, None)).await?;
                 Ok(empty())
             }
             "streams.getChunks" => {
@@ -271,57 +374,6 @@ impl Server {
                 }
                 self.client_call(method, incoming(input, None)).await
             }
-            "client.runs.create" => self.create_run(incoming(input, None)).await,
-            "client.runs.cancel" => {
-                let input = incoming(input, None);
-                let reason = text(&input, "reason").map(str::to_owned);
-                crate::runs::cancel_run(world, &run_id(&input)?, reason).await?;
-                Ok(empty())
-            }
-            "client.runs.wake" => {
-                let input = incoming(input, None);
-                let run_id = run_id(&input)?;
-                let listed: Vec<String> = match get(&input, "correlationIds") {
-                    Some(value) => from_wire(value.clone()).map_err(invalid)?,
-                    None => Vec::new(),
-                };
-                let woken = crate::runs::wake_up_run(world, &run_id, &listed, None).await?;
-                Ok(int(woken as i64))
-            }
-            "client.runs.newId" => {
-                let input = incoming(input, None);
-                let region = text(&input, "region").unwrap_or_default();
-                Ok(Value::Text(world.create_run_id(region).await?))
-            }
-            "client.runs.startDeployment" => {
-                let input = incoming(input, None);
-                let deployment = if flag(&input, "latest") {
-                    DeploymentId::Latest
-                } else {
-                    DeploymentId::Id(text(&input, "deploymentId").unwrap_or_default().to_owned())
-                };
-                let deployment = start_deployment_id(&**world, deployment).await?;
-                Ok(Value::Text(deployment))
-            }
-            "client.hooks.resume" => {
-                let input = incoming(input, None);
-                let token = text(&input, "token").unwrap_or_default();
-                let hook = self.hook(token).await?;
-                let data = match get(&input, "data") {
-                    Some(Value::Bytes(bytes)) => Payload::from(bytes.as_slice()),
-                    _ => return Err(invalid("client.hooks.resume needs data")),
-                };
-                let resume_id = text(&input, "resumeId")
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_owned);
-                self.client().resume(&hook, data, resume_id).await?;
-                Ok(empty())
-            }
-            "client.manifest" => self.manifest.clone().ok_or_else(|| {
-                let mut error = unsupported("client.manifest");
-                error.message = "the server has no manifest".into();
-                error.into()
-            }),
             _ => Err(invalid(format!("unknown method {method:?}"))),
         }
     }
@@ -332,13 +384,13 @@ impl Server {
         features.create_batch = true;
         features.usage = true;
         features.manifest = self.manifest.is_some();
-        features.stream_read = self.stream_read;
-        // The event feed is served beside the stream reads.
-        features.events_feed &= self.stream_read;
+        features.stream_read = true;
+        features.stream_write_session = self.write_session;
         to_wire(&Spec {
             rpc_version: wire::RPC_VERSION as u32,
             spec_version: self.world.spec_version(),
             deployment_id: self.world.get_deployment_id(),
+            environment: self.world.get_environment(),
             capabilities: self.world.capabilities(),
             features,
         })
@@ -558,94 +610,15 @@ impl Server {
                 .collect(),
         ))
     }
-
-    /// `client.runs.create`: creates the run and queues its first
-    /// delivery.
-    async fn create_run(&self, mut input: Value) -> Result<Value, Failure> {
-        let latest = flag(&input, "latest");
-        take(&mut input, "latest");
-        let run_id = match text(&input, "runId") {
-            Some(id) if !id.is_empty() => RunId(id.to_owned()),
-            _ => RunId(self.world.create_run_id("").await?),
-        };
-        take(&mut input, "runId");
-        let mut data: RunCreatedData = decode(input)?;
-        if data.deployment_id.is_empty() || latest {
-            let deployment = if latest {
-                DeploymentId::Latest
-            } else {
-                DeploymentId::Current
-            };
-            data.deployment_id = start_deployment_id(&*self.world, deployment).await?;
-        }
-        self.client().create_run(run_id.clone(), data, None).await?;
-        Ok(Value::Text(run_id.0))
-    }
 }
 
-/// Answers `POST /rpc`.
-pub(crate) async fn handle(
-    server: &Server,
-    request: http::Request<Bytes>,
-) -> http::Response<Bytes> {
-    if request.method() != http::Method::POST {
-        return http::Response::builder()
-            .status(StatusCode::METHOD_NOT_ALLOWED)
-            .header(header::ALLOW, "POST")
-            .body(Bytes::new())
-            .expect("a valid response");
-    }
-    if request.body().len() > MAX_BODY {
-        return http::Response::builder()
-            .status(StatusCode::PAYLOAD_TOO_LARGE)
-            .body(Bytes::from_static(b"RPC request body is too large"))
-            .expect("a valid response");
-    }
-    let media_type = request
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .map(|value| value.trim().to_ascii_lowercase());
-    if media_type.as_deref() != Some(wire::CONTENT_TYPE) {
-        return http::Response::builder()
-            .status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
-            .body(Bytes::from_static(b"Content-Type must be application/cbor"))
-            .expect("a valid response");
-    }
-    let answer = match answer(server, request.body()).await {
-        Ok(output) => map(vec![("output", output)]),
-        Err(failure) => map(vec![("error", wire::rpc_error(&failure))]),
-    };
+/// Refuses a request the RPC can't answer.
+pub(super) fn refuse(status: StatusCode, message: &'static str) -> http::Response<Body> {
     http::Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, wire::CONTENT_TYPE)
-        .body(Bytes::from(wire::encode(&answer)))
+        .status(status)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .body(Body::full(message))
         .expect("a valid response")
-}
-
-pub(crate) use crate::reader::get_chunks;
-
-async fn answer(server: &Server, body: &[u8]) -> Result<Value, Failure> {
-    let mut request = wire::decode(body).map_err(invalid)?;
-    let method = match take(&mut request, "method") {
-        Some(Value::Text(method)) if !method.is_empty() => method,
-        _ => return Err(invalid("missing method")),
-    };
-    match integer(&request, "rpcVersion") {
-        Some(version) if version != i128::from(wire::RPC_VERSION) => {
-            return Err(invalid(format!(
-                "RPC version does not match server: client={version} server={}",
-                wire::RPC_VERSION
-            )));
-        }
-        _ => {}
-    }
-    let input = match take(&mut request, "input") {
-        Some(Value::Null) | None => Value::Map(Vec::new()),
-        Some(input) => input,
-    };
-    server.dispatch(&method, input).await
 }
 
 /// Reads a client call's result as the RPC answers it.

@@ -1,5 +1,5 @@
 //! The client of a server's event feed,
-//! `GET {base}/runs/{runId}/events?afterSlot=N`.
+//! `GET {base}/rpc/events.subscribe`.
 
 use std::collections::VecDeque;
 
@@ -8,7 +8,8 @@ use futures_util::StreamExt;
 use workflow_sdk_rs_core::protocol::event::Event;
 use workflow_sdk_rs_core::protocol::world::WorldError;
 
-use super::client::{End, fill_event, read, transport};
+use super::world::{End, fill_event, read};
+use crate::rpc::transport;
 use crate::wire::{self, FrameReader, get, incoming};
 use crate::worlds::EventFeed;
 

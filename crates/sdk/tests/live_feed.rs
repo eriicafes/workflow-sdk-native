@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use workflow::future::Either;
-use workflow::{Client, Run, step, workflow};
+use workflow::{Run, step, workflow};
 
 static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static RELEASED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -57,9 +57,18 @@ async fn step_then_hook(token: String) -> Result<String, workflow::Error> {
 /// Resumes the hook `token` while its run's step is held, which wakes the
 /// delivery to replay with the step still running, then releases the step
 /// and checks that it ran once.
-async fn resume_before_the_step_returns(client: &Client, run: &Run<String>, token: &str) {
+async fn resume_before_the_step_returns(
+    world: &(impl workflow::worlds::World + Clone),
+    run: &Run<String>,
+    token: &str,
+) {
     step_started(token).await;
-    client.resume_hook(token, &"go".to_owned()).await.unwrap();
+    workflow::with_world(
+        world.clone(),
+        workflow::resume_hook(token, &"go".to_owned()),
+    )
+    .await
+    .unwrap();
     // Long enough for the poll without a push to bring the resume.
     tokio::time::sleep(Duration::from_secs(3)).await;
     RELEASED.lock().unwrap().push(token.to_owned());
@@ -91,10 +100,19 @@ async fn step_started(token: &str) {
 
 /// Resumes the hook `token` while its run's step is held, and returns how
 /// long the run took to complete after, with the step still held.
-async fn resume_during_the_step(client: &Client, run: &Run<String>, token: &str) -> Duration {
+async fn resume_during_the_step(
+    world: &(impl workflow::worlds::World + Clone),
+    run: &Run<String>,
+    token: &str,
+) -> Duration {
     step_started(token).await;
     let resumed = Instant::now();
-    client.resume_hook(token, &"go".to_owned()).await.unwrap();
+    workflow::with_world(
+        world.clone(),
+        workflow::resume_hook(token, &"go".to_owned()),
+    )
+    .await
+    .unwrap();
     let result = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the run waited for the step")
@@ -129,10 +147,11 @@ mod local {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_hook_resumed_during_an_inline_step_is_seen_through_the_push() {
         let world = LocalWorld::open_temp(Registry::registered());
-        let client = Client::new(world.clone());
         let token = "feed:local-push".to_owned();
-        let run = client.start(step_or_hook, token.clone()).await.unwrap();
-        let took = resume_during_the_step(&client, &run, &token).await;
+        let run = workflow::start_on(&world, step_or_hook, token.clone())
+            .await
+            .unwrap();
+        let took = resume_during_the_step(&world, &run, &token).await;
         assert!(took < Duration::from_secs(5), "{took:?}");
         World::close(&world).await.unwrap();
     }
@@ -142,10 +161,11 @@ mod local {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_replay_woken_during_an_inline_step_leaves_it_running() {
         let world = LocalWorld::open_temp(Registry::registered());
-        let client = Client::new(world.clone());
         let token = "feed:local-replay".to_owned();
-        let run = client.start(step_then_hook, token.clone()).await.unwrap();
-        resume_before_the_step_returns(&client, &run, &token).await;
+        let run = workflow::start_on(&world, step_then_hook, token.clone())
+            .await
+            .unwrap();
+        resume_before_the_step_returns(&world, &run, &token).await;
         World::close(&world).await.unwrap();
     }
 
@@ -173,9 +193,10 @@ mod local {
             push,
         };
         let _ = executor.runtime.set(Runtime::new(seen));
-        let client = Client::new(world.clone());
-        let run = client.start(step_or_hook, token.to_owned()).await.unwrap();
-        let took = resume_during_the_step(&client, &run, token).await;
+        let run = workflow::start_on(&world, step_or_hook, token.to_owned())
+            .await
+            .unwrap();
+        let took = resume_during_the_step(&world, &run, token).await;
         World::close(&world).await.unwrap();
         took
     }
@@ -345,10 +366,11 @@ mod postgres {
         let world = PostgresWorld::open(config, Registry::registered())
             .await
             .unwrap();
-        let client = Client::new(world.clone());
         let token = "feed:postgres".to_owned();
-        let run = client.start(step_or_hook, token.clone()).await.unwrap();
-        let took = resume_during_the_step(&client, &run, &token).await;
+        let run = workflow::start_on(&world, step_or_hook, token.clone())
+            .await
+            .unwrap();
+        let took = resume_during_the_step(&world, &run, &token).await;
         assert!(took < Duration::from_secs(10), "{took:?}");
         world.close().await;
     }
@@ -361,10 +383,11 @@ mod postgres {
         let world = PostgresWorld::open(config, Registry::registered())
             .await
             .unwrap();
-        let client = Client::new(world.clone());
         let token = "feed:postgres-replay".to_owned();
-        let run = client.start(step_then_hook, token.clone()).await.unwrap();
-        resume_before_the_step_returns(&client, &run, &token).await;
+        let run = workflow::start_on(&world, step_then_hook, token.clone())
+            .await
+            .unwrap();
+        resume_before_the_step_returns(&world, &run, &token).await;
         world.close().await;
     }
 

@@ -20,7 +20,7 @@ libraries, or shouldn't reach its storage. It reaches the World over HTTP
 instead, with a token, other authentication, or a private network.
 
 The process that holds the World is the server: a Go app with go-workflow's
-`worlds.HTTPHandler`, a Rust app with the SDK's `server` feature, or any app
+`remoteworld.Serve`, a Rust app with the SDK's `remote::serve`, or any app
 that implements this document. The clients are `@eriicafes/workflow-world-remote`
 (`js/world-remote`), a Workflow SDK World, so the Workflow SDK's web UI, CLI
 and JavaScript runtime use the server's World as their own; go-workflow's
@@ -36,8 +36,8 @@ WORKFLOW_REMOTE_TOKEN=...
 WORKFLOW_REMOTE_DEPLOYMENT_ID=...
 ```
 
-`WORKFLOW_REMOTE_URL` is the server's base URL, the prefix every route
-below is under. `WORKFLOW_REMOTE_TOKEN` and `WORKFLOW_REMOTE_DEPLOYMENT_ID`
+`WORKFLOW_REMOTE_URL` is the server's base URL, which every route below is
+under. The app that serves the World chooses its path; there is no default. `WORKFLOW_REMOTE_TOKEN` and `WORKFLOW_REMOTE_DEPLOYMENT_ID`
 are optional; the deployment is described under
 [Deployments](#deployments).
 
@@ -47,10 +47,15 @@ The conformance vectors are in [`vectors/world-remote/`](vectors/world-remote/).
 
 | Route | Purpose |
 | --- | --- |
-| `POST {base}/rpc` | The RPC. |
-| `GET {base}/runs/{runId}/streams/{name}` | A stream read, when the handshake's `features.streamRead` is set. |
-| `GET {base}/websockets/v1/runs/{runId}/streams/{name}` | The stream socket for a writer, which is optional. |
-| `GET {base}/runs/{runId}/events` | A run's event feed, when the handshake's `features.eventsFeed` is set. |
+| `POST {base}/rpc/{method}` | The RPC. |
+| `GET {base}/rpc/streams.read?runId=&name=&startIndex=` | A stream read, when the handshake's `features.streamRead` is set. |
+| `GET {base}/rpc/streams.writeSession?runId=&name=&writerId=` | The stream socket for a writer, when the handshake's `features.streamWriteSession` is set. |
+| `GET {base}/rpc/events.subscribe?runId=&afterSlot=` | A run's event feed, when the handshake's `features.eventsFeed` is set. |
+
+A server reads the method from what follows the last `/rpc/` of the path, so
+it can be mounted under any base path. The `GET` routes take their input as
+query parameters and answer 400 without a `runId`. A stream's `name` may be
+empty.
 
 The server sends a run's deliveries to the client's app, which serves them at
 its flow route (see Deliveries). Webhooks are the app's too (see Webhooks).
@@ -72,18 +77,14 @@ signature.
 
 ## The RPC
 
-A request is a `POST {base}/rpc` with `Content-Type: application/cbor` and a
-CBOR body of at most 8 MiB:
+A call is a `POST {base}/rpc/{method}`, such as `POST {base}/rpc/runs.get`,
+with `Content-Type: application/cbor` and a body of at most 8 MiB: the
+method's input as CBOR. A method that takes no input accepts an empty body
+or null.
 
-```
-{ method: text, input: any, rpcVersion?: uint }
-```
-
-`input` is the method's input, inline: a CBOR value, not a byte string
-holding one. A method that takes no input accepts an absent or null `input`.
-A client sends `rpcVersion: 1`. A server answers a request whose
-`rpcVersion` it does not speak with an `invalid_argument` error, and serves a
-request without one.
+A client sends the RPC version it speaks as `X-Workflow-RPC-Version: 1`. A
+server answers a call whose version it does not speak with an
+`invalid_argument` error, and serves a call without one.
 
 The server answers every request it could read with status 200 and
 `Content-Type: application/cbor`:
@@ -205,6 +206,7 @@ world.spec() -> {
   rpcVersion: uint,
   specVersion: uint,
   deploymentId: text,
+  environment: text,
   capabilities: { ... },
   features: {
     analytics: bool,
@@ -215,6 +217,7 @@ world.spec() -> {
     createBatch: bool,
     manifest: bool,
     streamRead: bool,
+    streamWriteSession: bool,
     getMany: bool,
     cancelMany: bool,
     eventsFeed: bool,
@@ -228,6 +231,8 @@ world.spec() -> {
 - `deploymentId` is the World's deployment when it answered. A client
   without a deployment of its own reads the current one with
   `world.getDeploymentId`, since the server can be redeployed.
+- `environment` is the World's environment, such as `production`, which a
+  client records on the runs it starts; empty when the World has none.
 - `capabilities` are Workflow SDK World capabilities, in the SDK's names and
   shapes (`WorldCapabilities` in `@workflow/world`): `hookRetention` and
   `atomicStartHook` are `{active: bool}`, the others are booleans. The client
@@ -242,11 +247,13 @@ world.spec() -> {
     World has no attribute writes.
   - `deleteData`: `runs.deleteDataMany`.
   - `regionalRunIds`: run IDs carry a region, and the client asks
-    `client.runs.newId` for them.
+    `world.createRunId` for them.
   - `createBatch`: the client writes a run's events with
     `events.createBatch`. A server sets it.
-  - `manifest`: `client.manifest`.
-  - `streamRead`: the stream read route and the stream socket.
+  - `manifest`: `world.getManifest`.
+  - `streamRead`: the stream read route.
+  - `streamWriteSession`: the stream socket. Without it a writer uses the
+    `streams.*` methods.
   - `getMany`: `runs.getMany`. Without it the client reads the runs one at
     a time with `runs.get`.
   - `cancelMany`: `runs.cancelMany`. Without it the client cancels the runs
@@ -272,6 +279,14 @@ those of the records under Records.
 | --- | --- | --- |
 | `world.spec` | none | the handshake |
 | `world.getDeploymentId` | none | text |
+| `world.resolveLatestDeploymentId` | none | text |
+| `world.createRunId` | `{region, runId?}` | a run ID |
+| `world.getManifest` | none | `Manifest`, with feature `manifest` |
+
+`world.resolveLatestDeploymentId` answers the World's newest deployment, or
+its own when it has no deployment affinity. `world.createRunId` answers a new
+run ID in `region`, the World's own when empty, or `runId` tagged with the
+region when the client made the ID.
 
 **Runs**
 
@@ -302,7 +317,7 @@ hook of each cancelled run's parent, once. Its `summary` counts
 and `failed`, and each of its `results` is `{runId, outcome, status?,
 code?, retryable?}`, in the order of `runIds`. Without `features.getMany`
 a client reads the runs with `runs.get`, and without `features.cancelMany`
-it cancels each run as `client.runs.cancel` does.
+it cancels each run with a `run_cancelled` of its own.
 
 `deleteDataMany`'s `summary` counts `requested`, `deleted`,
 `alreadyDeleted`, `skipped`, `notCreated`, `notFound` and `failed`, and each
@@ -422,27 +437,11 @@ retries; `calls.wait` counts distinct waits. A World that cannot count a run
 fails with `usage_unavailable`, and a count that failed with
 `usage_read_failed`.
 
-**Client** (calls a client makes on behalf of a user, not a runtime)
+### Client operations
 
-| Method | Input | Output |
-| --- | --- | --- |
-| `client.runs.create` | `RunCreation` and `latest: bool` | the run's ID |
-| `client.runs.cancel` | `{runId, reason?}` | `{}` |
-| `client.runs.wake` | `{runId, correlationIds: [text]}` | the number of waits woken |
-| `client.runs.newId` | `{region}` | a new run ID |
-| `client.runs.startDeployment` | `{deploymentId, latest}` | the deployment a new run starts on |
-| `client.streams.write` | as `streams.write` | `{}` |
-| `client.streams.writeMulti` | as `streams.writeMulti` | `{}` |
-| `client.streams.close` | as `streams.close` | `{}` |
-| `client.hooks.resume` | `{token, data: bytes, resumeId?}` | `{}` |
-| `client.manifest` | none | `Manifest`, with feature `manifest` |
-
-`client.runs.create` creates the run and queues its first delivery, filling
-an empty `runId`, and an empty `deploymentId` with the World's deployment or,
-with `latest`, its newest. `client.runs.wake` wakes the listed waits, or
-every pending wait for an empty list. `client.hooks.resume` resumes the
-active hook that holds `token` with the payload `data`, deduplicated by
-`resumeId` when the World deduplicates resumes.
+Starting, cancelling and waking a run and resuming a hook are not methods:
+the client does each with the World methods above, as the Workflow SDK's
+`start`, `cancelRun`, `wakeUpRun` and `resumeHook` do.
 
 ### Records
 
@@ -558,8 +557,8 @@ empty graph.
 ## Stream reads
 
 With `features.streamRead`, a stream is read with
-`GET {base}/runs/{runId}/streams/{name}?startIndex=N`, each path segment
-percent-encoded. `startIndex` defaults to 0 and is negative to count back
+`GET {base}/rpc/streams.read?runId={runId}&name={name}&startIndex=N`.
+`startIndex` defaults to 0 and is negative to count back
 from the stream's end. The server answers 200 and a body that it writes as
 chunks arrive, a sequence of frames:
 
@@ -583,8 +582,8 @@ loop.
 ## The event feed
 
 With `features.eventsFeed`, a run's events are followed with
-`GET {base}/runs/{runId}/events?afterSlot=N`, the run ID percent-encoded,
-with the RPC's authentication. `afterSlot` defaults to 0. The server answers
+`GET {base}/rpc/events.subscribe?runId={runId}&afterSlot=N`, with the RPC's
+authentication. `afterSlot` defaults to 0. The server answers
 200 and a body of frames in the stream read's encoding:
 
 | Meta | Body | Meaning |
@@ -602,10 +601,10 @@ frame of an `unsupported` error.
 
 ## The stream socket
 
-A writer that writes a stream many times may hold a WebSocket at
-`GET {base}/websockets/v1/runs/{runId}/streams/{name}?writerId={id}`. A
-server that does not serve it declines the upgrade, and the writer uses the
-`streams.*` methods. Every message is a binary frame in the stream read's
+With `features.streamWriteSession`, a writer that writes a stream many times
+may hold a WebSocket at
+`GET {base}/rpc/streams.writeSession?runId={runId}&name={name}&writerId={id}`.
+`writerId` is required. Every message is a binary frame in the stream read's
 encoding:
 
 - A write is `{type: "write", reqId, chunkSeq, numChunks}` with the chunks
@@ -622,8 +621,8 @@ encoding:
   date, and through the RPC once it has waited 30 seconds in all.
 - A writer sends at most 1000 chunks and 1 MiB of chunk bytes in one write;
   a larger chunk goes alone.
-- A client opens the socket when the handshake's `features.streamRead` is
-  set, in the background, and writes through the `streams.*` methods until
+- A client opens the socket when the handshake's
+  `features.streamWriteSession` is set, in the background, and writes through the `streams.*` methods until
   it is open, after the server declines or drains it, and after it fails.
   A write the socket loses before its acknowledgment is written again
   through the RPC, so a chunk may be stored twice but is never lost, and a

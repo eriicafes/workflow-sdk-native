@@ -12,7 +12,7 @@ mod support;
 
 use support::AppendOnlyWorld;
 use workflow::worlds::{EventsListInput, Storage};
-use workflow::{AbortController, AbortSignal, Client, Registry, step, workflow};
+use workflow::{AbortController, AbortSignal, Registry, step, workflow};
 use workflow_sdk_rs_core::protocol::event::EventKind;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 
@@ -222,10 +222,8 @@ async fn aborts_before_a_retry() -> Result<String, workflow::Error> {
     Ok(work.await.unwrap_err().message().to_owned())
 }
 
-fn worker() -> (AppendOnlyWorld, Client) {
-    let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    (world, client)
+fn worker() -> AppendOnlyWorld {
+    AppendOnlyWorld::new(Registry::registered())
 }
 
 /// The hook payloads of a run's abort signals.
@@ -245,8 +243,10 @@ async fn abort_receipts(world: &AppendOnlyWorld, run_id: &str) -> usize {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn aborting_stops_a_running_step() {
-    let (world, client) = worker();
-    let run = client.start(aborts_a_running_step, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, aborts_a_running_step, ())
+        .await
+        .unwrap();
     let trace = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the step stopped when it was aborted")
@@ -267,8 +267,10 @@ async fn aborting_stops_a_running_step() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn steps_abort_the_workflows_controller() {
-    let (world, client) = worker();
-    let run = client.start(aborted_by_a_step, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, aborted_by_a_step, ())
+        .await
+        .unwrap();
     let (aborted, reason) = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .unwrap()
@@ -280,8 +282,8 @@ async fn steps_abort_the_workflows_controller() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn timeouts_are_durable() {
-    let (_world, client) = worker();
-    let run = client.start(times_out, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, times_out, ()).await.unwrap();
     let (step, hook, any) = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .unwrap()
@@ -296,8 +298,8 @@ async fn timeouts_are_durable() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn races_abort_their_losers() {
-    let (world, client) = worker();
-    let run = client.start(races, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, races, ()).await.unwrap();
     let winner = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the losing step stopped")
@@ -308,8 +310,8 @@ async fn races_abort_their_losers() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn dropped_guards_abort_their_steps() {
-    let (world, client) = worker();
-    let run = client.start(guards, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, guards, ()).await.unwrap();
     let (stopped, child, kept) = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the guarded steps stopped")
@@ -324,8 +326,8 @@ async fn dropped_guards_abort_their_steps() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unshared_aborts_are_recorded() {
-    let (world, client) = worker();
-    let run = client.start(local_abort, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, local_abort, ()).await.unwrap();
     let (aborted, _) = run.return_value().await.unwrap();
     assert!(aborted);
     assert_eq!(abort_receipts(&world, run.run_id()).await, 1);
@@ -333,8 +335,10 @@ async fn unshared_aborts_are_recorded() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn later_attempts_read_the_abort_from_its_stream() {
-    let (_world, client) = worker();
-    let run = client.start(aborts_before_a_retry, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, aborts_before_a_retry, ())
+        .await
+        .unwrap();
     let message = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the retried step read the abort")
@@ -344,8 +348,10 @@ async fn later_attempts_read_the_abort_from_its_stream() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn step_deliveries_abort_the_workflows_controller() {
-    let (world, client) = worker();
-    let run = client.start(aborted_by_a_step_delivery, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, aborted_by_a_step_delivery, ())
+        .await
+        .unwrap();
     let name = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .unwrap()

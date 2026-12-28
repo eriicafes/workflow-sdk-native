@@ -35,18 +35,17 @@
 //!
 //! `#[workflow]` turns an async function into a value that implements
 //! [`Workflow`]. Start it with its `start` method, which takes the
-//! function's arguments, or with [`start`] or [`Client::start`], which take
+//! function's arguments, or with [`start`], which takes
 //! them as one value: the argument itself for one, `()` for none and a
 //! tuple for more. Its name is `workflow//<module path>//<function>`, such
 //! as `workflow//app/orders//place` for `app::orders::place`.
 //!
 //! Outside workflow and step code, [`start`], [`resume_hook`] and
 //! [`get_run`] use the World [`set_world`] set, which an app sets once in
-//! `main`, and fail when none is set. Code that holds a [`Client`], such as
-//! a test with its own World from `worlds::testing`, starts runs with
-//! [`Client::start`] or the workflow's `start_on(&client, ..)`, so each
-//! call names its World. [`start_with`] and [`Client::start_with`] take a
-//! [`StartOptions`].
+//! `main`, and fail when none is set. Code with several Worlds, such as a
+//! test, runs in the scope of one with [`with_world`], or starts runs with
+//! [`start_on`] or the workflow's `start_on(&world, ..)`, which name their
+//! World. [`start_with`] takes a [`StartOptions`].
 //!
 //! Workflow code replays from its start on every delivery, so it must
 //! reach the same steps, sleeps and hooks in the same order every time:
@@ -82,8 +81,7 @@
 //!   `interval` and `timeout`, `std::thread::sleep`;
 //! - I/O: `std::fs`, `tokio::fs`, `std::process`, `File::open`, sockets,
 //!   and the HTTP clients `reqwest`, `ureq` and `hyper`;
-//! - resuming hooks: [`resume_hook`], [`Client::resume_hook`],
-//!   [`TypedHook::resume`] and `resume_on`, `resume_webhook`;
+//! - resuming hooks: [`resume_hook`], [`TypedHook::resume`] and `resume_on`, `resume_webhook`;
 //! - Tokio's and futures' `select!`, which pick a ready future at random,
 //!   unless Tokio's starts with `biased;`, and Tokio's `join!` and
 //!   `try_join!`, which poll in a rotating order.
@@ -271,9 +269,9 @@
 //! database the Workflow SDK's Local World keeps; tests run on one in a
 //! temporary directory ([`worlds::local::LocalWorld::open_temp`]). The `vercel` feature adds
 //! [`worlds::vercel::VercelWorld`], which runs workflows on Vercel. The `server`
-//! feature adds [`server`], which serves any World over World Remote, and
-//! the `remote` feature [`worlds::remote::RemoteWorld`], a World such a server
-//! serves. The `testing` feature adds `workflow::worlds::testing`, which
+//! feature adds `worlds::remote::serve`, which serves any World to other
+//! processes, and the `remote` feature [`worlds::remote::RemoteWorld`], a
+//! World such a server serves. The `testing` feature adds `workflow::worlds::testing`, which
 //! tests workflows end to end on a temporary Local World, makes the SDK's
 //! time follow a paused Tokio clock and holds the World conformance suite.
 //!
@@ -326,6 +324,8 @@ mod writer;
 
 #[cfg(feature = "handlers")]
 pub mod handlers;
+#[cfg(feature = "handlers")]
+pub mod rpc;
 #[cfg(feature = "server")]
 pub mod server;
 
@@ -339,7 +339,7 @@ pub use api::{
     set_attributes, set_attributes_with, sleep, sleep_until, uuid,
 };
 pub use cancel::{AbortController, AbortOnDrop, AbortSignal, Aborted};
-pub use client::{Client, Run, WorkflowRunStatus, get_run, resume_hook, set_world};
+pub use client::{Run, WorkflowRunStatus, get_run, resume_hook, set_world, with_world};
 #[cfg(feature = "handlers")]
 pub use client::{resume_webhook, use_request};
 pub use define_hook::{TypedHook, define_hook};
@@ -368,7 +368,7 @@ pub use runs_api::{
 };
 pub use runtime::{BoundExecutor, Executor, Runtime};
 pub use start::{
-    DeploymentId, RunRetention, Start, StartHookOptions, StartOptions, start, start_with,
+    DeploymentId, RunRetention, Start, StartHookOptions, StartOptions, start, start_on, start_with,
 };
 pub use step::{StepMetadata, get_step_metadata};
 pub use stream::{

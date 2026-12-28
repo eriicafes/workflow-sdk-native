@@ -60,8 +60,6 @@ disallowed-methods = [
     { path = "reqwest::get", reason = "workflow code replays: make HTTP requests in a step", allow-invalid = true },
     { path = "workflow::resume_hook", reason = "resume hooks from a step or outside the run", allow-invalid = true },
     { path = "workflow::resume_webhook", reason = "resume hooks from a step or outside the run", allow-invalid = true },
-    { path = "workflow::Client::resume_hook", reason = "resume hooks from a step or outside the run", allow-invalid = true },
-    { path = "workflow::Client::resume_webhook", reason = "resume hooks from a step or outside the run", allow-invalid = true },
     { path = "workflow::TypedHook::resume", reason = "resume hooks from a step or outside the run", allow-invalid = true },
     { path = "workflow::TypedHook::resume_on", reason = "resume hooks from a step or outside the run", allow-invalid = true },
 ]

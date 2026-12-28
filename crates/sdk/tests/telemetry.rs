@@ -15,7 +15,7 @@ use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::{Client, Registry, step, workflow};
+use workflow::{Registry, step, workflow};
 
 #[step]
 async fn add(a: u32, b: u32) -> u32 {
@@ -154,14 +154,13 @@ fn names(spans: &[SpanData]) -> Vec<String> {
 async fn a_step_run_records_its_spans_and_the_step_duration() {
     let telemetry = telemetry();
     let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
     // The run is started inside a span of the caller's.
     let tracer = telemetry.tracers.tracer("test");
     let caller = tracer.start("caller");
     let cx = Context::current_with_span(caller);
     let run = {
         let _guard = cx.clone().attach();
-        client.start(sum, (1, 2)).await.unwrap()
+        workflow::start_on(&world, sum, (1, 2)).await.unwrap()
     };
     cx.span().end();
     assert_eq!(run.return_value().await.unwrap(), 3);
@@ -258,8 +257,7 @@ async fn sum_name<T>(run: &workflow::Run<T>) -> String {
 async fn stream_writes_and_reads_record_client_spans() {
     telemetry();
     let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    let run = client.start(logs, 3).await.unwrap();
+    let run = workflow::start_on(&world, logs, 3).await.unwrap();
     run.return_value().await.unwrap();
     let lines = run
         .get_readable::<u32>(workflow::ReadOptions::new().namespace("log").start_index(1))
@@ -308,8 +306,9 @@ async fn stream_writes_and_reads_record_client_spans() {
 async fn a_failed_run_records_its_errors() {
     telemetry();
     let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    let run = client.start(refuses, "no".to_owned()).await.unwrap();
+    let run = workflow::start_on(&world, refuses, "no".to_owned())
+        .await
+        .unwrap();
     let error = run.return_value().await.unwrap_err();
     assert_eq!(error.name(), "WorkflowRunFailedError");
     assert_eq!(error.cause().unwrap().name(), "RefusedError");
@@ -335,8 +334,7 @@ async fn a_failed_run_records_its_errors() {
 async fn a_child_run_is_started_and_traced_from_its_parent() {
     telemetry();
     let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    let run = client.start(parent, 41).await.unwrap();
+    let run = workflow::start_on(&world, parent, 41).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 42);
     let parent_spans = spans_of(run.run_id(), "workflow.execute").await;
     let all = telemetry().spans.get_finished_spans().unwrap();
@@ -378,13 +376,14 @@ async fn a_child_run_is_started_and_traced_from_its_parent() {
 async fn hook_resumes_record_the_hook_they_reach() {
     telemetry();
     let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
     let token = format!("telemetry:{}", std::process::id());
-    let run = client.start(waits, token.clone()).await.unwrap();
+    let run = workflow::start_on(&world, waits, token.clone())
+        .await
+        .unwrap();
     // The hook exists once the run's first delivery ended.
     let mut resumed = Err(workflow::Error::new("not yet"));
     for _ in 0..500 {
-        resumed = client.resume_hook(&token, &true).await;
+        resumed = workflow::with_world(world.clone(), workflow::resume_hook(&token, &true)).await;
         if resumed.is_ok() {
             break;
         }
@@ -422,7 +421,11 @@ async fn hook_resumes_record_the_hook_they_reach() {
 
     // A resume of a token no hook holds records that it found none.
     let missing = format!("telemetry:missing:{}", std::process::id());
-    assert!(client.resume_hook(&missing, &true).await.is_err());
+    assert!(
+        workflow::with_world(world.clone(), workflow::resume_hook(&missing, &true))
+            .await
+            .is_err()
+    );
     let all = telemetry().spans.get_finished_spans().unwrap();
     let missed = all
         .iter()

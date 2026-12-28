@@ -16,10 +16,13 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
 use axum::response::Response;
 use tokio::net::TcpListener;
-use workflow::server::{self, Manifest, Options, RemoteExecutor};
+use workflow::handlers::Manifest;
+use workflow::rpc;
 use workflow::worlds::local::LocalWorld;
-use workflow::worlds::remote::{self, Config, QueueHandler, RemoteWorld};
-use workflow::{Client, Registry, step, workflow};
+use workflow::worlds::remote::{
+    self, Config, QueueHandler, RemoteExecutor, RemoteWorld, ServeOptions,
+};
+use workflow::{Registry, step, workflow};
 
 const TOKEN: &str = "a secret both sides share";
 
@@ -46,23 +49,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The server: the World, executing its deliveries by posting them to
     // the app's flow route.
     let world = LocalWorld::open_temp(RemoteExecutor::new(flow, Some(TOKEN.into())));
-    let options = Options {
+    let options = ServeOptions {
         token: Some(TOKEN.into()),
         manifest: Some(Manifest::of(&Registry::registered())),
-        ..Options::default()
+        ..ServeOptions::default()
     };
-    let routes = axum::Router::new().nest("/v1/workflow", server::handler(world, options));
+    let routes = axum::Router::new().nest("/v1/workflow", remote::serve(world, options));
     tokio::spawn(async move { axum::serve(server_listener, routes).await });
     println!("serving World Remote at {base}");
 
     // The app: the client, and the executor behind its flow route.
-    let remote = RemoteWorld::connect(Config {
-        url: base,
-        token: Some(TOKEN.into()),
-        ..Config::default()
-    })
-    .await
-    .map_err(|error| error.message)?;
+    let client = rpc::Client::new(base).token(TOKEN);
+    let remote = RemoteWorld::connect(client, Config::default())
+        .await
+        .map_err(|error| error.message)?;
     let app = axum::Router::new()
         .route(
             "/.well-known/workflow/v1/flow",
@@ -71,7 +71,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_state(remote::queue(remote.clone(), Registry::registered()));
     tokio::spawn(async move { axum::serve(app_listener, app).await });
 
-    let run = Client::new(remote).start(hello, "ada".into()).await?;
+    let run = hello.start_on(&remote, "ada".into()).await?;
     println!("{}: {}", run.run_id(), run.return_value().await?);
     Ok(())
 }

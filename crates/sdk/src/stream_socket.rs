@@ -35,7 +35,6 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
-use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::world::{WorldError, WorldErrorCode};
 
@@ -186,14 +185,9 @@ pub(crate) fn open(options: SocketOptions) -> Box<dyn StreamWriteSession> {
     Box::new(session)
 }
 
-/// Returns the URL of the stream socket of a writer of the stream `name`
-/// of `run_id`, under `base`, an `http` or `https` URL.
-pub(crate) fn socket_url(
-    base: &str,
-    run_id: &RunId,
-    name: &str,
-    writer_id: &str,
-) -> Option<String> {
+/// Returns the URL of the socket at `path` under `base`, an `http` or
+/// `https` URL.
+pub(crate) fn socket_url(base: &str, path: &str) -> Option<String> {
     let (scheme, rest) = match base.strip_prefix("https://") {
         Some(rest) => ("wss", rest),
         None => ("ws", base.strip_prefix("http://")?),
@@ -201,17 +195,11 @@ pub(crate) fn socket_url(
     if rest.is_empty() || rest.starts_with('/') {
         return None;
     }
-    Some(format!(
-        "{scheme}://{}/websockets/v1/runs/{}/streams/{}?writerId={}",
-        rest.trim_end_matches('/'),
-        escape(&run_id.0),
-        escape(name),
-        escape(writer_id)
-    ))
+    Some(format!("{scheme}://{}{path}", rest.trim_end_matches('/')))
 }
 
 /// Percent-encodes everything but URL-unreserved characters.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
@@ -886,18 +874,12 @@ mod tests {
     }
 
     #[test]
-    fn socket_urls_escape_their_parts() {
-        let url = socket_url(
-            "https://h.example/v1/workflow/",
-            &RunId("wrun_1".into()),
-            "a b",
-            "w",
-        );
+    fn socket_urls_keep_the_base_path() {
         assert_eq!(
-            url.as_deref(),
-            Some("wss://h.example/v1/workflow/websockets/v1/runs/wrun_1/streams/a%20b?writerId=w")
+            socket_url("https://h.example/base/", "/ws?q=1").as_deref(),
+            Some("wss://h.example/base/ws?q=1")
         );
-        assert_eq!(socket_url("ftp://h", &RunId("r".into()), "n", "w"), None);
+        assert_eq!(socket_url("ftp://h", "/ws"), None);
     }
 
     /// How the fake server answers a request.

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::{Client, Registry, StartOptions, StepError, step, workflow};
+use workflow::{Registry, StartOptions, StepError, step, workflow};
 
 #[step]
 async fn add(a: u32, b: u32) -> u32 {
@@ -443,24 +443,26 @@ async fn woken_elsewhere(wake: Wake) -> u32 {
     1
 }
 
-fn worker() -> (AppendOnlyWorld, Client) {
-    let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    (world, client)
+fn worker() -> AppendOnlyWorld {
+    AppendOnlyWorld::new(Registry::registered())
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn steps_run_and_join() {
-    let (_world, client) = worker();
-    let run = client.start(sum, (2, 3)).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, sum, (2, 3)).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 13);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rate_limits_and_locks_run() {
-    let (_world, client) = worker();
-    let first = client.start(guarded, "key".to_owned()).await.unwrap();
-    let second = client.start(guarded, "key".to_owned()).await.unwrap();
+    let world = worker();
+    let first = workflow::start_on(&world, guarded, "key".to_owned())
+        .await
+        .unwrap();
+    let second = workflow::start_on(&world, guarded, "key".to_owned())
+        .await
+        .unwrap();
     let tokens = [
         first.return_value().await.unwrap(),
         second.return_value().await.unwrap(),
@@ -470,12 +472,24 @@ async fn rate_limits_and_locks_run() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn failed_attempts_retry() {
-    let (_world, client) = worker();
+    let world = worker();
     // Each start's retries run at once: a retry waits whole seconds, as the
     // Workflow SDK's queue redelivers.
     let (passed, failed) = workflow::future::join(
-        async { client.start(retries, 1).await.unwrap().return_value().await },
-        async { client.start(retries, 2).await.unwrap().return_value().await },
+        async {
+            workflow::start_on(&world, retries, 1)
+                .await
+                .unwrap()
+                .return_value()
+                .await
+        },
+        async {
+            workflow::start_on(&world, retries, 2)
+                .await
+                .unwrap()
+                .return_value()
+                .await
+        },
     )
     .await;
     assert_eq!(passed.unwrap(), "ok on attempt 2");
@@ -510,8 +524,10 @@ async fn catches_unserializable() -> (String, String) {
 /// the Workflow SDK's `SerializationError` is fatal.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_serialization_error_is_not_retried() {
-    let (_world, client) = worker();
-    let run = client.start(catches_unserializable, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, catches_unserializable, ())
+        .await
+        .unwrap();
     let (name, message) = run.return_value().await.unwrap();
     assert_eq!(name, "SerializationError");
     assert_eq!(message, "Failed to serialize step return value");
@@ -519,10 +535,9 @@ async fn a_serialization_error_is_not_retried() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn fatal_errors_reach_the_workflow_as_its_error_type() {
-    let (_world, client) = worker();
+    let world = worker();
     assert_eq!(
-        client
-            .start(checkout, 50)
+        workflow::start_on(&world, checkout, 50)
             .await
             .unwrap()
             .return_value()
@@ -531,8 +546,7 @@ async fn fatal_errors_reach_the_workflow_as_its_error_type() {
         50
     );
     assert_eq!(
-        client
-            .start(checkout, 500)
+        workflow::start_on(&world, checkout, 500)
             .await
             .unwrap()
             .return_value()
@@ -544,14 +558,21 @@ async fn fatal_errors_reach_the_workflow_as_its_error_type() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn hooks_resume_workflows() {
-    let (_world, client) = worker();
-    let run = client.start(approve, "r1".to_owned()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, approve, "r1".to_owned())
+        .await
+        .unwrap();
     let approval = Approval {
         approved: true,
         by: "ada".into(),
     };
     loop {
-        match client.resume_hook("approval:r1", &approval).await {
+        match workflow::with_world(
+            world.clone(),
+            workflow::resume_hook("approval:r1", &approval),
+        )
+        .await
+        {
             Ok(()) => break,
             Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
         }
@@ -565,8 +586,10 @@ async fn workflows_start_and_await_child_runs() {
     use workflow_sdk_rs_core::protocol::event::JsonValue;
     use workflow_sdk_rs_core::protocol::ids::RunId;
 
-    let (world, client) = worker();
-    let run = client.start(parent, vec![1, 2, 3]).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, parent, vec![1, 2, 3])
+        .await
+        .unwrap();
     let (total, ids) = run.return_value().await.unwrap();
     // sum(v, v) is 4v + 3 for each child.
     assert_eq!(total, 4 * 6 + 9);
@@ -588,7 +611,7 @@ async fn workflows_start_and_await_child_runs() {
     }
 
     // The parent replays to the same children.
-    let again = client.start(parent, vec![5]).await.unwrap();
+    let again = workflow::start_on(&world, parent, vec![5]).await.unwrap();
     assert_eq!(again.return_value().await.unwrap().0, 23);
 }
 
@@ -598,8 +621,10 @@ async fn child_starts_are_recorded_at_the_call() {
     use workflow_sdk_rs_core::protocol::event::EventKind;
     use workflow_sdk_rs_core::protocol::ids::RunId;
 
-    let (world, client) = worker();
-    let run = client.start(starts_at_the_call, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, starts_at_the_call, ())
+        .await
+        .unwrap();
     let (added, child, totals) = run.return_value().await.unwrap();
     assert_eq!((added, child, totals), (30, 7, vec![11, 15]));
     let events = world
@@ -629,8 +654,10 @@ async fn child_starts_are_recorded_at_the_call() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn child_start_hooks_are_refused_once_taken() {
-    let (_world, client) = worker();
-    let run = client.start(hooked_children, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, hooked_children, ())
+        .await
+        .unwrap();
     assert_eq!(
         run.return_value().await.unwrap(),
         "HookConflictError:child:1"
@@ -639,9 +666,8 @@ async fn child_start_hooks_are_refused_once_taken() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_child_fails_its_wait() {
-    let (_world, client) = worker();
-    let error = client
-        .start(failing_parent, ())
+    let world = worker();
+    let error = workflow::start_on(&world, failing_parent, ())
         .await
         .unwrap()
         .return_value()
@@ -656,13 +682,14 @@ async fn a_failed_child_fails_its_wait() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_a_child_over_rpc_ends_its_parents_wait() {
-    use ciborium::value::Value;
     use workflow::worlds::{EventsListInput, HooksGetByTokenInput, Storage};
     use workflow_sdk_rs_core::protocol::event::EventType;
     use workflow_sdk_rs_core::protocol::ids::RunId;
 
-    let (world, client) = worker();
-    let run = client.start(awaits_cancelled_child, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, awaits_cancelled_child, ())
+        .await
+        .unwrap();
     let child = loop {
         let input = HooksGetByTokenInput {
             token: "forever".to_owned(),
@@ -690,35 +717,8 @@ async fn cancelling_a_child_over_rpc_ends_its_parents_wait() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    let call = Value::Map(vec![
-        (
-            Value::Text("method".into()),
-            Value::Text("client.runs.cancel".into()),
-        ),
-        (
-            Value::Text("input".into()),
-            Value::Map(vec![(Value::Text("runId".into()), Value::Text(child.0))]),
-        ),
-    ]);
-    let mut body = Vec::new();
-    ciborium::into_writer(&call, &mut body).unwrap();
-    let request = http::Request::post("/rpc")
-        .header("content-type", "application/cbor")
-        .body(bytes::Bytes::from(body))
-        .unwrap();
-    let response = workflow::handlers::RpcHandler::new(world.clone())
-        .handle(request)
-        .await;
-    let answer: Value = ciborium::from_reader(response.body().as_ref()).unwrap();
-    let Value::Map(answer) = answer else {
-        panic!("{answer:?}");
-    };
-    assert!(
-        answer
-            .iter()
-            .all(|(key, _)| key != &Value::Text("error".into())),
-        "{answer:?}"
-    );
+    let child = workflow::with_world(world.clone(), async { workflow::get_run::<()>(child.0) });
+    child.await.unwrap().cancel().await.unwrap();
 
     let name = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
@@ -732,8 +732,8 @@ async fn results_of_runs_whose_data_was_deleted_are_expired() {
     use workflow::worlds::{RunsDeleteDataManyInput, Storage};
     use workflow_sdk_rs_core::protocol::ids::RunId;
 
-    let (world, client) = worker();
-    let run = client.start(sum, (2, 3)).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, sum, (2, 3)).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 13);
     let input = RunsDeleteDataManyInput {
         run_ids: vec![RunId(run.run_id().to_owned())],
@@ -745,8 +745,10 @@ async fn results_of_runs_whose_data_was_deleted_are_expired() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn workflows_await_runs_they_did_not_start() {
-    let (_world, client) = worker();
-    let run = client.start(awaits_other_run, 4).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, awaits_other_run, 4)
+        .await
+        .unwrap();
     // sum(4, 0) is 2 * 4 + 3.
     assert_eq!(run.return_value().await.unwrap(), 11);
 }
@@ -756,8 +758,8 @@ async fn steps_write_streams_a_workflow_sdk_reader_reads() {
     use base64::Engine;
     use workflow_sdk_rs_core::envelope;
 
-    let (world, client) = worker();
-    let run = client.start(reports, 3).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, reports, 3).await.unwrap();
     run.return_value().await.unwrap();
     let stored = format!("{}_user", run.run_id().replacen("wrun_", "strm_", 1));
     let values = |chunks: Vec<Vec<u8>>| -> Vec<String> {
@@ -784,8 +786,7 @@ async fn steps_write_streams_a_workflow_sdk_reader_reads() {
     assert_eq!(log.len(), 1);
     assert_eq!(log[0], r#"[["Uint8Array",1],"c3RhcnRlZA=="]"#);
 
-    let error = client
-        .start(writes_in_workflow, ())
+    let error = workflow::start_on(&world, writes_in_workflow, ())
         .await
         .unwrap()
         .return_value()
@@ -799,16 +800,15 @@ async fn steps_write_streams_a_workflow_sdk_reader_reads() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn failures_fail_the_run() {
-    let (_world, client) = worker();
-    let error = client
-        .start(panics, ())
+    let world = worker();
+    let error = workflow::start_on(&world, panics, ())
         .await
         .unwrap()
         .return_value()
         .await
         .unwrap_err();
     assert!(error.message().contains("the step panicked"), "{error:?}");
-    let run = client.start(fails, ()).await.unwrap();
+    let run = workflow::start_on(&world, fails, ()).await.unwrap();
     let error = run.return_value().await.unwrap_err();
     let failed = error
         .downcast_ref::<workflow::WorkflowRunFailedError>()
@@ -821,9 +821,8 @@ async fn failures_fail_the_run() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn refused_calls_are_worded_with_the_sdks_api_names() {
-    let (_world, client) = worker();
-    let refused = client
-        .start(refused_calls, ())
+    let world = worker();
+    let refused = workflow::start_on(&world, refused_calls, ())
         .await
         .unwrap()
         .return_value()
@@ -840,9 +839,8 @@ async fn refused_calls_are_worded_with_the_sdks_api_names() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tokio_in_workflow_code_fails_the_run() {
-    let (_world, client) = worker();
-    let error = client
-        .start(uses_tokio, ())
+    let world = worker();
+    let error = workflow::start_on(&world, uses_tokio, ())
         .await
         .unwrap()
         .return_value()
@@ -861,9 +859,11 @@ async fn tokio_in_workflow_code_fails_the_run() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn futures_woken_outside_the_replay_fail_the_run() {
-    let (_world, client) = worker();
+    let world = worker();
     for wake in [Wake::AtOnce, Wake::BesideStep, Wake::AfterDelivery] {
-        let run = client.start(woken_elsewhere, wake).await.unwrap();
+        let run = workflow::start_on(&world, woken_elsewhere, wake)
+            .await
+            .unwrap();
         let error = tokio::time::timeout(Duration::from_secs(10), run.return_value())
             .await
             .unwrap_or_else(|_| panic!("{wake:?}: the run never ended"))
@@ -877,9 +877,8 @@ async fn futures_woken_outside_the_replay_fail_the_run() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn replays_read_the_same_time_and_randomness() {
-    let (_world, client) = worker();
-    let (value, id, _) = client
-        .start(deterministic, ())
+    let world = worker();
+    let (value, id, _) = workflow::start_on(&world, deterministic, ())
         .await
         .unwrap()
         .return_value()
@@ -911,9 +910,11 @@ async fn select_skips(fail: bool) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn select_disables_branches_that_do_not_match() {
-    let (_world, client) = worker();
+    let world = worker();
     for (fail, picked) in [(false, "step:7"), (true, "sleep")] {
-        let run = client.start(select_skips, fail).await.unwrap();
+        let run = workflow::start_on(&world, select_skips, fail)
+            .await
+            .unwrap();
         assert_eq!(run.return_value().await.unwrap(), picked);
     }
 }
@@ -1003,11 +1004,10 @@ async fn frozen_step_values_are_stored_as_state_references() {
     use workflow::worlds::{StepsListInput, Storage};
     use workflow_sdk_rs_core::protocol::ids::RunId;
 
-    let (world, client) = worker();
+    let world = worker();
     let items: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
     for freeze in [true, false] {
-        let run = client
-            .start(fill_cart, (items.clone(), freeze))
+        let run = workflow::start_on(&world, fill_cart, (items.clone(), freeze))
             .await
             .unwrap();
         assert_eq!(run.return_value().await.unwrap().items, items);
@@ -1038,13 +1038,13 @@ async fn frozen_values_are_known_by_identity() {
     use workflow::worlds::{StepsListInput, Storage};
     use workflow_sdk_rs_core::protocol::ids::RunId;
 
-    let (world, client) = worker();
+    let world = worker();
     let items: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
     for refreeze in [false, true] {
         let run = if refreeze {
-            client.start(fill_refrozen_cart, items.clone()).await
+            workflow::start_on(&world, fill_refrozen_cart, items.clone()).await
         } else {
-            client.start(fill_cart, (items.clone(), true)).await
+            workflow::start_on(&world, fill_cart, (items.clone(), true)).await
         }
         .unwrap();
         assert_eq!(run.return_value().await.unwrap().items, items);

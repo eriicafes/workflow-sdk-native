@@ -48,8 +48,7 @@ async fn refund(order: String) -> Result<String, workflow::Error> {
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
     let world = TestWorld::new();
-    let client = world.client();
-    let run = refund.start_on(client, "order-7".into()).await?;
+    let run = refund.start_on(world.world(), "order-7".into()).await?;
     wait_for_hook(&run).await?;
 
     // The sender: a payload the definition refuses is never sent.
@@ -57,13 +56,17 @@ async fn main() -> Result<(), workflow::Error> {
         approved: true,
         by: String::new(),
     };
-    let refused = REFUND.resume_on(client, &token("order-7"), &unsigned).await;
+    let refused = REFUND
+        .resume_on(world.world(), &token("order-7"), &unsigned)
+        .await;
     println!("refused: {}", refused.unwrap_err());
     let signed = Refund {
         approved: true,
         by: "ada".into(),
     };
-    REFUND.resume_on(client, &token("order-7"), &signed).await?;
+    REFUND
+        .resume_on(world.world(), &token("order-7"), &signed)
+        .await?;
     println!("{}", run.return_value().await?);
     world.close().await
 }

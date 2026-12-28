@@ -1,14 +1,10 @@
 {
-  "name": "a request envelope with inline input",
+  "name": "the body of a runs.get call",
   "source": "spec/world-remote.md",
   "kind": "remoteWire",
   "value": {
-    "method": "runs.get",
-    "input": {
-      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-      "resolveData": "all"
-    },
-    "rpcVersion": 1
+    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+    "resolveData": "all"
   },
-  "cbor": "b90003666d6574686f646872756e732e67657465696e707574b900026572756e4964781f7772756e5f30314a51385a354b334d344e35503651375238533954305657586b7265736f6c76654461746163616c6c6a72706356657273696f6e01"
+  "cbor": "b900026572756e4964781f7772756e5f30314a51385a354b334d344e35503651375238533954305657586b7265736f6c76654461746163616c6c"
 }

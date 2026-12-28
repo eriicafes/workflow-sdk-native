@@ -5,7 +5,7 @@ import { fromWire, RemoteWorldError, remoteError, type RPC, type RPCClient } fro
 import { concat, takeFrame } from "./stream-reader.js";
 
 /**
- * Follows a run's events after `afterSlot` from `GET {url}/runs/{runId}/events`,
+ * Follows a run's events after `afterSlot` from `GET {url}/rpc/events.subscribe`,
  * whose body is a sequence of frames in the stream read's encoding: an events
  * frame carries a CBOR array of the run's next events, a ping frame keeps the
  * connection open, and an end or error frame ends the feed. It calls `onError`
@@ -16,7 +16,7 @@ import { concat, takeFrame } from "./stream-reader.js";
 export function subscribeEvents(client: RPCClient, runId: string, afterSlot: number, onEvent: (event: Event) => void, onError?: (error: unknown) => void): () => void {
 	const abort = new AbortController();
 	const read = async () => {
-		const url = `${client.url}/runs/${encodeURIComponent(runId)}/events?afterSlot=${afterSlot}`;
+		const url = client.route("events.subscribe", { runId, afterSlot });
 		const response = await client.fetch(url, { method: "GET", headers: client.headers, signal: abort.signal });
 		if (!response.ok || !response.body) {
 			await response.body?.cancel().catch(() => {});

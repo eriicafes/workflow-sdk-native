@@ -213,12 +213,12 @@ fn expand_workflow(item: ItemFn) -> syn::Result<TokenStream2> {
         "Starts a run of the workflow `{name}`, as `workflow::start` does: in workflow code a child run, in step code a run in the step's World, and elsewhere a run in the World `workflow::set_world` set. Await the returned `workflow::Start` for the run's handle."
     );
     let doc_on = format!(
-        "Starts a run of the workflow `{name}` in `client`'s World, as `workflow::Client::start` does. Await the returned `workflow::Start` for the run's handle."
+        "Starts a run of the workflow `{name}` in `world`, as `workflow::start_on` does. Await the returned `workflow::Start` for the run's handle."
     );
-    let client = if arg_names.iter().any(|arg| arg == "client") {
-        format_ident!("__workflow_client")
+    let world = if arg_names.iter().any(|arg| arg == "world") {
+        format_ident!("__workflow_world")
     } else {
-        format_ident!("client")
+        format_ident!("world")
     };
     let registered_name = registered_name("workflow", name);
     Ok(quote! {
@@ -249,8 +249,8 @@ fn expand_workflow(item: ItemFn) -> syn::Result<TokenStream2> {
             }
 
             #[doc = #doc_on]
-            #vis fn start_on(self, #client: &::workflow::Client, #(#arg_names: #arg_types),*) -> ::workflow::Start<Self> {
-                #client.start(self, (#(#arg_names),*))
+            #vis fn start_on(self, #world: &(impl ::workflow::worlds::World + ::std::clone::Clone), #(#arg_names: #arg_types),*) -> ::workflow::Start<Self> {
+                ::workflow::start_on(#world, self, (#(#arg_names),*))
             }
         }
 
@@ -954,7 +954,7 @@ impl<'ast> Visit<'ast> for Finder {
             "spawn" | "spawn_blocking" | "spawn_local" => Some(SPAWN.to_owned()),
             "resume_hook" | "resume_webhook" => Some(RESUME.to_owned()),
             // TypedHook::resume(token, payload) and
-            // TypedHook::resume_on(client, token, payload).
+            // TypedHook::resume_on(world, token, payload).
             "resume" if args == 2 => Some(RESUME.to_owned()),
             "resume_on" if args == 3 => Some(RESUME.to_owned()),
             _ => None,
@@ -1165,7 +1165,7 @@ mod tests {
                 "resume hooks",
             ),
             (
-                quote!(APPROVAL.resume_on(&client, &token, &payload).await;),
+                quote!(APPROVAL.resume_on(&world, &token, &payload).await;),
                 "resume hooks",
             ),
             (

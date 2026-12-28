@@ -92,10 +92,11 @@ const flowRoute = "/.well-known/workflow/v1/flow";
 let refusedCounter: Promise<Counter | undefined> | undefined;
 
 // bearerAuthorizer returns an authorize function that accepts the requests
-// that carry token, or every request when token is not set.
+// that carry token, and none when token is not set, since nothing then vouches
+// for a delivery.
 export function bearerAuthorizer(token: string | undefined): (request: Request) => boolean {
 	if (!token) {
-		return () => true;
+		return () => false;
 	}
 	const expected = `Bearer ${token}`;
 	return (request) => sameSecret(request.headers.get("Authorization") ?? "", expected);

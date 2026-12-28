@@ -40,7 +40,7 @@ type OpenSteps = Arc<Mutex<HashMap<StepId, (telemetry::StepSpan, StepOutcome)>>>
 
 /// Executes each message a World's queue delivers, as a queue handler.
 /// [`Registry`] executes it with the workflows and steps it lists on a
-/// [`Runtime`], and [`RemoteExecutor`](crate::server::RemoteExecutor) sends
+/// [`Runtime`], and [`RemoteExecutor`](crate::worlds::remote::RemoteExecutor) sends
 /// it to an app's flow route instead.
 ///
 /// An empty result acknowledges the message, `timeout_seconds` has it

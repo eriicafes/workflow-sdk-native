@@ -14,13 +14,15 @@ use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
-use workflow::server::{Options, RemoteExecutor, handler};
+use workflow::rpc;
 use workflow::worlds::local::{Config as LocalConfig, LocalWorld};
-use workflow::worlds::remote::{self, Config, QueueHandler, RemoteWorld};
+use workflow::worlds::remote::{
+    self, Config, QueueHandler, RemoteExecutor, RemoteWorld, ServeOptions,
+};
 use workflow::worlds::{
     Payload, StreamRef, Streamer, StreamsGetChunksInput, StreamsWriteMultiInput, World,
 };
-use workflow::{Client, Registry, step, workflow};
+use workflow::{Registry, step, workflow};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::time::Millis;
 
@@ -97,14 +99,15 @@ async fn a_workflow_runs_on_a_remote_world() {
         .with_state(remote::queue(world.clone(), Registry::registered()));
     tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });
 
-    let client = Client::new(world.clone());
-    let run = client.start(remote_order, 4).await.unwrap();
+    let run = workflow::start_on(&world, remote_order, 4).await.unwrap();
     let approval = Approval { by: "ada".into() };
     timeout(async {
-        while client
-            .resume_hook("remote-order:4", &approval)
-            .await
-            .is_err()
+        while workflow::with_world(
+            world.clone(),
+            workflow::resume_hook("remote-order:4", &approval),
+        )
+        .await
+        .is_err()
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -180,7 +183,7 @@ async fn deliveries_reach_the_deployment_a_run_is_pinned_to() {
         ));
     tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });
 
-    let run = Client::new(world).start(pinned_order, 5).await.unwrap();
+    let run = workflow::start_on(&world, pinned_order, 5).await.unwrap();
     assert_eq!(timeout(run.return_value()).await.unwrap(), 15);
     let reached = reached.lock().unwrap();
     assert!(!reached.is_empty());
@@ -192,24 +195,22 @@ async fn deliveries_reach_the_deployment_a_run_is_pinned_to() {
 
 /// Serves `world` over World Remote on `listener`.
 fn serve(listener: TcpListener, world: impl World) {
-    let options = Options {
+    let options = ServeOptions {
         token: Some(TOKEN.into()),
-        ..Options::default()
+        ..ServeOptions::default()
     };
-    let app = axum::Router::new().nest("/v1/workflow", handler(world, options));
+    let app = axum::Router::new().nest("/v1/workflow", remote::serve(world, options));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 }
 
 /// Connects the app's World, of `deployment_id` when one is given.
 async fn connect(base: &str, deployment_id: Option<&str>) -> RemoteWorld {
-    RemoteWorld::connect(Config {
-        url: base.to_owned(),
-        token: Some(TOKEN.into()),
+    let client = rpc::Client::new(base).token(TOKEN);
+    let config = Config {
         deployment_id: deployment_id.map(str::to_owned),
         ..Config::default()
-    })
-    .await
-    .unwrap()
+    };
+    RemoteWorld::connect(client, config).await.unwrap()
 }
 
 /// The flow route.

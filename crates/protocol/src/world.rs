@@ -701,6 +701,9 @@ pub struct Spec {
     /// The World's deployment when it answered.
     #[serde(default)]
     pub deployment_id: String,
+    /// The World's environment, such as `production`, or empty.
+    #[serde(default)]
+    pub environment: String,
     /// The World's capabilities.
     #[serde(default)]
     pub capabilities: Capabilities,
@@ -741,6 +744,10 @@ pub struct Features {
     /// The stream read calls.
     #[serde(default, skip_serializing_if = "is_false")]
     pub stream_read: bool,
+    /// The stream write sessions a writer sends its chunks over. Without it
+    /// chunks are written with `streams.writeMulti`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stream_write_session: bool,
     /// `usage.*`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub usage: bool,
@@ -810,6 +817,9 @@ const FEATURE_METHODS: &[(&str, FeatureFlag)] = &[
     ("events.createBatch", |f| &mut f.create_batch),
     ("getManifest", |f| &mut f.manifest),
     ("streams.get", |f| &mut f.stream_read),
+    ("streams.createWriteSession", |f| {
+        &mut f.stream_write_session
+    }),
     ("experimental_usage.", |f| &mut f.usage),
     ("analytics.usage.", |f| &mut f.usage),
     ("runs.getMany", |f| &mut f.get_many),

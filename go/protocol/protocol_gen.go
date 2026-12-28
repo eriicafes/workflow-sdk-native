@@ -2027,6 +2027,9 @@ type Features struct {
 	SetAttributes bool `cbor:"setAttributes,omitempty"`
 	// The stream read calls.
 	StreamRead bool `cbor:"streamRead,omitempty"`
+	// The stream write sessions a writer sends its chunks over. Without it
+	// chunks are written with `streams.writeMulti`.
+	StreamWriteSession bool `cbor:"streamWriteSession,omitempty"`
 	// `usage.*`.
 	Usage bool `cbor:"usage,omitempty"`
 }
@@ -4867,6 +4870,8 @@ type Spec struct {
 	Capabilities *Capabilities `cbor:"capabilities,omitempty"`
 	// The World's deployment when it answered.
 	DeploymentID string `cbor:"deploymentId"`
+	// The World's environment, such as `production`, or empty.
+	Environment string `cbor:"environment"`
 	// The optional members the server serves.
 	Features *Features `cbor:"features,omitempty"`
 }
@@ -15752,6 +15757,9 @@ func (v *Features) fieldCount() int {
 	if v.StreamRead {
 		n++
 	}
+	if v.StreamWriteSession {
+		n++
+	}
 	if v.Usage {
 		n++
 	}
@@ -15799,6 +15807,10 @@ func (v *Features) encodeFields(e *encoder) {
 	if v.StreamRead {
 		e.text("streamRead")
 		e.bool(bool(v.StreamRead))
+	}
+	if v.StreamWriteSession {
+		e.text("streamWriteSession")
+		e.bool(bool(v.StreamWriteSession))
 	}
 	if v.Usage {
 		e.text("usage")
@@ -15849,6 +15861,8 @@ func (v *Features) decodeCBOR(d *decoder) {
 			v.Manifest = d.boolean()
 		case "streamRead":
 			v.StreamRead = d.boolean()
+		case "streamWriteSession":
+			v.StreamWriteSession = d.boolean()
 		case "usage":
 			v.Usage = d.boolean()
 		case "getMany":
@@ -29624,7 +29638,7 @@ func (v *Spec) encodeCBOR(e *encoder) {
 }
 
 func (v *Spec) fieldCount() int {
-	n := 3
+	n := 4
 	if v.Capabilities != nil {
 		n++
 	}
@@ -29641,6 +29655,8 @@ func (v *Spec) encodeFields(e *encoder) {
 	e.uint(uint64(v.SpecVersion))
 	e.text("deploymentId")
 	e.text(v.DeploymentID)
+	e.text("environment")
+	e.text(v.Environment)
 	if v.Capabilities != nil {
 		e.text("capabilities")
 		if v.Capabilities == nil {
@@ -29674,6 +29690,8 @@ func (v *Spec) decodeCBOR(d *decoder) {
 			v.SpecVersion = uint32(d.uint32())
 		case "deploymentId":
 			v.DeploymentID = d.text()
+		case "environment":
+			v.Environment = d.text()
 		case "capabilities":
 			if d.null() {
 				v.Capabilities = nil

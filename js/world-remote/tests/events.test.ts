@@ -119,8 +119,7 @@ test("reports a hook's resume deduplication and event times as Dates, and stores
 	const { world } = await fakeWorld(
 		({ method, input }) => {
 			switch (method) {
-				case "client.runs.startDeployment":
-					expect(input).toEqual({ latest: true });
+				case "world.resolveLatestDeploymentId":
 					return "dpl_latest";
 				case "hooks.getByToken":
 					return { runId: "wrun_01", hookId: "hook_01", token: "tok", metadata: null, isWebhook: false, specVersion: 9, resumeCapabilities: { hookResumeDedupVersion: 1 }, createdAt: now };

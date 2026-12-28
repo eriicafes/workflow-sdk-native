@@ -2530,6 +2530,11 @@ export type Features = {
    */
   streamRead?: boolean;
   /**
+   * The stream write sessions a writer sends its chunks over. Without it
+   * chunks are written with `streams.writeMulti`.
+   */
+  streamWriteSession?: boolean;
+  /**
    * `usage.*`.
    */
   usage?: boolean;
@@ -6463,6 +6468,10 @@ export type Spec = {
    * The World's deployment when it answered.
    */
   deploymentId?: string;
+  /**
+   * The World's environment, such as `production`, or empty.
+   */
+  environment?: string;
   /**
    * The World's capabilities.
    */

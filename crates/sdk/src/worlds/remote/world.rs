@@ -20,37 +20,29 @@ use workflow_sdk_rs_core::protocol::world::{
     WorldResult,
 };
 
+use crate::rpc::{Client, transport};
 use crate::wire::{
-    self, FrameReader, drop_empty, fill, flag, from_wire, get, incoming, int, integer, map, set,
-    take, text, to_wire,
+    self, FrameReader, drop_empty, fill, flag, from_wire, get, int, integer, map, set, take, text,
+    to_wire,
 };
 use crate::worlds::{BoxFuture, Queue, World, WorldCapabilities, unsupported, world_error};
 
-/// How [`RemoteWorld::connect`] reaches the server.
+/// The app a [`RemoteWorld`] runs in. By default it names nothing.
 #[derive(Clone, Debug, Default)]
 pub struct Config {
-    /// The server's base URL, such as `https://app.example.com/v1/workflow`.
-    pub url: String,
-    /// Sent as a bearer token with every request, and required of the
-    /// deliveries [`queue`](super::queue()) serves.
-    pub token: Option<String>,
-    /// Sent with every request, such as a session cookie or a signature.
-    pub headers: http::HeaderMap,
-    /// The HTTP client, such as one with a proxy or client certificate.
-    /// Without one, a default client is used.
-    pub client: Option<reqwest::Client>,
     /// The deployment this process runs, such as its image tag or commit,
     /// which the runs it starts record. Without one, the World reports the
     /// server's deployment.
     pub deployment_id: Option<String>,
-    /// The app's base URL, which webhook URLs are made under. Without
-    /// one, [`default_base_url`](crate::worlds::default_base_url)'s.
+    /// The app's own base URL, which webhook URLs are made under. Without
+    /// one, [`default_base_url`](crate::worlds::default_base_url)'s. An app
+    /// that runs no workflows doesn't need it.
     pub base_url: Option<String>,
 }
 
 impl Config {
-    /// Returns the config `WORKFLOW_REMOTE_URL`, `WORKFLOW_REMOTE_TOKEN`,
-    /// `WORKFLOW_REMOTE_DEPLOYMENT_ID` and `WORKFLOW_REMOTE_BASE_URL` give.
+    /// Returns the config `WORKFLOW_REMOTE_DEPLOYMENT_ID` and
+    /// `WORKFLOW_REMOTE_BASE_URL` give.
     pub fn from_env() -> Self {
         let var = |name| {
             std::env::var(name)
@@ -58,47 +50,35 @@ impl Config {
                 .filter(|value: &String| !value.is_empty())
         };
         Config {
-            url: var("WORKFLOW_REMOTE_URL").unwrap_or_default(),
-            token: var("WORKFLOW_REMOTE_TOKEN"),
             deployment_id: var("WORKFLOW_REMOTE_DEPLOYMENT_ID"),
             base_url: var("WORKFLOW_REMOTE_BASE_URL"),
-            ..Default::default()
         }
     }
 }
 
 /// A World served by a World Remote server over HTTP, such as one
-/// [`handler`] serves.
+/// [`serve`](super) serves.
 ///
 /// The server pushes its runs' deliveries to the app's flow route, which
 /// [`queue`](super::queue()) serves.
-///
-/// [`handler`]: crate::server::handler
 #[derive(Clone)]
 pub struct RemoteWorld {
     inner: Arc<Inner>,
 }
 
 struct Inner {
-    transport: Transport,
+    client: Client,
     deployment_id: Option<String>,
     base_url: Option<String>,
     spec: Spec,
 }
 
-/// How requests reach the server.
-struct Transport {
-    base: String,
-    token: Option<String>,
-    headers: http::HeaderMap,
-    http: reqwest::Client,
-}
-
 impl RemoteWorld {
-    /// Connects to the server `config` names and makes the handshake. A
-    /// base URL that is not an absolute `http` or `https` URL is refused.
-    pub async fn connect(config: Config) -> Result<Self, WorldError> {
-        if config.url.is_empty() {
+    /// Connects to the server `client` calls and makes the handshake. A
+    /// `config.base_url` that is not an absolute `http` or `https` URL is
+    /// refused.
+    pub async fn connect(client: Client, config: Config) -> Result<Self, WorldError> {
+        if client.url().is_empty() {
             return Err(world_error(
                 WorldErrorCode::InvalidArgument,
                 "the server's URL is not set",
@@ -111,18 +91,12 @@ impl RemoteWorld {
             .map(crate::worlds::normalize_base_url)
             .transpose()
             .map_err(|error| world_error(WorldErrorCode::InvalidArgument, error.to_string()))?;
-        let transport = Transport {
-            base: config.url.trim_end_matches('/').to_owned(),
-            token: config.token,
-            headers: config.headers,
-            http: config.client.unwrap_or_default(),
-        };
-        let mut spec: Spec = read(transport.rpc("world.spec", Value::Null).await?)?;
+        let mut spec: Spec = read(client.call("world.spec", Value::Null).await?)?;
         // 0 is no limit.
         spec.features.max_queue_delay_ms = spec.features.max_queue_delay_ms.filter(|ms| *ms > 0);
         Ok(RemoteWorld {
             inner: Arc::new(Inner {
-                transport,
+                client,
                 deployment_id: config.deployment_id.filter(|id| !id.is_empty()),
                 base_url,
                 spec,
@@ -130,18 +104,17 @@ impl RemoteWorld {
         })
     }
 
-    /// Connects with the config [`Config::from_env`] reads.
+    /// Connects to the server at `WORKFLOW_REMOTE_URL` with the config
+    /// [`Config::from_env`] reads.
     pub async fn from_env() -> Result<Self, WorldError> {
-        if std::env::var("WORKFLOW_REMOTE_URL")
-            .unwrap_or_default()
-            .is_empty()
-        {
+        let url = std::env::var("WORKFLOW_REMOTE_URL").unwrap_or_default();
+        if url.is_empty() {
             return Err(world_error(
                 WorldErrorCode::InvalidArgument,
                 "WORKFLOW_REMOTE_URL is not set",
             ));
         }
-        Self::connect(Config::from_env()).await
+        Self::connect(Client::new(url), Config::from_env()).await
     }
 
     /// The Workflow SDK spec version of the runs the server's World
@@ -152,12 +125,20 @@ impl RemoteWorld {
 
     /// The token the World sends.
     pub(crate) fn token(&self) -> Option<&str> {
-        self.inner.transport.token.as_deref()
+        self.inner.client.bearer()
+    }
+
+    /// Calls a method that answers text.
+    async fn text(&self, method: &str, input: Value) -> Result<String, WorldError> {
+        match self.rpc(method, input).await? {
+            Value::Text(text) => Ok(text),
+            _ => Err(transport(format!("{method} answered no text"))),
+        }
     }
 
     /// Calls a method.
     async fn rpc(&self, method: &str, input: Value) -> Result<Value, WorldError> {
-        self.inner.transport.rpc(method, input).await
+        self.inner.client.call(method, input).await
     }
 
     async fn world_call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
@@ -363,13 +344,7 @@ impl RemoteWorld {
         start: i64,
         wait: Duration,
     ) -> Result<StreamChunksPage, WorldError> {
-        let url = format!(
-            "{}/runs/{}/streams/{}?startIndex={start}",
-            self.inner.transport.base,
-            encode_segment(run_id),
-            encode_segment(name)
-        );
-        let request = self.inner.transport.request(reqwest::Method::GET, url);
+        let request = self.inner.client.read_stream(run_id, name, start);
         let deadline = tokio::time::Instant::now() + wait;
         let mut read = StreamRead::new(start);
         let page = |read: &StreamRead| StreamChunksPage {
@@ -413,6 +388,10 @@ impl World for RemoteWorld {
         self.inner.spec.spec_version
     }
 
+    fn get_environment(&self) -> String {
+        self.inner.spec.environment.clone()
+    }
+
     /// The configured base URL, else
     /// [`default_base_url`](crate::worlds::default_base_url)'s.
     fn base_url(&self) -> String {
@@ -430,31 +409,33 @@ impl World for RemoteWorld {
                 return Ok(format!("wrun_{}", crate::client::ulid()));
             }
             let input = map(vec![("region", Value::Text(region.to_owned()))]);
-            match self.rpc("client.runs.newId", input).await? {
-                Value::Text(id) => Ok(id),
-                _ => Err(world_error(
-                    WorldErrorCode::Internal,
-                    "client.runs.newId answered no run ID",
-                )),
+            self.text("world.createRunId", input).await
+        })
+    }
+
+    /// Asks the server to tag `id` when its World tags run IDs with regions.
+    fn tag_run_id<'a>(
+        &'a self,
+        id: String,
+        region: &'a str,
+    ) -> BoxFuture<'a, Result<String, WorldError>> {
+        Box::pin(async move {
+            if !self.inner.spec.features.regional_run_ids {
+                return Ok(id);
             }
+            let input = map(vec![
+                ("region", Value::Text(region.to_owned())),
+                ("runId", Value::Text(id)),
+            ]);
+            self.text("world.createRunId", input).await
         })
     }
 
     /// Asks the server for the latest deployment its World resolves.
     fn resolve_latest_deployment_id(&self) -> Option<BoxFuture<'_, Result<String, WorldError>>> {
-        Some(Box::pin(async move {
-            let input = map(vec![
-                ("deploymentId", Value::Text(String::new())),
-                ("latest", Value::Bool(true)),
-            ]);
-            match self.rpc("client.runs.startDeployment", input).await? {
-                Value::Text(id) => Ok(id),
-                _ => Err(world_error(
-                    WorldErrorCode::Internal,
-                    "client.runs.startDeployment answered no deployment",
-                )),
-            }
-        }))
+        Some(Box::pin(
+            self.text("world.resolveLatestDeploymentId", Value::Null),
+        ))
     }
 
     crate::worlds::namespace_accessors!();
@@ -478,36 +459,23 @@ impl RemoteWorld {
     }
 
     /// Returns a writer that sends a stream's writes over the server's
-    /// stream socket, when the server serves it (`streamRead`), writing
+    /// stream socket, when the server serves it, writing
     /// through the RPC while the socket opens and when it is declined or
     /// fails.
     fn write_session(
         &self,
         input: crate::worlds::StreamsCreateWriteSessionInput,
     ) -> Option<Box<dyn crate::worlds::StreamWriteSession>> {
-        if !self.inner.spec.features.stream_read {
+        if !self.inner.spec.features.stream_write_session {
             return None;
         }
-        let transport = &self.inner.transport;
-        let url = crate::stream_socket::socket_url(
-            &transport.base,
-            &input.run_id,
-            &input.name,
-            &input.writer_id,
-        )?;
-        let mut headers: Vec<(String, String)> = transport
-            .headers
-            .iter()
-            .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
-            .collect();
-        if let Some(token) = &transport.token {
-            headers.push(("authorization".to_owned(), format!("Bearer {token}")));
-        }
+        let client = self.inner.client.clone();
+        let url = client.write_session_url(&input.run_id.0, &input.name, &input.writer_id)?;
         let fallback = crate::worlds::direct_write_session(Arc::new(self.clone()), input);
         Some(crate::stream_socket::open(
             crate::stream_socket::SocketOptions {
                 url: Some(url),
-                headers: Box::new(move || headers.clone()),
+                headers: Box::new(move || client.socket_headers()),
                 fallback: crate::stream_socket::Fallback::Plain(fallback),
                 reply_timeout: None,
                 on_decline: None,
@@ -631,16 +599,10 @@ impl RemoteWorld {
             if !self.inner.spec.features.events_feed {
                 return Ok(None);
             }
-            let url = format!(
-                "{}/runs/{}/events?afterSlot={}",
-                self.inner.transport.base,
-                encode_segment(&input.run_id.0),
-                input.after_slot
-            );
             let response = self
                 .inner
-                .transport
-                .request(reqwest::Method::GET, url)
+                .client
+                .subscribe(&input.run_id.0, input.after_slot)
                 .send()
                 .await
                 .map_err(|error| transport(format!("event feed: {error}")))?;
@@ -733,50 +695,6 @@ impl StreamRead {
             }
         }
         Ok(())
-    }
-}
-
-impl Transport {
-    /// Returns a request with the token and headers.
-    fn request(&self, method: reqwest::Method, url: String) -> reqwest::RequestBuilder {
-        let mut request = self.http.request(method, url).headers(self.headers.clone());
-        if let Some(token) = &self.token {
-            request = request.bearer_auth(token);
-        }
-        request
-    }
-
-    /// Makes an RPC request.
-    async fn rpc(&self, method: &str, input: Value) -> Result<Value, WorldError> {
-        let body = map(vec![
-            ("method", Value::Text(method.to_owned())),
-            ("input", input),
-            ("rpcVersion", Value::Integer(wire::RPC_VERSION.into())),
-        ]);
-        let response = self
-            .request(reqwest::Method::POST, format!("{}/rpc", self.base))
-            .header(http::header::CONTENT_TYPE, wire::CONTENT_TYPE)
-            .body(wire::encode(&body))
-            .send()
-            .await
-            .map_err(|error| transport(format!("{method}: {error}")))?;
-        let status = response.status();
-        if status != http::StatusCode::OK {
-            return Err(transport(format!("{method}: the server answered {status}")));
-        }
-        let body = response
-            .bytes()
-            .await
-            .map_err(|error| transport(format!("{method}: {error}")))?;
-        let mut answer =
-            wire::decode(&body).map_err(|error| transport(format!("{method}: {error}")))?;
-        if let Some(error) = take(&mut answer, "error").filter(|error| !error.is_null()) {
-            return Err(wire::world_error_from(&error));
-        }
-        Ok(incoming(
-            take(&mut answer, "output").unwrap_or(Value::Null),
-            None,
-        ))
     }
 }
 
@@ -993,24 +911,4 @@ fn zero(value: &mut Value, texts: &[&str], numbers: &[&str]) {
 pub(super) fn read<T: DeserializeOwned>(value: Value) -> Result<T, WorldError> {
     from_wire(value)
         .map_err(|error| transport(format!("the server's answer does not decode: {error}")))
-}
-
-pub(super) fn transport(message: impl Into<String>) -> WorldError {
-    world_error(
-        WorldErrorCode::Internal,
-        format!("world-remote: {}", message.into()),
-    )
-}
-
-/// Percent-encodes a URL path segment.
-fn encode_segment(segment: &str) -> String {
-    let mut out = String::new();
-    for byte in segment.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
 }

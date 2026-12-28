@@ -105,35 +105,11 @@ pub fn queue(world: VercelWorld, executor: impl Executor) -> QueueHandler {
     }
 }
 
-/// Returns the routes `world` serves at the root of the app's base URL:
-/// the World Remote client routes under `options.prefix`, `/v1/workflow`
-/// when empty, and its webhooks at
-/// [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH). The client routes can
-/// read and change every run, and are open unless `options` protect them.
-#[cfg(feature = "server")]
-pub fn http(world: VercelWorld, options: crate::server::Options) -> axum::Router {
-    crate::server::routes(world, options)
-}
-
-/// Returns the handler of `world`'s RPC, which answers on `http` types.
-/// Mount it at `<prefix>/rpc` behind the app's own check.
-pub fn rpc(world: VercelWorld) -> crate::handlers::RpcHandler {
-    crate::handlers::RpcHandler::new(world)
-}
-
 /// Returns the handler of `world`'s webhooks, which answers on `http`
 /// types. Mount it at [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`;
 /// the hook token in the URL authorizes a request.
 pub fn webhook(world: VercelWorld) -> crate::handlers::WebhookHandler {
     crate::handlers::WebhookHandler::new(world)
-}
-
-/// Returns the handler of `world`'s stream reads, which answers on `http`
-/// types. Mount it at `<prefix>/runs/{runId}/streams/{name}` behind the
-/// same check as the RPC, and have the RPC tell clients with
-/// [`RpcHandler::stream_read`](crate::handlers::RpcHandler::stream_read).
-pub fn stream_read(world: VercelWorld) -> crate::handlers::StreamReadHandler {
-    crate::handlers::StreamReadHandler::new(world)
 }
 
 /// The flow route's handler, which [`queue()`] returns. Clones share it.
@@ -931,14 +907,16 @@ impl VercelWorld {
         if self.proxy().is_some() || self.inner.options.streams_over_http {
             return None;
         }
+        use crate::stream_socket::{escape, socket_url};
         let url = (!self.inner.declined.active())
             .then(|| {
-                crate::stream_socket::socket_url(
-                    &self.config().base_url,
-                    &input.run_id,
-                    &input.name,
-                    &input.writer_id,
-                )
+                let path = format!(
+                    "/websockets/v1/runs/{}/streams/{}?writerId={}",
+                    escape(&input.run_id.0),
+                    escape(&input.name),
+                    escape(&input.writer_id)
+                );
+                socket_url(&self.config().base_url, &path)
             })
             .flatten();
         let (headers, declining) = (self.clone(), self.clone());
@@ -994,13 +972,19 @@ impl World for VercelWorld {
         Box::pin(std::future::ready(Ok(id)))
     }
 
-    fn tag_run_id(&self, id: String, region: &str) -> String {
+    fn tag_run_id<'a>(
+        &'a self,
+        id: String,
+        region: &'a str,
+    ) -> BoxFuture<'a, Result<String, WorldError>> {
         let region = run_id::region_id(region)
             .or_else(|| run_id::region_id(&self.inner.options.region))
             .unwrap_or(1);
-        id.strip_prefix("wrun_")
+        let tagged = id
+            .strip_prefix("wrun_")
             .and_then(|ulid| run_id::encode(ulid, region, run_id::CURRENT_VERSION))
-            .map_or(id.clone(), |tagged| format!("wrun_{tagged}"))
+            .map(|tagged| format!("wrun_{tagged}"));
+        Box::pin(std::future::ready(Ok(tagged.unwrap_or(id))))
     }
 
     /// Collects the step for the flow route's response when it runs in
@@ -1291,15 +1275,13 @@ mod tests {
                 .body(Bytes::new())
                 .unwrap()
         };
-        rpc(world.clone()).handle(request("rpc")).await;
+        crate::rpc::Server::new(world.clone())
+            .handle(request("rpc"))
+            .await;
         assert_eq!(world.oidc_token().as_deref(), Some("rpc"));
         webhook(world.clone()).handle(request("webhook")).await;
         assert_eq!(world.oidc_token().as_deref(), Some("webhook"));
-        drop(stream_read(world.clone()).handle(&request("stream"), "wrun_1", "out"));
-        assert_eq!(world.oidc_token().as_deref(), Some("stream"));
-        drop(stream_read(world.clone()).handle_events(&request("events"), "wrun_1"));
-        assert_eq!(world.oidc_token().as_deref(), Some("events"));
-        crate::Client::new(world.clone()).use_request(request("client").headers());
+        World::use_request(&world, request("client").headers());
         assert_eq!(world.oidc_token().as_deref(), Some("client"));
         crate::set_world(world.clone());
         crate::use_request(request("free").headers());

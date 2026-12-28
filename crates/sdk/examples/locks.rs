@@ -33,11 +33,10 @@ async fn sync_account(account: String) -> Result<String, workflow::Error> {
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
     let world = workflow::worlds::local::LocalWorld::open_default(Registry::registered())?;
-    let client = workflow::Client::new(world.clone());
 
     let mut runs = Vec::new();
     for account in ["alice", "bob", "alice", "carol"] {
-        runs.push(sync_account.start_on(&client, account.into()).await?);
+        runs.push(sync_account.start_on(&world, account.into()).await?);
     }
     for run in runs {
         println!("{}: {}", run.run_id(), run.return_value().await?);

@@ -39,22 +39,19 @@ import { createReadableStream, getStreamChunks, readStream } from "./stream-read
 import { RemoteStreamWriteSession } from "./stream-socket.js";
 import { bytes, durationNanoseconds, environment, page } from "./utils.js";
 
-/** The version of the world-remote RPC the client speaks. */
-export const RPC_VERSION = 1;
-
 // terminalWaitMs is how long one runs.waitForTerminalStatus request waits.
 const terminalWaitMs = 10_000;
 const terminalStatuses = new Set<RPC.Status>(["completed", "failed", "cancelled"]);
 
 export type { World } from "@workflow/world";
-export { RemoteWorldError } from "./rpc.js";
+export { RemoteWorldError, RPC_VERSION } from "./rpc.js";
 export type { RPC } from "./rpc.js";
 export { RemoteStreamWriteSession } from "./stream-socket.js";
 
 export interface RemoteWorldOptions {
 	/**
-	 * The server's base URL, under which it serves `/rpc`. Defaults to
-	 * `WORKFLOW_REMOTE_URL`.
+	 * The server's base URL, whose path is where the server mounts World
+	 * Remote. Defaults to `WORKFLOW_REMOTE_URL`.
 	 */
 	url?: string;
 	/**
@@ -76,7 +73,8 @@ export interface RemoteWorldOptions {
 	/**
 	 * Decides whether a delivery to the app's flow route comes from the
 	 * server, such as by a signature or the caller's address, in place of the
-	 * token. A delivery it refuses is answered with 401.
+	 * token. A delivery it refuses is answered with 401. Without it or a
+	 * token, every delivery is refused.
 	 */
 	authorizeDelivery?: (request: Request) => boolean | Promise<boolean>;
 	fetch?: typeof globalThis.fetch;
@@ -111,10 +109,7 @@ export async function createWorld(options: RemoteWorldOptions = {}): Promise<Rem
 		headers.set("Authorization", `Bearer ${token}`);
 	}
 	const client = new RPCClient({ ...rest, url, headers });
-	// The first request already carries the protocol version, so a server of
-	// another version fails it instead of answering.
-	client.rpcVersion = RPC_VERSION;
-	const spec = await client.call<Partial<RPC.Spec> | null>("world.spec", {});
+	const spec = await client.call<Partial<RPC.Spec> | null>("world.spec");
 	return new RemoteWorld(client, normalizeSpec(spec), { authorizeDelivery, deploymentId });
 }
 
@@ -146,6 +141,8 @@ export class RemoteWorld implements World {
 	 * `deploymentId: "latest"`. Only a World with deployment affinity has it.
 	 */
 	readonly resolveLatestDeploymentId?: World["resolveLatestDeploymentId"];
+	/** The environment of the server's World, when it has one. */
+	readonly getEnvironment?: World["getEnvironment"];
 	readonly streams: World["streams"];
 	readonly analytics?: World["analytics"];
 	/** A run's usage, under the name readers of a World without analytics use. */
@@ -188,7 +185,6 @@ export class RemoteWorld implements World {
 		spec: RPC.Spec,
 		options: { authorizeDelivery?: (request: Request) => boolean | Promise<boolean>; deploymentId?: string } = {},
 	) {
-		client.rpcVersion = RPC_VERSION;
 		const { features, specVersion } = spec;
 		this._spec = spec;
 		this.specVersion = specVersion;
@@ -198,7 +194,7 @@ export class RemoteWorld implements World {
 		const { deploymentId } = options;
 		this.getDeploymentId = deploymentId
 			? () => Promise.resolve(deploymentId)
-			: () => client.call<string>("world.getDeploymentId", {});
+			: () => client.call<string>("world.getDeploymentId");
 		this.getEncryptionKeyForRun = (async (run: string | WorkflowRun, context?: Record<string, unknown>) => {
 			const runId = typeof run === "string" ? run : run.runId;
 			const deploymentId = typeof run === "string" ? context?.deploymentId : run.deploymentId;
@@ -218,7 +214,10 @@ export class RemoteWorld implements World {
 			this.locks = RemoteWorld.createLocks(client);
 		}
 		if (this.capabilities.deploymentAffinity) {
-			this.resolveLatestDeploymentId = () => client.call<string>("client.runs.startDeployment", { latest: true });
+			this.resolveLatestDeploymentId = () => client.call<string>("world.resolveLatestDeploymentId");
+		}
+		if (spec.environment) {
+			this.getEnvironment = () => spec.environment;
 		}
 		this.streams = RemoteWorld.createStreams(client, features);
 		const usage = features.usage ? RemoteWorld.createUsage(client) : undefined;
@@ -229,7 +228,7 @@ export class RemoteWorld implements World {
 			this.experimental_usage = usage;
 		}
 		if (features.manifest) {
-			this.getManifest = () => client.call<Manifest>("client.manifest", {});
+			this.getManifest = () => client.call<Manifest>("world.getManifest");
 		}
 	}
 
@@ -459,7 +458,10 @@ export class RemoteWorld implements World {
 
 	private static createStreams(client: RPCClient, features: RPC.Features): World["streams"] {
 		return {
-			createWriteSession: (runId, name, options) => new RemoteStreamWriteSession(client, { runId, name, writerId: options.writerId }),
+			// Without a session the SDK writes with the methods below.
+			...(features.streamWriteSession
+				? { createWriteSession: (runId, name, options) => new RemoteStreamWriteSession(client, { runId, name, writerId: options.writerId }) }
+				: {}),
 			write: async (runId, name, chunk) => {
 				await client.call<RPC.Empty>("streams.write", { runId, name, chunk: bytes(chunk) });
 			},
@@ -556,6 +558,7 @@ function normalizeSpec(spec: Partial<RPC.Spec> | null): RPC.Spec {
 		rpcVersion: Number(spec?.rpcVersion ?? 0),
 		specVersion: Number(spec?.specVersion ?? 0),
 		deploymentId: typeof spec?.deploymentId === "string" ? spec.deploymentId : "",
+		environment: typeof spec?.environment === "string" ? spec.environment : "",
 		capabilities: spec?.capabilities ?? {},
 		features: {
 			analytics: flag("analytics"),
@@ -565,6 +568,7 @@ function normalizeSpec(spec: Partial<RPC.Spec> | null): RPC.Spec {
 			regionalRunIds: flag("regionalRunIds"),
 			manifest: flag("manifest"),
 			streamRead: flag("streamRead"),
+			streamWriteSession: flag("streamWriteSession"),
 			getMany: flag("getMany"),
 			cancelMany: flag("cancelMany"),
 			eventsFeed: flag("eventsFeed"),

@@ -58,7 +58,7 @@
 //!     workflow::Registry::registered(),
 //! )
 //! .await?;
-//! let client = workflow::Client::new(world.clone());
+//! workflow::set_world(world.clone());
 //! // ...
 //! world.close().await;
 //! ```
@@ -850,33 +850,9 @@ crate::worlds::serve_namespaces!(
     subscribe = subscribe_events
 );
 
-/// Returns the routes `world` serves at the root of the app's base URL:
-/// the World Remote client routes under `options.prefix`, `/v1/workflow`
-/// when empty, and its webhooks at
-/// [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH). The client routes can
-/// read and change every run, and are open unless `options` protect them.
-#[cfg(feature = "server")]
-pub fn http(world: PostgresWorld, options: crate::server::Options) -> axum::Router {
-    crate::server::routes(world, options)
-}
-
-/// Returns the handler of `world`'s RPC, which answers on `http` types.
-/// Mount it at `<prefix>/rpc` behind the app's own check.
-pub fn rpc(world: PostgresWorld) -> crate::handlers::RpcHandler {
-    crate::handlers::RpcHandler::new(world)
-}
-
 /// Returns the handler of `world`'s webhooks, which answers on `http`
 /// types. Mount it at [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`;
 /// the hook token in the URL authorizes a request.
 pub fn webhook(world: PostgresWorld) -> crate::handlers::WebhookHandler {
     crate::handlers::WebhookHandler::new(world)
-}
-
-/// Returns the handler of `world`'s stream reads, which answers on `http`
-/// types. Mount it at `<prefix>/runs/{runId}/streams/{name}` behind the
-/// same check as the RPC, and have the RPC tell clients with
-/// [`RpcHandler::stream_read`](crate::handlers::RpcHandler::stream_read).
-pub fn stream_read(world: PostgresWorld) -> crate::handlers::StreamReadHandler {
-    crate::handlers::StreamReadHandler::new(world)
 }

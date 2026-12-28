@@ -1,6 +1,5 @@
-//! Starting runs: [`start`], [`start_with`], [`Client::start`] and
-//! [`Client::start_with`] return a [`Start`], the future of the run's
-//! handle.
+//! Starting runs: [`start`], [`start_with`] and [`start_on`] return a
+//! [`Start`], the future of the run's handle.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -46,8 +45,8 @@ use crate::{Error, executor};
 /// let run = workflow::start(place_order, (order_id, 4_200)).await?;
 /// ```
 ///
-/// Code that holds a [`Client`], such as a test or a server with several
-/// Worlds, starts runs with [`Client::start`] instead.
+/// Code with several Worlds, such as a test, names the World with
+/// [`start_on`] or [`with_world`](crate::with_world) instead.
 pub fn start<W: Workflow>(workflow: W, args: W::Args) -> Start<W> {
     start_with(workflow, args, StartOptions::default())
 }
@@ -67,7 +66,21 @@ pub fn start_with<W: Workflow>(workflow: W, args: W::Args, options: StartOptions
     Start::new(default_client(), args, options)
 }
 
-/// The start of a run, as [`start`] and [`Client::start`] return it: a
+/// Starts a run of a workflow with `args` in `world`, as [`start`] does in
+/// the World it picks. In workflow code the run is a child run in the run's
+/// World. `#[workflow]` functions also take their arguments one by one with
+/// `start_on`: `place_order.start_on(&world, id, 4_200)`.
+///
+/// ```ignore
+/// let run = workflow::start_on(&world, place_order, (order_id, 4_200)).await?;
+/// ```
+pub fn start_on<W: Workflow>(world: &(impl World + Clone), workflow: W, args: W::Args) -> Start<W> {
+    let _ = workflow;
+    let client = Client::new(world.clone());
+    Start::new(Ok(client), args, StartOptions::default())
+}
+
+/// The start of a run, as [`start`] and [`start_on`] return it: a
 /// future of the run's handle, which resolves once the run is created,
 /// without waiting for it to finish.
 ///
@@ -146,7 +159,7 @@ fn start_child<W: Workflow>(
 }
 
 /// The options of a run to start, as the Workflow SDK's `start` takes them,
-/// for [`start_with`] and [`Client::start_with`]. [`StartOptions::new`]
+/// for [`start_with`]. [`StartOptions::new`]
 /// starts a run as [`start`] without options does; each method sets one
 /// option.
 #[derive(Clone, Debug)]
@@ -584,7 +597,12 @@ impl Client {
         let run_id = match &lineage {
             // Tagging is deterministic, so every attempt of the start step
             // creates the same run.
-            Some(lineage) => RunId(self.world.tag_run_id(lineage.run_id.0.clone(), region)),
+            Some(lineage) => RunId(
+                self.world
+                    .tag_run_id(lineage.run_id.0.clone(), region)
+                    .await
+                    .map_err(world_failure)?,
+            ),
             None => RunId(
                 self.world
                     .create_run_id(region)

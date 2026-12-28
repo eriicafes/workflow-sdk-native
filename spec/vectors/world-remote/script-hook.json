@@ -1,5 +1,5 @@
 {
-  "name": "a hook is created, found by its token and resumed",
+  "name": "a hook is created, found by its token and received",
   "source": "spec/world-remote.md",
   "kind": "remoteScript",
   "script": [
@@ -87,15 +87,30 @@
     },
     {
       "call": {
-        "method": "client.hooks.resume",
+        "method": "events.create",
         "input": {
-          "token": "tok_review",
-          "data": {
-            "$bytes": "ZGV2bFt0cnVlXQ=="
-          }
+          "runId": {
+            "$var": "run"
+          },
+          "event": {
+            "eventType": "hook_received",
+            "correlationId": "hook_a",
+            "data": {
+              "$json": {
+                "token": "tok_review",
+                "payload": "ZGV2bFt0cnVlXQ=="
+              }
+            }
+          },
+          "options": {}
         }
       },
-      "output": {}
+      "output": {
+        "event": {
+          "eventType": "hook_received",
+          "correlationId": "hook_a"
+        }
+      }
     },
     {
       "call": {
@@ -120,14 +135,22 @@
     },
     {
       "call": {
-        "method": "client.runs.cancel",
+        "method": "events.create",
         "input": {
           "runId": {
             "$var": "run"
-          }
+          },
+          "event": {
+            "eventType": "run_cancelled"
+          },
+          "options": {}
         }
       },
-      "output": {}
+      "output": {
+        "run": {
+          "status": "cancelled"
+        }
+      }
     },
     {
       "call": {

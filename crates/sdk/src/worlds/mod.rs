@@ -30,7 +30,7 @@
 pub mod local;
 #[cfg(feature = "postgres")]
 pub mod postgres;
-#[cfg(feature = "remote")]
+#[cfg(any(feature = "remote", feature = "server"))]
 pub mod remote;
 #[cfg(feature = "testing")]
 pub mod testing;

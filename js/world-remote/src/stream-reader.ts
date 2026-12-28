@@ -6,7 +6,7 @@ import { durationMilliseconds, durationNanoseconds } from "./utils.js";
 export const streamReadRetry = { initialMs: 100, maxMs: 2_000, attempts: 10 };
 
 /**
- * Reads a stream from `GET {url}/runs/{runId}/streams/{name}`, whose body is a
+ * Reads a stream from `GET {url}/rpc/streams.read`, whose body is a
  * sequence of frames: `u32_be(meta_len) || cbor(meta) || u32_be(body_len) ||
  * body`. A chunks frame carries chunks from its index, each a u32_be length
  * and its bytes; an end frame closes the stream; an error frame carries an
@@ -21,7 +21,7 @@ export function readStream(client: RPCClient, input: { runId: string; name: stri
 	let failures = 0;
 
 	const connect = async (): Promise<ReadableStreamDefaultReader<Uint8Array>> => {
-		const url = `${client.url}/runs/${encodeURIComponent(input.runId)}/streams/${encodeURIComponent(input.name)}?startIndex=${nextIndex}`;
+		const url = client.route("streams.read", { runId: input.runId, name: input.name, startIndex: nextIndex });
 		const response = await client.fetch(url, { method: "GET", headers: client.headers, signal: abort.signal });
 		if (!response.ok || !response.body) {
 			await response.body?.cancel().catch(() => {});

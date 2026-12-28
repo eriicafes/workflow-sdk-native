@@ -4,7 +4,7 @@ import { bytes } from "./utils.js";
 
 // Stream writes travel over a WebSocket held for a writer's lifetime, in the
 // Workflow SDK's v1 stream socket protocol, which the server serves at
-// <url>/websockets/v1/runs/{runId}/streams/{name}. Every message is a frame:
+// {url}/rpc/streams.writeSession. Every message is a frame:
 // u32 meta length, CBOR meta, u32 body length, body. Writes go through RPC
 // while the socket opens, when the server declines it, and after it fails or
 // drains.
@@ -39,15 +39,6 @@ class SocketFailed extends Error {}
 /** The server refused a request without applying it, and it is not sent on the socket again. */
 class SocketNotSent extends Error {}
 
-/** Returns the socket URL of a writer of the stream name of runId. */
-export function streamSocketURL(base: string, runId: string, name: string, writerId: string): string {
-	const url = new URL(base.replace(/\/+$/, ""));
-	url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-	url.pathname = `${url.pathname.replace(/\/+$/, "")}/websockets/v1/runs/${encodeURIComponent(runId)}/streams/${encodeURIComponent(name)}`;
-	url.search = new URLSearchParams({ writerId }).toString();
-	return url.toString();
-}
-
 /**
  * A Workflow SDK stream write session over the server's stream socket,
  * falling back to RPC writes.
@@ -70,13 +61,8 @@ export class RemoteStreamWriteSession {
 
 	private connect(): Promise<Socket | undefined> {
 		return new Promise((resolve) => {
-			let url: string;
-			try {
-				url = streamSocketURL(this.client.url, this.input.runId, this.input.name, this.input.writerId);
-			} catch {
-				resolve(undefined);
-				return;
-			}
+			const { runId, name, writerId } = this.input;
+			const url = this.client.route("streams.writeSession", { runId, name, writerId }).replace(/^http/i, "ws");
 			const headers: Record<string, string> = {};
 			new Headers(this.client.headers).forEach((value, key) => {
 				headers[key] = value;

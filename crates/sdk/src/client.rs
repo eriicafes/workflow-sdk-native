@@ -1,4 +1,4 @@
-//! A World's client: runs to read and wait for, and hooks to resume.
+//! Runs to read and wait for, and hooks to resume.
 
 use std::marker::PhantomData;
 use std::sync::{Arc, RwLock};
@@ -17,26 +17,19 @@ use workflow_sdk_rs_core::protocol::world::{
 
 use crate::builtin_steps::{self, BUILTIN_STEPS};
 use crate::error::CallContext;
-use crate::registry::{StepEntry, Workflow};
-use crate::start::{Start, StartOptions};
+use crate::registry::StepEntry;
 use crate::worlds::{ResolveData, RunsWaitForTerminalStatusInput, World};
 use crate::{Error, executor};
 
-/// A client of a World: starts runs, reads them and resumes hooks there.
-///
-/// Every call names its World, so code that holds a client, such as a test
-/// with its own World or a server with several, never reaches another
-/// World. Clones share the World, so a task spawned to start runs takes a
-/// clone. An app with one World sets it with [`set_world`] once, in `main`,
-/// for [`start`](crate::start()), [`resume_hook`] and [`get_run`] to use.
+/// The World a call of the SDK goes to. Clones share it.
 #[derive(Clone)]
-pub struct Client {
+pub(crate) struct Client {
     pub(crate) world: Arc<dyn World>,
 }
 
 impl Client {
     /// Returns a client of a World.
-    pub fn new(world: impl World) -> Self {
+    pub(crate) fn new(world: impl World) -> Self {
         Client::from_arc(Arc::new(world))
     }
 
@@ -44,35 +37,8 @@ impl Client {
         Client { world }
     }
 
-    /// Gives the client's World the `headers` of a request to the app. A route
-    /// calls it before it uses the client.
-    #[cfg(feature = "handlers")]
-    pub fn use_request(&self, headers: &http::HeaderMap) {
-        self.world.use_request(headers);
-    }
-
-    /// Starts a run of a workflow with `args` in the client's World, as
-    /// [`start`](crate::start()) does in its own: await the [`Start`] for
-    /// the run's handle. `#[workflow]` functions also take their arguments
-    /// one by one with `start_on`: `place_order.start_on(&client, id, 4_200)`.
-    pub fn start<W: Workflow>(&self, workflow: W, args: W::Args) -> Start<W> {
-        self.start_with(workflow, args, StartOptions::default())
-    }
-
-    /// Starts a run of a workflow with `args` and options in the client's
-    /// World, as [`start_with`](crate::start_with) does in its own.
-    pub fn start_with<W: Workflow>(
-        &self,
-        workflow: W,
-        args: W::Args,
-        options: StartOptions,
-    ) -> Start<W> {
-        let _ = workflow;
-        Start::new(Ok(self.clone()), args, options)
-    }
-
     /// Returns a handle to the run `run_id`, as the Workflow SDK's `getRun`.
-    pub fn get_run<T>(&self, run_id: impl Into<String>) -> Run<T> {
+    pub(crate) fn get_run<T>(&self, run_id: impl Into<String>) -> Run<T> {
         Run {
             id: RunId(run_id.into()),
             world: self.world.clone(),
@@ -95,32 +61,14 @@ impl Client {
         }
     }
 
-    /// Sends a payload to the hook that holds `token`, which resumes its
-    /// workflow, as the Workflow SDK's `resumeHook` does: the payload is
-    /// sealed to the hook's run, its `hook_received` is written durably,
-    /// once on a World that deduplicates resumes, and the run's wake is
-    /// published after it. A token another run takes over while the resume
-    /// is in flight is followed to its new owner. A hook that is gone fails
-    /// as `HookNotFoundError`.
-    ///
-    /// A [`ReadableStream`](crate::ReadableStream) of another run's stream
-    /// in the payload names a copy of the stream in the hook's run, and one
-    /// made with [`ReadableStream::from_stream`](crate::ReadableStream::from_stream)
-    /// a stream of the hook's run its source is piped into: the resume
-    /// waits until each is copied or piped, so until a copied stream is
-    /// closed, before it sends the payload. A handle of the hook's run keeps
-    /// naming its stream.
-    ///
-    /// Resuming a hook is not deterministic, so workflow code can't call
-    /// it: call it in a step.
-    pub async fn resume_hook<T: Serialize + ?Sized>(
+    pub(crate) async fn resume_hook<T: Serialize + ?Sized>(
         &self,
         token: &str,
         payload: &T,
     ) -> Result<(), Error> {
         if executor::in_workflow() {
             return Err(Error::wrong_context(
-                "Client::resume_hook",
+                "workflow::resume_hook",
                 CallContext::NotWorkflow,
             ));
         }
@@ -152,28 +100,15 @@ impl Client {
             .map_err(|error| world_failure(error).with_token(token))
     }
 
-    /// Resumes the webhook that holds `token` with an HTTP request, as the
-    /// Workflow SDK's `resumeWebhook` does, and returns the response the
-    /// webhook answers with: 202 Accepted, its static response, or the one
-    /// a step sends with
-    /// [`WebhookRequest::respond_with`](crate::WebhookRequest::respond_with),
-    /// which it waits for. The request's URL is made absolute from its
-    /// `Host` and `X-Forwarded-Proto` headers when it is a path.
-    ///
-    /// A token no active webhook holds, a hook that is not a webhook
-    /// included, fails as `HookNotFoundError`; a token another run took
-    /// over as `HookForceClaimedError`. A body over
-    /// [`MAX_WEBHOOK_BODY`](crate::handlers::MAX_WEBHOOK_BODY) is refused.
-    /// Workflow code can't call it: call it in a step.
     #[cfg(feature = "handlers")]
-    pub async fn resume_webhook(
+    pub(crate) async fn resume_webhook(
         &self,
         token: &str,
         request: http::Request<bytes::Bytes>,
     ) -> Result<http::Response<bytes::Bytes>, Error> {
         if executor::in_workflow() {
             return Err(Error::wrong_context(
-                "Client::resume_webhook",
+                "workflow::resume_webhook",
                 CallContext::NotWorkflow,
             ));
         }
@@ -498,9 +433,27 @@ pub fn get_run<T>(run_id: impl Into<String>) -> Result<Run<T>, Error> {
     Ok(default_client()?.get_run(run_id))
 }
 
-/// Sends a payload to a hook, as [`Client::resume_hook`] does, in step
-/// code on the step's World and elsewhere on the World [`set_world`] set,
-/// failing when none is set.
+/// Sends a payload to the hook that holds `token`, which resumes its
+/// workflow, as the Workflow SDK's `resumeHook` does: the payload is
+/// sealed to the hook's run, its `hook_received` is written durably,
+/// once on a World that deduplicates resumes, and the run's wake is
+/// published after it. A token another run takes over while the resume
+/// is in flight is followed to its new owner. A hook that is gone fails
+/// as `HookNotFoundError`.
+///
+/// A [`ReadableStream`](crate::ReadableStream) of another run's stream
+/// in the payload names a copy of the stream in the hook's run, and one
+/// made with [`ReadableStream::from_stream`](crate::ReadableStream::from_stream)
+/// a stream of the hook's run its source is piped into: the resume
+/// waits until each is copied or piped, so until a copied stream is
+/// closed, before it sends the payload. A handle of the hook's run keeps
+/// naming its stream.
+///
+/// Resuming a hook is not deterministic, so workflow code can't call
+/// it: call it in a step.
+///
+/// It uses the running step's World, and elsewhere the one of
+/// [`with_world`] or [`set_world`], failing when none is set.
 pub async fn resume_hook<T: Serialize + ?Sized>(token: &str, payload: &T) -> Result<(), Error> {
     if executor::in_workflow() {
         return Err(Error::wrong_context(
@@ -511,8 +464,22 @@ pub async fn resume_hook<T: Serialize + ?Sized>(token: &str, payload: &T) -> Res
     default_client()?.resume_hook(token, payload).await
 }
 
-/// Resumes a webhook with an HTTP request, as [`Client::resume_webhook`]
-/// does, on the World [`resume_hook`] picks.
+/// Resumes the webhook that holds `token` with an HTTP request, as the
+/// Workflow SDK's `resumeWebhook` does, and returns the response the
+/// webhook answers with: 202 Accepted, its static response, or the one
+/// a step sends with
+/// [`WebhookRequest::respond_with`](crate::WebhookRequest::respond_with),
+/// which it waits for. The request's URL is made absolute from its
+/// `Host` and `X-Forwarded-Proto` headers when it is a path.
+///
+/// A token no active webhook holds, a hook that is not a webhook
+/// included, fails as `HookNotFoundError`; a token another run took
+/// over as `HookForceClaimedError`. A body over
+/// [`MAX_WEBHOOK_BODY`](crate::handlers::MAX_WEBHOOK_BODY) is refused.
+/// Workflow code can't call it: call it in a step.
+///
+/// It uses the running step's World, and elsewhere the one of
+/// [`with_world`] or [`set_world`], failing when none is set.
 #[cfg(feature = "handlers")]
 pub async fn resume_webhook(
     token: &str,
@@ -528,42 +495,66 @@ pub async fn resume_webhook(
 }
 
 /// Gives the `headers` of a request to the app to the World [`set_world`]
-/// set, as [`Client::use_request`] does. A route calls it before it uses the
+/// set, as [`World::use_request`] does. A route calls it before it uses the
 /// free functions. It does nothing when no World is set.
 #[cfg(feature = "handlers")]
 pub fn use_request(headers: &http::HeaderMap) {
     if let Ok(client) = default_client() {
-        client.use_request(headers);
+        client.world.use_request(headers);
     }
 }
 
-/// Sets the World the free functions [`start`](crate::start()),
-/// [`resume_hook`] and [`get_run`] use outside workflow and step code, as
+/// Sets the World the free functions, such as [`start`](crate::start()),
+/// [`resume_hook`] and [`get_run`], use outside workflow and step code, as
 /// an app does once in `main`, replacing the one set before. No World is
 /// set until it is called: creating a World does not set it.
 ///
-/// Code with several Worlds, and tests, which each have their own, start
-/// runs through a [`Client`] of the World instead.
+/// Code with several Worlds, and tests, which each have their own, name the
+/// World with [`with_world`] or [`start_on`](crate::start_on) instead.
 pub fn set_world(world: impl World) {
     *WORLD
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(world));
 }
 
+/// Runs `future` with `world` as the World the free functions use, in place
+/// of the one [`set_world`] set:
+///
+/// ```ignore
+/// let run = workflow::with_world(world, async {
+///     workflow::start(place_order, (order_id, 4_200)).await
+/// })
+/// .await?;
+/// ```
+///
+/// Workflow and step code still use their run's World. A task spawned in
+/// `future` doesn't inherit the World: spawn it with a `with_world` of its
+/// own.
+pub async fn with_world<F: Future>(world: impl World, future: F) -> F::Output {
+    SCOPED.scope(Arc::new(world), future).await
+}
+
 /// The World [`set_world`] set.
 static WORLD: RwLock<Option<Arc<dyn World>>> = RwLock::new(None);
 
-/// A client of the World the free functions use: the running step's, or
-/// the one [`set_world`] set.
+tokio::task_local! {
+    /// The World of the innermost [`with_world`].
+    static SCOPED: Arc<dyn World>;
+}
+
+/// A client of the World the free functions use: the running step's, the
+/// one of [`with_world`], or the one [`set_world`] set.
 pub(crate) fn default_client() -> Result<Client, Error> {
-    if let Some(world) = crate::step::world() {
-        return Ok(Client::from_arc(world));
-    }
-    let world = WORLD
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    world
-        .clone()
+    let scoped = || SCOPED.try_with(Arc::clone).ok();
+    let set = || {
+        WORLD
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    };
+    crate::step::world()
+        .or_else(scoped)
+        .or_else(set)
         .map(Client::from_arc)
         .ok_or_else(|| Error::new("no World is set"))
 }

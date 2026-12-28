@@ -58,7 +58,7 @@ async fn book_trip(trip: String) -> Result<Vec<String>, workflow::Error> {
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
     let world = TestWorld::new();
-    let run = book_trip.start_on(world.client(), "lisbon".into()).await?;
+    let run = book_trip.start_on(world.world(), "lisbon".into()).await?;
     for line in run.return_value().await? {
         println!("{line}");
     }

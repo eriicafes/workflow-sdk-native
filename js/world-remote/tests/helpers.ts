@@ -6,10 +6,20 @@ export const rpcContentType = "application/cbor";
 export const url = "https://workflow.example/v1/workflow";
 
 /** An RPC call the fake server received. */
-export type Call = { method: string; input: Record<string, unknown>; rpcVersion?: number };
+export type Call = { method: string; input: Record<string, unknown> };
 
 /** A handshake's features and capabilities, as a server sends them. */
-export type Handshake = { specVersion?: number; capabilities?: Record<string, unknown>; features?: Record<string, unknown> };
+export type Handshake = { specVersion?: number; environment?: string; capabilities?: Record<string, unknown>; features?: Record<string, unknown> };
+
+// readCall returns the call a request to the fake server makes, whose input
+// is {} when it has no body.
+export function readCall(input: RequestInfo | URL, init: RequestInit | undefined): Call {
+	const { pathname } = new URL(String(input));
+	return {
+		method: pathname.slice(pathname.lastIndexOf("/rpc/") + "/rpc/".length),
+		input: init?.body ? (decode(init.body as Uint8Array) as Record<string, unknown>) : {},
+	};
+}
 
 // rpcResponse returns an RPC response whose output is output.
 export function rpcResponse(output: unknown): Response {
@@ -27,6 +37,7 @@ export function handshake(spec: Handshake = {}): Record<string, unknown> {
 		rpcVersion: 1,
 		specVersion: spec.specVersion ?? 9,
 		deploymentId: "dpl_1",
+		environment: spec.environment ?? "",
 		capabilities: spec.capabilities ?? {},
 		features: spec.features ?? {},
 	};
@@ -44,13 +55,13 @@ export async function fakeWorld(
 	const world = await createWorld({
 		url,
 		...options,
-		fetch: async (_url, init) => {
-			const envelope = decode(init?.body as Uint8Array) as Call;
-			if (envelope.method === "world.spec") {
+		fetch: async (requestURL, init) => {
+			const call = readCall(requestURL, init);
+			if (call.method === "world.spec") {
 				return rpcResponse(handshake(spec));
 			}
-			calls.push(envelope);
-			const output = await answer(envelope);
+			calls.push(call);
+			const output = await answer(call);
 			return output instanceof Response ? output : rpcResponse(output);
 		},
 	});

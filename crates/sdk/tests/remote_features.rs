@@ -5,17 +5,16 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use axum::body::{Body, to_bytes};
+use axum::body::Body;
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::Response;
 use ciborium::value::Value;
 use futures_util::StreamExt;
 use tokio::net::TcpListener;
-use workflow::Client;
-use workflow::server::{Middleware, Options};
+use workflow::rpc;
 use workflow::worlds::local::LocalWorld;
-use workflow::worlds::remote::{Config, RemoteWorld};
+use workflow::worlds::remote::{self, Config, Middleware, RemoteWorld, ServeOptions};
 use workflow::worlds::{
     BoxFuture, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsRequest,
     BulkCancelWorkflowRunsResult, CancelManySummary, CancelOutcome, DeleteDataResult,
@@ -52,10 +51,12 @@ async fn listed_batches_go_in_one_call_and_notify_each_parent_once() {
     assert!(runs[1].is_none());
     assert_eq!(server.taken(), ["runs.getMany"]);
 
-    let result = Client::new(world.clone())
-        .cancel_runs([child.0.clone(), missing.0.clone()], Default::default())
-        .await
-        .unwrap();
+    let result = workflow::with_world(
+        world.clone(),
+        workflow::cancel_runs([child.0.clone(), missing.0.clone()], Default::default()),
+    )
+    .await
+    .unwrap();
     assert_eq!(result.results[0].outcome, CancelOutcome::Cancelled);
     assert_eq!(result.results[1].outcome, CancelOutcome::NotFound);
     let calls = server.taken();
@@ -85,10 +86,12 @@ async fn unlisted_batches_fall_back_without_their_calls() {
     assert_eq!(runs.len(), 2);
     assert_eq!(server.taken(), ["runs.get", "runs.get"]);
 
-    let result = Client::new(world.clone())
-        .cancel_runs([one.0.clone(), two.0.clone()], Default::default())
-        .await
-        .unwrap();
+    let result = workflow::with_world(
+        world.clone(),
+        workflow::cancel_runs([one.0.clone(), two.0.clone()], Default::default()),
+    )
+    .await
+    .unwrap();
     assert_eq!(result.summary.cancelled, 2);
     let calls = server.taken();
     assert_eq!(count(&calls, "runs.cancelMany"), 0, "{calls:?}");
@@ -113,10 +116,12 @@ async fn a_listed_member_the_server_refuses_fails() {
         .await
         .unwrap_err();
     assert_eq!(error.code, WorldErrorCode::Unimplemented, "{error:?}");
-    Client::new(world.clone())
-        .cancel_runs([run.0.clone()], Default::default())
-        .await
-        .unwrap_err();
+    workflow::with_world(
+        world.clone(),
+        workflow::cancel_runs([run.0.clone()], Default::default()),
+    )
+    .await
+    .unwrap_err();
     // Neither falls back.
     assert_eq!(server.taken(), ["runs.getMany", "runs.cancelMany"]);
 }
@@ -238,17 +243,9 @@ impl Server {
         let record: Middleware = Arc::new(move |request: Request, next: Next| {
             let recorded = recorded.clone();
             Box::pin(async move {
-                let (parts, body) = request.into_parts();
-                let bytes = to_bytes(body, usize::MAX).await.unwrap();
-                let call = if parts.uri.path().ends_with("/rpc") {
-                    let envelope: Value = ciborium::from_reader(&bytes[..]).unwrap();
-                    method(&envelope)
-                } else {
-                    format!("GET {}", parts.uri.path())
-                };
-                recorded.lock().unwrap().push(call);
-                next.run(Request::from_parts(parts, Body::from(bytes)))
-                    .await
+                let method = request.uri().path().trim_start_matches("/rpc/");
+                recorded.lock().unwrap().push(method.to_owned());
+                next.run(request).await
             })
         });
         let world = Served {
@@ -257,25 +254,20 @@ impl Server {
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let options = Options {
-            client_middleware: vec![record],
-            ..Options::default()
+        let options = ServeOptions {
+            middleware: vec![record],
+            ..ServeOptions::default()
         };
-        let app = workflow::server::routes(world, options);
+        let app = axum::Router::new().nest("/base", remote::serve(world, options));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Server {
-            base: format!("http://{address}/v1/workflow"),
+            base: format!("http://{address}/base"),
             calls,
         }
     }
 
     async fn connect(&self) -> RemoteWorld {
-        RemoteWorld::connect(Config {
-            url: self.base.clone(),
-            ..Config::default()
-        })
-        .await
-        .unwrap()
+        connect(&self.base).await
     }
 
     /// Creates a run, started by `parent` when there is one.
@@ -319,19 +311,6 @@ impl Server {
     }
 }
 
-/// The method of an RPC envelope.
-fn method(envelope: &Value) -> String {
-    match envelope {
-        Value::Map(entries) => entries
-            .iter()
-            .find(|(key, _)| key.as_text() == Some("method"))
-            .and_then(|(_, value)| value.as_text())
-            .unwrap_or_default()
-            .to_owned(),
-        _ => String::new(),
-    }
-}
-
 fn count(calls: &[String], method: &str) -> usize {
     calls.iter().filter(|call| *call == method).count()
 }
@@ -354,7 +333,7 @@ async fn scripted(body: Vec<u8>) -> RemoteWorld {
     ciborium::into_writer(&spec, &mut spec_bytes).unwrap();
     let app = axum::Router::new()
         .route(
-            "/rpc",
+            "/rpc/world.spec",
             axum::routing::post(move || async move {
                 Response::builder()
                     .header("content-type", "application/cbor")
@@ -363,18 +342,19 @@ async fn scripted(body: Vec<u8>) -> RemoteWorld {
             }),
         )
         .route(
-            "/runs/{run_id}/events",
+            "/rpc/events.subscribe",
             axum::routing::get(move || async move { Body::from(body) }),
         );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    RemoteWorld::connect(Config {
-        url: format!("http://{address}"),
-        ..Config::default()
-    })
-    .await
-    .unwrap()
+    connect(&format!("http://{address}")).await
+}
+
+async fn connect(base: &str) -> RemoteWorld {
+    RemoteWorld::connect(rpc::Client::new(base), Config::default())
+        .await
+        .unwrap()
 }
 
 async fn subscribe(world: &RemoteWorld) -> EventFeed {

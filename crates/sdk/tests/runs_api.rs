@@ -14,7 +14,7 @@ use workflow::worlds::{
     CancelOutcome, DeleteDataOutcome, EventsListInput, HooksGetByTokenInput, Run as RunEntity,
     RunsGetInput, Storage,
 };
-use workflow::{Client, Registry, Run, StartOptions, StopSleepOptions, step, workflow};
+use workflow::{Registry, Run, StartOptions, StopSleepOptions, step, workflow};
 use workflow_sdk_rs_core::protocol::event::{EventKind, EventType, JsonValue};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 
@@ -109,10 +109,8 @@ async fn hands_off() -> Result<u32, workflow::Error> {
     await_handle(child).await
 }
 
-fn worker() -> (AppendOnlyWorld, Client) {
-    let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    (world, client)
+fn worker() -> AppendOnlyWorld {
+    AppendOnlyWorld::new(Registry::registered())
 }
 
 async fn read_run(world: &AppendOnlyWorld, id: &str) -> RunEntity {
@@ -148,9 +146,9 @@ async fn wait_for_event(world: &AppendOnlyWorld, id: &str, kind: EventType) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_report_their_metadata() {
-    let (_world, client) = worker();
+    let world = worker();
     let before = SystemTime::now() - Duration::from_secs(1);
-    let run = client.start(sum, (1, 2)).await.unwrap();
+    let run = workflow::start_on(&world, sum, (1, 2)).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 3);
     assert!(run.exists().await.unwrap());
     assert!(run.workflow_name().await.unwrap().ends_with("//sum"));
@@ -160,7 +158,11 @@ async fn runs_report_their_metadata() {
     let completed = run.completed_at().await.unwrap().unwrap();
     assert!(created <= started && started <= completed);
 
-    let missing = client.get_run::<u32>("wrun_01JZZZZZZZZZZZZZZZZZZZZZZZ");
+    let missing = workflow::with_world(world.clone(), async {
+        workflow::get_run::<u32>("wrun_01JZZZZZZZZZZZZZZZZZZZZZZZ")
+    })
+    .await
+    .unwrap();
     assert!(!missing.exists().await.unwrap());
     let error = missing.workflow_name().await.unwrap_err();
     let not_found = error
@@ -171,8 +173,8 @@ async fn runs_report_their_metadata() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn wake_up_ends_sleeps_early() {
-    let (world, client) = worker();
-    let run = client.start(sleepy, 1).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, sleepy, 1).await.unwrap();
     wait_for_event(&world, run.run_id(), EventType::WaitCreated).await;
     let options = StopSleepOptions::new().correlation_ids(["wait_unknown"]);
     assert_eq!(run.wake_up_with(options).await.unwrap().stopped_count, 0);
@@ -185,8 +187,8 @@ async fn wake_up_ends_sleeps_early() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn wake_up_works_in_workflow_code() {
-    let (_world, client) = worker();
-    let run = client.start(wakes_child, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, wakes_child, ()).await.unwrap();
     let result = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the child woke");
@@ -195,8 +197,10 @@ async fn wake_up_works_in_workflow_code() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_records_its_reason() {
-    let (world, client) = worker();
-    let run = client.start(waits, "cancel:1".to_owned()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, waits, "cancel:1".to_owned())
+        .await
+        .unwrap();
     wait_for_event(&world, run.run_id(), EventType::HookCreated).await;
     run.cancel_with(workflow::CancelRunOptions::new().cancel_reason("stop"))
         .await
@@ -217,9 +221,8 @@ async fn cancel_records_its_reason() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn workflows_cancel_and_inspect_their_children() {
-    let (_world, client) = worker();
-    let run = client
-        .start(cancels_child, "cancel:child".to_owned())
+    let world = worker();
+    let run = workflow::start_on(&world, cancels_child, "cancel:child".to_owned())
         .await
         .unwrap();
     let (name, exists, started, ended) =
@@ -235,19 +238,25 @@ async fn workflows_cancel_and_inspect_their_children() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_runs_reports_each_run() {
-    let (world, client) = worker();
-    let first = client.start(waits, "bulk:1".to_owned()).await.unwrap();
-    let second = client.start(waits, "bulk:2".to_owned()).await.unwrap();
+    let world = worker();
+    let first = workflow::start_on(&world, waits, "bulk:1".to_owned())
+        .await
+        .unwrap();
+    let second = workflow::start_on(&world, waits, "bulk:2".to_owned())
+        .await
+        .unwrap();
     wait_for_event(&world, first.run_id(), EventType::HookCreated).await;
     wait_for_event(&world, second.run_id(), EventType::HookCreated).await;
     let missing = "wrun_01JZZZZZZZZZZZZZZZZZZZZZZZ";
-    let result = client
-        .cancel_runs(
+    let result = workflow::with_world(
+        world.clone(),
+        workflow::cancel_runs(
             [first.run_id(), missing, second.run_id()],
             workflow::CancelRunOptions::new().cancel_reason("bulk"),
-        )
-        .await
-        .unwrap();
+        ),
+    )
+    .await
+    .unwrap();
     let outcomes: Vec<_> = result.results.iter().map(|r| r.outcome).collect();
     assert_eq!(
         outcomes,
@@ -265,29 +274,37 @@ async fn cancel_runs_reports_each_run() {
         "WorkflowRunCancelledError"
     );
 
-    let error = client
-        .cancel_runs(Vec::<String>::new(), Default::default())
-        .await
-        .unwrap_err();
+    let error = workflow::with_world(
+        world.clone(),
+        workflow::cancel_runs(Vec::<String>::new(), Default::default()),
+    )
+    .await
+    .unwrap_err();
     assert!(error.is_fatal(), "{error:?}");
-    let error = client
-        .cancel_runs([first.run_id(), first.run_id()], Default::default())
-        .await
-        .unwrap_err();
+    let error = workflow::with_world(
+        world.clone(),
+        workflow::cancel_runs([first.run_id(), first.run_id()], Default::default()),
+    )
+    .await
+    .unwrap_err();
     assert!(error.message().contains("unique"), "{error:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn delete_runs_deletes_finished_runs_only() {
-    let (world, client) = worker();
-    let done = client.start(sum, (1, 1)).await.unwrap();
+    let world = worker();
+    let done = workflow::start_on(&world, sum, (1, 1)).await.unwrap();
     assert_eq!(done.return_value().await.unwrap(), 2);
-    let going = client.start(waits, "delete:1".to_owned()).await.unwrap();
-    wait_for_event(&world, going.run_id(), EventType::HookCreated).await;
-    let result = client
-        .delete_runs([done.run_id(), going.run_id()])
+    let going = workflow::start_on(&world, waits, "delete:1".to_owned())
         .await
         .unwrap();
+    wait_for_event(&world, going.run_id(), EventType::HookCreated).await;
+    let result = workflow::with_world(
+        world.clone(),
+        workflow::delete_runs([done.run_id(), going.run_id()]),
+    )
+    .await
+    .unwrap();
     let outcomes: Vec<_> = result.results.iter().map(|r| r.outcome).collect();
     assert_eq!(
         outcomes,
@@ -313,13 +330,16 @@ async fn delete_runs_deletes_finished_runs_only() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn hooks_are_read_by_token() {
-    let (world, client) = worker();
-    let run = client.start(waits, "lookup:1".to_owned()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, waits, "lookup:1".to_owned())
+        .await
+        .unwrap();
     wait_for_event(&world, run.run_id(), EventType::HookCreated).await;
-    let hook = client.get_hook_by_token("lookup:1").await.unwrap();
+    let hook = workflow::with_world(world.clone(), workflow::get_hook_by_token("lookup:1"))
+        .await
+        .unwrap();
     assert_eq!(hook.run_id.0, run.run_id());
-    let error = client
-        .get_hook_by_token("lookup:missing")
+    let error = workflow::with_world(world.clone(), workflow::get_hook_by_token("lookup:missing"))
         .await
         .unwrap_err();
     assert_eq!(
@@ -333,10 +353,14 @@ async fn hooks_are_read_by_token() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn resumes_name_themselves() {
-    let (world, client) = worker();
-    let run = client.start(waits, "resume:1".to_owned()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, waits, "resume:1".to_owned())
+        .await
+        .unwrap();
     wait_for_event(&world, run.run_id(), EventType::HookCreated).await;
-    client.resume_hook("resume:1", &true).await.unwrap();
+    workflow::with_world(world.clone(), workflow::resume_hook("resume:1", &true))
+        .await
+        .unwrap();
     assert!(run.return_value().await.unwrap());
     let input = EventsListInput {
         run_id: RunId(run.run_id().to_owned()),
@@ -349,7 +373,9 @@ async fn resumes_name_themselves() {
         .unwrap();
     assert_eq!(received.resume_id.as_ref().map(String::len), Some(26));
 
-    let error = client.resume_hook("resume:1", &true).await.unwrap_err();
+    let error = workflow::with_world(world.clone(), workflow::resume_hook("resume:1", &true))
+        .await
+        .unwrap_err();
     assert_eq!(error.name(), "HookNotFoundError", "{error:?}");
     let input = HooksGetByTokenInput {
         token: "resume:missing".to_owned(),
@@ -360,16 +386,18 @@ async fn resumes_name_themselves() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn workflow_code_cannot_resume_hooks() {
-    let (_world, client) = worker();
-    let run = client.start(resumes_in_workflow, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, resumes_in_workflow, ())
+        .await
+        .unwrap();
     let message = run.return_value().await.unwrap();
     assert_eq!(message, "UnavailableInWorkflowContextError");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn run_handles_pass_through_steps() {
-    let (_world, client) = worker();
-    let run = client.start(hands_off, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, hands_off, ()).await.unwrap();
     let result = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the step's wait ended");
@@ -378,11 +406,12 @@ async fn run_handles_pass_through_steps() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_record_their_queue_namespace() {
-    let (world, client) = worker();
-    let run = client
-        .start_with(sum, (2, 2), StartOptions::new().namespace("eve"))
-        .await
-        .unwrap();
+    let world = worker();
+    let run = workflow::with_world(world.clone(), async {
+        workflow::start_with(sum, (2, 2), StartOptions::new().namespace("eve")).await
+    })
+    .await
+    .unwrap();
     assert_eq!(run.return_value().await.unwrap(), 4);
     let recorded = read_run(&world, run.run_id()).await;
     assert_eq!(

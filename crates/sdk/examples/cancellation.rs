@@ -56,7 +56,7 @@ async fn fastest() -> Result<String, workflow::Error> {
 async fn main() -> Result<(), workflow::Error> {
     // A World in a temporary directory, removed when it is dropped.
     let world = TestWorld::new();
-    let run = fastest.start_on(world.client()).await?;
+    let run = fastest.start_on(world.world()).await?;
     println!("{}", run.return_value().await?);
     world.close().await
 }

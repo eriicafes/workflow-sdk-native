@@ -13,8 +13,8 @@ mod support;
 use support::AppendOnlyWorld;
 use workflow::worlds::{HooksGetByTokenInput, RunsGetInput, Storage};
 use workflow::{
-    Client, HookOptions, Registry, SetAttributesOptions, TypedHook, WorkflowMetadata, define_hook,
-    step, workflow,
+    HookOptions, Registry, SetAttributesOptions, TypedHook, WorkflowMetadata, define_hook, step,
+    workflow,
 };
 use workflow_sdk_rs_core::protocol::ids::RunId;
 
@@ -102,16 +102,16 @@ async fn reads_metadata() -> Result<bool, workflow::Error> {
     Ok(metadata.features.encryption)
 }
 
-fn worker() -> (AppendOnlyWorld, Client) {
-    let world = AppendOnlyWorld::new(Registry::registered());
-    let client = Client::new(world.clone());
-    (world, client)
+fn worker() -> AppendOnlyWorld {
+    AppendOnlyWorld::new(Registry::registered())
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn typed_hooks_carry_metadata_and_retention() {
-    let (world, client) = worker();
-    let run = client.start(takes_an_order, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, takes_an_order, ())
+        .await
+        .unwrap();
     let hook = loop {
         let input = HooksGetByTokenInput {
             token: "orders:1".to_owned(),
@@ -131,7 +131,7 @@ async fn typed_hooks_carry_metadata_and_retention() {
         quantity: 0,
     };
     let refused = ORDERS
-        .resume_on(&client, "orders:1", &empty)
+        .resume_on(&world, "orders:1", &empty)
         .await
         .unwrap_err();
     assert_eq!(
@@ -147,14 +147,16 @@ async fn typed_hooks_carry_metadata_and_retention() {
         id: "o1".to_owned(),
         quantity: 2,
     };
-    ORDERS.resume_on(&client, "orders:1", &order).await.unwrap();
+    ORDERS.resume_on(&world, "orders:1", &order).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), order);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn reserved_attributes_need_permission() {
-    let (world, client) = worker();
-    let run = client.start(sets_reserved_attributes, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, sets_reserved_attributes, ())
+        .await
+        .unwrap();
     assert_eq!(run.return_value().await.unwrap(), "set");
     let stored = world
         .runs()
@@ -176,16 +178,20 @@ async fn reserved_attributes_need_permission() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn reserved_attributes_are_refused_by_default() {
-    let (_world, client) = worker();
-    let run = client.start(rejects_reserved_attributes, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, rejects_reserved_attributes, ())
+        .await
+        .unwrap();
     let error = run.return_value().await.unwrap_err();
     assert!(error.message().contains('$'), "{error:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn steps_read_the_workflows_metadata() {
-    let (_world, client) = worker();
-    let run = client.start(reads_metadata, ()).await.unwrap();
+    let world = worker();
+    let run = workflow::start_on(&world, reads_metadata, ())
+        .await
+        .unwrap();
     assert!(!run.return_value().await.unwrap());
 }
 

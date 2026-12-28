@@ -4,7 +4,7 @@ import { decode, encode } from "cbor-x";
 import { afterEach, expect, test, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { RPCClient } from "../src/rpc.js";
-import { RemoteStreamWriteSession, streamSocketThrottle, streamSocketURL } from "../src/stream-socket.js";
+import { RemoteStreamWriteSession, streamSocketThrottle } from "../src/stream-socket.js";
 
 type Frame = { meta: Record<string, unknown>; chunks: string[] };
 
@@ -46,8 +46,7 @@ async function listen(onSocket?: WebSocketServer): Promise<{ url: string; calls:
 	const server = createServer(async (request, response) => {
 		const body: Buffer[] = [];
 		for await (const chunk of request) body.push(chunk as Buffer);
-		const call = decode(Buffer.concat(body)) as { method: string; input: Record<string, unknown> };
-		calls.push(call);
+		calls.push({ method: request.url?.split("/rpc/")[1] ?? "", input: decode(Buffer.concat(body)) as Record<string, unknown> });
 		response.setHeader("Content-Type", "application/cbor");
 		response.end(encode({ output: {} }));
 	});
@@ -69,12 +68,12 @@ function rpcClient(url: string): RPCClient {
 	return new RPCClient({ url, headers: { Authorization: "Bearer secret" } });
 }
 
-test("builds the stream socket URL", () => {
-	expect(streamSocketURL("https://example.com/v1/workflow/", "wrun_1", "a b", "wrtr_1")).toBe(
-		"wss://example.com/v1/workflow/websockets/v1/runs/wrun_1/streams/a%20b?writerId=wrtr_1",
+test("puts a GET route's input in its query, escaped", () => {
+	expect(rpcClient("https://example.com/v1/workflow/").route("streams.writeSession", { runId: "wrun_1", name: "a b&c", writerId: "wrtr_1" })).toBe(
+		"https://example.com/v1/workflow/rpc/streams.writeSession?runId=wrun_1&name=a+b%26c&writerId=wrtr_1",
 	);
-	expect(streamSocketURL("http://localhost:8080/v1/workflow", "wrun_1", "", "wrtr_1")).toBe(
-		"ws://localhost:8080/v1/workflow/websockets/v1/runs/wrun_1/streams/?writerId=wrtr_1",
+	expect(rpcClient("http://localhost:8080").route("streams.writeSession", { runId: "wrun_1", name: "" })).toBe(
+		"http://localhost:8080/rpc/streams.writeSession?runId=wrun_1&name=",
 	);
 });
 
@@ -94,7 +93,7 @@ test("writes and closes a stream over the socket", async () => {
 	await session.write(0, ["a", "b"]);
 	await session.write(2, [new TextEncoder().encode("c")]);
 	await session.close();
-	expect(paths).toEqual(["/v1/workflow/websockets/v1/runs/wrun_1/streams/out?writerId=wrtr_1"]);
+	expect(paths).toEqual(["/v1/workflow/rpc/streams.writeSession?runId=wrun_1&name=out&writerId=wrtr_1"]);
 	expect(calls).toEqual([]);
 	expect(frames.map((frame) => [frame.meta.type, frame.meta.chunkSeq, frame.chunks])).toEqual([
 		["write", 0, ["a", "b"]],

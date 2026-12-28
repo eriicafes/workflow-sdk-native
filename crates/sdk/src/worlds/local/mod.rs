@@ -21,7 +21,7 @@
 //! they make there is queued on world-local's own queue, which a Rust
 //! process does not receive, so it reaches a running Rust app only once
 //! the app restarts and recovers the run. Tools that go through the World
-//! Remote RPC this World serves ([`rpc`]) reach the running app.
+//! Remote RPC this World serves ([`rpc::Server`](crate::rpc::Server)) reach the running app.
 //!
 //! Its client calls read the database as world-local's do, analytics
 //! included unless [`Config::analytics`] turns them off. Every write the
@@ -33,7 +33,7 @@
 //!
 //! ```ignore
 //! let world = workflow::worlds::local::LocalWorld::open_default(workflow::Registry::registered())?;
-//! let client = workflow::Client::new(world.clone());
+//! workflow::set_world(world.clone());
 //! ```
 
 mod storage;
@@ -78,35 +78,11 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// The most events a live feed reads at once.
 const FEED_PAGE: u64 = 100;
 
-/// Returns the routes `world` serves at the root of the app's base URL:
-/// the World Remote client routes under `options.prefix`, `/v1/workflow`
-/// when empty, and its webhooks at
-/// [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH). The client routes can
-/// read and change every run, and are open unless `options` protect them.
-#[cfg(feature = "server")]
-pub fn http(world: LocalWorld, options: crate::server::Options) -> axum::Router {
-    crate::server::routes(world, options)
-}
-
-/// Returns the handler of `world`'s RPC, which answers on `http` types.
-/// Mount it at `<prefix>/rpc` behind the app's own check.
-pub fn rpc(world: LocalWorld) -> crate::handlers::RpcHandler {
-    crate::handlers::RpcHandler::new(world)
-}
-
 /// Returns the handler of `world`'s webhooks, which answers on `http`
 /// types. Mount it at [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`;
 /// the hook token in the URL authorizes a request.
 pub fn webhook(world: LocalWorld) -> crate::handlers::WebhookHandler {
     crate::handlers::WebhookHandler::new(world)
-}
-
-/// Returns the handler of `world`'s stream reads, which answers on `http`
-/// types. Mount it at `<prefix>/runs/{runId}/streams/{name}` behind the
-/// same check as the RPC, and have the RPC tell clients with
-/// [`RpcHandler::stream_read`](crate::handlers::RpcHandler::stream_read).
-pub fn stream_read(world: LocalWorld) -> crate::handlers::StreamReadHandler {
-    crate::handlers::StreamReadHandler::new(world)
 }
 
 /// A World stored in a data directory. Clones share it.
@@ -163,8 +139,7 @@ impl LocalWorld {
     ///
     /// ```ignore
     /// let world = workflow::worlds::local::LocalWorld::open_temp(workflow::Registry::registered());
-    /// let client = workflow::Client::new(world.clone());
-    /// let run = client.start(place_order, ("order_1".into(), 100)).await?;
+    /// let run = workflow::start_on(&world, place_order, ("order_1".into(), 100)).await?;
     /// assert_eq!(run.return_value().await?, "charged");
     /// ```
     ///

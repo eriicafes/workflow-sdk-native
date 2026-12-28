@@ -2,8 +2,8 @@
 //! SDK's `@workflow/vitest` and go-workflow's `testingworld` do, and the
 //! World conformance suite a World's own tests run.
 //!
-//! A [`TestWorld`] is a Local World in a temporary directory with a
-//! [`Client`] of it, which executes every delivery in the test's process.
+//! A [`TestWorld`] is a Local World in a temporary directory, which executes
+//! every delivery in the test's process.
 //! Start a run on it and await its result as in production:
 //!
 //! ```ignore
@@ -14,7 +14,7 @@
 //!
 //! [`wait_for_sleep`] and [`wait_for_hook`] wait until a run is parked on a
 //! sleep or a hook, so a test can wake the sleep with
-//! [`Run::wake_up_with`], resume the hook with [`Client::resume_hook`] or
+//! [`Run::wake_up_with`], resume the hook with [`TestWorld::resume_hook`] or
 //! send its webhook a request with [`TestWorld::resume_webhook`].
 //! [`events`] reads a run's event log, to check what it recorded.
 //!
@@ -110,15 +110,14 @@ pub use streams::world_streams;
 pub use vectors::{Divergences, Failures, VECTORS_ENV, Vectors, world_vectors};
 
 use std::collections::HashSet;
-use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
+use serde::Serialize;
 use workflow_sdk_rs_core::protocol::event::EventKind;
 
-use crate::Error;
 use crate::client::{Client, Run, world_failure};
 use crate::handlers::{WEBHOOK_PATH, WebhookHandler};
 use crate::registry::{Registry, Workflow};
@@ -128,6 +127,7 @@ use crate::worlds::{
     BoxFuture, Event, EventsListInput, Hook, HooksListInput, Pagination, QueueHandlerResult,
     QueueMeta, QueuePayload, ResolveData, SortOrder, World,
 };
+use crate::{Error, Start, StartOptions};
 
 /// How long the wait helpers wait unless their options say otherwise, as
 /// `@workflow/vitest`'s 30 seconds.
@@ -138,8 +138,7 @@ pub const DEFAULT_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// A Local World in a temporary directory, removed once every clone of the
-/// World is dropped, and a [`Client`] of it, which it dereferences to.
-/// The World executes every delivery in the test's process, as
+/// World is dropped. The World executes every delivery in the test's process, as
 /// `@workflow/vitest`'s `setupWorkflowTests` sets world-local up.
 pub struct TestWorld {
     world: LocalWorld,
@@ -196,9 +195,37 @@ impl TestWorld {
         &self.world
     }
 
-    /// The World's client.
-    pub fn client(&self) -> &Client {
-        &self.client
+    /// Starts a run of `workflow` in the World, as
+    /// [`start_on`](crate::start_on) does.
+    pub fn start<W: Workflow>(&self, workflow: W, args: W::Args) -> Start<W> {
+        crate::start_on(&self.world, workflow, args)
+    }
+
+    /// Starts a run of `workflow` in the World with options, as
+    /// [`start_with`](crate::start_with) does.
+    pub fn start_with<W: Workflow>(
+        &self,
+        workflow: W,
+        args: W::Args,
+        options: StartOptions,
+    ) -> Start<W> {
+        let _ = workflow;
+        Start::new(Ok(self.client.clone()), args, options)
+    }
+
+    /// Returns a handle to the run `run_id` of the World.
+    pub fn get_run<T>(&self, run_id: impl Into<String>) -> Run<T> {
+        self.client.get_run(run_id)
+    }
+
+    /// Sends a payload to the hook of the World that holds `token`, as
+    /// [`resume_hook`](crate::resume_hook()) does.
+    pub async fn resume_hook<T: Serialize + ?Sized>(
+        &self,
+        token: &str,
+        payload: &T,
+    ) -> Result<(), Error> {
+        self.client.resume_hook(token, payload).await
     }
 
     /// Starts a run of `workflow` and waits for its result.
@@ -206,11 +233,7 @@ impl TestWorld {
     where
         W::Args: 'static,
     {
-        self.client
-            .start(workflow, args)
-            .await?
-            .return_value()
-            .await
+        self.start(workflow, args).await?.return_value().await
     }
 
     /// Sends a request to the webhook that holds `token`, as an HTTP client
@@ -270,14 +293,6 @@ impl<E: Executor> Executor for CheckReplays<E> {
 impl Default for TestWorld {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl Deref for TestWorld {
-    type Target = Client;
-
-    fn deref(&self) -> &Client {
-        &self.client
     }
 }
 
@@ -405,7 +420,7 @@ pub async fn wait_for_sleep_with<T>(run: &Run<T>, options: WaitOptions) -> Resul
 
 /// Waits until the run has a hook that has not received a payload, and
 /// returns it, as `@workflow/vitest`'s `waitForHook` does. Resume it with
-/// [`Client::resume_hook`], or a webhook with [`TestWorld::resume_webhook`]:
+/// [`TestWorld::resume_hook`], or a webhook with [`TestWorld::resume_webhook`]:
 ///
 /// ```ignore
 /// let hook = workflow::worlds::testing::wait_for_hook(&run).await?;

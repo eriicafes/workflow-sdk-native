@@ -32,7 +32,7 @@ test("sends and reads keys as written, without converting them", async () => {
 	});
 
 	const run = await world.runs.get("wrun_01");
-	expect(calls[0]).toMatchObject({ method: "runs.get", input: { runId: "wrun_01" }, rpcVersion: 1 });
+	expect(calls[0]).toMatchObject({ method: "runs.get", input: { runId: "wrun_01" } });
 	expect(run.workflowName).toBe("workflow//example.com/app/workflows//PublishReport");
 	expect(run.attributes).toEqual({ "Order_ID": "42", runId: "x" });
 
