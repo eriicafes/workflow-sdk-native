@@ -361,9 +361,12 @@ pub(super) async fn read(db: &Db, input: &StreamsGetChunksInput) -> Result<Strea
     }
     let end = first_eof(&input.name, db);
     let mut sql = db.sql();
-    sql.push("SELECT id, data, ")
-        .push(&format!("{end} IS NOT NULL AS done"))
-        .push(" FROM workflow.workflow_stream_chunks WHERE NOT eof AND stream_id = ")
+    // One statement reads the chunks and whether the stream ended, so an end
+    // is never seen without the chunks written before it.
+    sql.push(&format!(
+        "SELECT ended.done, chunks.id, chunks.data FROM (SELECT {end} IS NOT NULL AS done) ended"
+    ))
+    .push(" LEFT JOIN (SELECT id, data FROM workflow.workflow_stream_chunks WHERE NOT eof AND stream_id = ")
         .text(&input.name)
         .push(&format!(" AND ({end} IS NULL OR id < {end})"));
     if let Some(after) = &after {
@@ -372,15 +375,23 @@ pub(super) async fn read(db: &Db, input: &StreamsGetChunksInput) -> Result<Strea
     sql.push(" ORDER BY id OFFSET ")
         .int(skip)
         .push(" LIMIT ")
-        .int(limit + 1);
+        .int(limit + 1)
+        .push(") chunks ON true ORDER BY chunks.id");
     let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
         .fetch_all(&db.pool)
         .await?;
+    let done: bool = match rows.first() {
+        Some(row) => row.try_get("done")?,
+        None => false,
+    };
     let has_more = rows.len() as i64 > limit;
     let mut data = Vec::new();
     let mut last_id = None;
     for row in rows.iter().take(limit as usize) {
-        let id: String = row.try_get("id")?;
+        // A stream with no chunks to read has one row, without any.
+        let Some(id) = row.try_get::<Option<String>, _>("id")? else {
+            break;
+        };
         let bytes: Vec<u8> = row.try_get("data")?;
         data.push(StreamChunk {
             index: (base + data.len() as i64) as u64,
@@ -388,14 +399,7 @@ pub(super) async fn read(db: &Db, input: &StreamsGetChunksInput) -> Result<Strea
         });
         last_id = Some(id);
     }
-    let done = if has_more {
-        false
-    } else {
-        match rows.first() {
-            Some(row) => row.try_get("done")?,
-            None => info(db, &input.name).await?.done,
-        }
-    };
+    let done = done && !has_more;
     let cursor = match (has_more, last_id) {
         (true, Some(id)) => Some(
             STANDARD
