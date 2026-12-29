@@ -621,6 +621,7 @@ async fn optional_world_members_are_served() {
         })
         .await
         .unwrap();
+    assert!(world.features().get_many);
     assert_eq!(runs.len(), 2);
     assert!(runs[0].is_none());
     assert!(runs[1].as_ref().unwrap().output.is_some());

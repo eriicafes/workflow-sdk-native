@@ -74,8 +74,9 @@ use crate::queue::{MemoryQueue, QueueConfig};
 use crate::worlds::streams::deduping_write_session;
 use crate::worlds::{
     BoundExecutor, BoxFuture, Clock, EventFeed, EventsSubscribeInput, Executor, QueueInput,
-    RunsWaitForTerminalStatusInput, Runtime, StreamWriteSession, StreamsCreateWriteSessionInput,
-    World, WorldCapabilities, default_base_url, normalize_base_url, world_error,
+    RunsGetManyInput, RunsWaitForTerminalStatusInput, Runtime, StreamWriteSession,
+    StreamsCreateWriteSessionInput, World, WorldCapabilities, default_base_url, normalize_base_url,
+    world_error,
 };
 
 /// The environment variable that sets the app's base URL when the
@@ -568,6 +569,15 @@ impl LocalWorld {
         ))
     }
 
+    /// `runs.getMany`.
+    fn get_many_runs(
+        &self,
+        input: RunsGetManyInput,
+    ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
+        let runs = self.storage().get_many_runs(&input);
+        Box::pin(std::future::ready(runs))
+    }
+
     pub(crate) fn hook_by_token(
         &self,
         input: crate::worlds::HooksGetByTokenInput,
@@ -585,6 +595,7 @@ impl LocalWorld {
 crate::worlds::serve_namespaces!(
     LocalWorld,
     write_session = write_session,
+    get_many = get_many_runs,
     wait_for_terminal_status = wait_run,
     subscribe = subscribe_events
 );

@@ -26,8 +26,8 @@ use workflow_sdk_rs_core::rules::{self, attributes, errors};
 use super::records::{self, Store, StoreResult};
 use super::storage::{Storage, fail_error, store_error};
 use super::{analytics, codec, retention, store};
-use crate::worlds::StreamsCreateWriteSessionInput;
 use crate::worlds::streams::WriterPosition;
+use crate::worlds::{RunsGetManyInput, StreamsCreateWriteSessionInput};
 
 /// The page size of `runs.list` when the call names none.
 const RUNS_PAGE_LIMIT: u32 = 200;
@@ -280,6 +280,41 @@ impl Storage {
             Some(writer),
         )
         .map_err(store_error)
+    }
+
+    /// `runs.getMany`: the runs in one read, in the order asked, `None` for
+    /// each that doesn't exist.
+    pub(crate) fn get_many_runs(
+        &self,
+        input: &RunsGetManyInput,
+    ) -> Result<Vec<Option<Run>>, WorldError> {
+        // One transaction, so every run is read as of the same moment.
+        let tx = self
+            .db
+            .unchecked_transaction()
+            .map_err(|error| store_error(error.into()))?;
+        let store = Store {
+            db: &tx,
+            tag: self.config.tag.as_deref(),
+        };
+        input
+            .run_ids
+            .iter()
+            .map(|id| {
+                if check_id("runId", &id.0).is_err() {
+                    // No run is stored under an unsafe ID.
+                    return Ok(None);
+                }
+                let mut run = store
+                    .get_run(&id.0)
+                    .map_err(store_error)?
+                    .map(|row| row.run);
+                if input.resolve_data.is_none() {
+                    run.iter_mut().for_each(Run::strip_data);
+                }
+                Ok(run)
+            })
+            .collect()
     }
 
     /// `events.list`: a page of a run's events, with the log's counts as of
