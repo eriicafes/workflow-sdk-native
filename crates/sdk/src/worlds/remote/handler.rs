@@ -25,12 +25,13 @@ pub type Authorize =
 ///
 /// # Panics
 ///
-/// When the World has no [`Config::public_url`](super::Config::public_url),
+/// When the World has neither a
+/// [`Config::public_url`](super::Config::public_url) nor `WORKFLOW_PUBLIC_URL`,
 /// which the URLs of its runs' webhooks are made under.
 pub fn flow(world: RemoteWorld, executor: impl Executor) -> FlowHandler {
     assert!(
         world.has_public_url(),
-        "remote::Config::public_url is required to execute workflows"
+        "remote::Config::public_url or WORKFLOW_PUBLIC_URL is required to execute workflows"
     );
     FlowHandler {
         token: world.token().map(str::to_owned),

@@ -28,6 +28,7 @@ use crate::wire::{
     self, FrameReader, drop_empty, fill, flag, from_wire, get, int, integer, map, set, take, text,
     to_wire,
 };
+use crate::worlds::urls::configured_public_url;
 use crate::worlds::{BoxFuture, Queue, World, WorldCapabilities, unsupported, world_error};
 
 /// The app a [`RemoteWorld`] runs in.
@@ -39,8 +40,9 @@ pub struct Config {
     /// the server's deployment.
     pub deployment_id: Option<String>,
     /// The app's absolute public URL, its origin and any base path, which
-    /// webhook URLs are made under. [`flow`](super::flow()) requires it; an
-    /// app that runs no workflows can leave it out.
+    /// webhook URLs are made under. `None` reads `WORKFLOW_PUBLIC_URL`.
+    /// [`flow`](super::flow()) requires one of them; an app that runs no
+    /// workflows needs neither.
     pub public_url: Option<String>,
 }
 
@@ -65,7 +67,7 @@ struct Inner {
 
 impl RemoteWorld {
     /// Connects to the server `client` calls and makes the handshake. A
-    /// `config.public_url` that is not an absolute `http` or `https` URL is
+    /// public URL that is not an absolute `http` or `https` URL is
     /// refused.
     pub async fn connect(client: Client, config: Config) -> Result<Self, WorldError> {
         if client.url().is_empty() {
@@ -74,12 +76,7 @@ impl RemoteWorld {
                 "the server's URL and WORKFLOW_REMOTE_URL are not set",
             ));
         }
-        let public_url = config
-            .public_url
-            .as_deref()
-            .filter(|url| !url.is_empty())
-            .map(crate::worlds::normalize_base_url)
-            .transpose()
+        let public_url = configured_public_url(config.public_url.as_deref())
             .map_err(|error| world_error(WorldErrorCode::InvalidArgument, error.to_string()))?;
         let mut spec: Spec = read(client.call("world.spec", Value::Null).await?)?;
         // 0 is no limit.

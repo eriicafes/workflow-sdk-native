@@ -905,8 +905,9 @@ seconds and is not counted. The Postgres World starts posting to an app on
 the same machine once its port accepts connections, after `open` returned.
 
 `base_url` is only where deliveries are posted. Webhook URLs and
-`workflow::get_workflow_metadata()` use `Config::public_url`, by default
-`https://$VERCEL_URL` on Vercel and `http://localhost:$PORT` elsewhere.
+`workflow::get_workflow_metadata()` use `Config::public_url`, or
+`WORKFLOW_PUBLIC_URL`, by default `https://$VERCEL_URL` on Vercel and
+`http://localhost:$PORT` elsewhere.
 
 ## On Postgres
 
@@ -1047,8 +1048,8 @@ send no write again.
 socket, except through the API proxy or with
 `WORKFLOW_EVENTS_TRANSPORT=http`; `runs.waitForTerminalStatus` holds the
 read on the backend; `runs.cancelMany` cancels up to 500 runs in one
-request. `Config::public_url` sets the app's public URL, `https://$VERCEL_URL`
-by default. The flow route's
+request. `Config::public_url`, or `WORKFLOW_PUBLIC_URL`, sets the app's
+public URL, `https://$VERCEL_URL` by default. The flow route's
 response to an orchestrator message names the steps it ran, at most ten, in
 `x-vercel-internal-workflow-step-ids`, as world-vercel's
 `recordStepExecution` does. Serve the
@@ -1132,7 +1133,7 @@ optional have defaults a World overrides when its backend does better:
 | `World::record_step_execution` | Nothing. Called before each step attempt runs, in the delivery's task. |
 | `World::start`, `World::close` | Nothing. |
 | `World::use_request` | Nothing. Called with a request's headers before a handler answers it. |
-| `World::public_url` | `https://$VERCEL_URL` on Vercel, otherwise `http://localhost:$PORT`, port 3000 when unset. |
+| `World::public_url` | `WORKFLOW_PUBLIC_URL`, else `https://$VERCEL_URL` on Vercel, otherwise `http://localhost:$PORT`, port 3000 when unset. |
 
 The Local World waits for a run and has a live feed; Vercel's World reads
 many runs at once, waits on the backend, cancels many runs and has a live
@@ -1218,8 +1219,9 @@ workflow::set_world(world.clone());
 
 `rpc::Client::new("")` takes the URL from `WORKFLOW_REMOTE_URL`, and a
 `Config` without a deployment ID takes `WORKFLOW_REMOTE_DEPLOYMENT_ID`. An
-app that executes sets `Config::public_url`, which its webhook URLs are made
-under: `remote::flow` and `remote::handler` panic without it.
+app that executes sets `Config::public_url` or `WORKFLOW_PUBLIC_URL`, which its
+webhook URLs are made under: `remote::flow` and `remote::handler` panic without
+either.
 
 A member the server's World lacks falls back as it does on that World:
 without `runs.getMany` each run is read with `runs.get`, without

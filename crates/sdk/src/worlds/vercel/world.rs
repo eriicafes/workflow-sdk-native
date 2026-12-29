@@ -109,8 +109,9 @@ pub struct Config {
     /// `VERCEL_DEPLOYMENT_KEY` holds in base64.
     pub deployment_key: Option<[u8; 32]>,
     /// The app's absolute public URL, its origin and any base path, which
-    /// webhook URLs are made under. Empty uses `https://$VERCEL_URL` as it is
-    /// when asked, as world-vercel does, else `http://localhost:$PORT`.
+    /// webhook URLs are made under. Empty uses `WORKFLOW_PUBLIC_URL`,
+    /// `https://$VERCEL_URL` as it is when asked, as world-vercel does, or
+    /// `http://localhost:$PORT`.
     pub public_url: String,
 }
 
@@ -125,6 +126,7 @@ impl Config {
             (&mut self.project_id, "VERCEL_PROJECT_ID"),
             (&mut self.deployment_id, "VERCEL_DEPLOYMENT_ID"),
             (&mut self.region, "VERCEL_REGION"),
+            (&mut self.public_url, "WORKFLOW_PUBLIC_URL"),
         ] {
             if field.is_empty() {
                 *field = var(name);
@@ -846,8 +848,8 @@ impl World for VercelWorld {
         storage::capabilities()
     }
 
-    /// The configured public URL, else `https://$VERCEL_URL`, else
-    /// `http://localhost:$PORT`.
+    /// The configured public URL, else
+    /// [`default_public_url`](crate::worlds::default_public_url)'s.
     fn public_url(&self) -> String {
         match self.inner.config.public_url.as_str() {
             "" => crate::worlds::default_public_url(),

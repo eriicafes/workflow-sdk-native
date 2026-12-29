@@ -45,6 +45,25 @@ async fn the_environment_says_where_worlds_deliver() {
     world.queue(message()).await.unwrap();
     assert_eq!(next(&mut requests).await, format!("/app{FLOW_ROUTE}"));
     World::close(&world).await.unwrap();
+
+    set("WORKFLOW_PUBLIC_URL", "https://env.example.com/");
+    let world = open_local("public-url-env");
+    assert_eq!(world.public_url(), "https://env.example.com");
+    let config = Config {
+        data_dir: Some(world.data_dir().to_owned()),
+        ..Config::default()
+    };
+    World::close(&world).await.unwrap();
+    let world = LocalWorld::open(Config {
+        public_url: Some("https://config.example.com".into()),
+        ..config.clone()
+    })
+    .unwrap();
+    assert_eq!(world.public_url(), "https://config.example.com");
+    World::close(&world).await.unwrap();
+    set("WORKFLOW_PUBLIC_URL", "env.example.com");
+    assert!(LocalWorld::open(config).is_err());
+    unset("WORKFLOW_PUBLIC_URL");
     unset("VERCEL_URL");
 
     set("WORKFLOW_QUEUE_AUTH", "off");
