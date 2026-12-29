@@ -1,5 +1,5 @@
 //! Helpers for testing workflows end to end, in process, as the Workflow
-//! SDK's `@workflow/vitest` and go-workflow's `testingworld` do, and the
+//! SDK's `@workflow/vitest` does, and the
 //! World conformance suite a World's own tests run.
 //!
 //! A [`TestWorld`] is a Local World in a temporary directory, which executes
@@ -51,14 +51,12 @@
 //! A call that waits on the World, such as [`Run::return_value`], wakes on the
 //! World's writes and checks every 100 ms for another process's, so while
 //! it waits a paused clock advances in 100 ms steps: sleep the test past a
-//! long sleep before waiting on the run, as go-workflow's guide says of its
-//! fake clock.
+//! long sleep before waiting on the run.
 //!
 //! # World conformance
 //!
 //! [`world_vectors`] plays the World vectors of `spec/vectors/world` and
-//! `spec/vectors/world-local` against a [`World`] through its namespaces,
-//! as go-workflow's `testingworld.WorldVectors` plays them. A World crate
+//! `spec/vectors/world-local` against a [`World`] through its namespaces. A World crate
 //! runs it from its own tests:
 //!
 //! ```ignore

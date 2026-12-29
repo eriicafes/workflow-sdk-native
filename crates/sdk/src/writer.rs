@@ -105,8 +105,7 @@ pub(crate) async fn own_key(step: &crate::step::StepScope) -> Result<WriteKey, E
 }
 
 /// Returns the key a writer outside run `run_id` writes its stream frames
-/// with, as go-workflow's `outsideStreamFrame` and the Workflow SDK's
-/// forwarded writables choose it: sealed to the run's public key, encrypted
+/// with, as the Workflow SDK's forwarded writables choose it: sealed to the run's public key, encrypted
 /// with its key when it published none, or none when it has no key. A
 /// public key given is used without reading the run. A lookup that fails
 /// for good fails with a fatal `EncryptionKeyLookupError`.
@@ -185,8 +184,7 @@ pub(crate) fn register(step: &crate::step::StepScope, writer: &StreamWriter) {
 
 impl<T> Run<T> {
     /// Returns a writer of a stream of the run from outside it, as the
-    /// Workflow SDK's `run.getWritable({ namespace })` and go-workflow's
-    /// `Run.Writer` do: the run's default stream when `namespace` is empty,
+    /// Workflow SDK's `run.getWritable({ namespace })` does: the run's default stream when `namespace` is empty,
     /// and otherwise the stream `namespace`.
     ///
     /// The run must exist. Its frames are sealed to the run's public key,

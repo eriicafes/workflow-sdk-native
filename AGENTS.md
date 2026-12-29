@@ -198,6 +198,8 @@ consume these, never build the core.
 
 - Write plain doc comments that state the rule or what the code does. Every
   public item has one (`missing_docs` warns).
+- Don't list the packages, SDKs or Worlds that use something, in comments, docs
+  or changesets. Name the thing they share, such as World Remote.
 - Put a file's main content first and helpers at the bottom.
 - Tests of a module's internals sit in its `#[cfg(test)] mod tests`; tests of
   the public wire format and behavior go in the crate's `tests/`, named after

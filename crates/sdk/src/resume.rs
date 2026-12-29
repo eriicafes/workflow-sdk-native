@@ -37,8 +37,7 @@ const MAX_FORCE_CLAIM_REDIRECTS: u32 = 3;
 const MAX_LOOKUPS_AFTER_REDIRECT: u32 = 5;
 
 /// How many times a deduplicated `hook_received` write that failed
-/// retryably is sent in all, 100 ms more apart each time, as go-workflow
-/// sends it.
+/// retryably is sent in all, 100 ms more apart each time.
 const WRITE_ATTEMPTS: u32 = 3;
 
 /// The delays before a wake that failed retryably is published again, as
@@ -59,8 +58,7 @@ pub(crate) enum WriteKey {
 
 impl WriteKey {
     /// Returns the key of a payload written into a run that publishes
-    /// `public_key`, in base64, as the Workflow SDK and go-workflow choose
-    /// it: sealed to the public key, which needs no read of the run's key,
+    /// `public_key`, in base64, as the Workflow SDK chooses it: sealed to the public key, which needs no read of the run's key,
     /// and otherwise encrypted with the run's key when it has one.
     pub(crate) async fn for_run(
         client: &Client,

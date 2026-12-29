@@ -144,7 +144,7 @@ fn per_step(payload: &Payload, drive: Drive) -> Timing {
 }
 
 /// A World holding its records in memory. Its step records keep no
-/// payloads, as go-workflow's Worlds keep them in the events.
+/// payloads, which stay in the events.
 #[derive(Default)]
 struct World {
     runs: BTreeMap<String, RunRecord>,

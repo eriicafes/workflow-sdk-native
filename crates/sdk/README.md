@@ -645,8 +645,7 @@ names the first difference. `TestWorld::new().replay_check(false)` turns
 it off, for a test of a workflow meant to differ. `from_world` runs its
 World's executor as it is, without the check.
 
-With the feature on, the SDK's time follows Tokio's clock, as go-workflow's
-tests run on `testing/synctest`'s. On a runtime whose time is paused, a
+With the feature on, the SDK's time follows Tokio's clock. On a runtime whose time is paused, a
 sleep, a retry delay or a timeout of any length ends as soon as everything
 else waits, and `workflow::now()` in steps and in the test reads the same
 virtual time:
@@ -671,12 +670,11 @@ network lets it run ahead while it waits for answers.
 The Local and Postgres Worlds decide their calls (the time an event is
 recorded at, when a lease runs out) by `Config::clock`, a
 `workflow::worlds::Clock`: the system time unless a test sets another with
-`Clock::from_fn`, as go-workflow's `Config.Now`.
+`Clock::from_fn`.
 
 ### World conformance
 
-`workflow::worlds::testing` also holds the World conformance suite, as
-go-workflow's `testingworld.WorldVectors`. It plays the World vectors of this
+`workflow::worlds::testing` also holds the World conformance suite. It plays the World vectors of this
 repository's `spec/vectors` against a new World per vector, made with a
 `Clock` that reads each call's time, and compares each answer with the
 reference World's. A World crate runs it from its own tests:

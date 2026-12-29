@@ -30,7 +30,7 @@ client ── starts a run ──▶ World ── queues a delivery ──▶ ex
 Usually all three run in one process. They can also be split: World Remote
 serves a World over HTTP, so a client or executor in another process, or in
 another language, uses it as its own. The SDK's web UI and CLI read any
-World this way, through `@eriicafes/workflow-world-remote`. See
+World this way. See
 [`spec/world-remote.md`](spec/world-remote.md).
 
 ## The World interface

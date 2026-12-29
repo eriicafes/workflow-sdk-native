@@ -16,7 +16,7 @@
 //! hook resume deduplication, waits, attributes, rate limits, locks, the
 //! zero retention that purges a run's data when it ends, and the deletion
 //! of a run's data on demand. A World's own data and metadata retention
-//! follow the Postgres World of go-workflow.
+//! are the native SDKs' own.
 
 pub mod attributes;
 mod create;

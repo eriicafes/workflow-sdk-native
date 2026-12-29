@@ -1,6 +1,5 @@
 //! `world.analytics`: metadata-only reads of runs, attribute keys, steps,
-//! events, hooks and waits, as the Local World and go-workflow's Postgres
-//! World serve them, from the World's tables. Runs, attribute keys and
+//! events, hooks and waits, as the Local World serves them, from the World's tables. Runs, attribute keys and
 //! steps are read from their tables; events from the log; hooks and waits
 //! are rebuilt from their events, since their rows go when they end.
 //!

@@ -19,15 +19,10 @@ An app uses World Remote when it can't hold the World's credentials or
 libraries, or shouldn't reach its storage. It reaches the World over HTTP
 instead, with a token, other authentication, or a private network.
 
-The process that holds the World is the server: a Go app with go-workflow's
-`remoteworld.Serve`, a Rust app with the SDK's `remote::serve`, or any app
-that implements this document. The clients are `@eriicafes/workflow-world-remote`
-(`js/world-remote`), a Workflow SDK World, so the Workflow SDK's web UI, CLI
-and JavaScript runtime use the server's World as their own; go-workflow's
-`worlds/remote`; and the Rust SDK's `remote` feature. A client written in
-another language follows the same rules.
+The process that holds the World is the server, and the app is its client.
+Any implementation of this document can be either.
 
-A JavaScript app selects the client with:
+A Workflow SDK app selects its client with:
 
 ```
 WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote

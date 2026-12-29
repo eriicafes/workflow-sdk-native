@@ -168,8 +168,7 @@ pub struct Config {
     /// combined with `encryption_keys` or
     /// `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`.
     pub get_encryption_key_for_run: Option<EncryptionKeyFn>,
-    /// The time the World decides its calls and retention sweeps by, as
-    /// go-workflow's `Config.Now`. The database's own times and the
+    /// The time the World decides its calls and retention sweeps by. The database's own times and the
     /// queue's keep to their clocks.
     pub clock: crate::worlds::Clock,
 }

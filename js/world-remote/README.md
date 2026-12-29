@@ -1,8 +1,7 @@
 # `@eriicafes/workflow-world-remote`
 
 A [Workflow SDK](https://workflow-sdk.dev) World that calls a World another
-process serves over the World Remote protocol, such as a Rust app with the
-Workflow SDK's `worlds::remote::serve`. The SDK's runtime, CLI and web UI use
+process serves over the World Remote protocol. The SDK's runtime, CLI and web UI use
 the server's World as their own.
 
 ```sh

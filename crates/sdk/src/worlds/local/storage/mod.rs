@@ -126,8 +126,7 @@ pub struct Config {
     /// The most deliveries the World's queue runs at once.
     pub queue_concurrency: usize,
     /// The time the World decides its calls by, such as the time it records
-    /// an event at or a lock's lease runs out by, as go-workflow's
-    /// `Config.Now`. Deliveries, the queue's timers and waiting reads keep
+    /// an event at or a lock's lease runs out by. Deliveries, the queue's timers and waiting reads keep
     /// to the system time, which a paused Tokio clock moves with the
     /// `testing` feature.
     pub clock: Clock,

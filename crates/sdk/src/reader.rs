@@ -165,8 +165,7 @@ pub struct ReadChunk<T> {
     pub value: T,
 }
 
-/// Returns a reader of a stream of the running step's run, as go-workflow's
-/// `Reader` does: its default stream, or the stream
+/// Returns a reader of a stream of the running step's run: its default stream, or the stream
 /// [`options.namespace`](ReadOptions::namespace), from
 /// [`options.start_index`](ReadOptions::start_index).
 ///
@@ -212,8 +211,7 @@ pub async fn readable_stream<T>() -> Result<(StreamWriter, ReadableStream<T>), E
 
 impl<T> Run<T> {
     /// Returns a stream of the run to read, as the Workflow SDK's
-    /// `run.getReadable({ namespace, startIndex })` and go-workflow's
-    /// `Run.Reader` do: the run's default stream, or the stream
+    /// `run.getReadable({ namespace, startIndex })` does: the run's default stream, or the stream
     /// [`options.namespace`](ReadOptions::namespace), from
     /// [`options.start_index`](ReadOptions::start_index).
     ///
@@ -364,8 +362,7 @@ struct RunStream {
 }
 
 /// Reads a run's stream, one written value at a time, as the Workflow
-/// SDK's `StreamReader` and go-workflow's `StreamReader` do; it
-/// pairs with [`StreamWriter`].
+/// SDK's `StreamReader` does; it pairs with [`StreamWriter`].
 ///
 /// [`next`](Self::next) waits until a chunk is written and returns `None`
 /// once the stream is closed and read. Each value is decoded into `T`:

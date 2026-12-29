@@ -13,8 +13,7 @@
 //! far Tokio's clock has advanced since. The Local queue's timers are Tokio
 //! timers, so a paused runtime that has nothing else to do advances its
 //! clock to the next one at once, and a workflow's sleep of any length ends
-//! as soon as everything else waits, as go-workflow's tests run under
-//! `testing/synctest`.
+//! as soon as everything else waits.
 
 use std::fmt;
 use std::sync::Arc;
@@ -23,8 +22,7 @@ use std::time::SystemTime;
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 
 /// The time a World decides its calls by: the system time unless a test
-/// sets another, as go-workflow's World configurations take a `Now`
-/// function. Clones share it.
+/// sets another. Clones share it.
 ///
 /// ```
 /// use std::sync::Arc;
