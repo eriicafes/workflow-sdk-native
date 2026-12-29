@@ -35,10 +35,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server_listener = TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}/v1/workflow", server_listener.local_addr()?);
     let app_listener = TcpListener::bind("127.0.0.1:0").await?;
-    let flow = format!(
-        "http://{}/.well-known/workflow/v1/flow",
-        app_listener.local_addr()?
-    );
+    let public_url = format!("http://{}", app_listener.local_addr()?);
+    let flow = format!("{public_url}/.well-known/workflow/v1/flow");
 
     // The server: the World, executing its deliveries by posting them to
     // the app's flow route.
@@ -53,9 +51,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The app: the client, and the executor behind its flow route.
     let client = rpc::Client::new(base).token(TOKEN);
-    let remote = RemoteWorld::connect(client, Config::default())
-        .await
-        .map_err(|error| error.message)?;
+    let remote = RemoteWorld::connect(
+        client,
+        Config {
+            public_url: Some(public_url),
+            ..Config::default()
+        },
+    )
+    .await
+    .map_err(|error| error.message)?;
     let app = remote::handler(remote.clone(), Registry::registered());
     tokio::spawn(async move { axum::serve(app_listener, app).await });
 

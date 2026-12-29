@@ -279,10 +279,11 @@ fn data_dir(name: &str) -> PathBuf {
 fn open(data_dir: &std::path::Path, now: Timestamp) -> Storage {
     let config = Config {
         // The vectors' runs are single-orchestrator runs.
-        spec_version: 9,
-        ..Config::new(data_dir)
+        spec_version: Some(9),
+        data_dir: Some(data_dir.to_owned()),
+        ..Config::default()
     };
-    Storage::open(config, now).unwrap()
+    Storage::open(&config, now).unwrap()
 }
 
 // Reports where `got` differs from `want`, other than in fields one of them

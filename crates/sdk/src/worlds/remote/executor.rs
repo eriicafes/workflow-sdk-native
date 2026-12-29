@@ -6,8 +6,7 @@ use std::sync::Arc;
 use workflow_sdk_rs_core::protocol::queue::{QueueHandlerResult, QueueMeta, QueuePayload};
 
 use crate::Error;
-use crate::wire::delivery::{MAX_REDELIVERY_SECONDS, encode_message};
-use crate::wire::{self};
+use crate::wire::{self, delivery};
 use crate::worlds::{BoxFuture, Executor, Runtime};
 
 /// The flow route of the app that runs a deployment.
@@ -95,53 +94,19 @@ impl RemoteExecutor {
         meta: QueueMeta,
     ) -> Result<QueueHandlerResult, Error> {
         let deployment_id = &meta.deployment_id;
-        let body = wire::json_text(&encode_message(&message, &meta.queue_name));
+        let body = wire::json_text(&delivery::encode_message(&message, &meta.queue_name));
         let url = self.flow_url.flow_url(deployment_id).map_err(|error| {
             Error::new(format!(
                 "no workflow endpoint for deployment {deployment_id:?}: {error}"
             ))
         })?;
-        let mut request = self
-            .http
-            .post(url)
-            .headers(self.headers.clone())
-            .header(http::header::CONTENT_TYPE, "application/json")
-            .header("x-vqs-queue-name", &meta.queue_name)
-            .header("x-vqs-message-id", &meta.message_id)
-            .header("x-vqs-message-attempt", meta.attempt.max(1).to_string())
-            .body(body);
-        if meta.delivery_count > 0 {
-            request = request.header(
-                "x-vqs-message-delivery-count",
-                meta.delivery_count.to_string(),
-            );
-        }
-        if let Some(at) = meta.created_at {
-            request = request.header("x-vqs-message-created-at", wire::format_iso(at.0));
-        }
+        let mut request = self.http.post(url).headers(self.headers.clone());
         if let Some(token) = &self.token {
             request = request.bearer_auth(token);
         }
-        let response = request.send().await.map_err(|error| {
-            Error::new(format!("the workflow endpoint did not answer: {error}"))
-        })?;
-        let status = response.status();
-        if status == http::StatusCode::UNAUTHORIZED {
-            return Err(Error::new("the workflow endpoint refused the token"));
-        }
-        if !status.is_success() {
-            return Err(Error::new(format!(
-                "the workflow endpoint answered {status}"
-            )));
-        }
-        let body = response.bytes().await.unwrap_or_default();
-        let seconds = serde_json::from_slice::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|json| json.get("timeoutSeconds")?.as_f64())
-            .filter(|seconds| *seconds >= 0.0);
-        Ok(QueueHandlerResult {
-            timeout_seconds: seconds.map(|seconds| seconds.min(MAX_REDELIVERY_SECONDS as f64)),
-        })
+        delivery::post(request, body, &meta)
+            .await
+            .map_err(|error| Error::new(error.to_string()))
     }
 }
 

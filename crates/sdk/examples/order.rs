@@ -6,8 +6,10 @@
 //! cargo run -p workflow-sdk-rs --example order --features local
 //! ```
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use workflow::worlds::local::{Config, LocalWorld};
 use workflow::{Registry, StepError, step, workflow};
 
 #[derive(Debug, StepError)]
@@ -80,7 +82,10 @@ async fn place_order(
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::worlds::local::LocalWorld::open_default(Registry::registered())?;
+    let world = LocalWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })?;
     // The World `start` and `resume_hook` use, set once in main.
     workflow::set_world(world.clone());
 

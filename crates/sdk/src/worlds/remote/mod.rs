@@ -5,9 +5,13 @@
 //! `server` feature, under a base path of its choice:
 //!
 //! ```ignore
-//! let world = workflow::worlds::local::LocalWorld::open_default(
-//!     remote::RemoteExecutor::new("https://app.example.com/.well-known/workflow/v1/flow", token),
-//! )?;
+//! let world = local::LocalWorld::open(local::Config {
+//!     executor: Some(Arc::new(remote::RemoteExecutor::new(
+//!         "https://app.example.com/.well-known/workflow/v1/flow",
+//!         token,
+//!     ))),
+//!     ..local::Config::default()
+//! })?;
 //! let app = axum::Router::new()
 //!     .nest("/v1/workflow", remote::serve(world, remote::ServeOptions::default()));
 //! ```
@@ -18,11 +22,15 @@
 //!
 //! An app that cannot hold the World's credentials or libraries uses it
 //! through a `RemoteWorld`, behind the `remote` feature, and serves its flow
-//! route with `queue`:
+//! route with `flow`:
 //!
 //! ```ignore
 //! let client = workflow::rpc::Client::new("https://worlds.example.com/v1/workflow");
-//! let world = remote::RemoteWorld::connect(client, remote::Config::from_env()).await?;
+//! let config = remote::Config {
+//!     public_url: Some("https://app.example.com".into()),
+//!     ..remote::Config::default()
+//! };
+//! let world = remote::RemoteWorld::connect(client, config).await?;
 //! let flow = remote::flow(world.clone(), workflow::Registry::registered());
 //! // POST /.well-known/workflow/v1/flow
 //! let response = flow.handle(request).await;
@@ -51,7 +59,7 @@ pub use executor::{FlowUrl, RemoteExecutor};
 #[cfg(all(feature = "remote", feature = "server"))]
 pub use handler::handler;
 #[cfg(feature = "remote")]
-pub use handler::{Authorize, FLOW_PATH, FlowHandler, flow, webhook};
+pub use handler::{Authorize, FlowHandler, flow, webhook};
 #[cfg(feature = "server")]
 pub use serve::{Middleware, ServeOptions, serve};
 #[cfg(feature = "remote")]

@@ -17,6 +17,7 @@
 //! analytics.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use workflow_sdk_rs_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
@@ -38,13 +39,10 @@ use super::schema::{MIGRATIONS, SCHEMA_VERSION};
 use super::store;
 use super::store::{Fail, Limits};
 use crate::clock::Clock;
-use crate::worlds::{StoreTransaction, WorldCapabilities};
+use crate::worlds::{Executor, StoreTransaction, WorldCapabilities, env};
 
 /// The data directory world-local uses when none is set.
 pub const DEFAULT_DATA_DIR: &str = ".workflow-data";
-
-/// The environment variable that sets the data directory.
-pub const DATA_DIR_ENV: &str = "WORKFLOW_LOCAL_DATA_DIR";
 
 /// The database's file in the data directory.
 pub const DATABASE_FILE_NAME: &str = "world.db";
@@ -64,45 +62,57 @@ pub const DEFAULT_SPEC_VERSION: u32 = SPEC_VERSION_LOCKS;
 /// How long a write waits for another connection's lock, in milliseconds.
 pub(super) const BUSY_TIMEOUT_MS: u32 = 30_000;
 
-/// The lowest spec version `WORKFLOW_SPEC_VERSION` may ask for.
-const SPEC_VERSION_SUPPORTS_SLOT_IDENTITY: u32 = 6;
+/// The deliveries the queue runs at once unless
+/// `WORKFLOW_LOCAL_QUEUE_CONCURRENCY` says otherwise.
+pub const DEFAULT_QUEUE_CONCURRENCY: usize = 1000;
 
-/// The spec version an unreadable `WORKFLOW_SPEC_VERSION` falls back to.
-const SPEC_VERSION_DEFAULT_MINTED: u32 = 8;
-
-/// How the Local World is set up.
-#[derive(Clone, Debug)]
+/// How the Local World is set up. A field left `None` reads the variable its
+/// documentation names, and otherwise has the default.
+#[derive(Clone, Debug, Default)]
 pub struct Config {
-    /// The data directory.
-    pub data_dir: PathBuf,
+    /// The data directory, or `WORKFLOW_LOCAL_DATA_DIR`'s, or
+    /// `.workflow-data`.
+    pub data_dir: Option<PathBuf>,
+    /// Executes the World's deliveries in this process, such as a
+    /// [`Registry`](crate::Registry). `None` posts each to the app's flow
+    /// route, under [`base_url`](Self::base_url).
+    pub executor: Option<Arc<dyn Executor>>,
+    /// The base URL whose flow route, `/.well-known/workflow/v1/flow` under
+    /// it, deliveries are posted to without an
+    /// [`executor`](Self::executor), or `WORKFLOW_LOCAL_BASE_URL`'s, or
+    /// `http://localhost:$PORT`, port 3000 when unset.
+    pub base_url: Option<String>,
+    /// The app's absolute public URL, its origin and any base path, which
+    /// webhook URLs are made under. `None` is
+    /// [`default_public_url`](crate::worlds::default_public_url)'s.
+    pub public_url: Option<String>,
     /// The tag the World's runs carry. A tagged World sees untagged runs and
     /// its own; an untagged World sees untagged runs only.
     pub tag: Option<String>,
-    /// The spec version new runs get.
-    pub spec_version: u32,
-    /// The most events a run records.
-    pub max_events: u32,
-    /// The longest a hook's token is kept past its run.
-    pub hook_retention_limit: Duration,
+    /// The spec version new runs get, or `WORKFLOW_SPEC_VERSION`'s.
+    pub spec_version: Option<u32>,
+    /// The most events a run records, or `WORKFLOW_MAX_EVENTS`'s, or 25,000.
+    pub max_events: Option<u32>,
+    /// The longest a hook's token is kept past its run, or
+    /// `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`'s, or 30 days.
+    pub hook_retention_limit: Option<Duration>,
     /// Declares that the World's executor delivers each message to the
     /// deployment it is addressed to, such as a remote executor that posts
     /// to each deployment's flow route. Runs then replay only on the
     /// deployment they are pinned to.
     pub deployment_affinity: bool,
     /// Whether opening the World queues the runs of its tag that have not
-    /// ended, which an earlier process's in-memory queue lost. Tests that
-    /// start from a clean data directory may turn it off.
-    pub recover_active_runs: bool,
-    /// Whether the World serves the `analytics.*` calls. Off, tools list
-    /// runs, steps, events and hooks from storage; run usage is still
-    /// served.
-    pub analytics: bool,
-    /// The app's base URL, which webhook URLs are made under. Without one,
-    /// the World uses `WORKFLOW_LOCAL_BASE_URL` as it reads it when asked,
-    /// and otherwise [`default_base_url`](crate::worlds::default_base_url)'s.
-    pub base_url: Option<String>,
-    /// The most deliveries the World's queue runs at once.
-    pub queue_concurrency: usize,
+    /// ended, which an earlier process's in-memory queue lost, or
+    /// `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS`'s, or `true`. Tests that start
+    /// from a clean data directory may turn it off.
+    pub recover_active_runs: Option<bool>,
+    /// Whether the World serves the `analytics.*` calls, or
+    /// `WORKFLOW_LOCAL_ANALYTICS`'s, or `true`. Off, tools list runs, steps,
+    /// events and hooks from storage; run usage is still served.
+    pub analytics: Option<bool>,
+    /// The most deliveries the World's queue runs at once, or
+    /// `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`'s, or 1000.
+    pub queue_concurrency: Option<usize>,
     /// The time the World decides its calls by, such as the time it records
     /// an event at or a lock's lease runs out by. Deliveries, the queue's timers and waiting reads keep
     /// to the system time, which a paused Tokio clock moves with the
@@ -110,77 +120,44 @@ pub struct Config {
     pub clock: Clock,
 }
 
-/// The deliveries the queue runs at once unless
-/// `WORKFLOW_LOCAL_QUEUE_CONCURRENCY` says otherwise.
-pub const DEFAULT_QUEUE_CONCURRENCY: usize = 1000;
-
 /// Reads a boolean setting as world-local does: `0` or `false` is off, `1`
-/// or `true` on, in any case, and anything else is `default`.
-fn flag(value: Option<String>, default: bool) -> bool {
-    match value.map(|value| value.to_ascii_lowercase()).as_deref() {
-        Some("0" | "false") => false,
-        Some("1" | "true") => true,
-        _ => default,
-    }
+/// or `true` on, in any case, and anything else is on.
+pub(super) fn flag(name: &str) -> bool {
+    !env::var(name).is_some_and(|value| value == "0" || value.eq_ignore_ascii_case("false"))
 }
 
-impl Config {
-    /// The default configuration for a data directory.
-    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
-        Config {
-            data_dir: data_dir.into(),
-            tag: None,
-            spec_version: DEFAULT_SPEC_VERSION,
-            max_events: DEFAULT_MAX_EVENTS,
-            hook_retention_limit: DEFAULT_HOOK_RETENTION_LIMIT,
-            deployment_affinity: false,
-            recover_active_runs: true,
-            analytics: true,
-            base_url: None,
-            queue_concurrency: DEFAULT_QUEUE_CONCURRENCY,
-            clock: Clock::system(),
-        }
-    }
+/// What the storage is set up with.
+pub(super) struct Settings {
+    pub(super) data_dir: PathBuf,
+    pub(super) tag: Option<String>,
+    spec_version: u32,
+    max_events: u32,
+    hook_retention_limit: Duration,
+    deployment_affinity: bool,
+}
 
-    /// The configuration world-local reads from the environment:
-    /// `WORKFLOW_LOCAL_DATA_DIR`, `WORKFLOW_SPEC_VERSION`,
-    /// `WORKFLOW_MAX_EVENTS`, `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`,
-    /// `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS`, `WORKFLOW_LOCAL_ANALYTICS` and
-    /// `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`. The base URL is left to
-    /// `WORKFLOW_LOCAL_BASE_URL` as the World reads it when asked.
-    pub fn from_env() -> Self {
-        let var = |name: &str| {
-            std::env::var(name)
-                .ok()
-                .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
-        };
-        let data_dir = var(DATA_DIR_ENV).unwrap_or_else(|| DEFAULT_DATA_DIR.into());
-        Config {
-            spec_version: var("WORKFLOW_SPEC_VERSION").map_or(DEFAULT_SPEC_VERSION, |value| {
-                value
-                    .parse()
-                    .ok()
-                    .filter(|version| {
-                        (SPEC_VERSION_SUPPORTS_SLOT_IDENTITY..=SPEC_VERSION_LOCKS).contains(version)
-                    })
-                    .unwrap_or(SPEC_VERSION_DEFAULT_MINTED)
-            }),
-            max_events: var("WORKFLOW_MAX_EVENTS")
-                .and_then(|value| value.parse().ok())
-                .filter(|max| *max > 0)
+impl From<&Config> for Settings {
+    fn from(config: &Config) -> Self {
+        Settings {
+            data_dir: config
+                .data_dir
+                .clone()
+                .or_else(|| env::var("WORKFLOW_LOCAL_DATA_DIR").map(PathBuf::from))
+                .unwrap_or_else(|| DEFAULT_DATA_DIR.into()),
+            tag: config.tag.clone(),
+            spec_version: config
+                .spec_version
+                .or_else(env::spec_version)
+                .unwrap_or(DEFAULT_SPEC_VERSION),
+            max_events: config
+                .max_events
+                .or_else(|| env::positive("WORKFLOW_MAX_EVENTS"))
                 .unwrap_or(DEFAULT_MAX_EVENTS),
-            hook_retention_limit: var("WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS")
-                .and_then(|value| value.parse::<f64>().ok())
-                .and_then(|days| Duration::try_from_secs_f64(days * 86_400.0).ok())
+            hook_retention_limit: config
+                .hook_retention_limit
+                .or_else(|| env::days("WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS"))
                 .unwrap_or(DEFAULT_HOOK_RETENTION_LIMIT),
-            recover_active_runs: flag(var("WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS"), true),
-            analytics: flag(var("WORKFLOW_LOCAL_ANALYTICS"), true),
-            queue_concurrency: var("WORKFLOW_LOCAL_QUEUE_CONCURRENCY")
-                .and_then(|value| value.parse().ok())
-                .filter(|concurrency| *concurrency > 0)
-                .unwrap_or(DEFAULT_QUEUE_CONCURRENCY),
-            ..Config::new(data_dir)
+            deployment_affinity: config.deployment_affinity,
         }
     }
 }
@@ -212,7 +189,7 @@ impl From<StoreError> for Error {
 /// The Local World: one connection to a data directory's database.
 pub struct Storage {
     pub(super) db: Connection,
-    pub(super) config: Config,
+    pub(super) config: Settings,
     pub(super) limits: Limits,
     /// When this World opened: a step started inline before it belongs to a
     /// process that is gone.
@@ -223,7 +200,8 @@ impl Storage {
     /// Opens a data directory, creating it and its database when missing,
     /// and brings the database's schema up to date. `now` is the World's
     /// clock as it opens.
-    pub fn open(config: Config, now: Timestamp) -> Result<Self, Error> {
+    pub fn open(config: &Config, now: Timestamp) -> Result<Self, Error> {
+        let config = Settings::from(config);
         std::fs::create_dir_all(&config.data_dir).map_err(|error| {
             Error(format!(
                 "cannot create the data directory {}: {error}",

@@ -7,7 +7,7 @@
 //! [`Response`], or the response a step sends with
 //! [`WebhookRequest::respond_with`]. The World's webhook handler serves the
 //! URL, at [`WEBHOOK_PATH`] under the World's
-//! [`base_url`](crate::worlds::World::base_url).
+//! [`public_url`](crate::worlds::World::public_url).
 
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
@@ -99,10 +99,10 @@ pub fn create_webhook_with(options: WebhookOptions) -> Webhook {
         options = options.with_metadata_text(metadata);
     }
     let hook = create_hook_with(options);
-    let base_url = crate::api::get_workflow_metadata()
+    let public_url = crate::api::get_workflow_metadata()
         .map(|metadata| metadata.url)
         .unwrap_or_default();
-    let url = webhook_url(&base_url, hook.token());
+    let url = webhook_url(&public_url, hook.token());
     Webhook { hook, url }
 }
 
@@ -117,13 +117,13 @@ fn metadata_text<T: Serialize>(respond_with: &T) -> String {
         .expect("a webhook's respondWith serializes")
 }
 
-/// Returns the URL of the webhook with `token` under `base_url`, the app's
-/// base URL, as the Workflow SDK's `createWorkflowUrl` makes it: the token
+/// Returns the URL of the webhook with `token` under `public_url`, the app's
+/// public URL, as the Workflow SDK's `createWorkflowUrl` makes it: the token
 /// percent-encoded as `encodeURIComponent` encodes it.
-pub fn webhook_url(base_url: &str, token: &str) -> String {
+pub fn webhook_url(public_url: &str, token: &str) -> String {
     format!(
         "{}{WEBHOOK_PATH}{}",
-        base_url.trim_end_matches('/'),
+        public_url.trim_end_matches('/'),
         encode_component(token)
     )
 }

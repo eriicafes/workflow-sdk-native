@@ -5,6 +5,7 @@
 #![cfg(all(feature = "testing", not(feature = "client")))]
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use workflow::worlds::local::{Config, LocalWorld};
@@ -92,11 +93,18 @@ async fn the_local_world_conforms() {
         let config = Config {
             clock,
             // The vectors' runs are single-orchestrator runs.
-            spec_version: 9,
-            recover_active_runs: false,
-            ..Config::new(dir)
+            spec_version: Some(9),
+            recover_active_runs: Some(false),
+            data_dir: Some(dir),
+            ..Config::default()
         };
-        std::future::ready(LocalWorld::open_with(config, Ack).unwrap())
+        std::future::ready(
+            LocalWorld::open(Config {
+                executor: Some(Arc::new(Ack)),
+                ..config
+            })
+            .unwrap(),
+        )
     })
     .await;
     let _ = std::fs::remove_dir_all(&root);
@@ -122,11 +130,18 @@ async fn a_world_that_answers_otherwise_fails() {
         let dir = root.join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
         let config = Config {
             clock,
-            spec_version: 9,
-            recover_active_runs: false,
-            ..Config::new(dir)
+            spec_version: Some(9),
+            recover_active_runs: Some(false),
+            data_dir: Some(dir),
+            ..Config::default()
         };
-        std::future::ready(LocalWorld::open_with(config, Ack).unwrap())
+        std::future::ready(
+            LocalWorld::open(Config {
+                executor: Some(Arc::new(Ack)),
+                ..config
+            })
+            .unwrap(),
+        )
     })
     .await
     .unwrap_err();
@@ -145,7 +160,12 @@ async fn a_world_that_answers_otherwise_fails() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_local_worlds_streams_conform() {
     let dir = std::env::temp_dir().join(format!("world-streams-{}", std::process::id()));
-    let world = LocalWorld::open_with(Config::new(dir.clone()), Ack).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(Ack)),
+        ..Config::default()
+    })
+    .unwrap();
     let conforms = world_streams(&world).await;
     world.close().await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -166,18 +186,23 @@ async fn the_postgres_worlds_streams_conform() {
     };
     let id = std::process::id();
     let config = Config {
-        connection_string: url.clone(),
-        schema: format!("ws_{id}"),
-        graphile_schema: format!("wsg_{id}"),
+        connection_string: Some(url.clone()),
+        schema: Some(format!("ws_{id}")),
+        graphile_schema: Some(format!("wsg_{id}")),
         skip_workers: true,
         ..Config::default()
     };
     let schemas = [config.schema.clone(), config.graphile_schema.clone()];
-    let world = PostgresWorld::open(config, Ack).await.unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Ack)),
+        ..config
+    })
+    .await
+    .unwrap();
     let conforms = world_streams(&world).await;
     world.close().await;
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
-    for schema in schemas {
+    for schema in schemas.into_iter().flatten() {
         let sql = format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE");
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
             .execute(&pool)
@@ -191,7 +216,7 @@ async fn the_postgres_worlds_streams_conform() {
 #[cfg(feature = "postgres")]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_postgres_world_conforms() {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     use workflow::worlds::postgres::{Config, PostgresWorld};
 
@@ -216,13 +241,13 @@ async fn the_postgres_world_conforms() {
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
         let config = Config {
-            connection_string: url.clone(),
-            max_pool_size: 4,
-            schema: format!("wc_{id}"),
-            graphile_schema: format!("wcg_{id}"),
+            connection_string: Some(url.clone()),
+            max_pool_size: Some(4),
+            schema: Some(format!("wc_{id}")),
+            graphile_schema: Some(format!("wcg_{id}")),
             skip_workers: true,
             // The vectors' runs are single-orchestrator runs.
-            spec_version: 9,
+            spec_version: Some(9),
             clock,
             ..Config::default()
         };
@@ -230,11 +255,18 @@ async fn the_postgres_world_conforms() {
             .lock()
             .unwrap()
             .extend([config.schema.clone(), config.graphile_schema.clone()]);
-        async move { PostgresWorld::open(config, Ack).await.unwrap() }
+        async move {
+            PostgresWorld::open(Config {
+                executor: Some(Arc::new(Ack)),
+                ..config
+            })
+            .await
+            .unwrap()
+        }
     })
     .await;
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
-    let dropped: Vec<String> = schemas.lock().unwrap().drain(..).collect();
+    let dropped: Vec<String> = schemas.lock().unwrap().drain(..).flatten().collect();
     for schema in dropped {
         let sql = format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE");
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql))

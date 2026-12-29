@@ -335,8 +335,22 @@ pub(crate) fn read_delivery(
     })
 }
 
+/// Answers a request to a flow route: executes the delivery it carries, for
+/// a queue under `prefix`.
+pub(crate) async fn serve(
+    executor: &BoundExecutor,
+    prefix: &str,
+    request: &http::Request<Bytes>,
+) -> http::Response<Bytes> {
+    let (status, body) = match read_delivery(prefix, request) {
+        Ok(delivery) => outcome_response(&run_delivery(executor, delivery).await),
+        Err((status, error)) => (status, serde_json::json!({ "error": error })),
+    };
+    respond(status, &body)
+}
+
 /// Executes a flow route's delivery.
-pub(crate) async fn run_delivery(
+async fn run_delivery(
     executor: &BoundExecutor,
     delivery: FlowRequest,
 ) -> Result<QueueHandlerResult, Error> {
@@ -379,4 +393,84 @@ pub(crate) fn respond(status: u16, body: &serde_json::Value) -> http::Response<B
         .header(http::header::CONTENT_TYPE, "application/json")
         .body(Bytes::from(super::json_text(body)))
         .expect("a valid response")
+}
+
+/// Why posting a delivery failed.
+#[cfg(any(feature = "server", feature = "local", feature = "postgres"))]
+#[derive(Debug)]
+pub(crate) enum PostError {
+    /// The flow route gave no complete response, as when nothing listens at
+    /// its URL.
+    NoResponse(reqwest::Error),
+    /// The flow route refused the delivery's credentials.
+    Unauthorized,
+    /// The flow route answered with another failure.
+    Status(http::StatusCode, String),
+}
+
+#[cfg(any(feature = "server", feature = "local", feature = "postgres"))]
+impl std::fmt::Display for PostError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PostError::NoResponse(error) => write!(f, "the flow route did not respond: {error}"),
+            PostError::Unauthorized => {
+                f.write_str("the flow route refused the delivery's credentials")
+            }
+            PostError::Status(status, body) => {
+                write!(f, "the flow route answered {status}: {body}")
+            }
+        }
+    }
+}
+
+/// Posts a delivery, whose message is the JSON `body`, with `request`, a POST
+/// to a flow route, and reads the route's answer. The delivery's headers
+/// replace the request's own.
+#[cfg(any(feature = "server", feature = "local", feature = "postgres"))]
+pub(crate) async fn post(
+    request: reqwest::RequestBuilder,
+    body: impl Into<reqwest::Body>,
+    meta: &QueueMeta,
+) -> Result<QueueHandlerResult, PostError> {
+    let mut headers = http::HeaderMap::new();
+    let mut set = |name: &'static str, value: &str| {
+        if let Ok(value) = http::HeaderValue::from_str(value) {
+            headers.insert(name, value);
+        }
+    };
+    set("content-type", "application/json");
+    set("x-vqs-queue-name", &meta.queue_name);
+    set("x-vqs-message-id", &meta.message_id);
+    set("x-vqs-message-attempt", &meta.attempt.max(1).to_string());
+    if meta.delivery_count > 0 {
+        set(
+            "x-vqs-message-delivery-count",
+            &meta.delivery_count.to_string(),
+        );
+    }
+    if let Some(at) = meta.created_at {
+        set("x-vqs-message-created-at", &super::format_iso(at.0));
+    }
+    let response = request
+        .headers(headers)
+        .body(body)
+        .send()
+        .await
+        .map_err(PostError::NoResponse)?;
+    let status = response.status();
+    let body = response.bytes().await.map_err(PostError::NoResponse)?;
+    if status == http::StatusCode::UNAUTHORIZED {
+        return Err(PostError::Unauthorized);
+    }
+    if !status.is_success() {
+        let body = String::from_utf8_lossy(&body[..body.len().min(512)]);
+        return Err(PostError::Status(status, body.trim().to_owned()));
+    }
+    let seconds = serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|json| json.get("timeoutSeconds")?.as_f64())
+        .filter(|seconds| *seconds >= 0.0);
+    Ok(QueueHandlerResult {
+        timeout_seconds: seconds.map(|seconds| seconds.min(MAX_REDELIVERY_SECONDS as f64)),
+    })
 }

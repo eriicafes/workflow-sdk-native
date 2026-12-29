@@ -353,6 +353,8 @@ mod local {
 mod postgres {
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    use std::sync::Arc;
+
     use workflow::Registry;
     use workflow::worlds::postgres::{Config, PostgresWorld};
 
@@ -366,9 +368,12 @@ mod postgres {
         let Some(config) = config("feed") else {
             return;
         };
-        let world = PostgresWorld::open(config, Registry::registered())
-            .await
-            .unwrap();
+        let world = PostgresWorld::open(Config {
+            executor: Some(Arc::new(Registry::registered())),
+            ..config
+        })
+        .await
+        .unwrap();
         let token = "feed:postgres".to_owned();
         let run = workflow::start_on(&world, step_or_hook, token.clone())
             .await
@@ -383,9 +388,12 @@ mod postgres {
         let Some(config) = config("feed_replay") else {
             return;
         };
-        let world = PostgresWorld::open(config, Registry::registered())
-            .await
-            .unwrap();
+        let world = PostgresWorld::open(Config {
+            executor: Some(Arc::new(Registry::registered())),
+            ..config
+        })
+        .await
+        .unwrap();
         let token = "feed:postgres-replay".to_owned();
         let run = workflow::start_on(&world, step_then_hook, token.clone())
             .await
@@ -409,13 +417,13 @@ mod postgres {
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
         Some(Config {
-            connection_string: url,
-            max_pool_size: 10,
-            schema: format!("wt_{id}"),
-            graphile_schema: format!("gw_{id}"),
-            queue_concurrency: 8,
-            poll_interval: Duration::from_millis(100),
-            shutdown_grace: Duration::from_millis(500),
+            connection_string: Some(url),
+            max_pool_size: Some(10),
+            schema: Some(format!("wt_{id}")),
+            graphile_schema: Some(format!("gw_{id}")),
+            queue_concurrency: Some(8),
+            poll_interval: Some(Duration::from_millis(100)),
+            shutdown_grace: Some(Duration::from_millis(500)),
             ..Config::default()
         })
     }

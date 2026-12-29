@@ -30,33 +30,18 @@ use crate::wire::{
 };
 use crate::worlds::{BoxFuture, Queue, World, WorldCapabilities, unsupported, world_error};
 
-/// The app a [`RemoteWorld`] runs in. By default it names nothing.
+/// The app a [`RemoteWorld`] runs in.
 #[derive(Clone, Debug, Default)]
 pub struct Config {
     /// The deployment this process runs, such as its image tag or commit,
-    /// which the runs it starts record. Without one, the World reports the
-    /// server's deployment.
+    /// which the runs it starts record. `None` reads
+    /// `WORKFLOW_REMOTE_DEPLOYMENT_ID`, and without either the World reports
+    /// the server's deployment.
     pub deployment_id: Option<String>,
-    /// The app's own base URL, which webhook URLs are made under. Without
-    /// one, [`default_base_url`](crate::worlds::default_base_url)'s. An app
-    /// that runs no workflows doesn't need it.
-    pub base_url: Option<String>,
-}
-
-impl Config {
-    /// Returns the config `WORKFLOW_REMOTE_DEPLOYMENT_ID` and
-    /// `WORKFLOW_REMOTE_BASE_URL` give.
-    pub fn from_env() -> Self {
-        let var = |name| {
-            std::env::var(name)
-                .ok()
-                .filter(|value: &String| !value.is_empty())
-        };
-        Config {
-            deployment_id: var("WORKFLOW_REMOTE_DEPLOYMENT_ID"),
-            base_url: var("WORKFLOW_REMOTE_BASE_URL"),
-        }
-    }
+    /// The app's absolute public URL, its origin and any base path, which
+    /// webhook URLs are made under. [`flow`](super::flow()) requires it; an
+    /// app that runs no workflows can leave it out.
+    pub public_url: Option<String>,
 }
 
 /// A World served by a World Remote server over HTTP, such as one
@@ -72,7 +57,7 @@ pub struct RemoteWorld {
 struct Inner {
     client: Client,
     deployment_id: Option<String>,
-    base_url: Option<String>,
+    public_url: Option<String>,
     spec: Spec,
     /// When the server last declined a stream socket.
     declined: crate::stream_socket::Declined,
@@ -80,17 +65,17 @@ struct Inner {
 
 impl RemoteWorld {
     /// Connects to the server `client` calls and makes the handshake. A
-    /// `config.base_url` that is not an absolute `http` or `https` URL is
+    /// `config.public_url` that is not an absolute `http` or `https` URL is
     /// refused.
     pub async fn connect(client: Client, config: Config) -> Result<Self, WorldError> {
         if client.url().is_empty() {
             return Err(world_error(
                 WorldErrorCode::InvalidArgument,
-                "the server's URL is not set",
+                "the server's URL and WORKFLOW_REMOTE_URL are not set",
             ));
         }
-        let base_url = config
-            .base_url
+        let public_url = config
+            .public_url
             .as_deref()
             .filter(|url| !url.is_empty())
             .map(crate::worlds::normalize_base_url)
@@ -102,31 +87,25 @@ impl RemoteWorld {
         Ok(RemoteWorld {
             inner: Arc::new(Inner {
                 client,
-                deployment_id: config.deployment_id.filter(|id| !id.is_empty()),
-                base_url,
+                deployment_id: config
+                    .deployment_id
+                    .or_else(|| std::env::var("WORKFLOW_REMOTE_DEPLOYMENT_ID").ok())
+                    .filter(|id| !id.is_empty()),
+                public_url,
                 spec,
                 declined: Default::default(),
             }),
         })
     }
 
-    /// Connects to the server at `WORKFLOW_REMOTE_URL` with the config
-    /// [`Config::from_env`] reads.
-    pub async fn from_env() -> Result<Self, WorldError> {
-        let url = std::env::var("WORKFLOW_REMOTE_URL").unwrap_or_default();
-        if url.is_empty() {
-            return Err(world_error(
-                WorldErrorCode::InvalidArgument,
-                "WORKFLOW_REMOTE_URL is not set",
-            ));
-        }
-        Self::connect(Client::new(url), Config::from_env()).await
-    }
-
     /// The Workflow SDK spec version of the runs the server's World
     /// creates.
     pub fn spec_version(&self) -> u32 {
         self.inner.spec.spec_version
+    }
+
+    pub(super) fn has_public_url(&self) -> bool {
+        self.inner.public_url.is_some()
     }
 
     /// The token the World sends.
@@ -397,13 +376,13 @@ impl World for RemoteWorld {
         self.inner.spec.environment.clone()
     }
 
-    /// The configured base URL, else
-    /// [`default_base_url`](crate::worlds::default_base_url)'s.
-    fn base_url(&self) -> String {
+    /// The configured public URL, else
+    /// [`default_public_url`](crate::worlds::default_public_url)'s.
+    fn public_url(&self) -> String {
         self.inner
-            .base_url
+            .public_url
             .clone()
-            .unwrap_or_else(crate::worlds::default_base_url)
+            .unwrap_or_else(crate::worlds::default_public_url)
     }
 
     /// Asks the server for a run ID in `region` when its World tags run IDs

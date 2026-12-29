@@ -177,9 +177,15 @@ async fn connect() -> Option<RemoteWorld> {
         client = client.token(token);
     }
     Some(
-        RemoteWorld::connect(client, Config::default())
-            .await
-            .unwrap(),
+        RemoteWorld::connect(
+            client,
+            Config {
+                public_url: Some("http://localhost:3000".into()),
+                ..Config::default()
+            },
+        )
+        .await
+        .unwrap(),
     )
 }
 

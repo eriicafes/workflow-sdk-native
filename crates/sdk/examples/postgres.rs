@@ -8,8 +8,10 @@
 //!     cargo run -p workflow-sdk-rs --example postgres --features postgres
 //! ```
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use workflow::worlds::postgres::{Config, PostgresWorld};
 use workflow::{Registry, step, workflow};
 
 /// Reserves stock; a failed attempt is retried up to 5 times.
@@ -51,8 +53,11 @@ async fn place_order(
 async fn main() -> Result<(), workflow::Error> {
     // WORKFLOW_POSTGRES_URL (or DATABASE_URL) names the database; opening
     // the World migrates its tables and starts its Graphile Worker.
-    let world =
-        workflow::worlds::postgres::PostgresWorld::open_default(Registry::registered()).await?;
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })
+    .await?;
 
     let run = place_order
         .start_on(&world, "order_1".into(), 2, 4_200)

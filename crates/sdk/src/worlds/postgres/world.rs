@@ -1,11 +1,13 @@
 //! The Postgres World: its storage, its worker and its lifecycle.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use graphile_worker::{Worker, WorkerOptions, WorkerUtils};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
 use workflow_sdk_rs_core::protocol::entities::{Hook, Run};
 use workflow_sdk_rs_core::protocol::payload::Payload;
@@ -21,6 +23,7 @@ use workflow_sdk_rs_core::protocol::world::{
 };
 use workflow_sdk_rs_core::rules::errors;
 
+use super::config::Settings;
 use super::encryption_keys::Keys;
 use super::leases::{JobLocks, LockPolicy, RunLeases};
 use super::queue::{Dedup, Delivery, Jobs, Target};
@@ -28,14 +31,17 @@ use super::retention::Retention;
 use super::runner::{Runner, RunnerOptions};
 use super::store::Db;
 use super::{
-    Config, analytics, events_feed, notify, queue, retention, schema, sql, store, streamer,
+    Config, analytics, events_feed, loopback, notify, queue, retention, schema, sql, store,
+    streamer,
 };
 use crate::Error;
+use crate::handlers::FLOW_PATH;
 use crate::worlds::streamer::{WriterPosition, deduping_write_session};
+use crate::worlds::urls::delivery_base_url;
 use crate::worlds::{
-    BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, Executor, RunsGetManyInput,
+    BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, RunsGetManyInput,
     RunsWaitForTerminalStatusInput, Runtime, StreamWriteSession, StreamsCreateWriteSessionInput,
-    World, WorldCapabilities,
+    World, WorldCapabilities, flow_route,
 };
 
 /// The World's storage: its database, and the listening connection its
@@ -51,7 +57,7 @@ pub(crate) struct Storage {
 impl Storage {
     /// Connects to the database `config` names and migrates the World's
     /// tables.
-    pub(super) async fn connect(config: &Config) -> Result<Self, Error> {
+    pub(super) async fn connect(config: &Settings) -> Result<Self, Error> {
         let job_prefix = config.effective_job_prefix()?;
         // Before anything connects, so a bad key list fails fast.
         let keys = Keys::configure(
@@ -78,7 +84,7 @@ impl Storage {
             db: Db {
                 pool,
                 schema: config.schema.clone(),
-                scope: config.base_job_prefix().to_owned(),
+                scope: config.job_prefix.clone(),
                 job_prefix,
                 limits: RulesLimits {
                     max_events: config.max_events,
@@ -313,13 +319,16 @@ pub struct PostgresWorld {
 }
 
 struct Inner {
-    config: Arc<Config>,
+    config: Arc<Settings>,
     storage: Storage,
     jobs: Jobs,
     capabilities: WorldCapabilities,
     spec_version: u32,
-    /// How deliveries reach the app, once the World is opened.
-    target: Mutex<Option<Target>>,
+    /// The app's queue key, which deliveries to its flow route carry.
+    queue_key: String,
+    /// The start of the workers that waits for the app, and what stops the
+    /// wait when dropped.
+    starting: tokio::sync::Mutex<Option<(oneshot::Sender<()>, JoinHandle<()>)>>,
     /// The running worker, and the Graphile Worker that runs the retention
     /// sweep's cron.
     worker: tokio::sync::Mutex<Option<Running>>,
@@ -332,8 +341,8 @@ struct Inner {
 /// A started worker.
 struct Running {
     runner: Runner,
-    cron: Option<(Arc<Worker>, tokio::task::JoinHandle<()>)>,
-    orphans: tokio::task::JoinHandle<()>,
+    cron: Option<(Arc<Worker>, JoinHandle<()>)>,
+    orphans: JoinHandle<()>,
 }
 
 /// How often a process with workers recovers the run delivery leases whose
@@ -341,31 +350,53 @@ struct Running {
 const ORPHAN_RECOVERY_INTERVAL: Duration = Duration::from_secs(60);
 
 impl PostgresWorld {
-    /// Opens the World [`Config::from_env`] configures.
-    pub async fn open_default(executor: impl Executor) -> Result<Self, Error> {
-        Self::open(Config::from_env()?, executor).await
-    }
-
     /// Opens a World on the database `config` names: migrates its tables
-    /// and Graphile Worker's, then [starts](Self::start) it, delivering
-    /// with `executor` (or over HTTP with [`Config::deliver_over_http`]).
-    pub async fn open(config: Config, executor: impl Executor) -> Result<Self, Error> {
-        let world = Self::connect(config).await?;
-        let target = if world.inner.config.deliver_over_http {
-            Target::Http {
-                client: reqwest::Client::new(),
-                base_url: world.inner.config.resolved_base_url(),
+    /// and Graphile Worker's, then starts its workers, which queue again the
+    /// runs that have not ended. The first of these that applies says where
+    /// they deliver:
+    ///
+    /// 1. [`Config::skip_workers`]: no worker runs in this process.
+    /// 2. [`Config::executor`]: they execute in this process.
+    /// 3. [`Config::base_url`]: they post to the app's flow route under it,
+    ///    which [`flow`](super::flow()) serves. For an app on this machine
+    ///    they start once its port accepts connections, after the World has
+    ///    opened.
+    /// 4. Neither: no worker runs in this process.
+    pub async fn open(mut config: Config) -> Result<Self, Error> {
+        let executor = config.executor.take();
+        let world = Self::connect(Settings::new(config)?).await?;
+        let config = &world.inner.config;
+        if config.skip_workers {
+            tracing::info!(
+                "[world-postgres] skip_workers: this process runs no workers. Its runs execute on processes with workers on the same database, job prefix {:?} and deployment {:?}.",
+                config.job_prefix,
+                config.reported_deployment_id()
+            );
+        } else if let Some(executor) = executor {
+            let executor = BoundExecutor::new(executor, Runtime::new(world.clone()));
+            world.start_workers(Target::Executor(executor)).await?;
+        } else if let Some(base_url) = delivery_base_url(config.base_url.as_deref())? {
+            let target = Target::FlowRoute {
+                client: flow_route::client(),
+                url: format!("{base_url}{FLOW_PATH}"),
+                key: world.inner.queue_key.clone(),
+            };
+            match loopback::Target::of(&base_url) {
+                Some(app) => world.start_workers_after(app, target).await,
+                None => world.start_workers(target).await?,
             }
         } else {
-            Target::Executor(BoundExecutor::new(executor, Runtime::new(world.clone())))
-        };
-        *lock(&world.inner.target) = Some(target);
-        world.start_worker().await?;
+            tracing::info!(
+                "[world-postgres] The World has no executor and no base_url: this process runs no workers. Its runs execute on processes with workers on the same database, job prefix {:?} and deployment {:?}.",
+                config.job_prefix,
+                config.reported_deployment_id()
+            );
+        }
         Ok(world)
     }
 
     /// Connects and migrates, without starting.
-    pub(super) async fn connect(config: Config) -> Result<Self, Error> {
+    pub(super) async fn connect(config: Settings) -> Result<Self, Error> {
         let flows_task = config.flows_task()?;
         let storage = Storage::connect(&config).await?;
         let pool = storage.db.pool.clone();
@@ -374,11 +405,10 @@ impl PostgresWorld {
             .migrate()
             .await
             .map_err(|error| Error::new(format!("migrate Graphile Worker's tables: {error}")))?;
-        let config = Arc::new(Config {
-            // The World's own pool, which it closes, isn't the caller's.
-            pool: config.pool.clone(),
-            ..config
-        });
+        let queue_key = queue_key(&pool, &config.schema)
+            .await
+            .map_err(|error| Error::new(format!("load the queue key: {error}")))?;
+        let config = Arc::new(config);
         let jobs = Jobs {
             pool: pool.clone(),
             graphile_schema: config.graphile_schema.clone(),
@@ -407,38 +437,36 @@ impl PostgresWorld {
                 config,
                 storage,
                 jobs,
-                target: Mutex::new(None),
-                worker: tokio::sync::Mutex::new(None),
+                queue_key,
+                starting: Default::default(),
+                worker: Default::default(),
                 closed: Default::default(),
             }),
         })
     }
 
-    /// Starts the World's worker, unless it runs or [`Config::skip_workers`]
-    /// is set, then queues again the runs that have not ended, as
-    /// world-postgres's `start` does. Without workers nothing is
-    /// recovered: the processes with workers recover their runs.
-    pub async fn start(&self) -> Result<(), Error> {
-        self.start_worker().await
+    /// Starts the workers in the background, once `app` accepts connections
+    /// and unless the World is stopped first.
+    async fn start_workers_after(&self, app: loopback::Target, target: Target) {
+        let (stop, stopped) = oneshot::channel();
+        let world = self.clone();
+        let task = tokio::spawn(async move {
+            tokio::select! {
+                _ = stopped => return,
+                () = app.wait() => {}
+            }
+            if let Err(error) = world.start_workers(target).await {
+                tracing::error!(%error, "[world-postgres] failed to start workers");
+            }
+        });
+        *self.inner.starting.lock().await = Some((stop, task));
     }
 
-    async fn start_worker(&self) -> Result<(), Error> {
-        let config = self.inner.config.clone();
-        if config.skip_workers {
-            tracing::info!(
-                "[world-postgres] skipWorkers: this process runs no workers. Its runs execute on processes with workers on the same database, jobPrefix {:?} and deploymentId {:?}.",
-                config.base_job_prefix(),
-                config.reported_deployment_id()
-            );
-            return Ok(());
-        }
+    /// Starts the workers, which deliver to `target`, then queues again the
+    /// runs that have not ended, as world-postgres's `start` does.
+    async fn start_workers(&self, target: Target) -> Result<(), Error> {
+        let config = &self.inner.config;
         let mut worker = self.inner.worker.lock().await;
-        if worker.is_some() {
-            return Ok(());
-        }
-        let Some(target) = lock(&self.inner.target).clone() else {
-            return Err(Error::new("the Postgres World has no executor"));
-        };
         let pool = self.inner.storage.db.pool.clone();
         let retained = config.data_retention.is_some() || config.metadata_retention.is_some();
         let sweep_task = config.retention_sweep_task();
@@ -539,9 +567,23 @@ impl PostgresWorld {
         }
     }
 
+    /// The app's queue key.
+    pub(super) fn queue_key(&self) -> &str {
+        &self.inner.queue_key
+    }
+
+    /// The prefix of the World's workflow queues.
+    pub(super) fn queue_prefix(&self) -> &str {
+        &self.inner.jobs.own_prefix
+    }
+
     /// Stops the worker, waiting up to [`Config::shutdown_grace`] for the
     /// deliveries it is running and failing the rest for a retry.
     pub async fn stop(&self) {
+        if let Some((stop, task)) = self.inner.starting.lock().await.take() {
+            drop(stop);
+            let _ = task.await;
+        }
         let running = self.inner.worker.lock().await.take();
         if let Some(running) = running {
             running.orphans.abort();
@@ -583,16 +625,28 @@ impl PostgresWorld {
             .map_err(Error::new)
     }
 
-    /// The configuration the World was opened with.
-    pub fn config(&self) -> &Config {
+    /// The settings the World was opened with.
+    #[cfg(test)]
+    pub(super) fn config(&self) -> &Settings {
         &self.inner.config
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+/// The queue key the database keeps, made by the first World opened on it.
+async fn queue_key(pool: &PgPool, schema: &str) -> Result<String, sqlx::Error> {
+    sqlx::query(sqlx::AssertSqlSafe(schema::qualify(
+        "INSERT INTO workflow.workflow_settings (name, value) VALUES ('queue_auth_key', $1) ON CONFLICT (name) DO NOTHING",
+        schema,
+    )))
+    .bind(flow_route::new_key())
+    .execute(pool)
+    .await?;
+    sqlx::query_scalar(sqlx::AssertSqlSafe(schema::qualify(
+        "SELECT value FROM workflow.workflow_settings WHERE name = 'queue_auth_key'",
+        schema,
+    )))
+    .fetch_one(pool)
+    .await
 }
 
 fn rand_byte() -> u8 {
@@ -610,16 +664,8 @@ impl World for PostgresWorld {
         self.inner.spec_version
     }
 
-    fn base_url(&self) -> String {
-        self.inner.config.resolved_base_url()
-    }
-
-    fn start(&self) -> BoxFuture<'_, Result<(), WorldError>> {
-        Box::pin(async move {
-            PostgresWorld::start(self)
-                .await
-                .map_err(|error| errors::internal(error.to_string()))
-        })
+    fn public_url(&self) -> String {
+        self.inner.config.public_url.clone()
     }
 
     fn close(&self) -> BoxFuture<'_, Result<(), WorldError>> {

@@ -69,6 +69,7 @@ async fn main() -> Result<()> {
             let routes = app_routes(
                 app.manifest(),
                 rpc::Client::new(format!("{base_url}{PREFIX}")),
+                base_url.clone(),
             );
             (Arc::new(app.registry), routes)
         }
@@ -88,11 +89,12 @@ async fn main() -> Result<()> {
             std::fs::remove_dir_all(world.data_dir())?;
         }
         "postgres" => {
-            let world = open_postgres(base_url.clone(), executor).await?;
+            let schema = format!("harness_{}", unique());
+            let world = open_postgres(base_url.clone(), &schema, executor).await?;
             let routes = app.merge(world_routes(world.clone(), options));
             serve(listener, &base_url, routes).await?;
             world.stop().await;
-            drop_schemas(&world).await?;
+            drop_schemas(&world, &schema).await?;
             world.close().await;
         }
         world => return Err(format!("unknown HARNESS_WORLD {world:?}").into()),
@@ -118,13 +120,17 @@ async fn serve(listener: TcpListener, base_url: &str, routes: Router) -> Result<
 /// The routes an app serves beside its World's: the manifest the suite finds
 /// workflows in, and the flow route. Its World delivers in this process, so
 /// the route only answers health checks.
-fn app_routes(manifest: serde_json::Value, client: rpc::Client) -> Router {
+fn app_routes(manifest: serde_json::Value, client: rpc::Client, public_url: String) -> Router {
     // The route's World is this process's own, which can only be connected
     // to once it is served.
     let flow = Arc::new(OnceCell::<FlowHandler>::new());
     let flow_route = move |request: Request| async move {
         let connected = flow.get_or_try_init(|| async {
-            let world = RemoteWorld::connect(client, remote::Config::default()).await?;
+            let config = remote::Config {
+                public_url: Some(public_url),
+                ..remote::Config::default()
+            };
+            let world = RemoteWorld::connect(client, config).await?;
             Ok(remote::flow(world, Registry::new()))
         });
         match connected.await {
@@ -157,30 +163,33 @@ fn world_routes(world: impl World + Clone, options: ServeOptions) -> Router {
         .merge(webhooks(world))
 }
 
-fn open_local(base_url: String, executor: impl Executor) -> Result<LocalWorld, Error> {
+fn open_local(public_url: String, executor: Arc<dyn Executor>) -> Result<LocalWorld, Error> {
     let data_dir = std::env::temp_dir().join(format!("workflow-e2e-{}", unique()));
-    let config = local::Config {
-        data_dir,
-        base_url: Some(base_url),
-        ..local::Config::from_env()
-    };
-    LocalWorld::open_with(config, executor)
+    LocalWorld::open(local::Config {
+        data_dir: Some(data_dir),
+        executor: Some(executor),
+        public_url: Some(public_url),
+        ..local::Config::default()
+    })
 }
 
-async fn open_postgres(base_url: String, executor: impl Executor) -> Result<PostgresWorld, Error> {
-    let schema = format!("harness_{}", unique());
-    let config = postgres::Config {
-        base_url: Some(base_url),
-        graphile_schema: format!("{schema}_worker"),
-        schema,
-        ..postgres::Config::from_env()?
-    };
-    PostgresWorld::open(config, executor).await
+async fn open_postgres(
+    public_url: String,
+    schema: &str,
+    executor: Arc<dyn Executor>,
+) -> Result<PostgresWorld, Error> {
+    PostgresWorld::open(postgres::Config {
+        executor: Some(executor),
+        public_url: Some(public_url),
+        schema: Some(schema.to_owned()),
+        graphile_schema: Some(format!("{schema}_worker")),
+        ..postgres::Config::default()
+    })
+    .await
 }
 
-async fn drop_schemas(world: &PostgresWorld) -> Result<()> {
-    let config = world.config();
-    for schema in [&config.schema, &config.graphile_schema] {
+async fn drop_schemas(world: &PostgresWorld, schema: &str) -> Result<()> {
+    for schema in [schema, &format!("{schema}_worker")] {
         let statement = format!("DROP SCHEMA IF EXISTS {schema} CASCADE");
         sqlx::query(sqlx::AssertSqlSafe(statement))
             .execute(world.pool())

@@ -5,8 +5,10 @@
 //! cargo run -p workflow-sdk-rs --example locks --features local
 //! ```
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use workflow::worlds::local::{Config, LocalWorld};
 use workflow::{Registry, step, workflow};
 
 /// Calls the API; the fencing token lets it refuse an older holder.
@@ -32,7 +34,10 @@ async fn sync_account(account: String) -> Result<String, workflow::Error> {
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::worlds::local::LocalWorld::open_default(Registry::registered())?;
+    let world = LocalWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })?;
 
     let mut runs = Vec::new();
     for account in ["alice", "bob", "alice", "carol"] {

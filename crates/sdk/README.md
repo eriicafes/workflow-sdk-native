@@ -12,7 +12,9 @@ cargo add tokio --features macros,rt-multi-thread
 ```
 
 ```rust
+use std::sync::Arc;
 use std::time::Duration;
+use workflow::worlds::local::{Config, LocalWorld};
 use workflow::{step, workflow, Registry};
 
 #[step(max_retries = 5)]
@@ -29,7 +31,10 @@ async fn place_order(order_id: String, cents: u64) -> Result<String, workflow::E
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::worlds::local::LocalWorld::open_default(Registry::registered())?;
+    let world = LocalWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })?;
     // The World `start`, `resume_hook` and `get_run` use: set once, in main.
     workflow::set_world(world);
     let run = place_order.start("order_1".into(), 4200).await?;
@@ -484,14 +489,14 @@ async fn collect(order: String) -> Result<Vec<u32>, workflow::Error> {
 prefix when `SetAttributesOptions::new().allow_reserved_attributes()`
 allows it.
 `workflow::get_workflow_metadata()` describes the run in workflow and step
-code: its ID, workflow, start time, the app's base URL (`url`, the World's
-`base_url`) and `features.encryption`.
+code: its ID, workflow, start time, the app's public URL (`url`, the World's
+`public_url`) and `features.encryption`.
 
 ## Webhooks
 
 `workflow::create_webhook()` is the Workflow SDK's `createWebhook()`: a hook
 that HTTP requests to its URL resume. Its `url()` is
-`/.well-known/workflow/v1/webhook/{token}` under the World's `base_url`, and
+`/.well-known/workflow/v1/webhook/{token}` under the World's `public_url`, and
 the World's webhook handler serves it (see [Serving a World](#serving-a-world)).
 A webhook's token is always drawn from the run's seed. Each request resumes
 it with a `WebhookRequest`: its method, URL and headers read anywhere, and
@@ -837,7 +842,19 @@ Every write wakes the World's waiters, so `runs.waitForTerminalStatus` and
 reads of a stream that wait answer at once, and `events.subscribe` returns a
 live feed of a run's events.
 
-`Config::from_env` reads world-local's variables:
+The World delivers with `Config::executor`, or posts each message to an
+app's flow route without one (see [Serving the flow route](#serving-the-flow-route)):
+
+```rust
+use workflow::worlds::local::{Config, LocalWorld};
+
+let world = LocalWorld::open(Config {
+    executor: Some(Arc::new(workflow::Registry::registered())),
+    ..Config::default()
+})?;
+```
+
+A field of `Config` left unset reads world-local's variable:
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
@@ -846,11 +863,50 @@ live feed of a run's events.
 | `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS` | on | `0` or `false` doesn't queue the unfinished runs again on opening. |
 | `WORKFLOW_LOCAL_ANALYTICS` | on | `0` or `false` turns the `analytics.*` calls off; run usage is still served. |
 | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS` | 30 | The longest a hook's token is kept past its run. |
-| `WORKFLOW_LOCAL_BASE_URL` | `http://localhost:$PORT` | The app's base URL, read when the World is asked, unless `Config::base_url` sets one. |
+| `WORKFLOW_LOCAL_BASE_URL` | `http://localhost:$PORT`, port 3000 when unset | The base URL whose flow route deliveries are posted to without an executor. |
 
-There is no loopback HTTP queue. `world.db` holds world-local's tables, but
+`world.db` holds world-local's tables, but
 world-local can't open it: the SDK's CLI and web UI reach the runs through
 the app's World Remote server.
+
+### Serving the flow route
+
+The Local and Postgres Worlds deliver to the first of these that is set:
+
+| | Local | Postgres |
+| --- | --- | --- |
+| `skip_workers`, or `WORKFLOW_POSTGRES_SKIP_WORKERS=1` | | Runs no workers: other processes on the database deliver. |
+| `executor` | Executes in this process. | Executes in this process. |
+| `base_url`, then `WORKFLOW_LOCAL_BASE_URL` | Posts to its flow route. | Posts to its flow route. |
+| None of them | Posts to `http://localhost:$PORT`. | Runs no workers. |
+
+An app that deliveries are posted to serves `local::handler` or
+`postgres::handler`, an axum `Router` of the flow route and the webhooks
+(with the `server` feature), or mounts `flow` and `webhook`, which take and
+return `http` types, in any framework:
+
+```rust
+use workflow::worlds::local::{self, Config, LocalWorld};
+
+let world = LocalWorld::open(Config {
+    base_url: Some("http://localhost:8080".into()),
+    ..Config::default()
+})?;
+let app = local::handler(world, workflow::Registry::registered());
+axum::serve(tokio::net::TcpListener::bind("0.0.0.0:8080").await?, app).await?;
+```
+
+The flow route serves only deliveries that carry the app's queue key in
+`x-workflow-auth`, as the Workflow SDK's does. The Local World writes the
+key to `queue-auth-key` in the data directory, and the Postgres World keeps
+it in the database; `WORKFLOW_QUEUE_AUTH=off` serves every delivery. A
+delivery the Local World gets no response to is posted again after 5
+seconds and is not counted. The Postgres World starts posting to an app on
+the same machine once its port accepts connections, after `open` returned.
+
+`base_url` is only where deliveries are posted. Webhook URLs and
+`workflow::get_workflow_metadata()` use `Config::public_url`, by default
+`https://$VERCEL_URL` on Vercel and `http://localhost:$PORT` elsewhere.
 
 ## On Postgres
 
@@ -861,18 +917,26 @@ the task `workflow_flows` in world-postgres's shape, so its queue behaves
 as world-postgres's does. A database belongs to one language: its runs only
 run where their workflows are defined. Opening the World migrates its tables and
 Graphile Worker's, starts the worker, and queues again the runs that have
-not ended. Every write is decided by the World rules in one transaction.
-Processes may share the database: each runs a worker unless
-`Config::skip_workers`. Reads of a stream that wait are woken by `NOTIFY`.
+not ended, except runs parked on a hook or wait with nothing due and no
+delivery running. Every write is decided by the World rules in one transaction.
+Processes may share the database: each runs a worker if it has an executor
+or a base URL and not `Config::skip_workers` (see
+[Serving the flow route](#serving-the-flow-route)). Reads of a stream that wait are woken by `NOTIFY`.
 
 ```rust
-let world = workflow::worlds::postgres::PostgresWorld::open_default(workflow::Registry::registered()).await?;
+use workflow::worlds::postgres::{Config, PostgresWorld};
+
+let world = PostgresWorld::open(Config {
+    executor: Some(Arc::new(workflow::Registry::registered())),
+    ..Config::default()
+})
+.await?;
 let run = place_order.start_on(&world, "order_1".into(), 2, 4_200).await?;
 println!("{:?}", run.return_value().await?);
 world.close().await;
 ```
 
-`Config::from_env` reads world-postgres's variables:
+A field of `Config` left unset reads world-postgres's variable:
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
@@ -880,6 +944,7 @@ world.close().await;
 | `WORKFLOW_POSTGRES_MAX_POOL_SIZE` | 20 | The most connections the World opens. |
 | `WORKFLOW_POSTGRES_WORKER_CONCURRENCY` | 50 | The jobs the worker runs at a time. |
 | `WORKFLOW_POSTGRES_POLL_INTERVAL_MS` | 500 | How often an idle worker looks for jobs. |
+| `WORKFLOW_LOCAL_BASE_URL` | | The base URL whose flow route jobs are posted to without an executor. |
 | `WORKFLOW_POSTGRES_SKIP_WORKERS` | | `1` runs no worker: processes with workers deliver this one's runs. |
 | `WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS` | 5000 | How long `close` waits for running deliveries. |
 | `WORKFLOW_POSTGRES_DATA_RETENTION_DAYS` | | How long an ended run's data is kept. |
@@ -918,7 +983,7 @@ let config = Config {
         from: KeyFrom::Time("2027-01-01T00:00:00Z".into()),
         key: Some(RootKey::Base64(root_key_base64)),
     }]),
-    ..Config::from_env()?
+    ..Config::default()
 };
 ```
 
@@ -928,8 +993,7 @@ gains it (`workflow_v1_flows` for `v1`), each deployment's workers run only
 their own tasks, and the World declares deployment affinity: a message
 pinned to another deployment goes to that deployment's task, and one
 pinned to `postgres` to the unpinned task. `postgres::job_prefix_of` gives a
-prefix, and `Config::deployment_task` the task a deployment's messages go
-to.
+deployment's prefix.
 
 The worker takes jobs of its tasks directly, each slot as its own Graphile
 worker, woken by Graphile's `NOTIFY`. As world-postgres does, it:
@@ -945,16 +1009,10 @@ worker, woken by Graphile's `NOTIFY`. As world-postgres does, it:
   `jobLockStaleSeconds` sets, and completes a job only while it still
   holds its lock;
 - skips a job whose idempotency key this process already delivered;
-- with `Config::deliver_over_http`, posts each job to the app's flow route
-  under `Config::base_url` (or the route `Config::routes` registers for
-  its queue prefix) with world-postgres's `x-vqs-*` headers, instead of
-  running it in process.
+- without an executor, posts each job to the flow route with
+  world-postgres's `x-vqs-*` headers.
 
-`PostgresWorld::start` starts the worker and queues again the runs of the
-World's job prefix that have not ended, on the namespace each run
-recorded, except runs parked on a hook or wait with nothing due and no
-delivery running; with `skip_workers` it does neither. `stop` stops the
-worker, waiting `shutdown_grace` for running deliveries, and `close` also
+`stop` stops the worker, waiting `shutdown_grace` for running deliveries, and `close` also
 closes the pool the World opened. `worker_ids` lists the worker's slots.
 
 The World serves `runs.getMany` in one query, waits for a run's end over
@@ -972,9 +1030,9 @@ world-postgres's older per-run Graphile queues. See
 
 The `vercel` feature stores runs with Vercel's workflow API and carries
 their messages on Vercel Queues, which pushes each one to the deployment's
-flow route, `/.well-known/workflow/v1/flow`. `VercelWorld::from_env` reads
-the deployment, project, region, OIDC token and deployment key from the
-variables Vercel sets. Stream writes go over the backend's stream socket
+flow route, `/.well-known/workflow/v1/flow`. `VercelWorld::new` reads the
+deployment, project, region, OIDC token and deployment key its `Config`
+leaves empty from the variables Vercel sets. Stream writes go over the backend's stream socket
 with the OIDC token, and through HTTP while it opens, when it fails, through
 Vercel's API proxy, or with `WORKFLOW_STREAMS_TRANSPORT=http`.
 A write whose connection drops, times out or is answered with a 5xx before
@@ -989,7 +1047,7 @@ send no write again.
 socket, except through the API proxy or with
 `WORKFLOW_EVENTS_TRANSPORT=http`; `runs.waitForTerminalStatus` holds the
 read on the backend; `runs.cancelMany` cancels up to 500 runs in one
-request. `Options::base_url` sets the app's base URL, `https://$VERCEL_URL`
+request. `Config::public_url` sets the app's public URL, `https://$VERCEL_URL`
 by default. The flow route's
 response to an orchestrator message names the steps it ran, at most ten, in
 `x-vercel-internal-workflow-step-ids`, as world-vercel's
@@ -999,7 +1057,7 @@ route with the handler
 from any framework, and add its `queue/v2beta` trigger to `vercel.json`:
 
 ```rust
-let world = workflow::worlds::vercel::VercelWorld::from_env();
+let world = workflow::worlds::vercel::VercelWorld::new(Default::default());
 let flow = workflow::worlds::vercel::flow(world.clone(), workflow::Registry::registered());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;
@@ -1074,7 +1132,7 @@ optional have defaults a World overrides when its backend does better:
 | `World::record_step_execution` | Nothing. Called before each step attempt runs, in the delivery's task. |
 | `World::start`, `World::close` | Nothing. |
 | `World::use_request` | Nothing. Called with a request's headers before a handler answers it. |
-| `World::base_url` | `https://$VERCEL_URL` on Vercel, otherwise `http://localhost:$PORT`, port 3000 when unset. |
+| `World::public_url` | `https://$VERCEL_URL` on Vercel, otherwise `http://localhost:$PORT`, port 3000 when unset. |
 
 The Local World waits for a run and has a live feed; Vercel's World reads
 many runs at once, waits on the backend, cancels many runs and has a live
@@ -1082,7 +1140,7 @@ feed; the Remote World forwards the run members its server lists. A World
 that overrides `get_many`, `cancel_many` or `subscribe` reports it in
 `World::features` (`get_many`, `cancel_many`, `events_feed`): a World
 Remote server lists only those, and callers such as `workflow::cancel_runs`
-choose by them. `base_url`
+choose by them. `public_url`
 is the app's absolute public URL, which webhook URLs are made under; `workflow::worlds::normalize_base_url` checks one a World is
 configured with.
 
@@ -1113,10 +1171,14 @@ run in another app executes its deliveries with a `RemoteExecutor`, which
 posts each one to that app's flow route:
 
 ```rust
+use workflow::worlds::local::{Config, LocalWorld};
 use workflow::worlds::remote::{self, RemoteExecutor, ServeOptions};
 
 let flow = "http://localhost:3000/.well-known/workflow/v1/flow";
-let world = workflow::worlds::local::LocalWorld::open_default(RemoteExecutor::new(flow, Some(token.clone())))?;
+let world = LocalWorld::open(Config {
+    executor: Some(Arc::new(RemoteExecutor::new(flow, Some(token.clone())))),
+    ..Config::default()
+})?;
 let options = ServeOptions {
     token: Some(token),
     ..ServeOptions::default()
@@ -1140,7 +1202,7 @@ it otherwise, so writers use plain calls.
 
 With the `remote` feature, `RemoteWorld::connect` takes a
 `workflow::rpc::Client`, which holds the server's URL, token, headers and
-HTTP client, and a `Config` with the app's deployment and base URL. The URL
+HTTP client, and a `Config` with the app's deployment and public URL. The URL
 ends with the path the server is nested under, and the token defaults to
 `WORKFLOW_REMOTE_TOKEN`. Connecting makes one request, which tells the World
 what the server's World supports:
@@ -1154,9 +1216,10 @@ let world = RemoteWorld::connect(client, Config::default()).await?;
 workflow::set_world(world.clone());
 ```
 
-`RemoteWorld::from_env()` reads the URL from `WORKFLOW_REMOTE_URL`, and
-`Config::from_env` reads `WORKFLOW_REMOTE_DEPLOYMENT_ID` and
-`WORKFLOW_REMOTE_BASE_URL`.
+`rpc::Client::new("")` takes the URL from `WORKFLOW_REMOTE_URL`, and a
+`Config` without a deployment ID takes `WORKFLOW_REMOTE_DEPLOYMENT_ID`. An
+app that executes sets `Config::public_url`, which its webhook URLs are made
+under: `remote::flow` and `remote::handler` panic without it.
 
 A member the server's World lacks falls back as it does on that World:
 without `runs.getMany` each run is read with `runs.get`, without

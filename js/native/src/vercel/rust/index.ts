@@ -230,7 +230,7 @@ use vercel_runtime::{Error, Request, ResponseBody, service_fn};
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
-    let world = workflow::worlds::vercel::VercelWorld::from_env();
+    let world = workflow::worlds::vercel::VercelWorld::new(Default::default());
     let handler = ${handler};
     vercel_runtime::run(service_fn(move |request: Request| {
         let handler = handler.clone();

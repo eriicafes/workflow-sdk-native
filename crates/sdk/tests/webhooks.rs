@@ -154,7 +154,7 @@ async fn webhooks_receive_requests_and_accept_them() {
     assert!(response.body().is_empty());
 
     let received = run.return_value().await.unwrap();
-    assert_eq!(received.url, webhook_url(&world.base_url(), &token));
+    assert_eq!(received.url, webhook_url(&world.public_url(), &token));
     assert!(received.url.ends_with(&format!("{WEBHOOK_PATH}{token}")));
     assert_eq!(received.method, "POST");
     assert_eq!(

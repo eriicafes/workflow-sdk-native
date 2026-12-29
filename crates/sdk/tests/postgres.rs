@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use sqlx::Row;
 use workflow::worlds::postgres::{
-    Config, EncryptionKeyEntry, EncryptionKeyFn, KeyFrom, PostgresWorld, RootKey, derive_run_key,
+    self, Config, EncryptionKeyEntry, EncryptionKeyFn, KeyFrom, PostgresWorld, RootKey,
+    derive_run_key,
 };
 use workflow::worlds::{
     AnalyticsAttributesListInput, AnalyticsEventsGetManyInput, AnalyticsEventsListInput,
@@ -100,10 +101,13 @@ async fn runs_are_delivered_by_graphile_worker() {
     let Some(config) = config("delivered") else {
         return;
     };
-    let schema = config.schema.clone();
-    let world = PostgresWorld::open(config, Registry::registered())
-        .await
-        .unwrap();
+    let schema = config.schema.clone().unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .await
+    .unwrap();
     let run = workflow::start_on(&world, greet, "ada".to_owned())
         .await
         .unwrap();
@@ -155,9 +159,12 @@ async fn a_step_raced_against_a_sleep_runs_once() {
     let Some(config) = config("raced") else {
         return;
     };
-    let world = PostgresWorld::open(config, Registry::registered())
-        .await
-        .unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .await
+    .unwrap();
     let run = workflow::start_on(&world, races_a_step, 7).await.unwrap();
     assert_eq!(timeout(run.return_value()).await.unwrap(), 7);
     assert_eq!(SLOW_CALLS.load(Ordering::SeqCst), 1);
@@ -169,14 +176,12 @@ async fn messages_are_jobs_in_world_postgres_shape() {
     let Some(config) = config("shape") else {
         return;
     };
-    let graphile = config.graphile_schema.clone();
-    let world = PostgresWorld::open(
-        Config {
-            skip_workers: true,
-            ..config
-        },
-        Registry::registered(),
-    )
+    let graphile = config.graphile_schema.clone().unwrap();
+    let world = PostgresWorld::open(Config {
+        skip_workers: true,
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
     .await
     .unwrap();
     let run = workflow::start_on(&world, greet, "bo".to_owned())
@@ -219,7 +224,12 @@ async fn failed_deliveries_and_steps_are_retried() {
     };
     let executor = FailFirst::new();
     let attempts = executor.attempts.clone();
-    let world = PostgresWorld::open(config, executor).await.unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(executor)),
+        ..config
+    })
+    .await
+    .unwrap();
     let run = workflow::start_on(&world, retried, "cy".to_owned())
         .await
         .unwrap();
@@ -240,7 +250,12 @@ async fn delayed_messages_wait_until_due() {
         return;
     };
     let (executor, mut delivered) = Recorder::new();
-    let world = PostgresWorld::open(config, executor).await.unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(executor)),
+        ..config
+    })
+    .await
+    .unwrap();
     let sent = Instant::now();
     for (key, delay) in [("now", 0.0), ("later", 1.5)] {
         world
@@ -273,12 +288,18 @@ async fn two_workers_share_the_runs_and_their_locks() {
     let Some(config) = config("shared") else {
         return;
     };
-    let one = PostgresWorld::open(config.clone(), Registry::registered())
-        .await
-        .unwrap();
-    let two = PostgresWorld::open(config, Registry::registered())
-        .await
-        .unwrap();
+    let one = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config.clone()
+    })
+    .await
+    .unwrap();
+    let two = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .await
+    .unwrap();
     let mut runs = Vec::new();
     for i in 0..6 {
         let world = if i % 2 == 0 { &one } else { &two };
@@ -322,9 +343,12 @@ async fn rate_limits_refuse_calls_past_their_longest_wait() {
     let Some(config) = config("rates") else {
         return;
     };
-    let world = PostgresWorld::open(config, Registry::registered())
-        .await
-        .unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .await
+    .unwrap();
     let run = workflow::start_on(&world, limited, 3).await.unwrap();
     assert_eq!(timeout(run.return_value()).await.unwrap(), 1);
     world.close().await;
@@ -335,14 +359,12 @@ async fn opening_queues_runs_that_have_not_ended() {
     let Some(config) = config("recovered") else {
         return;
     };
-    let graphile = config.graphile_schema.clone();
-    let idle = PostgresWorld::open(
-        Config {
-            skip_workers: true,
-            ..config.clone()
-        },
-        Registry::registered(),
-    )
+    let graphile = config.graphile_schema.clone().unwrap();
+    let idle = PostgresWorld::open(Config {
+        skip_workers: true,
+        executor: Some(Arc::new(Registry::registered())),
+        ..config.clone()
+    })
     .await
     .unwrap();
     let run = workflow::start_on(&idle, greet, "di".to_owned())
@@ -356,9 +378,12 @@ async fn opening_queues_runs_that_have_not_ended() {
     .await
     .unwrap();
 
-    let world = PostgresWorld::open(config, Registry::registered())
-        .await
-        .unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .await
+    .unwrap();
     let run = workflow::with_world(world.clone(), async {
         workflow::get_run::<String>(run.run_id())
     })
@@ -373,14 +398,12 @@ async fn the_sweep_deletes_the_data_of_ended_runs() {
     let Some(config) = config("swept") else {
         return;
     };
-    let schema = config.schema.clone();
-    let world = PostgresWorld::open(
-        Config {
-            data_retention: Some(Duration::from_millis(1)),
-            ..config
-        },
-        Registry::registered(),
-    )
+    let schema = config.schema.clone().unwrap();
+    let world = PostgresWorld::open(Config {
+        data_retention: Some(Duration::from_millis(1)),
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
     .await
     .unwrap();
     let run = workflow::start_on(&world, greet, "ed".to_owned())
@@ -442,20 +465,18 @@ async fn runs_are_encrypted_with_keys_from_the_key_list() {
     let Some(config) = config("encrypted") else {
         return;
     };
-    let schema = config.schema.clone();
+    let schema = config.schema.clone().unwrap();
     let key = test_root_key();
     let keys = vec![EncryptionKeyEntry {
         id: "k1".into(),
         from: KeyFrom::Millis(0.0),
         key: Some(RootKey::Base64(key.clone())),
     }];
-    let world = PostgresWorld::open(
-        Config {
-            encryption_keys: Some(keys.clone()),
-            ..config.clone()
-        },
-        Registry::registered(),
-    )
+    let world = PostgresWorld::open(Config {
+        encryption_keys: Some(keys.clone()),
+        executor: Some(Arc::new(Registry::registered())),
+        ..config.clone()
+    })
     .await
     .unwrap();
     let run = workflow::start_on(&world, greet, "eve".to_owned())
@@ -489,20 +510,18 @@ async fn runs_are_encrypted_with_keys_from_the_key_list() {
 
     // A rotation: a newer entry applies to runs created from its time,
     // and runs before it keep the older key.
-    let rotated = PostgresWorld::open(
-        Config {
-            encryption_keys: Some(vec![
-                EncryptionKeyEntry {
-                    id: "k2".into(),
-                    from: KeyFrom::Millis(now_millis() as f64),
-                    key: Some(RootKey::Base64(test_root_key())),
-                },
-                keys[0].clone(),
-            ]),
-            ..config.clone()
-        },
-        Registry::registered(),
-    )
+    let rotated = PostgresWorld::open(Config {
+        encryption_keys: Some(vec![
+            EncryptionKeyEntry {
+                id: "k2".into(),
+                from: KeyFrom::Millis(now_millis() as f64),
+                key: Some(RootKey::Base64(test_root_key())),
+            },
+            keys[0].clone(),
+        ]),
+        executor: Some(Arc::new(Registry::registered())),
+        ..config.clone()
+    })
     .await
     .unwrap();
     let old = workflow::with_world(rotated.clone(), async {
@@ -523,14 +542,12 @@ async fn runs_are_encrypted_with_keys_from_the_key_list() {
     rotated.close().await;
 
     // Without the key, the run's payloads can't be read.
-    let keyless = PostgresWorld::open(
-        Config {
-            skip_workers: true,
-            encryption_keys: Some(Vec::new()),
-            ..config
-        },
-        Registry::registered(),
-    )
+    let keyless = PostgresWorld::open(Config {
+        skip_workers: true,
+        encryption_keys: Some(Vec::new()),
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
     .await
     .unwrap();
     let error = workflow::with_world(keyless.clone(), async {
@@ -553,14 +570,12 @@ async fn runs_are_stored_unencrypted_without_keys() {
     let Some(config) = config("plain") else {
         return;
     };
-    let schema = config.schema.clone();
-    let world = PostgresWorld::open(
-        Config {
-            encryption_keys: Some(Vec::new()),
-            ..config
-        },
-        Registry::registered(),
-    )
+    let schema = config.schema.clone().unwrap();
+    let world = PostgresWorld::open(Config {
+        encryption_keys: Some(Vec::new()),
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
     .await
     .unwrap();
     let run = workflow::start_on(&world, greet, "max".to_owned())
@@ -579,19 +594,17 @@ async fn a_key_function_resolves_run_keys() {
     let Some(config) = config("key_fn") else {
         return;
     };
-    let schema = config.schema.clone();
+    let schema = config.schema.clone().unwrap();
     let calls = Arc::new(AtomicU32::new(0));
     let counted = calls.clone();
-    let world = PostgresWorld::open(
-        Config {
-            get_encryption_key_for_run: Some(EncryptionKeyFn::new(move |_run, _deployment| {
-                counted.fetch_add(1, Ordering::Relaxed);
-                async { Ok(Some([9u8; 32])) }
-            })),
-            ..config.clone()
-        },
-        Registry::registered(),
-    )
+    let world = PostgresWorld::open(Config {
+        get_encryption_key_for_run: Some(EncryptionKeyFn::new(move |_run, _deployment| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            async { Ok(Some([9u8; 32])) }
+        })),
+        executor: Some(Arc::new(Registry::registered())),
+        ..config.clone()
+    })
     .await
     .unwrap();
     let run = workflow::start_on(&world, greet, "fn".to_owned())
@@ -605,14 +618,12 @@ async fn a_key_function_resolves_run_keys() {
     );
     world.close().await;
     // A function and a key list together are refused.
-    let both = PostgresWorld::open(
-        Config {
-            encryption_keys: Some(Vec::new()),
-            get_encryption_key_for_run: Some(EncryptionKeyFn::new(|_, _| async { Ok(None) })),
-            ..config
-        },
-        Registry::registered(),
-    )
+    let both = PostgresWorld::open(Config {
+        encryption_keys: Some(Vec::new()),
+        get_encryption_key_for_run: Some(EncryptionKeyFn::new(|_, _| async { Ok(None) })),
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
     .await
     .err()
     .expect("refused");
@@ -624,15 +635,13 @@ async fn deployments_have_their_own_tasks_and_route_pinned_messages() {
     let Some(config) = config("deployments") else {
         return;
     };
-    let graphile = config.graphile_schema.clone();
-    let world = PostgresWorld::open(
-        Config {
-            skip_workers: true,
-            deployment_id: Some("v1".into()),
-            ..config
-        },
-        Registry::registered(),
-    )
+    let graphile = config.graphile_schema.clone().unwrap();
+    let world = PostgresWorld::open(Config {
+        skip_workers: true,
+        deployment_id: Some("v1".into()),
+        executor: Some(Arc::new(Registry::registered())),
+        ..config.clone()
+    })
     .await
     .unwrap();
     assert!(world.capabilities().deployment_affinity);
@@ -670,14 +679,12 @@ async fn deployments_have_their_own_tasks_and_route_pinned_messages() {
         ]
     );
     // A deployment whose prefix would pass Graphile's limit is refused.
-    let long = PostgresWorld::open(
-        Config {
-            deployment_id: Some("d".repeat(80)),
-            skip_workers: true,
-            ..world.config().clone()
-        },
-        Registry::registered(),
-    )
+    let long = PostgresWorld::open(Config {
+        deployment_id: Some("d".repeat(80)),
+        skip_workers: true,
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
     .await
     .err()
     .expect("refused");
@@ -690,10 +697,13 @@ async fn analytics_reads_runs_steps_events_and_waits() {
     let Some(config) = config("analytics") else {
         return;
     };
-    let schema = config.schema.clone();
-    let world = PostgresWorld::open(config, Registry::registered())
-        .await
-        .unwrap();
+    let schema = config.schema.clone().unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .await
+    .unwrap();
     assert!(world.features().analytics);
     let run = workflow::start_on(&world, greet, "an".to_owned())
         .await
@@ -893,9 +903,12 @@ async fn runs_are_read_together_and_waited_on() {
     let Some(config) = config("waited") else {
         return;
     };
-    let world = PostgresWorld::open(config, Registry::registered())
-        .await
-        .unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .await
+    .unwrap();
     let missing = world
         .hooks()
         .get_by_token(HooksGetByTokenInput {
@@ -943,9 +956,12 @@ async fn a_live_feed_delivers_a_runs_events_in_order() {
     let Some(config) = config("feed") else {
         return;
     };
-    let world = PostgresWorld::open(config, Registry::registered())
-        .await
-        .unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .await
+    .unwrap();
     let run = workflow::start_on(&world, greet, "fe".to_owned())
         .await
         .unwrap();
@@ -975,15 +991,13 @@ async fn a_world_without_workers_starts_none_and_recovers_nothing() {
     let Some(config) = config("idle") else {
         return;
     };
-    let schema = config.schema.clone();
-    let graphile = config.graphile_schema.clone();
-    let idle = PostgresWorld::open(
-        Config {
-            skip_workers: true,
-            ..config.clone()
-        },
-        Registry::registered(),
-    )
+    let schema = config.schema.clone().unwrap();
+    let graphile = config.graphile_schema.clone().unwrap();
+    let idle = PostgresWorld::open(Config {
+        skip_workers: true,
+        executor: Some(Arc::new(Registry::registered())),
+        ..config.clone()
+    })
     .await
     .unwrap();
     assert!(idle.worker_ids().await.is_empty());
@@ -1009,7 +1023,6 @@ async fn a_world_without_workers_starts_none_and_recovers_nothing() {
     .execute(idle.pool())
     .await
     .unwrap();
-    idle.start().await.unwrap();
     let jobs = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM {graphile}._private_jobs"
     )))
@@ -1020,14 +1033,12 @@ async fn a_world_without_workers_starts_none_and_recovers_nothing() {
     assert_eq!(jobs, 0, "a process without workers recovers nothing");
 
     // A run of another job prefix is not recovered by this one.
-    let other = PostgresWorld::open(
-        Config {
-            skip_workers: true,
-            job_prefix: "other_".into(),
-            ..config.clone()
-        },
-        Registry::registered(),
-    )
+    let other = PostgresWorld::open(Config {
+        skip_workers: true,
+        job_prefix: Some("other_".into()),
+        executor: Some(Arc::new(Registry::registered())),
+        ..config.clone()
+    })
     .await
     .unwrap();
     let foreign = workflow::start_on(&other, greet, "fo".to_owned())
@@ -1040,9 +1051,12 @@ async fn a_world_without_workers_starts_none_and_recovers_nothing() {
     .await
     .unwrap();
 
-    let world = PostgresWorld::open(config, Registry::registered())
-        .await
-        .unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .await
+    .unwrap();
     assert_eq!(world.worker_ids().await.len(), 8);
     let run = workflow::with_world(world.clone(), async {
         workflow::get_run::<String>(run.run_id())
@@ -1076,14 +1090,12 @@ async fn runs_are_recovered_onto_their_recorded_namespace() {
     let Some(config) = config("namespaced") else {
         return;
     };
-    let graphile = config.graphile_schema.clone();
-    let idle = PostgresWorld::open(
-        Config {
-            skip_workers: true,
-            ..config.clone()
-        },
-        Registry::registered(),
-    )
+    let graphile = config.graphile_schema.clone().unwrap();
+    let idle = PostgresWorld::open(Config {
+        skip_workers: true,
+        executor: Some(Arc::new(Registry::registered())),
+        ..config.clone()
+    })
     .await
     .unwrap();
     let run = workflow::with_world(idle.clone(), async {
@@ -1100,7 +1112,12 @@ async fn runs_are_recovered_onto_their_recorded_namespace() {
     // Recovery queues the run's wake on the namespace it recorded, and
     // stamps the job with that queue prefix.
     let (executor, mut delivered) = Recorder::new();
-    let world = PostgresWorld::open(config, executor).await.unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(executor)),
+        ..config
+    })
+    .await
+    .unwrap();
     let (run_id, _, meta) = timeout(delivered.recv()).await.unwrap();
     assert_eq!(run_id, run.run_id());
     assert!(
@@ -1117,14 +1134,15 @@ async fn a_run_with_an_invalid_row_is_left_out_of_recovery() {
     let Some(config) = config("invalid") else {
         return;
     };
-    let (schema, graphile) = (config.schema.clone(), config.graphile_schema.clone());
-    let idle = PostgresWorld::open(
-        Config {
-            skip_workers: true,
-            ..config.clone()
-        },
-        Registry::registered(),
-    )
+    let (schema, graphile) = (
+        config.schema.clone().unwrap(),
+        config.graphile_schema.clone().unwrap(),
+    );
+    let idle = PostgresWorld::open(Config {
+        skip_workers: true,
+        executor: Some(Arc::new(Registry::registered())),
+        ..config.clone()
+    })
     .await
     .unwrap();
     let invalid = workflow::start_on(&idle, greet, "in".to_owned())
@@ -1142,7 +1160,12 @@ async fn a_run_with_an_invalid_row_is_left_out_of_recovery() {
     .await
     .unwrap();
     let (executor, mut delivered) = Recorder::new();
-    let world = PostgresWorld::open(config, executor).await.unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(executor)),
+        ..config
+    })
+    .await
+    .unwrap();
     let (run_id, _, _) = timeout(delivered.recv()).await.unwrap();
     assert_eq!(run_id, valid.run_id());
     world.close().await;
@@ -1154,15 +1177,13 @@ async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
     let Some(config) = config("parked") else {
         return;
     };
-    let schema = config.schema.clone();
-    let graphile = config.graphile_schema.clone();
-    let idle = PostgresWorld::open(
-        Config {
-            skip_workers: true,
-            ..config.clone()
-        },
-        Registry::registered(),
-    )
+    let schema = config.schema.clone().unwrap();
+    let graphile = config.graphile_schema.clone().unwrap();
+    let idle = PostgresWorld::open(Config {
+        skip_workers: true,
+        executor: Some(Arc::new(Registry::registered())),
+        ..config.clone()
+    })
     .await
     .unwrap();
     let parked = workflow::start_on(&idle, greet, "pa".to_owned())
@@ -1207,7 +1228,12 @@ async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
     .unwrap();
 
     let (executor, mut delivered) = Recorder::new();
-    let world = PostgresWorld::open(config, executor).await.unwrap();
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(executor)),
+        ..config
+    })
+    .await
+    .unwrap();
     let (run_id, _, _) = timeout(delivered.recv()).await.unwrap();
     assert_eq!(run_id, delivering.run_id());
     let keys: Vec<String> = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
@@ -1233,104 +1259,152 @@ async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn messages_are_posted_to_the_flow_route_over_http() {
-    let Some(config) = config("http") else {
+async fn a_world_with_a_base_url_posts_to_the_flow_route_once_it_listens() {
+    let Some(config) = config("flow_route") else {
         return;
     };
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let server = tokio::spawn(async move {
-        loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                return;
-            };
-            let sender = sender.clone();
-            tokio::spawn(async move {
-                use tokio::io::{AsyncReadExt, AsyncWriteExt};
-                let mut request = Vec::new();
-                let mut buffer = [0u8; 4096];
-                loop {
-                    let Ok(read) = socket.read(&mut buffer).await else {
-                        return;
-                    };
-                    if read == 0 {
-                        return;
-                    }
-                    request.extend_from_slice(&buffer[..read]);
-                    let text = String::from_utf8_lossy(&request).to_string();
-                    if let Some(end) = text.find("\r\n\r\n") {
-                        let length = text[..end]
-                            .lines()
-                            .find_map(|line| {
-                                let (name, value) = line.split_once(':')?;
-                                name.eq_ignore_ascii_case("content-length")
-                                    .then(|| value.trim().parse::<usize>().ok())?
-                            })
-                            .unwrap_or(0);
-                        if request.len() >= end + 4 + length {
-                            let _ = sender.send(text);
-                            let _ = socket
-                                .write_all(
-                                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
-                                )
-                                .await;
-                            return;
-                        }
-                    }
-                }
-            });
-        }
-    });
-    let world = PostgresWorld::open(
-        Config {
-            base_url: Some(base.clone()),
-            deliver_over_http: true,
-            routes: [("__app_wkf_workflow_".to_owned(), "/app-flow".to_owned())].into(),
-            ..config
-        },
-        Registry::registered(),
-    )
+    let address = free_address().await;
+    let world = PostgresWorld::open(Config {
+        base_url: Some(format!("http://{address}/app/")),
+        public_url: Some("https://app.example.com/".into()),
+        ..config
+    })
     .await
     .unwrap();
-    assert_eq!(world.base_url(), base);
-    for queue_name in ["__wkf_workflow_greet", "__app_wkf_workflow_greet"] {
-        world
-            .queue(QueueInput {
-                queue_name: queue_name.into(),
-                message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
-                    run_id: RunId("wrun_http".into()),
-                    ..WorkflowInvokePayload::default()
-                })),
-                opts: QueueOptions::default(),
-            })
-            .await
-            .unwrap();
-    }
-    let mut requests = vec![
-        timeout(received.recv()).await.unwrap(),
-        timeout(received.recv()).await.unwrap(),
-    ];
-    requests.sort();
-    let flow = requests
-        .iter()
-        .find(|request| request.starts_with("POST /.well-known/workflow/v1/flow "))
-        .expect("the flow route");
-    assert!(
-        flow.contains("x-vqs-queue-name: __wkf_workflow_greet"),
-        "{flow}"
+    assert_eq!(world.public_url(), "https://app.example.com");
+    let run = workflow::start_on(&world, greet, "ada".to_owned())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(world.worker_ids().await.is_empty());
+
+    let app = axum::Router::new().nest(
+        "/app",
+        postgres::handler(world.clone(), Registry::registered()),
     );
-    assert!(flow.contains("x-vqs-message-attempt: 1"), "{flow}");
-    assert!(flow.contains("x-vqs-message-id: msg_"), "{flow}");
-    assert!(flow.contains("wrun_http"), "{flow}");
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.starts_with("POST /app-flow ")),
-        "{requests:?}"
-    );
+    let listener = tokio::net::TcpListener::bind(address).await.unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    assert_eq!(timeout(run.return_value()).await.unwrap(), "HELLO ADA!");
+    assert_eq!(world.worker_ids().await.len(), 8);
     world.close().await;
     server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn close_ends_the_wait_for_the_flow_route() {
+    let Some(config) = config("unreachable") else {
+        return;
+    };
+    let world = PostgresWorld::open(Config {
+        base_url: Some(format!("http://{}", free_address().await)),
+        ..config
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), world.close())
+        .await
+        .expect("close doesn't wait for the app");
+    assert!(world.worker_ids().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_executor_is_used_before_a_base_url() {
+    let Some(config) = config("executor_first") else {
+        return;
+    };
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        base_url: Some(format!("http://{}", free_address().await)),
+        ..config
+    })
+    .await
+    .unwrap();
+    assert_eq!(world.worker_ids().await.len(), 8);
+    let run = workflow::start_on(&world, greet, "bo".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(timeout(run.return_value()).await.unwrap(), "HELLO BO!");
+    world.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_world_without_workers_leaves_its_jobs_to_another() {
+    let Some(config) = config("workerless") else {
+        return;
+    };
+    let skipping = PostgresWorld::open(Config {
+        skip_workers: true,
+        executor: Some(Arc::new(Registry::registered())),
+        base_url: Some(format!("http://{}", free_address().await)),
+        ..config.clone()
+    })
+    .await
+    .unwrap();
+    let undelivered = PostgresWorld::open(config.clone()).await.unwrap();
+    let mut runs = Vec::new();
+    for world in [&skipping, &undelivered] {
+        assert!(world.worker_ids().await.is_empty());
+        runs.push(
+            workflow::start_on(world, greet, "cy".to_owned())
+                .await
+                .unwrap(),
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for run in &runs {
+        assert_eq!(run.status().await.unwrap(), WorkflowRunStatus::Pending);
+    }
+    let world = PostgresWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .await
+    .unwrap();
+    for run in runs {
+        assert_eq!(timeout(run.return_value()).await.unwrap(), "HELLO CY!");
+    }
+    for world in [skipping, undelivered, world] {
+        world.close().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_flow_route_serves_only_deliveries_with_the_databases_queue_key() {
+    let Some(config) = config("queue_key") else {
+        return;
+    };
+    let schema = config.schema.clone().unwrap();
+    let one = PostgresWorld::open(config.clone()).await.unwrap();
+    let key: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT value FROM {schema}.workflow_settings WHERE name = 'queue_auth_key'"
+    )))
+    .fetch_one(one.pool())
+    .await
+    .unwrap();
+    assert_eq!(key.len(), 43);
+    let two = PostgresWorld::open(config).await.unwrap();
+    for world in [one, two] {
+        let (recorder, mut delivered) = Recorder::new();
+        let flow = postgres::flow(world.clone(), recorder);
+        for (presented, status) in [("", 401), (&*"a".repeat(43), 401), (&*key, 200)] {
+            let request = http::Request::post("/.well-known/workflow/v1/flow")
+                .header("x-vqs-queue-name", "__wkf_workflow_greet")
+                .header("x-vqs-message-id", "msg_1")
+                .header("x-workflow-auth", presented)
+                .body(bytes::Bytes::from_static(br#"{"runId":"wrun_1"}"#))
+                .unwrap();
+            assert_eq!(flow.handle(request).await.status(), status, "{presented:?}");
+        }
+        assert_eq!(delivered.recv().await.unwrap().0, "wrun_1");
+        assert!(delivered.try_recv().is_err());
+        world.close().await;
+    }
+}
+
+/// An address of this machine nothing listens at.
+async fn free_address() -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    listener.local_addr().unwrap()
 }
 
 /// A configuration on the database `DATABASE_URL` names, in schemas no
@@ -1350,13 +1424,13 @@ fn config(name: &str) -> Option<Config> {
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
     Some(Config {
-        connection_string: url,
-        max_pool_size: 10,
-        schema: format!("wt_{id}"),
-        graphile_schema: format!("gw_{id}"),
-        queue_concurrency: 8,
-        poll_interval: Duration::from_millis(100),
-        shutdown_grace: Duration::from_millis(500),
+        connection_string: Some(url),
+        max_pool_size: Some(10),
+        schema: Some(format!("wt_{id}")),
+        graphile_schema: Some(format!("gw_{id}")),
+        queue_concurrency: Some(8),
+        poll_interval: Some(Duration::from_millis(100)),
+        shutdown_grace: Some(Duration::from_millis(500)),
         ..Config::default()
     })
 }

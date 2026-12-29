@@ -10,10 +10,10 @@
 //!
 //! Its queue is Graphile Worker's: each message is a job of the task
 //! `<jobPrefix>flows`, or `<jobPrefix><deploymentId>_flows` with a
-//! [`Config::deployment_id`], as world-postgres names them (see
-//! [`Config::flows_task`]), which the World's worker delivers to its
-//! executor, or posts to the app's flow route with
-//! [`Config::deliver_over_http`]. Graphile Worker for Rust names a worker's
+//! [`Config::deployment_id`], as world-postgres names them, which the World's
+//! worker executes in this process with [`Config::executor`], or posts to the
+//! app's flow route under [`Config::base_url`], which [`flow()`] serves.
+//! Graphile Worker for Rust names a worker's
 //! tasks at compile time, so the worker claims and completes jobs with the
 //! crate's queries instead, under the names the configuration makes. With
 //! a deployment, each deployment's workers take only its runs' jobs, a
@@ -21,7 +21,7 @@
 //! and the World declares deployment affinity.
 //!
 //! Opening the World migrates its tables and Graphile Worker's and starts
-//! it: starts the worker unless [`Config::skip_workers`], and queues again
+//! it: starts the worker, unless [`PostgresWorld::open`] says otherwise, and queues again
 //! the runs of its job prefix that have not ended, keyed by run, as
 //! world-postgres's `start` does, except those parked on a hook or a wait
 //! with nothing due and no delivery running. A spec 9 run's orchestrator
@@ -45,9 +45,10 @@
 //! metadata read from its tables.
 //!
 //! ```ignore
-//! let world = workflow::worlds::postgres::PostgresWorld::open_default(
-//!     workflow::Registry::registered(),
-//! )
+//! let world = postgres::PostgresWorld::open(postgres::Config {
+//!     executor: Some(Arc::new(workflow::Registry::registered())),
+//!     ..postgres::Config::default()
+//! })
 //! .await?;
 //! workflow::set_world(world.clone());
 //! // ...
@@ -67,6 +68,7 @@ mod encryption_keys;
 mod events_feed;
 mod handler;
 mod leases;
+mod loopback;
 mod notify;
 mod queue;
 mod retention;
@@ -94,9 +96,12 @@ pub use self::encryption_keys::{
     ENCRYPTION_KEYS_ENV, EncryptionKeyEntry, EncryptionKeyFn, KeyFrom, KeyList, RootKey,
     derive_run_key, parse_encryption_keys_env,
 };
-pub use self::handler::webhook;
+#[cfg(feature = "server")]
+pub use self::handler::handler;
+pub use self::handler::{flow, webhook};
 pub use self::queue::{
     COMPLETED_IDEMPOTENCY_CACHE_LIMIT, FLOWS_TASK, MAX_COALESCED_RERUNS, MAX_JOB_ATTEMPTS,
     RETENTION_SWEEP_TASK,
 };
 pub use self::world::PostgresWorld;
+pub use crate::worlds::flow_route::FlowHandler;

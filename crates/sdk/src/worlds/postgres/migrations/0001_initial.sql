@@ -180,3 +180,9 @@ CREATE TABLE workflow.workflow_stream_writers (
 	PRIMARY KEY (stream_id, writer_id)
 );
 CREATE INDEX workflow_stream_writers_run_id_index ON workflow.workflow_stream_writers (run_id);
+
+-- Values the World keeps once per database, such as the app's queue key.
+CREATE TABLE workflow.workflow_settings (
+	name varchar PRIMARY KEY,
+	value text NOT NULL
+);

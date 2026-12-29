@@ -13,6 +13,10 @@ use crate::worlds::World;
 
 pub use crate::webhook::WEBHOOK_PATH;
 
+/// The path, under an app's base URL, of the Workflow SDK's flow route, which
+/// a World's `flow` handles.
+pub const FLOW_PATH: &str = "/.well-known/workflow/v1/flow";
+
 /// The largest webhook request body, which a framework should read at
 /// most.
 pub const MAX_WEBHOOK_BODY: usize = webhook::MAX_BODY;

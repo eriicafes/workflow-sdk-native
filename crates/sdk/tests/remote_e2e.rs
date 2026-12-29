@@ -163,10 +163,14 @@ async fn deliveries_reach_the_deployment_a_run_is_pinned_to() {
     let flow_url = move |deployment: &str| Ok(format!("{origin}/{deployment}/flow"));
     let config = LocalConfig {
         deployment_affinity: true,
-        ..LocalConfig::new(data_dir("affinity"))
+        data_dir: Some(data_dir("affinity")),
+        ..LocalConfig::default()
     };
-    let served =
-        LocalWorld::open_with(config, RemoteExecutor::new(flow_url, Some(TOKEN.into()))).unwrap();
+    let served = LocalWorld::open(LocalConfig {
+        executor: Some(Arc::new(RemoteExecutor::new(flow_url, Some(TOKEN.into())))),
+        ..config
+    })
+    .unwrap();
     serve(server, served.clone());
 
     // The app's deployment dpl_a serves its flow route under /dpl_a.
@@ -206,7 +210,7 @@ async fn connect(base: &str, deployment_id: Option<&str>) -> RemoteWorld {
     let client = rpc::Client::new(base).token(TOKEN);
     let config = Config {
         deployment_id: deployment_id.map(str::to_owned),
-        ..Config::default()
+        public_url: Some("https://app.example.com".into()),
     };
     RemoteWorld::connect(client, config).await.unwrap()
 }

@@ -7,15 +7,15 @@
 //! framework, while the rest of the app uses the same World as its client:
 //!
 //! ```ignore
-//! let world = workflow::worlds::vercel::VercelWorld::from_env();
-//! let flow = workflow::worlds::vercel::flow(world.clone(), workflow::Registry::registered());
+//! let world = vercel::VercelWorld::new(vercel::Config::default());
+//! let flow = vercel::flow(world.clone(), workflow::Registry::registered());
 //! // In the flow route's function, with the request as `http::Request<Bytes>`:
 //! let response = flow.handle(request).await;
 //! ```
 //!
-//! Inside a Vercel deployment, [`Config::from_env`] reads everything from
+//! Inside a Vercel deployment, the default [`Config`] reads everything from
 //! the variables Vercel sets. Outside one, a client names a Vercel token
-//! and its project in [`Config`].
+//! and its project in it.
 //!
 //! Its client calls go to the same API, analytics included. A read of a
 //! stream's chunks answers at once, without waiting for a chunk.

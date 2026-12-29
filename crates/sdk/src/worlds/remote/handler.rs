@@ -10,13 +10,6 @@ use crate::handlers::WebhookHandler;
 use crate::wire::delivery::{self, has_bearer};
 use crate::worlds::{BoundExecutor, BoxFuture, Executor, Runtime};
 
-/// The path, under an app's base URL, of the Workflow SDK's flow route.
-pub const FLOW_PATH: &str = "/.well-known/workflow/v1/flow";
-
-/// The largest delivery body [`handler`] reads.
-#[cfg(feature = "server")]
-const MAX_DELIVERY_BODY: usize = 8 << 20;
-
 /// Decides whether a request to the flow route comes from the server.
 pub type Authorize =
     Arc<dyn for<'a> Fn(&'a http::Request<Bytes>) -> BoxFuture<'a, bool> + Send + Sync>;
@@ -29,7 +22,16 @@ pub type Authorize =
 /// A request with a `__health` query parameter is answered as the Workflow
 /// SDK's `withHealthCheck` answers, with the server World's spec version,
 /// whoever sends it.
+///
+/// # Panics
+///
+/// When the World has no [`Config::public_url`](super::Config::public_url),
+/// which the URLs of its runs' webhooks are made under.
 pub fn flow(world: RemoteWorld, executor: impl Executor) -> FlowHandler {
+    assert!(
+        world.has_public_url(),
+        "remote::Config::public_url is required to execute workflows"
+    );
     FlowHandler {
         token: world.token().map(str::to_owned),
         spec_version: world.spec_version(),
@@ -45,24 +47,21 @@ pub fn webhook(world: RemoteWorld) -> WebhookHandler {
     WebhookHandler::new(world)
 }
 
-/// Returns the app's workflow routes: [`flow()`] at [`FLOW_PATH`] and
-/// [`webhook()`] at [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`.
-/// Merge them at the root of the app's base URL.
+/// Returns the app's workflow routes: [`flow()`] at
+/// [`FLOW_PATH`](crate::handlers::FLOW_PATH) and [`webhook()`] at
+/// [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`. Merge them at the
+/// root of the app's base URL.
+///
+/// # Panics
+///
+/// As [`flow()`] does.
 #[cfg(feature = "server")]
 pub fn handler(world: RemoteWorld, executor: impl Executor) -> axum::Router {
-    use axum::body::Body;
-    use axum::extract::{Request, State};
-
-    async fn flow(State(flow): State<FlowHandler>, request: Request) -> http::Response<Body> {
-        match crate::server::buffer(request, MAX_DELIVERY_BODY).await {
-            Ok(request) => flow.handle(request).await.map(Body::from),
-            Err(response) => response,
-        }
-    }
-    axum::Router::new()
-        .route(FLOW_PATH, axum::routing::any(flow))
-        .with_state(self::flow(world.clone(), executor))
-        .merge(crate::server::webhooks(world))
+    let flow = flow(world.clone(), executor);
+    crate::server::app(world, move |request| {
+        let flow = flow.clone();
+        async move { flow.handle(request).await }
+    })
 }
 
 /// The app's flow route, which [`flow()`] returns.
@@ -91,29 +90,18 @@ impl FlowHandler {
         if let Some(response) = crate::health::answer(&request, self.spec_version) {
             return response;
         }
-        if request.method() != http::Method::POST {
-            return refuse(405, "method not allowed");
+        if request.method() == http::Method::POST {
+            let authorized = match &self.authorize {
+                Some(authorize) => authorize(&request).await,
+                None => self
+                    .token
+                    .as_deref()
+                    .is_some_and(|token| has_bearer(request.headers(), token)),
+            };
+            if !authorized {
+                return delivery::respond(401, &serde_json::json!({ "error": "unauthorized" }));
+            }
         }
-        let authorized = match &self.authorize {
-            Some(authorize) => authorize(&request).await,
-            None => self
-                .token
-                .as_deref()
-                .is_some_and(|token| has_bearer(request.headers(), token)),
-        };
-        if !authorized {
-            return refuse(401, "unauthorized");
-        }
-        let flow = match delivery::read_delivery(&queue_prefix(), &request) {
-            Ok(flow) => flow,
-            Err((status, error)) => return refuse(status, &error),
-        };
-        let result = delivery::run_delivery(&self.executor, flow).await;
-        let (status, body) = delivery::outcome_response(&result);
-        delivery::respond(status, &body)
+        delivery::serve(&self.executor, &queue_prefix(), &request).await
     }
-}
-
-fn refuse(status: u16, error: &str) -> http::Response<Bytes> {
-    delivery::respond(status, &serde_json::json!({ "error": error }))
 }

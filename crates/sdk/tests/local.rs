@@ -4,9 +4,10 @@
 #![cfg(not(feature = "client"))]
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
-use workflow::worlds::local::LocalWorld;
+use workflow::worlds::local::{Config, LocalWorld};
 use workflow::worlds::{BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime};
 use workflow::{Registry, WorkflowRunStatus, step, workflow};
 
@@ -25,7 +26,12 @@ async fn greet(name: String) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_are_stored_in_the_data_directory() {
     let dir = data_dir("stored");
-    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })
+    .unwrap();
     let run = workflow::start_on(&world, greet, "ada".to_owned())
         .await
         .unwrap();
@@ -33,7 +39,12 @@ async fn runs_are_stored_in_the_data_directory() {
     workflow::worlds::World::close(&world).await.unwrap();
     drop(world);
 
-    let reopened = LocalWorld::open(&dir, Registry::new()).unwrap();
+    let reopened = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(Registry::new())),
+        ..Config::default()
+    })
+    .unwrap();
     let run = workflow::with_world(reopened.clone(), async {
         workflow::get_run::<String>(run.run_id())
     })
@@ -72,7 +83,12 @@ async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
     use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let dir = data_dir("latest");
-    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })
+    .unwrap();
     let run = workflow::with_world(world.clone(), async {
         workflow::start_with(
             greet,
@@ -105,7 +121,12 @@ async fn a_run_is_created_from_its_first_message() {
     use workflow_sdk_rs_core::protocol::queue::{QueueOptions, RunInput, WorkflowInvokePayload};
 
     let dir = data_dir("resilient");
-    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })
+    .unwrap();
     let started = workflow::start_on(&world, greet, "eve".to_owned())
         .await
         .unwrap();
@@ -160,7 +181,12 @@ async fn start_options_are_set_on_the_created_run() {
     use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let dir = data_dir("options");
-    let world = LocalWorld::open(&dir, Idle).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(Idle)),
+        ..Config::default()
+    })
+    .unwrap();
     let source = "wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV";
     let run = workflow::with_world(world.clone(), async {
         workflow::start_with(
@@ -335,7 +361,12 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
     use futures_util::StreamExt;
 
     let dir = data_dir("handlers");
-    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })
+    .unwrap();
     let rpc = workflow::rpc::Server::new(world.clone());
     let request = http::Request::post("/v1/workflow/rpc/world.getDeploymentId")
         .header("content-type", "application/cbor")
@@ -383,14 +414,24 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
 #[tokio::test(flavor = "multi_thread")]
 async fn reopening_queues_runs_that_have_not_ended() {
     let dir = data_dir("recovered");
-    let world = LocalWorld::open(&dir, Idle).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(Idle)),
+        ..Config::default()
+    })
+    .unwrap();
     let run = workflow::start_on(&world, greet, "bo".to_owned())
         .await
         .unwrap();
     // Its delivery never ends, so it is dropped rather than closed.
     drop(world);
 
-    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })
+    .unwrap();
     let run = workflow::with_world(world.clone(), async {
         workflow::get_run::<String>(run.run_id())
     })
@@ -408,7 +449,12 @@ async fn client_calls_read_the_data_directory() {
     use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let dir = data_dir("client");
-    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })
+    .unwrap();
     let run = workflow::start_on(&world, greet, "cy".to_owned())
         .await
         .unwrap();
@@ -501,7 +547,12 @@ async fn limited(calls: u32) -> Result<u32, workflow::Error> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn locks_hand_their_slot_to_one_run_at_a_time() {
-    let world = LocalWorld::open(data_dir("locks"), Registry::registered()).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(data_dir("locks")),
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })
+    .unwrap();
     let (a, b) = workflow::future::join(
         async {
             workflow::start_on(&world, exclusive, "a".to_owned())
@@ -535,7 +586,12 @@ async fn locks_hand_their_slot_to_one_run_at_a_time() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn dropped_and_scoped_slots_are_released() {
-    let world = LocalWorld::open(data_dir("relock"), Registry::registered()).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(data_dir("relock")),
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })
+    .unwrap();
     let run = workflow::start_on(&world, relock, ()).await.unwrap();
     let tokens = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
@@ -551,10 +607,15 @@ async fn dropped_and_scoped_slots_are_released() {
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_older_than_locks_are_refused_them() {
     let config = workflow::worlds::local::Config {
-        spec_version: 10,
-        ..workflow::worlds::local::Config::new(data_dir("old-spec"))
+        spec_version: Some(10),
+        data_dir: Some(data_dir("old-spec")),
+        ..workflow::worlds::local::Config::default()
     };
-    let world = LocalWorld::open_with(config, Registry::registered()).unwrap();
+    let world = LocalWorld::open(Config {
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .unwrap();
     let run = workflow::start_on(&world, exclusive, "a".to_owned())
         .await
         .unwrap();
@@ -573,7 +634,12 @@ async fn runs_older_than_locks_are_refused_them() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rate_limits_refuse_calls_past_their_longest_wait() {
-    let world = LocalWorld::open(data_dir("rates"), Registry::registered()).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(data_dir("rates")),
+        executor: Some(Arc::new(Registry::registered())),
+        ..Config::default()
+    })
+    .unwrap();
     let run = workflow::start_on(&world, limited, 3).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 1);
     workflow::worlds::World::close(&world).await.unwrap();
@@ -649,7 +715,7 @@ async fn optional_world_members_are_served() {
         .expect("the Local World has a live feed");
     let second = feed.next().await.unwrap().unwrap();
     assert_eq!(second.event_id.slot(), Some(2));
-    assert!(world.base_url().starts_with("http"));
+    assert!(world.public_url().starts_with("http"));
     World::start(&world).await.unwrap();
 }
 

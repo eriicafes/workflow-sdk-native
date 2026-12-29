@@ -1,5 +1,5 @@
-//! The Local World's settings, signals and lifecycle: its base URL,
-//! analytics toggle and recovery switch, the commit signal that wakes
+//! The Local World's settings, signals and lifecycle: where it delivers,
+//! its flow route and URLs, its analytics toggle and recovery switch, the commit signal that wakes
 //! `runs.waitForTerminalStatus` and the live feed of `events.subscribe`,
 //! recovery on a run's own queue namespace, and `World::close`.
 
@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use workflow::worlds::local::{Config, LocalWorld};
+use tokio::net::TcpListener;
+use workflow::worlds::local::{self, Config, LocalWorld};
 use workflow::worlds::{
     BoxFuture, EventsListInput, EventsSubscribeInput, Executor, QueueHandlerResult, QueueMeta,
     QueuePayload, ResolveData, RunsWaitForTerminalStatusInput, Runtime, Storage, World,
@@ -91,42 +92,139 @@ async fn waits_and_feeds_wake_on_the_worlds_writes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_base_url_is_configured_else_read_from_the_environment() {
-    let dir = data_dir("base-url");
-    let config = Config {
-        base_url: Some("https://app.example.com/base/".into()),
-        ..Config::new(&dir)
-    };
-    let world = LocalWorld::open_with(config, Registry::new()).unwrap();
-    assert_eq!(world.base_url(), "https://app.example.com/base");
+async fn a_world_without_an_executor_posts_to_the_flow_route() {
+    let dir = data_dir("flow-route");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        base_url: Some(format!("http://{}/app/", listener.local_addr().unwrap())),
+        public_url: Some("https://app.example.com/base/".into()),
+        ..Config::default()
+    })
+    .unwrap();
+    assert_eq!(world.public_url(), "https://app.example.com/base");
+    let app = axum::Router::new().nest(
+        "/app",
+        local::handler(world.clone(), Registry::registered()),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let run = workflow::start_on(&world, held, "flow:1".to_owned())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while workflow::with_world(world.clone(), workflow::resume_hook("flow:1", &true))
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(run.return_value().await.unwrap());
+    })
+    .await
+    .unwrap();
     World::close(&world).await.unwrap();
 
-    let bad = Config {
-        base_url: Some("app.example.com".into()),
-        ..Config::new(&dir)
-    };
-    assert!(LocalWorld::open_with(bad, Registry::new()).is_err());
+    let file = dir.join("queue-auth-key");
+    assert_eq!(std::fs::read_to_string(&file).unwrap().trim().len(), 43);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
 
-    // Without one, the variable is read when the URL is asked for.
-    let world = LocalWorld::open_with(Config::new(&dir), Registry::new()).unwrap();
-    // SAFETY: no other test of this binary reads or writes the variable.
-    unsafe { std::env::set_var("WORKFLOW_LOCAL_BASE_URL", "http://localhost:4100/") };
-    assert_eq!(world.base_url(), "http://localhost:4100");
-    unsafe { std::env::remove_var("WORKFLOW_LOCAL_BASE_URL") };
-    assert!(world.base_url().starts_with("http://localhost:"));
-    World::close(&world).await.unwrap();
+#[tokio::test(flavor = "multi_thread")]
+async fn an_executor_is_used_before_a_base_url() {
+    let executor = Idle::default();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(data_dir("executor-first")),
+        executor: Some(Arc::new(executor.clone())),
+        base_url: Some("http://127.0.0.1:9".into()),
+        ..Config::default()
+    })
+    .unwrap();
+    workflow::start_on(&world, held, "executor:1".to_owned())
+        .await
+        .unwrap();
+    for _ in 0..500 {
+        if !executor.queues().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the executor got no delivery");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn urls_that_are_not_absolute_are_refused() {
+    let open = |base_url: Option<&str>, public_url: Option<&str>| {
+        LocalWorld::open(Config {
+            data_dir: Some(data_dir("bad-urls")),
+            base_url: base_url.map(str::to_owned),
+            public_url: public_url.map(str::to_owned),
+            ..Config::default()
+        })
+    };
+    assert!(open(Some("app.example.com"), None).is_err());
+    assert!(open(None, Some("app.example.com")).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_flow_route_serves_only_deliveries_with_the_queue_key() {
+    let dir = data_dir("queue-key");
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        ..Config::default()
+    })
+    .unwrap();
+    let flow = local::flow(world.clone(), Done);
+    let post = |key: &str| {
+        let request = http::Request::post("/.well-known/workflow/v1/flow")
+            .header("x-vqs-queue-name", "__wkf_workflow_held")
+            .header("x-vqs-message-id", "msg_1")
+            .header("x-workflow-auth", key)
+            .body(bytes::Bytes::from_static(br#"{"runId":"wrun_1"}"#))
+            .unwrap();
+        flow.handle(request)
+    };
+    for key in ["", &"a".repeat(43)] {
+        let response = post(key).await;
+        assert_eq!(response.status(), 401, "{key:?}");
+        assert_eq!(response.headers()["x-workflow-auth-refused"], "1");
+        let body: serde_json::Value = serde_json::from_slice(response.body()).unwrap();
+        assert_eq!(body["code"], "QUEUE_AUTH_REFUSED");
+    }
+    let file = dir.join("queue-auth-key");
+    let key = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(post(key.trim()).await.status(), 200);
+
+    // Another process of the app wrote its own key later.
+    let newer = "b".repeat(43);
+    std::fs::write(&file, &newer).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(post(&newer).await.status(), 200);
+
+    let health = http::Request::get("/.well-known/workflow/v1/flow?__health")
+        .body(bytes::Bytes::new())
+        .unwrap();
+    assert_eq!(flow.handle(health).await.status(), 200);
+    let get = http::Request::get("/.well-known/workflow/v1/flow")
+        .body(bytes::Bytes::new())
+        .unwrap();
+    assert_eq!(flow.handle(get).await.status(), 405);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn analytics_can_be_turned_off() {
     let dir = data_dir("analytics");
-    let world = LocalWorld::open_with(
-        Config {
-            analytics: false,
-            ..Config::new(&dir)
-        },
-        Registry::new(),
-    )
+    let world = LocalWorld::open(Config {
+        analytics: Some(false),
+        executor: Some(Arc::new(Registry::new())),
+        data_dir: Some(dir.clone()),
+        ..Config::default()
+    })
     .unwrap();
     assert!(!world.features().analytics);
     assert!(world.analytics().is_none());
@@ -138,7 +236,12 @@ async fn analytics_can_be_turned_off() {
 #[tokio::test(flavor = "multi_thread")]
 async fn recovery_can_be_skipped_and_uses_the_runs_queue_namespace() {
     let dir = data_dir("recovery");
-    let world = LocalWorld::open(&dir, Idle::default()).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(Idle::default())),
+        ..Config::default()
+    })
+    .unwrap();
     let run = workflow::with_world(world.clone(), async {
         workflow::start_with(
             held,
@@ -153,20 +256,24 @@ async fn recovery_can_be_skipped_and_uses_the_runs_queue_namespace() {
     drop(world);
 
     let skipped = Idle::default();
-    let world = LocalWorld::open_with(
-        Config {
-            recover_active_runs: false,
-            ..Config::new(&dir)
-        },
-        skipped.clone(),
-    )
+    let world = LocalWorld::open(Config {
+        recover_active_runs: Some(false),
+        executor: Some(Arc::new(skipped.clone())),
+        data_dir: Some(dir.clone()),
+        ..Config::default()
+    })
     .unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(skipped.queues().len(), 0);
     drop(world);
 
     let recovered = Idle::default();
-    let world = LocalWorld::open(&dir, recovered.clone()).unwrap();
+    let world = LocalWorld::open(Config {
+        data_dir: Some(dir.clone()),
+        executor: Some(Arc::new(recovered.clone())),
+        ..Config::default()
+    })
+    .unwrap();
     for _ in 0..100 {
         if !recovered.queues().is_empty() {
             break;
@@ -242,5 +349,19 @@ impl Executor for Idle {
     ) -> BoxFuture<'a, Result<QueueHandlerResult, workflow::Error>> {
         self.queues.lock().unwrap().push(meta.queue_name);
         Box::pin(std::future::pending())
+    }
+}
+
+/// Acknowledges every delivery.
+struct Done;
+
+impl Executor for Done {
+    fn execute<'a>(
+        &'a self,
+        _: &'a Runtime,
+        _: QueuePayload,
+        _: QueueMeta,
+    ) -> BoxFuture<'a, Result<QueueHandlerResult, workflow::Error>> {
+        Box::pin(std::future::ready(Ok(QueueHandlerResult::default())))
     }
 }

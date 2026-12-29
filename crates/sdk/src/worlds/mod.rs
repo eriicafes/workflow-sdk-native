@@ -13,8 +13,8 @@
 //! [`Runs::wait_for_terminal_status`] reads the run until it ends,
 //! [`Runs::cancel_many`] is unsupported, so callers cancel one run at a
 //! time, [`Events::subscribe`] offers no feed, [`World::start`] and
-//! [`World::close`] do nothing, and [`World::base_url`] is
-//! [`default_base_url`]'s. A World that overrides `get_many`,
+//! [`World::close`] do nothing, and [`World::public_url`] is
+//! [`default_public_url`]'s. A World that overrides `get_many`,
 //! `cancel_many` or `subscribe` lists it in [`World::features`]
 //! (`get_many`, `cancel_many`, `events_feed`), which callers choose by:
 //! the defaults are not batch operations or feeds.
@@ -38,16 +38,20 @@ pub mod testing;
 pub mod vercel;
 
 mod analytics;
-mod base_url;
 mod dispatch;
+#[cfg(any(feature = "local", feature = "postgres"))]
+mod env;
 mod errors;
 mod events_feed;
+#[cfg(any(feature = "local", feature = "postgres"))]
+pub(crate) mod flow_route;
 mod locks;
 mod queue;
 mod run_batches;
 mod storage;
 pub mod store;
 mod streamer;
+mod urls;
 #[cfg(feature = "handlers")]
 pub(crate) mod usage;
 mod world;
@@ -89,7 +93,6 @@ pub use self::analytics::{
     Analytics, AnalyticsAttributes, AnalyticsEvents, AnalyticsHooks, AnalyticsRuns, AnalyticsSteps,
     AnalyticsWaits,
 };
-pub use self::base_url::{default_base_url, normalize_base_url};
 #[cfg(feature = "handlers")]
 pub(crate) use self::dispatch::client_call;
 pub(crate) use self::dispatch::{call, queue_each};
@@ -126,6 +129,7 @@ pub use self::streamer::{
     StreamWriteDeduper, StreamWriteSession, Streamer, Streams, StreamsCreateWriteSessionInput,
     create_stream_write_session,
 };
+pub use self::urls::{default_public_url, normalize_base_url};
 pub use self::world::World;
 pub use crate::clock::Clock;
 pub use crate::runtime::{BoundExecutor, Executor, Runtime};

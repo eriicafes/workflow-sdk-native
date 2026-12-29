@@ -56,6 +56,12 @@ pub trait Executor: Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>>;
 }
 
+impl std::fmt::Debug for dyn Executor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Executor")
+    }
+}
+
 impl Executor for Registry {
     fn execute<'a>(
         &'a self,
@@ -378,7 +384,7 @@ impl Runtime {
             now: now(),
             entropy: Payload::from(entropy),
             deployment_id: self.world.get_deployment_id(),
-            base_url: self.world.base_url(),
+            base_url: self.world.public_url(),
             codec: crate::limits::codec(),
             node_version: String::new(),
             dynamic_workflows: false,

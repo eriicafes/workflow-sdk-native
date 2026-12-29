@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::worlds::postgres::Config;
+use crate::worlds::postgres::config::Settings;
 use crate::worlds::postgres::world::Storage;
 
 /// The database the tests run on, when `DATABASE_URL` names one.
@@ -26,14 +27,16 @@ pub(super) fn schema(name: &str) -> String {
 /// Storage in a new schema, with `config`'s other settings.
 pub(super) async fn open(url: &str, name: &str, config: Config) -> Storage {
     let config = Config {
-        connection_string: url.to_owned(),
-        max_pool_size: 4,
-        schema: schema(name),
+        connection_string: Some(url.to_owned()),
+        max_pool_size: Some(4),
+        schema: Some(schema(name)),
         // The vectors' runs are single-orchestrator runs.
-        spec_version: 9,
+        spec_version: Some(9),
         ..config
     };
-    Storage::connect(&config).await.unwrap()
+    Storage::connect(&Settings::new(config).unwrap())
+        .await
+        .unwrap()
 }
 
 /// Drops the storage's schema and closes its pool.

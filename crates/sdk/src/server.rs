@@ -1,4 +1,5 @@
-//! Serves a World's webhooks with axum, at the Workflow SDK's app route.
+//! Serves an app's workflow routes with axum: a World's webhooks, and the flow
+//! route its `handler` adds.
 //!
 //! [`remote::serve`](crate::worlds::remote::serve) serves the World itself
 //! to other processes.
@@ -10,7 +11,7 @@ use axum::response::Response;
 use axum::routing::any;
 use bytes::Bytes;
 
-pub use crate::handlers::WEBHOOK_PATH;
+pub use crate::handlers::{FLOW_PATH, WEBHOOK_PATH};
 
 use crate::handlers::{MAX_WEBHOOK_BODY, WebhookHandler};
 use crate::worlds::World;
@@ -33,6 +34,30 @@ pub fn webhooks(world: impl World) -> Router {
             ),
         )
         .with_state(WebhookHandler::new(world))
+}
+
+/// Returns the routes of an app whose flow route `flow` handles: the flow
+/// route and the webhooks of `world`.
+#[cfg(any(feature = "remote", feature = "local", feature = "postgres"))]
+pub(crate) fn app<F, R>(world: impl World, flow: F) -> Router
+where
+    F: Fn(http::Request<Bytes>) -> R + Clone + Send + Sync + 'static,
+    R: Future<Output = http::Response<Bytes>> + Send,
+{
+    /// The largest delivery body the flow route reads.
+    const MAX_DELIVERY_BODY: usize = 8 << 20;
+
+    Router::new()
+        .route(
+            FLOW_PATH,
+            any(move |request: Request| async move {
+                match buffer(request, MAX_DELIVERY_BODY).await {
+                    Ok(request) => flow(request).await.map(Body::from),
+                    Err(response) => response,
+                }
+            }),
+        )
+        .merge(webhooks(world))
 }
 
 /// Reads a request's body, at most `limit` bytes.

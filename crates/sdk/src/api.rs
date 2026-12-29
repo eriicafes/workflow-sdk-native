@@ -137,8 +137,8 @@ pub struct WorkflowMetadata {
     pub workflow_started_at: SystemTime,
     /// The first run of the run's lineage.
     pub root_run_id: String,
-    /// The app's base URL, which the World's webhook URLs are made under:
-    /// the World's [`base_url`](crate::worlds::World::base_url), as the
+    /// The app's public URL, which the World's webhook URLs are made under:
+    /// the World's [`public_url`](crate::worlds::World::public_url), as the
     /// core names it in the run's [`RunInfo`](workflow_sdk_rs_core::protocol::worker::RunInfo).
     pub url: String,
     /// The capabilities active for the run.

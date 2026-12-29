@@ -22,7 +22,8 @@
 //!   again after that long; `0` is a handoff, delivered again at once and
 //!   not counted as an attempt. A delivery that fails is retried, 5 seconds
 //!   apart for the first 32 failures, then doubling up to a minute, and a
-//!   message is dropped after [`MAX_DELIVERIES`] deliveries.
+//!   message is dropped after [`MAX_DELIVERIES`] deliveries. A delivery the
+//!   flow route did not respond to is not counted.
 //! - **Close.** [`MemoryQueue::close`] stops every delivery that has not
 //!   started and waits for those running.
 //! - **Time.** Due times are the system time and delays are Tokio timers,
@@ -40,7 +41,11 @@ use workflow_sdk_rs_core::protocol::queue::{
 };
 use workflow_sdk_rs_core::protocol::world::{WorldError, WorldErrorCode};
 
+use crate::handlers::FLOW_PATH;
 use crate::runtime::{BoundExecutor, now};
+use crate::wire::delivery::{self, PostError, encode_message};
+use crate::worlds::flow_route;
+use crate::worlds::local::QueueKey;
 use workflow_sdk_rs_core::pure::route;
 
 /// The deliveries that run at once unless `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`
@@ -121,14 +126,60 @@ struct Inner {
 
 #[derive(Default)]
 struct State {
-    /// The executor, once the World is served.
-    executor: Option<BoundExecutor>,
-    /// Messages queued before there was an executor or a Tokio runtime to
+    /// What executes the deliveries, once the World is served.
+    target: Option<Target>,
+    /// Messages queued before there was a target or a Tokio runtime to
     /// deliver them on.
     pending: Vec<Message>,
     /// The IDs of the messages in flight, by their idempotency keys.
     keys: HashMap<String, String>,
     closed: bool,
+}
+
+/// What executes the queue's deliveries.
+#[derive(Clone)]
+pub(crate) enum Target {
+    /// An executor in this process.
+    Executor(BoundExecutor),
+    /// The app's flow route.
+    FlowRoute(FlowRoute),
+}
+
+/// The app's flow route, and the queue key its deliveries carry.
+#[derive(Clone)]
+pub(crate) struct FlowRoute {
+    client: reqwest::Client,
+    url: String,
+    key: Arc<QueueKey>,
+}
+
+impl FlowRoute {
+    /// The flow route under `base_url`, authorized by `key`.
+    pub(crate) fn new(base_url: &str, key: Arc<QueueKey>) -> Self {
+        FlowRoute {
+            client: flow_route::client(),
+            url: format!("{base_url}{FLOW_PATH}"),
+            key,
+        }
+    }
+
+    async fn post(
+        &self,
+        message: &QueuePayload,
+        meta: &QueueMeta,
+    ) -> Result<QueueHandlerResult, PostError> {
+        let mut request = self.client.post(&self.url);
+        let key = self.key.current();
+        if !key.is_empty() {
+            request = request.header(flow_route::AUTH_HEADER, key);
+        }
+        let body = crate::wire::json_text(&encode_message(message, &meta.queue_name));
+        let result = delivery::post(request, body, meta).await;
+        if matches!(result, Err(PostError::Unauthorized)) {
+            self.key.refresh();
+        }
+        result
+    }
 }
 
 /// One queued message, delivered until a delivery of it acknowledges it.
@@ -157,15 +208,15 @@ impl MemoryQueue {
         }
     }
 
-    /// Delivers the queue's messages with `executor`, from now when a Tokio
+    /// Delivers the queue's messages to `target`, from now when a Tokio
     /// runtime is running and otherwise from the first message queued in
     /// one.
-    pub(crate) fn serve(&self, executor: BoundExecutor) {
+    pub(crate) fn serve(&self, target: Target) {
         let mut state = lock(&self.inner.state);
         if state.closed {
             return;
         }
-        state.executor = Some(executor);
+        state.target = Some(target);
         self.spawn_pending(&mut state);
     }
 
@@ -221,7 +272,7 @@ impl MemoryQueue {
             let mut state = lock(&self.inner.state);
             state.closed = true;
             // The executor holds the World, which holds the queue.
-            state.executor = None;
+            state.target = None;
             state.pending.clear();
         }
         self.inner.closed.send_replace(true);
@@ -235,9 +286,9 @@ impl MemoryQueue {
     }
 
     /// Spawns the delivery tasks of the pending messages, when there is an
-    /// executor and a runtime to run them on.
+    /// target and a runtime to run them on.
     fn spawn_pending(&self, state: &mut State) {
-        let Some(executor) = state.executor.clone() else {
+        let Some(target) = state.target.clone() else {
             return;
         };
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
@@ -246,10 +297,10 @@ impl MemoryQueue {
         for message in state.pending.drain(..) {
             self.inner.tasks.fetch_add(1, Ordering::SeqCst);
             let queue = self.clone();
-            let executor = executor.clone();
+            let target = target.clone();
             handle.spawn(async move {
                 let task = TaskGuard(queue.clone());
-                queue.deliver(executor, &message).await;
+                queue.deliver(target, &message).await;
                 queue.end(&message);
                 drop(task);
             });
@@ -284,7 +335,7 @@ impl MemoryQueue {
 
     /// Delivers a message until a delivery acknowledges it, it is coalesced
     /// into another, it reaches its last delivery or the queue closes.
-    async fn deliver(&self, executor: BoundExecutor, message: &Message) {
+    async fn deliver(&self, target: Target, message: &Message) {
         let wait = Duration::from_millis((message.due - now().0).max(0) as u64);
         if !self.sleep(wait).await {
             return;
@@ -308,7 +359,31 @@ impl MemoryQueue {
             meta.delivery_count = deliveries;
             meta.invocation_started_at = Some(held_at);
             meta.attempt = deliveries - handoffs - reruns;
-            let result = executor.execute(message.message.clone(), meta).await;
+            let result = match &target {
+                Target::Executor(executor) => executor
+                    .execute(message.message.clone(), meta)
+                    .await
+                    .map_err(|error| error.to_string()),
+                Target::FlowRoute(route) => match route.post(&message.message, &meta).await {
+                    Err(error @ PostError::NoResponse(_)) => {
+                        deliveries -= 1;
+                        hold = Hold::default();
+                        let delay = (self.inner.config.retry)(1);
+                        tracing::warn!(
+                            queue = message.meta.queue_name,
+                            message_id = message.meta.message_id,
+                            retry_in = ?delay,
+                            %error,
+                            "queue message got no response, retrying"
+                        );
+                        if !self.sleep(delay).await {
+                            return;
+                        }
+                        continue;
+                    }
+                    result => result.map_err(|error| error.to_string()),
+                },
+            };
             if *self.inner.closed.borrow() {
                 return;
             }
@@ -613,7 +688,10 @@ mod tests {
     fn served(script: &Script, config: QueueConfig) -> MemoryQueue {
         let queue = MemoryQueue::new(config);
         let world = LocalWorld::open_temp(Script::default());
-        queue.serve(BoundExecutor::new(script.clone(), Runtime::new(world)));
+        queue.serve(Target::Executor(BoundExecutor::new(
+            script.clone(),
+            Runtime::new(world),
+        )));
         queue
     }
 
@@ -750,6 +828,46 @@ mod tests {
         assert_eq!(metas[0].message_id, metas[1].message_id);
         assert_eq!((metas[1].delivery_count, metas[1].attempt), (2, 1));
         assert!(ids.iter().all(|id| *id != metas[0].message_id));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_delivery_without_a_response_is_not_counted() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let queue = MemoryQueue::new(quick());
+        queue.serve(Target::FlowRoute(FlowRoute::new(
+            &format!("http://{address}"),
+            QueueKey::of(std::path::Path::new("no-data-directory")),
+        )));
+        queue.enqueue(message("wrun_1", "k")).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let listener = tokio::net::TcpListener::bind(address).await.unwrap();
+        // The first answer is a failure, which is counted.
+        for (attempt, status) in [(1, "500 Internal Server Error"), (2, "204 No Content")] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 4096];
+            let read = stream.read(&mut request).await.unwrap();
+            let request = String::from_utf8_lossy(&request[..read]).into_owned();
+            for header in ["x-vqs-message-attempt", "x-vqs-message-delivery-count"] {
+                assert!(
+                    request.contains(&format!("{header}: {attempt}\r\n")),
+                    "{request}"
+                );
+            }
+            let response = format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n");
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+        for _ in 0..500 {
+            if queue.keys() == 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the delivery was not acknowledged");
     }
 
     #[tokio::test]

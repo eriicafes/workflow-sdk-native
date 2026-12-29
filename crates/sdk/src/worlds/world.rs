@@ -40,11 +40,11 @@ pub trait World: Storage + Queue + Streamer + 'static {
         String::new()
     }
 
-    /// The app's base URL: its absolute public URL, its origin and any base
+    /// The app's absolute public URL, its origin and any base
     /// path, without a trailing slash, which webhook URLs and a workflow's
-    /// metadata are made under. By default [`default_base_url`]'s.
-    fn base_url(&self) -> String {
-        default_base_url()
+    /// metadata are made under. By default [`default_public_url`]'s.
+    fn public_url(&self) -> String {
+        default_public_url()
     }
 
     /// Takes what the platform sends the World with each request to the app,
@@ -150,8 +150,8 @@ impl<W: World + ?Sized> World for Arc<W> {
         (**self).get_environment()
     }
 
-    fn base_url(&self) -> String {
-        (**self).base_url()
+    fn public_url(&self) -> String {
+        (**self).public_url()
     }
 
     #[cfg(feature = "handlers")]

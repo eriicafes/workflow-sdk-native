@@ -42,6 +42,10 @@ const DIFFERENCES: &[(&str, &str)] = &[
         "workflow_stream_writers",
         "a stream write sent again stores nothing twice",
     ),
+    (
+        "workflow_settings",
+        "holds the queue key the World generates",
+    ),
 ];
 
 /// The workflow schema's columns, indexes and enums, with the table each

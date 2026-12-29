@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::json;
 use sqlx::Row;
 
+use crate::worlds::postgres::config::Settings;
 use crate::worlds::postgres::leases::{
     Claim, Continuation, JobLocks, LeftJob, LeftKind, LockPolicy, RunLeases,
 };
@@ -29,14 +30,18 @@ async fn world(name: &str) -> Option<PostgresWorld> {
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
     let config = Config {
-        connection_string: url,
-        max_pool_size: 4,
-        schema: format!("lt_{id}"),
-        graphile_schema: format!("lg_{id}"),
+        connection_string: Some(url),
+        max_pool_size: Some(4),
+        schema: Some(format!("lt_{id}")),
+        graphile_schema: Some(format!("lg_{id}")),
         skip_workers: true,
         ..Config::default()
     };
-    Some(PostgresWorld::connect(config).await.unwrap())
+    Some(
+        PostgresWorld::connect(Settings::new(config).unwrap())
+            .await
+            .unwrap(),
+    )
 }
 
 fn leases(world: &PostgresWorld) -> RunLeases {
@@ -129,7 +134,7 @@ fn left(key: &str) -> LeftJob {
 }
 
 async fn drop_world(world: PostgresWorld) {
-    let config = world.config().clone();
+    let config = world.config();
     for schema in [&config.schema, &config.graphile_schema] {
         let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"

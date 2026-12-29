@@ -1,10 +1,10 @@
 //! The queue: Graphile Worker jobs in world-postgres's shape.
 //!
 //! Every message is a job of the World's flows task
-//! (`<jobPrefix>[<deploymentId>_]flows`, see [`Config::flows_task`]), or of
+//! (`<jobPrefix>[<deploymentId>_]flows`, see [`Settings::flows_task`]), or of
 //! the flows task of the deployment its run is pinned to when that is
 //! another, whose payload is world-postgres's `MessageData`: the queue's ID
-//! and prefix, the route registered for the prefix, the message's ID,
+//! and prefix, the message's ID,
 //! creation time, attempt and idempotency key, and the message itself as
 //! base64 of its JSON transport. Its Graphile job key is the message's
 //! idempotency key, or its ID. A step's message, and a keyed orchestrator
@@ -51,11 +51,12 @@ use workflow_sdk_rs_core::protocol::queue::{
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::WorldError;
 
-use super::config::Config;
+use super::config::Settings;
 use super::leases::{Claim, Continuation, LeftJob, LeftKind, RunLeases};
 use super::runner::Claimed;
 use crate::runtime::{BoundExecutor, now};
-use crate::wire::delivery::{MAX_REDELIVERY_SECONDS, decode_message, encode_message};
+use crate::wire::delivery::{self, decode_message, encode_message};
+use crate::worlds::flow_route;
 use workflow_sdk_rs_core::pure::run_spec_version;
 
 /// The Graphile task of the World's messages with the default job prefix
@@ -124,9 +125,6 @@ pub(super) struct MessageData {
     /// The queue's prefix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) prefix: Option<String>,
-    /// The route the producer registered for the prefix.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) route: Option<String>,
     /// The message: base64 of its JSON transport.
     pub(super) data: String,
 }
@@ -185,8 +183,8 @@ pub(super) struct Jobs {
     pub(super) pool: PgPool,
     /// The schema of Graphile Worker's tables.
     pub(super) graphile_schema: String,
-    /// The World's configuration: its tasks, deployment and routes.
-    pub(super) config: Arc<Config>,
+    /// The World's configuration: its tasks and deployment.
+    pub(super) config: Arc<Settings>,
     /// The World's own flows task.
     pub(super) flows_task: String,
     /// The prefix of the World's own workflow queues, under its namespace.
@@ -234,9 +232,6 @@ impl Jobs {
             Some(prefix) => queue_name[prefix.len()..].to_owned(),
             None => queue_name.clone(),
         };
-        let route = prefix
-            .as_deref()
-            .and_then(|prefix| self.config.routes.get(prefix).cloned());
         let task = self.config.deployment_task(&opts.deployment_id);
         let json = encode_message(&message, &queue_name);
         let data = STANDARD.encode(serde_json::to_vec(&json).unwrap_or_default());
@@ -263,7 +258,6 @@ impl Jobs {
                 job_key,
                 id,
                 prefix,
-                route,
                 data,
                 ..MessageData::default()
             },
@@ -336,11 +330,11 @@ fn is_covered_wake(message: &QueuePayload) -> bool {
 pub(super) enum Target {
     /// Executed in process with the World's executor.
     Executor(BoundExecutor),
-    /// Posted to the app's flow route under the base URL, or to the route
-    /// registered for its queue prefix.
-    Http {
+    /// Posted to the app's flow route with the app's queue key.
+    FlowRoute {
         client: reqwest::Client,
-        base_url: String,
+        url: String,
+        key: String,
     },
 }
 
@@ -815,7 +809,8 @@ impl Delivery {
         }
     }
 
-    /// One delivery of a message: to the World's executor, or over HTTP.
+    /// One delivery of a message: to the World's executor, or to the
+    /// app's flow route.
     async fn execute(
         &self,
         data: &MessageData,
@@ -827,71 +822,20 @@ impl Delivery {
                 .execute(message.clone(), meta)
                 .await
                 .map_err(|error| error.to_string()),
-            Target::Http { client, base_url } => {
-                let prefix = data.prefix.as_deref().unwrap_or(&self.jobs.own_prefix);
-                let route = self.jobs.config.routes.get(prefix).or(data.route.as_ref());
-                post(client, base_url, route.map(String::as_str), data, &meta).await
+            Target::FlowRoute { client, url, key } => {
+                let mut request = client.post(url);
+                for (name, value) in data.headers.iter().flatten() {
+                    if let Some(value) = value.as_str() {
+                        request = request.header(name, value);
+                    }
+                }
+                request = request.header(flow_route::AUTH_HEADER, key);
+                delivery::post(request, data.body()?, &meta)
+                    .await
+                    .map_err(|error| error.to_string())
             }
         }
     }
-}
-
-/// The URL a delivery is posted to: the route under the base URL, or the
-/// flow route.
-pub(super) fn delivery_url(base_url: &str, route: Option<&str>) -> String {
-    let base = base_url.trim_end_matches('/');
-    match route {
-        Some(route) => format!("{base}{route}"),
-        None => format!("{base}/.well-known/workflow/v1/flow"),
-    }
-}
-
-/// Posts a message to the app, as world-postgres does without an
-/// in-process handler, and reads its answer.
-async fn post(
-    client: &reqwest::Client,
-    base_url: &str,
-    route: Option<&str>,
-    data: &MessageData,
-    meta: &QueueMeta,
-) -> Result<QueueHandlerResult, String> {
-    let mut request = client.post(delivery_url(base_url, route));
-    if let Some(headers) = &data.headers {
-        for (name, value) in headers {
-            if let Some(value) = value.as_str() {
-                request = request.header(name.as_str(), value);
-            }
-        }
-    }
-    request = request
-        .header("content-type", "application/json")
-        .header("x-vqs-queue-name", &meta.queue_name)
-        .header("x-vqs-message-id", &meta.message_id)
-        .header("x-vqs-message-attempt", meta.attempt.to_string())
-        .header(
-            "x-vqs-message-delivery-count",
-            meta.delivery_count.to_string(),
-        );
-    if let Some(created_at) = &data.created_at {
-        request = request.header("x-vqs-message-created-at", created_at);
-    }
-    let response = request
-        .body(data.body()?)
-        .send()
-        .await
-        .map_err(|error| format!("the workflow endpoint did not answer: {error}"))?;
-    let status = response.status();
-    let text = response.text().await.unwrap_or_default();
-    if !status.is_success() {
-        return Err(format!("({}): {text}", status.as_u16()));
-    }
-    let seconds = serde_json::from_str::<Json>(&text)
-        .ok()
-        .and_then(|json| json.get("timeoutSeconds")?.as_f64())
-        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0);
-    Ok(QueueHandlerResult {
-        timeout_seconds: seconds.map(|seconds| seconds.min(MAX_REDELIVERY_SECONDS as f64)),
-    })
 }
 
 #[cfg(test)]

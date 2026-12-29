@@ -19,20 +19,17 @@ use workflow_sdk_rs_core::protocol::world::{
 };
 
 use super::Config;
-use super::db::{self, Storage};
+use super::db::{self, DEFAULT_QUEUE_CONCURRENCY, Storage, flag};
+use super::queue_auth::QueueKey;
 use crate::Error;
-use crate::queue::{MemoryQueue, QueueConfig};
+use crate::queue::{FlowRoute, MemoryQueue, QueueConfig, Target};
 use crate::worlds::streamer::deduping_write_session;
+use crate::worlds::urls::{delivery_base_url, localhost_url, public_url};
 use crate::worlds::{
     BoundExecutor, BoxFuture, Clock, EventFeed, EventsSubscribeInput, Executor, QueueInput,
     RunsGetManyInput, RunsWaitForTerminalStatusInput, Runtime, StreamWriteSession,
-    StreamsCreateWriteSessionInput, World, WorldCapabilities, default_base_url, normalize_base_url,
-    world_error,
+    StreamsCreateWriteSessionInput, World, WorldCapabilities, env, world_error,
 };
-
-/// The environment variable that sets the app's base URL when the
-/// [`Config`] names none.
-pub const BASE_URL_ENV: &str = "WORKFLOW_LOCAL_BASE_URL";
 
 /// The longest a read of a stream's chunks waits for one.
 const MAX_STREAM_WAIT: Duration = Duration::from_secs(30);
@@ -58,7 +55,7 @@ struct Inner {
     capabilities: WorldCapabilities,
     spec_version: u32,
     analytics: bool,
-    base_url: Option<String>,
+    public_url: String,
     /// The time the World decides its calls by.
     clock: Clock,
     store: Mutex<Storage>,
@@ -74,26 +71,9 @@ struct Mark {
 }
 
 impl LocalWorld {
-    /// Opens the data directory `WORKFLOW_LOCAL_DATA_DIR` names, or
-    /// `.workflow-data`, with its limits and spec version read from the
-    /// environment as world-local reads them.
-    pub fn open_default(executor: impl Executor) -> Result<Self, Error> {
-        Self::open_with(Config::from_env(), executor)
-    }
-
-    /// Opens a data directory, creating it and its database when missing.
-    pub fn open(dir: impl AsRef<Path>, executor: impl Executor) -> Result<Self, Error> {
-        let config = Config {
-            data_dir: dir.as_ref().to_path_buf(),
-            ..Config::from_env()
-        };
-        Self::open_with(config, executor)
-    }
-
     /// Opens an empty World in a new temporary directory, removed once
-    /// every clone is dropped, with the rest of its configuration read from
-    /// the environment as [`open`](Self::open) reads it, as the Workflow
-    /// SDK's `@workflow/vitest` runs tests on world-local:
+    /// every clone is dropped, which executes its deliveries with
+    /// `executor`, as the Workflow SDK's `@workflow/vitest` runs tests on world-local:
     ///
     /// ```ignore
     /// let world = workflow::worlds::local::LocalWorld::open_temp(workflow::Registry::registered());
@@ -112,33 +92,36 @@ impl LocalWorld {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        let mut world = Self::open(&dir, executor)
-            .unwrap_or_else(|error| panic!("failed to open the Local World in {dir:?}: {error}"));
+        let mut world = Self::open(Config {
+            data_dir: Some(dir.clone()),
+            executor: Some(Arc::new(executor)),
+            ..Config::default()
+        })
+        .unwrap_or_else(|error| panic!("failed to open the Local World in {dir:?}: {error}"));
         world.temporary = Some(Arc::new(TempDir(dir)));
         world
     }
 
-    /// Opens a data directory as `config` sets it up, and queues the runs a
-    /// restart left behind unless `config` turns recovery off. The World
-    /// executes its deliveries with `executor`, on tasks of the Tokio
-    /// runtime it is opened or first queues a message in.
-    pub fn open_with(config: Config, executor: impl Executor) -> Result<Self, Error> {
-        let dir = config.data_dir.clone();
-        let base_url = config
-            .base_url
-            .as_deref()
-            .filter(|url| !url.is_empty())
-            .map(normalize_base_url)
-            .transpose()?;
-        let analytics = config.analytics;
-        let recover = config.recover_active_runs;
+    /// Opens a data directory as `config` sets it up, creating it and its
+    /// database when missing, and queues the runs a restart left behind
+    /// unless `config` turns recovery off. The World delivers with
+    /// [`Config::executor`], or posts to the app's flow route without one, on
+    /// tasks of the Tokio runtime it is opened or first queues a message in.
+    pub fn open(config: Config) -> Result<Self, Error> {
+        let public_url = public_url(config.public_url.as_deref())?;
+        let clock = config.clock.clone();
+        let mut store = Storage::open(&config, clock.timestamp()).map_err(local_error)?;
         let queue = MemoryQueue::new(QueueConfig {
-            concurrency: config.queue_concurrency,
+            concurrency: config
+                .queue_concurrency
+                .or_else(|| env::positive("WORKFLOW_LOCAL_QUEUE_CONCURRENCY"))
+                .unwrap_or(DEFAULT_QUEUE_CONCURRENCY),
             ..QueueConfig::default()
         });
-        let clock = config.clock.clone();
-        let mut store = Storage::open(config, clock.timestamp()).map_err(local_error)?;
-        if recover {
+        if config
+            .recover_active_runs
+            .unwrap_or_else(|| flag("WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS"))
+        {
             for message in store.recovery(clock.timestamp()).map_err(local_error)? {
                 queue
                     .enqueue(message)
@@ -147,7 +130,7 @@ impl LocalWorld {
         }
         let world = LocalWorld {
             inner: Arc::new(Inner {
-                dir,
+                dir: store.config.data_dir.clone(),
                 capabilities: WorldCapabilities {
                     // The queue delivers a run's orchestrator messages one
                     // at a time.
@@ -155,8 +138,10 @@ impl LocalWorld {
                     ..store.capabilities()
                 },
                 spec_version: store.spec_version(),
-                analytics,
-                base_url,
+                analytics: config
+                    .analytics
+                    .unwrap_or_else(|| flag("WORKFLOW_LOCAL_ANALYTICS")),
+                public_url,
                 clock,
                 store: Mutex::new(store),
                 changes: watch::channel(0).0,
@@ -164,8 +149,17 @@ impl LocalWorld {
             queue,
             temporary: None,
         };
-        let runtime = Runtime::new(world.clone());
-        world.queue.serve(BoundExecutor::new(executor, runtime));
+        let target = match config.executor {
+            Some(executor) => {
+                Target::Executor(BoundExecutor::new(executor, Runtime::new(world.clone())))
+            }
+            None => {
+                let base_url =
+                    delivery_base_url(config.base_url.as_deref())?.unwrap_or_else(localhost_url);
+                Target::FlowRoute(FlowRoute::new(&base_url, QueueKey::of(world.data_dir())))
+            }
+        };
+        world.queue.serve(target);
         Ok(world)
     }
 
@@ -360,22 +354,8 @@ impl World for LocalWorld {
         self.inner.spec_version
     }
 
-    /// The configured base URL, else `WORKFLOW_LOCAL_BASE_URL` as it is
-    /// now, else [`default_base_url`]'s, as world-local resolves it.
-    fn base_url(&self) -> String {
-        if let Some(url) = &self.inner.base_url {
-            return url.clone();
-        }
-        match std::env::var(BASE_URL_ENV) {
-            Ok(url) if !url.trim().is_empty() => match normalize_base_url(url.trim()) {
-                Ok(url) => url,
-                Err(error) => {
-                    tracing::warn!(env = BASE_URL_ENV, %error, "ignoring the base URL");
-                    default_base_url()
-                }
-            },
-            _ => default_base_url(),
-        }
+    fn public_url(&self) -> String {
+        self.inner.public_url.clone()
     }
 
     /// Stops the queue: messages not yet delivered are dropped and later

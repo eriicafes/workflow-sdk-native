@@ -2,6 +2,7 @@
 //! the routes the scripts don't reach.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -201,6 +202,12 @@ async fn the_flow_route_serves_only_the_server() {
     });
     assert_eq!(flow.handle(post(Some(&bearer))).await.status(), 401);
     assert_eq!(flow.handle(post(Some("Signed"))).await.status(), 400);
+
+    // The server can't tell what the app's webhook URLs are made under.
+    let unnamed = RemoteWorld::connect(rpc::Client::new(&base).token(TOKEN), Config::default())
+        .await
+        .unwrap();
+    assert!(std::panic::catch_unwind(AssertUnwindSafe(|| remote::flow(unnamed, Idle))).is_err());
 
     // Without a token nothing vouches for a delivery, so none is served.
     let base = serve(LocalWorld::open_temp(Idle), None).await;
@@ -849,11 +856,11 @@ async fn the_optional_run_members_are_forwarded() {
     let missing = RunId("wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV".into());
     let client = rpc::Client::new(base).token(TOKEN);
     let config = Config {
-        base_url: Some("https://app.example.com/".into()),
+        public_url: Some("https://app.example.com/".into()),
         ..Config::default()
     };
     let world = RemoteWorld::connect(client.clone(), config).await.unwrap();
-    assert_eq!(world.base_url(), "https://app.example.com");
+    assert_eq!(world.public_url(), "https://app.example.com");
 
     let runs = world
         .runs()
@@ -894,7 +901,7 @@ async fn the_optional_run_members_are_forwarded() {
     assert_eq!(error.code, WorldErrorCode::Unimplemented, "{error:?}");
 
     let config = Config {
-        base_url: Some("app.example.com".into()),
+        public_url: Some("app.example.com".into()),
         ..Config::default()
     };
     assert!(RemoteWorld::connect(client, config).await.is_err());
@@ -926,7 +933,14 @@ async fn connect(
     token: Option<String>,
 ) -> Result<RemoteWorld, workflow::worlds::WorldError> {
     let client = rpc::Client::new(base).token(token.unwrap_or_default());
-    RemoteWorld::connect(client, Config::default()).await
+    RemoteWorld::connect(
+        client,
+        Config {
+            public_url: Some("http://127.0.0.1:3000".into()),
+            ..Config::default()
+        },
+    )
+    .await
 }
 
 /// Returns event data as the RPC carries it, from marked JSON.

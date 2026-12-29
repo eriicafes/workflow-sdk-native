@@ -25,11 +25,16 @@ pub struct Client {
 }
 
 impl Client {
-    /// Returns a client of the server whose routes are under `url`. It
-    /// sends the token `WORKFLOW_REMOTE_TOKEN` holds, if any.
+    /// Returns a client of the server whose routes are under `url`, or under
+    /// `WORKFLOW_REMOTE_URL` when it is empty. It sends the token
+    /// `WORKFLOW_REMOTE_TOKEN` holds, if any.
     pub fn new(url: impl Into<String>) -> Self {
+        let mut url = url.into();
+        if url.is_empty() {
+            url = std::env::var("WORKFLOW_REMOTE_URL").unwrap_or_default();
+        }
         Client {
-            url: url.into().trim_end_matches('/').to_owned(),
+            url: url.trim_end_matches('/').to_owned(),
             token: token_from_env(),
             headers: http::HeaderMap::new(),
             http: reqwest::Client::new(),

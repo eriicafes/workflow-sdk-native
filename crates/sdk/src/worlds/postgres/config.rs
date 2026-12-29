@@ -1,7 +1,7 @@
 //! The World's configuration, as world-postgres's `config.ts` resolves it,
 //! and the Graphile task names its job prefix and deployment make.
 
-use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::PgPool;
@@ -9,6 +9,8 @@ use workflow_sdk_rs_core::protocol::SPEC_VERSION_LOCKS;
 
 use super::encryption_keys::{EncryptionKeyEntry, EncryptionKeyFn};
 use crate::Error;
+use crate::worlds::urls::public_url;
+use crate::worlds::{Clock, Executor, env};
 
 /// The connection string used when the environment names none.
 pub const DEFAULT_CONNECTION_STRING: &str = "postgres://world:world@localhost:5432/world";
@@ -48,35 +50,54 @@ pub const MAX_JOB_PREFIX_LENGTH: usize =
 /// The stale window of a delivery's job lock when none is configured.
 pub const DEFAULT_JOB_LOCK_STALE_SECONDS: u64 = 300;
 
-/// The lowest spec version `WORKFLOW_SPEC_VERSION` may set.
-const SPEC_VERSION_SUPPORTS_SLOT_IDENTITY: u32 = 6;
-
-/// The spec version an out-of-range `WORKFLOW_SPEC_VERSION` falls back to.
-const SPEC_VERSION_DEFAULT_MINTED: u32 = 8;
-
-/// How the World connects and runs.
-#[derive(Clone, Debug)]
+/// How the World connects and runs. A field left `None` reads the variable
+/// its documentation names, and otherwise has the default.
+#[derive(Clone, Debug, Default)]
 pub struct Config {
-    /// The database's connection string.
-    pub connection_string: String,
+    /// The database's connection string, or `WORKFLOW_POSTGRES_URL`'s, or
+    /// `DATABASE_URL`'s, or [`DEFAULT_CONNECTION_STRING`].
+    pub connection_string: Option<String>,
     /// A pool to use instead of connecting with
     /// [`connection_string`](Self::connection_string). The World leaves it
     /// open when it closes.
     pub pool: Option<PgPool>,
-    /// The most connections the World's own pool opens.
-    pub max_pool_size: u32,
-    /// The schema of the World's tables.
-    pub schema: String,
-    /// The schema of Graphile Worker's tables.
-    pub graphile_schema: String,
-    /// The start of the World's Graphile task names (`<jobPrefix>flows`).
+    /// The most connections the World's own pool opens, or
+    /// `WORKFLOW_POSTGRES_MAX_POOL_SIZE`'s, or 20.
+    pub max_pool_size: Option<u32>,
+    /// The schema of the World's tables, [`DEFAULT_SCHEMA`] by default.
+    pub schema: Option<String>,
+    /// The schema of Graphile Worker's tables, [`DEFAULT_GRAPHILE_SCHEMA`] by
+    /// default.
+    pub graphile_schema: Option<String>,
+    /// Executes the World's deliveries in this process, such as a
+    /// [`Registry`](crate::Registry). `None` posts each to the app's flow
+    /// route, under [`base_url`](Self::base_url).
+    pub executor: Option<Arc<dyn Executor>>,
+    /// The base URL whose flow route, `/.well-known/workflow/v1/flow` under
+    /// it, deliveries are posted to without an
+    /// [`executor`](Self::executor), or `WORKFLOW_LOCAL_BASE_URL`'s. The
+    /// workers of a World with neither an executor nor a base URL don't run.
+    pub base_url: Option<String>,
+    /// The app's absolute public URL, its origin and any base path, which
+    /// webhook URLs are made under. `None` is
+    /// [`default_public_url`](crate::worlds::default_public_url)'s.
+    pub public_url: Option<String>,
+    /// Runs no workers, whatever [`executor`](Self::executor) and
+    /// [`base_url`](Self::base_url) say, as `WORKFLOW_POSTGRES_SKIP_WORKERS=1`
+    /// also does: the runs this process queues are delivered by the
+    /// processes with workers on the same database, job prefix and
+    /// deployment. Startup recovery and the retention sweep are skipped.
+    pub skip_workers: bool,
+    /// The start of the World's Graphile task names (`<jobPrefix>flows`), or
+    /// `WORKFLOW_POSTGRES_JOB_PREFIX`'s, or [`DEFAULT_JOB_PREFIX`].
     /// Apps sharing a database keep their jobs apart with distinct
     /// prefixes. Each run is stamped with the prefix of the World that
     /// created it, and startup recovery queues again only the runs stamped
     /// with this World's prefix, and unstamped ones.
-    pub job_prefix: String,
+    pub job_prefix: Option<String>,
     /// Pins every run to the deployment that started it, as world-postgres's
-    /// `deploymentId` does. Set, it joins the job prefix
+    /// `deploymentId` does, or `WORKFLOW_POSTGRES_DEPLOYMENT_ID`'s. Set, it
+    /// joins the job prefix
     /// (`<jobPrefix><deploymentId>_`), so each deployment's workers take only
     /// the jobs of the runs it started; a message for another deployment's
     /// run goes to that deployment's task, and the World declares deployment
@@ -87,55 +108,43 @@ pub struct Config {
     /// [`UNPINNED_DEPLOYMENT_ID`].
     pub deployment_id: Option<String>,
     /// The queue namespace of the runs startup recovery queues again when
-    /// they record none, as world-postgres's `namespace`. `None` reads
-    /// `WORKFLOW_QUEUE_NAMESPACE`.
+    /// they record none, as world-postgres's `namespace`, or
+    /// `WORKFLOW_QUEUE_NAMESPACE`'s.
     pub namespace: Option<String>,
-    /// The app's base URL, which webhook URLs and a run's metadata are made
-    /// under, and the flow route is posted to with
-    /// [`deliver_over_http`](Self::deliver_over_http). `None` resolves it as
-    /// world-postgres does: `WORKFLOW_LOCAL_BASE_URL`, then
-    /// `http://localhost:` and `PORT`, then
-    /// [`default_base_url`](crate::worlds::default_base_url).
-    pub base_url: Option<String>,
-    /// Delivers each job by posting it to the app's flow route under the
-    /// base URL (`/.well-known/workflow/v1/flow`), or to the route
-    /// registered for its queue prefix, as world-postgres does when no
-    /// handler is registered in process, instead of executing it with the
-    /// World's executor.
-    pub deliver_over_http: bool,
-    /// The app route each queue prefix's messages are posted to in place of
-    /// the flow route, as world-postgres's `registerRoute`. The route is
-    /// recorded on the prefix's jobs, so a worker of another process that
-    /// takes one posts it there too.
-    pub routes: BTreeMap<String, String>,
-    /// The jobs the worker runs at a time.
-    pub queue_concurrency: usize,
+    /// The jobs the worker runs at a time, or
+    /// `WORKFLOW_POSTGRES_WORKER_CONCURRENCY`'s, or
+    /// [`DEFAULT_QUEUE_CONCURRENCY`].
+    pub queue_concurrency: Option<usize>,
     /// How often an idle worker looks for jobs, besides being woken by
-    /// Graphile Worker's notifications.
-    pub poll_interval: Duration,
-    /// Runs no worker: the runs this process queues are delivered by the
-    /// processes with workers on the same database, job prefix and
-    /// deployment. Startup recovery is skipped.
-    pub skip_workers: bool,
+    /// Graphile Worker's notifications, or
+    /// `WORKFLOW_POSTGRES_POLL_INTERVAL_MS`'s, or 500 ms.
+    pub poll_interval: Option<Duration>,
     /// How long [`PostgresWorld::close`](super::PostgresWorld::close) waits
-    /// for the deliveries running before it aborts them; an aborted
+    /// for the deliveries running before it aborts them, or
+    /// `WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS`'s, or 5 seconds; an aborted
     /// delivery's job is failed for a retry.
-    pub shutdown_grace: Duration,
+    pub shutdown_grace: Option<Duration>,
     /// Seconds a running delivery's job lock may go unrenewed before another
     /// process releases it for redelivery, as world-postgres's
-    /// `jobLockStaleSeconds`. `None` is [`DEFAULT_JOB_LOCK_STALE_SECONDS`],
-    /// and `Some(0)` neither renews nor releases locks.
+    /// `jobLockStaleSeconds`, or `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS`'s,
+    /// or [`DEFAULT_JOB_LOCK_STALE_SECONDS`]. `Some(0)` neither renews nor
+    /// releases locks.
     pub job_lock_stale_seconds: Option<u64>,
-    /// How long the data of an ended run is kept, if not for good.
+    /// How long the data of an ended run is kept, or
+    /// `WORKFLOW_POSTGRES_DATA_RETENTION_DAYS`'s, or for good.
     pub data_retention: Option<Duration>,
-    /// How long an ended run is kept, if not for good.
+    /// How long an ended run is kept, or
+    /// `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS`'s, or for good.
     pub metadata_retention: Option<Duration>,
-    /// The spec version new runs get.
-    pub spec_version: u32,
-    /// The most events a run records.
-    pub max_events: u32,
-    /// The longest a hook's token is kept past its run.
-    pub hook_retention_limit: Duration,
+    /// The spec version new runs get, or `WORKFLOW_SPEC_VERSION`'s.
+    pub spec_version: Option<u32>,
+    /// The most events a run records, or `WORKFLOW_MAX_EVENTS`'s, or
+    /// [`DEFAULT_MAX_EVENTS`].
+    pub max_events: Option<u32>,
+    /// The longest a hook's token is kept past its run, or
+    /// `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS`'s, or
+    /// [`DEFAULT_HOOK_RETENTION_LIMIT`].
+    pub hook_retention_limit: Option<Duration>,
     /// The most calls that may wait on one lock key; a call that would wait
     /// beyond it fails with `lock_failed` reason `waitlist_full`. `None`
     /// allows the Workflow SDK's 100,000, as world-postgres does.
@@ -164,163 +173,169 @@ pub struct Config {
     pub get_encryption_key_for_run: Option<EncryptionKeyFn>,
     /// The time the World decides its calls and retention sweeps by. The database's own times and the
     /// queue's keep to their clocks.
-    pub clock: crate::worlds::Clock,
+    pub clock: Clock,
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Config {
-            connection_string: DEFAULT_CONNECTION_STRING.into(),
-            pool: None,
-            max_pool_size: 20,
-            schema: DEFAULT_SCHEMA.into(),
-            graphile_schema: DEFAULT_GRAPHILE_SCHEMA.into(),
-            job_prefix: DEFAULT_JOB_PREFIX.into(),
-            deployment_id: None,
-            namespace: None,
-            base_url: None,
-            deliver_over_http: false,
-            routes: BTreeMap::new(),
-            queue_concurrency: DEFAULT_QUEUE_CONCURRENCY,
-            poll_interval: Duration::from_millis(500),
-            skip_workers: false,
-            shutdown_grace: Duration::from_millis(5000),
-            job_lock_stale_seconds: None,
-            data_retention: None,
-            metadata_retention: None,
-            spec_version: SPEC_VERSION_LOCKS,
-            max_events: DEFAULT_MAX_EVENTS,
-            hook_retention_limit: DEFAULT_HOOK_RETENTION_LIMIT,
-            max_lock_waiters: None,
-            max_lock_concurrency: None,
-            max_run_end_records: None,
-            encryption_keys: None,
-            get_encryption_key_for_run: None,
-            clock: crate::worlds::Clock::system(),
+/// A [`Config`] whose unset fields were read from the environment.
+pub(super) struct Settings {
+    pub(super) connection_string: String,
+    pub(super) pool: Option<PgPool>,
+    pub(super) max_pool_size: u32,
+    pub(super) schema: String,
+    pub(super) graphile_schema: String,
+    pub(super) base_url: Option<String>,
+    pub(super) public_url: String,
+    pub(super) skip_workers: bool,
+    /// The scope of rate limit and lock keys, the retention sweep's task and
+    /// a run's `app_prefix`.
+    pub(super) job_prefix: String,
+    pub(super) deployment_id: Option<String>,
+    pub(super) namespace: Option<String>,
+    pub(super) queue_concurrency: usize,
+    pub(super) poll_interval: Duration,
+    pub(super) shutdown_grace: Duration,
+    pub(super) job_lock_stale_seconds: Option<u64>,
+    pub(super) data_retention: Option<Duration>,
+    pub(super) metadata_retention: Option<Duration>,
+    pub(super) spec_version: u32,
+    pub(super) max_events: u32,
+    pub(super) hook_retention_limit: Duration,
+    pub(super) max_lock_waiters: Option<u64>,
+    pub(super) max_lock_concurrency: Option<u64>,
+    pub(super) max_run_end_records: Option<u32>,
+    pub(super) encryption_keys: Option<Vec<EncryptionKeyEntry>>,
+    pub(super) get_encryption_key_for_run: Option<EncryptionKeyFn>,
+    pub(super) clock: Clock,
+}
+
+/// The retention a variable gives, which must be a positive number of days.
+fn retention(name: &str) -> Result<Option<Duration>, Error> {
+    let Some(raw) = env::var(name) else {
+        return Ok(None);
+    };
+    match raw.parse::<f64>() {
+        Ok(days) if days.is_finite() && days > 0.0 => {
+            Ok(Some(Duration::from_secs_f64(days * 86_400.0)))
         }
+        _ => Err(Error::new(format!(
+            "{name} must be a positive number of days, got {raw:?}"
+        ))),
     }
 }
 
-impl Config {
-    /// The configuration world-postgres reads from the environment:
-    /// `WORKFLOW_POSTGRES_URL` (or `DATABASE_URL`),
-    /// `WORKFLOW_POSTGRES_MAX_POOL_SIZE`, `WORKFLOW_POSTGRES_JOB_PREFIX`,
-    /// `WORKFLOW_POSTGRES_DEPLOYMENT_ID`, `WORKFLOW_QUEUE_NAMESPACE`,
-    /// `WORKFLOW_POSTGRES_WORKER_CONCURRENCY`,
-    /// `WORKFLOW_POSTGRES_POLL_INTERVAL_MS`, `WORKFLOW_POSTGRES_SKIP_WORKERS`
-    /// (`1`), `WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS`,
-    /// `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS`,
-    /// `WORKFLOW_POSTGRES_DATA_RETENTION_DAYS`,
-    /// `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS`,
-    /// `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS`, `WORKFLOW_SPEC_VERSION`
-    /// and `WORKFLOW_MAX_EVENTS`. A retention that is not a positive number
-    /// of days, and an unusable deployment ID, are errors, as in
-    /// world-postgres; an invalid stale window is ignored.
-    /// `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` is read when the World opens,
-    /// unless [`Config::encryption_keys`] is set.
-    pub fn from_env() -> Result<Self, Error> {
-        let var = |name: &str| {
-            std::env::var(name)
-                .ok()
-                .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
+impl Settings {
+    /// Reads the fields `config` leaves unset from the environment, as
+    /// world-postgres does: a retention that is not a positive number of
+    /// days is an error, and an invalid stale window is ignored.
+    pub(super) fn new(config: Config) -> Result<Self, Error> {
+        let data_retention = match config.data_retention {
+            None => retention("WORKFLOW_POSTGRES_DATA_RETENTION_DAYS")?,
+            set => set,
         };
-        let number = |name: &str| var(name).and_then(|value| value.parse::<u64>().ok());
-        let retention = |name: &str| -> Result<Option<Duration>, Error> {
-            let Some(raw) = var(name) else {
-                return Ok(None);
-            };
-            match raw.parse::<f64>() {
-                Ok(days) if days.is_finite() && days > 0.0 => {
-                    Ok(Some(Duration::from_secs_f64(days * 86_400.0)))
-                }
-                _ => Err(Error::new(format!(
-                    "{name} must be a positive number of days, got {raw:?}"
-                ))),
-            }
+        let metadata_retention = match config.metadata_retention {
+            None => retention("WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS")?,
+            set => set,
         };
-        let defaults = Config::default();
-        let config = Config {
-            connection_string: var("WORKFLOW_POSTGRES_URL")
-                .or_else(|| var("DATABASE_URL"))
-                .unwrap_or(defaults.connection_string),
-            max_pool_size: number("WORKFLOW_POSTGRES_MAX_POOL_SIZE")
-                .filter(|size| *size > 0)
-                .map_or(defaults.max_pool_size, |size| size as u32),
-            job_prefix: var("WORKFLOW_POSTGRES_JOB_PREFIX").unwrap_or(defaults.job_prefix),
-            deployment_id: var("WORKFLOW_POSTGRES_DEPLOYMENT_ID"),
-            namespace: var("WORKFLOW_QUEUE_NAMESPACE"),
-            queue_concurrency: number("WORKFLOW_POSTGRES_WORKER_CONCURRENCY")
-                .filter(|size| *size > 0)
-                .map_or(defaults.queue_concurrency, |size| size as usize),
-            poll_interval: number("WORKFLOW_POSTGRES_POLL_INTERVAL_MS")
-                .filter(|ms| *ms > 0)
-                .map_or(defaults.poll_interval, Duration::from_millis),
-            skip_workers: var("WORKFLOW_POSTGRES_SKIP_WORKERS").as_deref() == Some("1"),
-            shutdown_grace: number("WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS")
-                .map_or(defaults.shutdown_grace, Duration::from_millis),
-            job_lock_stale_seconds: var("WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS")
-                .and_then(|raw| raw.parse::<f64>().ok())
-                .filter(|seconds| seconds.is_finite() && (*seconds == 0.0 || *seconds >= 1.0))
-                .map(|seconds| seconds as u64),
-            data_retention: retention("WORKFLOW_POSTGRES_DATA_RETENTION_DAYS")?,
-            metadata_retention: retention("WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS")?,
-            spec_version: var("WORKFLOW_SPEC_VERSION").map_or(defaults.spec_version, |value| {
-                value
+        Ok(Settings {
+            connection_string: config
+                .connection_string
+                .or_else(|| env::var("WORKFLOW_POSTGRES_URL"))
+                .or_else(|| env::var("DATABASE_URL"))
+                .unwrap_or_else(|| DEFAULT_CONNECTION_STRING.into()),
+            pool: config.pool,
+            max_pool_size: config
+                .max_pool_size
+                .or_else(|| env::positive("WORKFLOW_POSTGRES_MAX_POOL_SIZE"))
+                .unwrap_or(20),
+            schema: config.schema.unwrap_or_else(|| DEFAULT_SCHEMA.into()),
+            graphile_schema: config
+                .graphile_schema
+                .unwrap_or_else(|| DEFAULT_GRAPHILE_SCHEMA.into()),
+            base_url: config.base_url,
+            public_url: public_url(config.public_url.as_deref())?,
+            skip_workers: config.skip_workers
+                || env::var("WORKFLOW_POSTGRES_SKIP_WORKERS").as_deref() == Some("1"),
+            job_prefix: config
+                .job_prefix
+                .filter(|prefix| !prefix.is_empty())
+                .or_else(|| env::var("WORKFLOW_POSTGRES_JOB_PREFIX"))
+                .unwrap_or_else(|| DEFAULT_JOB_PREFIX.into()),
+            deployment_id: config
+                .deployment_id
+                .or_else(|| env::var("WORKFLOW_POSTGRES_DEPLOYMENT_ID")),
+            namespace: config
+                .namespace
+                .or_else(|| env::var("WORKFLOW_QUEUE_NAMESPACE")),
+            queue_concurrency: config
+                .queue_concurrency
+                .or_else(|| env::positive("WORKFLOW_POSTGRES_WORKER_CONCURRENCY"))
+                .unwrap_or(DEFAULT_QUEUE_CONCURRENCY),
+            poll_interval: config
+                .poll_interval
+                .or_else(|| {
+                    env::positive("WORKFLOW_POSTGRES_POLL_INTERVAL_MS").map(Duration::from_millis)
+                })
+                .unwrap_or(Duration::from_millis(500)),
+            shutdown_grace: config
+                .shutdown_grace
+                .or_else(|| {
+                    let ms = env::var("WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS")?;
+                    ms.parse().ok().map(Duration::from_millis)
+                })
+                .unwrap_or(Duration::from_secs(5)),
+            job_lock_stale_seconds: config.job_lock_stale_seconds.or_else(|| {
+                let seconds: f64 = env::var("WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS")?
                     .parse()
-                    .ok()
-                    .filter(|version| {
-                        (SPEC_VERSION_SUPPORTS_SLOT_IDENTITY..=SPEC_VERSION_LOCKS).contains(version)
-                    })
-                    .unwrap_or(SPEC_VERSION_DEFAULT_MINTED)
+                    .ok()?;
+                (seconds.is_finite() && (seconds == 0.0 || seconds >= 1.0))
+                    .then_some(seconds as u64)
             }),
-            max_events: number("WORKFLOW_MAX_EVENTS")
-                .filter(|max| *max > 0 && *max <= u64::from(u32::MAX))
-                .map_or(defaults.max_events, |max| max as u32),
-            hook_retention_limit: var("WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS")
-                .and_then(|value| value.parse::<f64>().ok())
-                .and_then(|days| Duration::try_from_secs_f64(days * 86_400.0).ok())
-                .unwrap_or(defaults.hook_retention_limit),
-            ..defaults
-        };
-        config.effective_job_prefix()?;
-        Ok(config)
-    }
-
-    /// The base job prefix: [`job_prefix`](Self::job_prefix), or
-    /// [`DEFAULT_JOB_PREFIX`] when empty. The scope of rate limit and lock
-    /// keys, the retention sweep's task and a run's `app_prefix`.
-    pub fn base_job_prefix(&self) -> &str {
-        if self.job_prefix.is_empty() {
-            DEFAULT_JOB_PREFIX
-        } else {
-            &self.job_prefix
-        }
+            data_retention,
+            metadata_retention,
+            spec_version: config
+                .spec_version
+                .or_else(env::spec_version)
+                .unwrap_or(SPEC_VERSION_LOCKS),
+            max_events: config
+                .max_events
+                .or_else(|| env::positive("WORKFLOW_MAX_EVENTS"))
+                .unwrap_or(DEFAULT_MAX_EVENTS),
+            hook_retention_limit: config
+                .hook_retention_limit
+                .or_else(|| env::days("WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS"))
+                .unwrap_or(DEFAULT_HOOK_RETENTION_LIMIT),
+            max_lock_waiters: config.max_lock_waiters,
+            max_lock_concurrency: config.max_lock_concurrency,
+            max_run_end_records: config.max_run_end_records,
+            encryption_keys: config.encryption_keys,
+            get_encryption_key_for_run: config.get_encryption_key_for_run,
+            clock: config.clock,
+        })
     }
 
     /// The effective job prefix, as world-postgres's `resolveJobPrefix`
     /// makes it: the base prefix, and the deployment ID and `_` when one is
     /// set. The prefix of the World's own tasks, and the one stamped on the
     /// runs it creates. Fails for an unusable deployment ID.
-    pub fn effective_job_prefix(&self) -> Result<String, Error> {
-        job_prefix_of(self.base_job_prefix(), self.deployment_id.as_deref())
+    pub(super) fn effective_job_prefix(&self) -> Result<String, Error> {
+        job_prefix_of(&self.job_prefix, self.deployment_id.as_deref())
     }
 
     /// The Graphile task the World's workers take its jobs from:
     /// `<effective job prefix>flows`.
-    pub fn flows_task(&self) -> Result<String, Error> {
+    pub(super) fn flows_task(&self) -> Result<String, Error> {
         Ok(format!("{}flows", self.effective_job_prefix()?))
     }
 
     /// The Graphile task of the retention sweep, shared by every deployment
     /// of the app: `<base job prefix>retention_sweep`.
-    pub fn retention_sweep_task(&self) -> String {
-        format!("{}retention_sweep", self.base_job_prefix())
+    pub(super) fn retention_sweep_task(&self) -> String {
+        format!("{}retention_sweep", self.job_prefix)
     }
 
     /// The deployment ID the World reports and its runs record: the
     /// configured one, or [`UNPINNED_DEPLOYMENT_ID`].
-    pub fn reported_deployment_id(&self) -> &str {
+    pub(super) fn reported_deployment_id(&self) -> &str {
         self.deployment_id
             .as_deref()
             .unwrap_or(UNPINNED_DEPLOYMENT_ID)
@@ -331,32 +346,16 @@ impl Config {
     /// deployment that started it, and an unpinned run's (one recorded with
     /// [`UNPINNED_DEPLOYMENT_ID`]) to the unpinned task. `None` means the
     /// World's own task, as for an ID that names no deployment's task.
-    pub fn deployment_task(&self, deployment_id: &str) -> Option<String> {
+    pub(super) fn deployment_task(&self, deployment_id: &str) -> Option<String> {
         if deployment_id.is_empty() || deployment_id == self.reported_deployment_id() {
             return None;
         }
         if deployment_id == UNPINNED_DEPLOYMENT_ID {
-            return Some(format!("{}flows", self.base_job_prefix()));
+            return Some(format!("{}flows", self.job_prefix));
         }
-        job_prefix_of(self.base_job_prefix(), Some(deployment_id))
+        job_prefix_of(&self.job_prefix, Some(deployment_id))
             .ok()
             .map(|prefix| format!("{prefix}flows"))
-    }
-
-    /// The app's base URL: [`base_url`](Self::base_url), or as
-    /// world-postgres resolves the URL it posts deliveries to.
-    pub fn resolved_base_url(&self) -> String {
-        if let Some(url) = &self.base_url {
-            return url.trim_end_matches('/').to_owned();
-        }
-        let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-        if let Some(url) = var("WORKFLOW_LOCAL_BASE_URL") {
-            return url.trim_end_matches('/').to_owned();
-        }
-        if let Some(port) = var("PORT") {
-            return format!("http://localhost:{port}");
-        }
-        crate::worlds::default_base_url()
     }
 }
 
@@ -388,9 +387,13 @@ pub fn job_prefix_of(base: &str, deployment_id: Option<&str>) -> Result<String, 
 mod tests {
     use super::*;
 
+    fn settings(config: Config) -> Settings {
+        Settings::new(config).unwrap()
+    }
+
     #[test]
     fn prefixes_and_tasks_follow_the_deployment() {
-        let config = Config::default();
+        let config = settings(Config::default());
         assert_eq!(config.effective_job_prefix().unwrap(), "workflow_");
         assert_eq!(config.flows_task().unwrap(), "workflow_flows");
         assert_eq!(config.reported_deployment_id(), "postgres");
@@ -400,11 +403,11 @@ mod tests {
             Some("workflow_v2_flows")
         );
 
-        let pinned = Config {
-            job_prefix: "app_".into(),
+        let pinned = settings(Config {
+            job_prefix: Some("app_".into()),
             deployment_id: Some("v1.2@x".into()),
             ..Config::default()
-        };
+        });
         assert_eq!(pinned.effective_job_prefix().unwrap(), "app_v1.2@x_");
         assert_eq!(pinned.flows_task().unwrap(), "app_v1.2@x_flows");
         assert_eq!(pinned.retention_sweep_task(), "app_retention_sweep");

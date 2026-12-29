@@ -526,9 +526,10 @@ fn reopening_releases_steps_an_earlier_process_owned() {
     let dir = data_dir("owned");
     let config = |now| {
         Storage::open(
-            Config {
-                spec_version: 8,
-                ..Config::new(&dir)
+            &Config {
+                spec_version: Some(8),
+                data_dir: Some(dir.clone()),
+                ..Config::default()
             },
             Timestamp(now),
         )
@@ -586,9 +587,15 @@ fn a_database_from_a_newer_release_is_refused() {
     let db = rusqlite::Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
     db.execute_batch("PRAGMA user_version = 999").unwrap();
     drop(db);
-    let refused = Storage::open(Config::new(&dir), Timestamp(T0))
-        .err()
-        .unwrap();
+    let refused = Storage::open(
+        &Config {
+            data_dir: Some(dir),
+            ..Config::default()
+        },
+        Timestamp(T0),
+    )
+    .err()
+    .unwrap();
     assert!(refused.to_string().contains("newer than"), "{refused}");
 }
 
@@ -794,9 +801,10 @@ fn open(dir: &Path, tag: Option<&str>) -> Storage {
 fn open_at(dir: &Path, tag: Option<&str>, now: i64) -> Storage {
     let config = Config {
         tag: tag.map(Into::into),
-        ..Config::new(dir)
+        data_dir: Some(dir.to_owned()),
+        ..Config::default()
     };
-    Storage::open(config, Timestamp(now)).unwrap()
+    Storage::open(&config, Timestamp(now)).unwrap()
 }
 
 fn data_dir(name: &str) -> PathBuf {

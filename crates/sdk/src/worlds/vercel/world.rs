@@ -57,96 +57,98 @@ fn read_token_file(file: &str) -> Option<String> {
 const OIDC_TOKEN_HEADER: &str = "x-vercel-oidc-token";
 
 /// Where a [`VercelWorld`] sends its requests and what it authorizes them
-/// with.
+/// with. A field left empty reads the variable its documentation names, as
+/// Vercel sets it in a deployment.
 #[derive(Clone, Debug, Default)]
 pub struct Config {
-    /// The workflow server, `https://vercel-workflow.com` when empty.
-    /// `from_env` reads `VERCEL_WORKFLOW_SERVER_URL`.
+    /// The workflow server, or `VERCEL_WORKFLOW_SERVER_URL`'s, or
+    /// `https://vercel-workflow.com`.
     pub server_url: String,
-    /// The proxy a client with a project reaches the World through,
-    /// `<api_url>/v1/workflow` when empty. `from_env` reads
-    /// `WORKFLOW_VERCEL_BACKEND_URL`.
+    /// The proxy a client with a project reaches the World through, or
+    /// `WORKFLOW_VERCEL_BACKEND_URL`'s, or `<api_url>/v1/workflow`.
     pub backend_url: String,
     /// Vercel's API, `https://api.vercel.com` when empty.
     pub api_url: String,
     /// A Vercel Queues API at this URL instead of Vercel's, such as a
     /// test's. Empty for Vercel's.
     pub queue_url: String,
-    /// A Vercel token, which authorizes requests in place of the OIDC
-    /// token. `from_env` reads `VERCEL_TOKEN`.
+    /// A Vercel token, or `VERCEL_TOKEN`'s, which authorizes requests in
+    /// place of the OIDC token.
     pub token: Option<String>,
     /// The project a client acts for. With a project and a team ID and a
     /// token, requests go through Vercel's API, as the Workflow SDK's
     /// tooling sends them.
     pub project: Option<Project>,
-    /// The project whose run keys this World reads. Without one, runs are
-    /// not encrypted. `from_env` reads `VERCEL_PROJECT_ID`.
+    /// The project whose run keys this World reads, or `VERCEL_PROJECT_ID`'s.
+    /// Without one, runs are not encrypted.
     pub project_id: String,
-    /// The deployment this process runs. `from_env` reads
-    /// `VERCEL_DEPLOYMENT_ID`.
+    /// The deployment this process runs, or `VERCEL_DEPLOYMENT_ID`'s.
     pub deployment_id: String,
     /// The git branch whose newest ready preview deployment the latest
     /// deployment is resolved from when the project's environment is
     /// `preview`. It is only read outside a deployment, such as from a
     /// script: a deployment resolves from itself.
     pub git_branch: String,
-    /// The environment it runs in. `from_env` reads `VERCEL_TARGET_ENV` or
-    /// `VERCEL_ENV`.
+    /// The environment it runs in, or `VERCEL_TARGET_ENV`'s, or
+    /// `VERCEL_ENV`'s.
     pub environment: String,
-    /// The region it runs in, where its runs are created, `iad1` when
-    /// empty. `from_env` reads `VERCEL_REGION`.
+    /// The region it runs in, where its runs are created, or
+    /// `VERCEL_REGION`'s, or `iad1`.
     pub region: String,
-    /// The longest delay a message is sent with, in seconds, 23 hours when
-    /// zero. `from_env` reads `VERCEL_QUEUE_MAX_DELAY_SECONDS`.
+    /// The longest delay a message is sent with, in seconds, or
+    /// `VERCEL_QUEUE_MAX_DELAY_SECONDS`'s, or 23 hours.
     pub max_delay: u64,
     /// Whether stream writes stay on HTTP rather than the backend's stream
-    /// socket. `from_env` sets it when `WORKFLOW_STREAMS_TRANSPORT` is
-    /// `http`.
+    /// socket, as they also do when `WORKFLOW_STREAMS_TRANSPORT` is `http`.
     pub streams_over_http: bool,
     /// Whether this process runs in a Vercel deployment, which derives the
-    /// keys of its own runs from its deployment key. `from_env` sets it
-    /// when `VERCEL` is `1`.
+    /// keys of its own runs from its deployment key, as it also does when
+    /// `VERCEL` is `1`.
     pub inside_vercel: bool,
-    /// The deployment's key, which run keys are derived from. `from_env`
-    /// decodes it from the base64 in `VERCEL_DEPLOYMENT_KEY`.
+    /// The deployment's key, which run keys are derived from, or the one
+    /// `VERCEL_DEPLOYMENT_KEY` holds in base64.
     pub deployment_key: Option<[u8; 32]>,
-    /// The app's base URL, which webhook URLs are made under. Empty uses
-    /// `https://$VERCEL_URL` as it is when asked, as world-vercel does,
-    /// else `http://localhost:$PORT`.
-    pub base_url: String,
+    /// The app's absolute public URL, its origin and any base path, which
+    /// webhook URLs are made under. Empty uses `https://$VERCEL_URL` as it is
+    /// when asked, as world-vercel does, else `http://localhost:$PORT`.
+    pub public_url: String,
 }
 
 impl Config {
-    /// Reads the config from the environment, as the Workflow SDK reads
-    /// them in a Vercel deployment.
-    pub fn from_env() -> Self {
+    /// Fills the fields left empty from the environment.
+    fn or_env(mut self) -> Self {
         let var = |name: &str| std::env::var(name).unwrap_or_default();
         let some = |name: &str| Some(var(name)).filter(|value| !value.is_empty());
-        let environment = some("VERCEL_TARGET_ENV").unwrap_or_else(|| var("VERCEL_ENV"));
-        Config {
-            server_url: var("VERCEL_WORKFLOW_SERVER_URL"),
-            backend_url: var("WORKFLOW_VERCEL_BACKEND_URL"),
-            api_url: String::new(),
-            queue_url: String::new(),
-            token: some("VERCEL_TOKEN"),
-            project: None,
-            project_id: var("VERCEL_PROJECT_ID"),
-            deployment_id: var("VERCEL_DEPLOYMENT_ID"),
-            git_branch: String::new(),
-            environment,
-            region: var("VERCEL_REGION"),
-            max_delay: var("VERCEL_QUEUE_MAX_DELAY_SECONDS")
-                .parse()
-                .unwrap_or_default(),
-            streams_over_http: var("WORKFLOW_STREAMS_TRANSPORT") == "http",
-            inside_vercel: var("VERCEL") == "1",
-            deployment_key: some("VERCEL_DEPLOYMENT_KEY").and_then(|key| {
-                use base64::Engine;
-                let key = base64::engine::general_purpose::STANDARD.decode(key).ok()?;
-                <[u8; 32]>::try_from(key).ok()
-            }),
-            base_url: String::new(),
+        for (field, name) in [
+            (&mut self.server_url, "VERCEL_WORKFLOW_SERVER_URL"),
+            (&mut self.backend_url, "WORKFLOW_VERCEL_BACKEND_URL"),
+            (&mut self.project_id, "VERCEL_PROJECT_ID"),
+            (&mut self.deployment_id, "VERCEL_DEPLOYMENT_ID"),
+            (&mut self.region, "VERCEL_REGION"),
+        ] {
+            if field.is_empty() {
+                *field = var(name);
+            }
         }
+        if self.environment.is_empty() {
+            self.environment = some("VERCEL_TARGET_ENV").unwrap_or_else(|| var("VERCEL_ENV"));
+        }
+        self.token = self.token.or_else(|| some("VERCEL_TOKEN"));
+        if self.max_delay == 0 {
+            self.max_delay = var("VERCEL_QUEUE_MAX_DELAY_SECONDS")
+                .parse()
+                .unwrap_or_default();
+        }
+        self.streams_over_http |= var("WORKFLOW_STREAMS_TRANSPORT") == "http";
+        self.inside_vercel |= var("VERCEL") == "1";
+        self.deployment_key = self.deployment_key.or_else(|| {
+            use base64::Engine;
+            let key = base64::engine::general_purpose::STANDARD
+                .decode(some("VERCEL_DEPLOYMENT_KEY")?)
+                .ok()?;
+            <[u8; 32]>::try_from(key).ok()
+        });
+        self
     }
 }
 
@@ -171,15 +173,16 @@ pub(super) struct Inner {
 }
 
 impl VercelWorld {
-    /// Returns a World with `config`. A base URL that is not an absolute
+    /// Returns a World with `config`. A public URL that is not an absolute
     /// `http` or `https` URL is ignored with a warning.
-    pub fn new(mut config: Config) -> Self {
-        if !config.base_url.is_empty() {
-            match crate::worlds::normalize_base_url(&config.base_url) {
-                Ok(url) => config.base_url = url,
+    pub fn new(config: Config) -> Self {
+        let mut config = config.or_env();
+        if !config.public_url.is_empty() {
+            match crate::worlds::normalize_base_url(&config.public_url) {
+                Ok(url) => config.public_url = url,
                 Err(error) => {
-                    tracing::warn!(%error, "ignoring the Vercel World's base URL");
-                    config.base_url.clear();
+                    tracing::warn!(%error, "ignoring the Vercel World's public URL");
+                    config.public_url.clear();
                 }
             }
         }
@@ -205,11 +208,6 @@ impl VercelWorld {
                 keeps_step_inputs: Default::default(),
             }),
         }
-    }
-
-    /// Returns a World with the config [`Config::from_env`] reads.
-    pub fn from_env() -> Self {
-        Self::new(Config::from_env())
     }
 
     /// Handles a delivery Vercel Queues pushed to the flow route: executes
@@ -848,11 +846,11 @@ impl World for VercelWorld {
         storage::capabilities()
     }
 
-    /// The configured base URL, else `https://$VERCEL_URL`, else
+    /// The configured public URL, else `https://$VERCEL_URL`, else
     /// `http://localhost:$PORT`.
-    fn base_url(&self) -> String {
-        match self.inner.config.base_url.as_str() {
-            "" => crate::worlds::default_base_url(),
+    fn public_url(&self) -> String {
+        match self.inner.config.public_url.as_str() {
+            "" => crate::worlds::default_public_url(),
             url => url.to_owned(),
         }
     }

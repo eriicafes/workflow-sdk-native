@@ -58,7 +58,8 @@ run of the Workflow SDK's e2e suite check the core from Go.
   `src/rpc`). Its other features are `handlers` (on `http` types: the RPC
   server in `src/rpc` and the webhook handler each World exports, in
   `src/handlers`), `server` (on axum: `worlds::remote::serve`, the
-  delivery executor and the webhook route) and `client`.
+  delivery executor, the webhook route and the `handler` of each World that
+  posts deliveries to an app's flow route) and `client`.
   Its examples are in `examples/`.
 - `crates/sdk-macros`: the SDK's procedural macros
   (`workflow-sdk-rs-macros`).

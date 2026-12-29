@@ -9,16 +9,17 @@
 //! again, on the queue namespace each run's start recorded. Only one
 //! process should run workflows on a data directory and tag at a time.
 //!
-//! Its queue is in memory and its executor executes the deliveries in this
-//! process, as world-local's queue does: at most
+//! Its queue is in memory. It delivers as world-local's queue does: at most
 //! [`Config::queue_concurrency`] at once, a run's orchestrator deliveries
 //! one at a time (so it declares `maxConcurrency`), failed deliveries
-//! retried and a message dropped after 256 deliveries.
-//! [`World::close`](crate::worlds::World::close) stops it and waits for the deliveries running.
+//! retried and a message dropped after 256 deliveries. Each is executed in
+//! this process with [`Config::executor`], or without one posted to the
+//! app's flow route under [`Config::base_url`], which [`flow()`] serves; one
+//! that gets no response is posted again after 5 seconds and is not counted.
+//! [`World::close`](crate::worlds::World::close) stops the queue and waits for the deliveries running.
 //!
-//! There is no loopback HTTP queue and no queue auth key. The SDK's CLI and
-//! web UI can't open `world.db`, whose schema has its own versions: they go
-//! through the World Remote RPC this World serves
+//! The SDK's CLI and web UI can't open `world.db`, whose schema has its own
+//! versions: they go through the World Remote RPC this World serves
 //! ([`rpc::Server`](crate::rpc::Server)), which reaches the running app.
 //!
 //! Its client calls read the database as world-local's do, analytics
@@ -30,7 +31,10 @@
 //! every 100 ms.
 //!
 //! ```ignore
-//! let world = workflow::worlds::local::LocalWorld::open_default(workflow::Registry::registered())?;
+//! let world = local::LocalWorld::open(local::Config {
+//!     executor: Some(Arc::new(workflow::Registry::registered())),
+//!     ..local::Config::default()
+//! })?;
 //! workflow::set_world(world.clone());
 //! ```
 
@@ -38,6 +42,7 @@ mod analytics;
 mod codec;
 mod db;
 mod handler;
+mod queue_auth;
 mod records;
 mod recovery;
 mod retention;
@@ -52,5 +57,9 @@ mod world;
 mod world_vectors_tests;
 
 pub use self::db::Config;
-pub use self::handler::webhook;
-pub use self::world::{BASE_URL_ENV, LocalWorld};
+#[cfg(feature = "server")]
+pub use self::handler::handler;
+pub use self::handler::{flow, webhook};
+pub(crate) use self::queue_auth::QueueKey;
+pub use self::world::LocalWorld;
+pub use crate::worlds::flow_route::FlowHandler;

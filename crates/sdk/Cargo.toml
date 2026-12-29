@@ -15,7 +15,7 @@ name = "workflow"
 default = []
 # A World for tests: the Local World in a temporary data directory.
 # The Local World: runs stored in world-local's SQLite database.
-local = ["dep:rusqlite", "handlers"]
+local = ["dep:rusqlite", "dep:reqwest", "handlers"]
 # Client builds: #[workflow] keeps only each workflow's name and
 # signature, so a crate that starts workflows compiles no workflow code.
 client = ["workflow-sdk-rs-macros/client"]
@@ -56,6 +56,7 @@ postgres = [
     "dep:reqwest",
     "dep:time",
     "dep:hkdf",
+    "tokio/net",
     "handlers",
 ]
 # Helpers for testing workflows on a Local World in a temporary directory,
