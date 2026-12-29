@@ -156,6 +156,10 @@ required-features = ["postgres"]
 name = "remote"
 required-features = ["server", "remote", "local"]
 
+[[example]]
+name = "remote_server"
+required-features = ["server", "remote", "local"]
+
 [package.metadata.docs.rs]
 features = ["local", "vercel", "remote", "postgres", "testing"]
 

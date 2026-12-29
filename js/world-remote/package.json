@@ -22,7 +22,8 @@
   "scripts": {
     "build": "tsdown",
     "check": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:conformance": "vitest run --config vitest.conformance.config.ts"
   },
   "dependencies": {
     "cbor-x": "^1.6.6",

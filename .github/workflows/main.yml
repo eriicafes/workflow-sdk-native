@@ -138,6 +138,41 @@ jobs:
       - name: Versions match
         run: node scripts/sync-version.mjs --check
 
+  # The Workflow SDK's World conformance suites on a World the Rust SDK
+  # serves, with this repository's world-remote as the client.
+  remote-conformance:
+    name: Remote Conformance
+    runs-on: ubuntu-latest
+    env:
+      SDK_DIR: ${{ github.workspace }}/sdk
+      SDK_COMMIT: &sdk-commit ae9b02952959278fa7a11fd0e5983bf066b80df7
+    defaults:
+      run:
+        working-directory: workflow-sdk-native
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: workflow-sdk-native
+      - uses: actions/checkout@v4
+        with:
+          repository: vercel/workflow
+          ref: ${{ env.SDK_COMMIT }}
+          path: sdk
+          sparse-checkout: packages/world
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: workflow-sdk-native
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: workflow-sdk-native/js/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm --dir js install --frozen-lockfile
+      - name: Run the Workflow SDK's conformance suites
+        run: scripts/remote-conformance.sh
+
   # Installs the published crates and world-remote package, as an app does, so
   # it fails while the versions e2e/ asks for aren't published.
   sdk-e2e:
@@ -170,7 +205,7 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       SDK_DIR: ${{ github.workspace }}/sdk
       # The vercel/workflow commit whose e2e suite and workbench app run.
-      SDK_COMMIT: ae9b02952959278fa7a11fd0e5983bf066b80df7
+      SDK_COMMIT: *sdk-commit
     steps:
       - uses: actions/checkout@v4
         with:
@@ -204,7 +239,7 @@ jobs:
     name: Version Releases
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'push' }}
-    needs: [check, postgres, msrv, packages]
+    needs: [check, postgres, msrv, packages, remote-conformance]
     concurrency: version-releases
     permissions:
       actions: write
