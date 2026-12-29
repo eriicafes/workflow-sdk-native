@@ -595,7 +595,7 @@ that purges its data, so it answers `dataPurged` for a run with one.
 
 The Rust SDK's Postgres World (`crates/sdk/src/worlds/postgres`) stores
 runs in `@workflow/world-postgres`'s tables and is a Store for the same
-calls and for `locks.tick` and `runs.expire`, each transaction one
+calls and for `runs.expire`, each transaction one
 `READ COMMITTED` transaction. Each round of reads is one round trip: a statement that takes
 the transaction-scoped advisory locks of the records it reads, keyed as
 go-workflow's Postgres World keys them (a run's covers its log, steps,
@@ -606,12 +606,7 @@ one more round trip, which takes the locks of what it writes. Since a
 transaction holds the locks of what it read, it checks no conditions. A
 deadlock, serialization failure or unique violation answers a conflict. Disposals and resumes are its `hook_disposed` and
 `hook_received` events; a start hook rejection is a
-`workflow_start_hook_admissions` row. A `putLockTick` is a
-`workflow_lock_ticks` row, which answers `lockTick`. `locks.tick` decides
-again at once while the decision wrote and names its next tick at now, so
-a tick past `maxRunEndRecords` closes everything in one call. Each tick's arm is one
-Graphile job, keyed `lock-tick:<id>` in a Graphile queue of the same name,
-due at the earliest grid point any arm named. `maxLockWaiters`,
+`workflow_start_hook_admissions` row. Like world-postgres, it runs no lock ticks. `maxLockWaiters`,
 `maxLockConcurrency` and `maxRunEndRecords` are set from its `Config`,
 unset by default as in world-postgres, and `metadataRetentionMs` from its
 retention. It sets no `dataRetentionMs`: its retention sweep deletes

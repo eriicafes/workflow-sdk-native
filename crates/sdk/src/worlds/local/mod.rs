@@ -16,12 +16,10 @@
 //! retried and a message dropped after 256 deliveries.
 //! [`World::close`](crate::worlds::World::close) stops it and waits for the deliveries running.
 //!
-//! There is no loopback HTTP queue and no queue auth key: the SDK's CLI and
-//! web UI read and write `world.db` directly, but a resume, wake or replay
-//! they make there is queued on world-local's own queue, which a Rust
-//! process does not receive, so it reaches a running Rust app only once
-//! the app restarts and recovers the run. Tools that go through the World
-//! Remote RPC this World serves ([`rpc::Server`](crate::rpc::Server)) reach the running app.
+//! There is no loopback HTTP queue and no queue auth key. The SDK's CLI and
+//! web UI can't open `world.db`, whose schema has its own versions: they go
+//! through the World Remote RPC this World serves
+//! ([`rpc::Server`](crate::rpc::Server)), which reaches the running app.
 //!
 //! Its client calls read the database as world-local's do, analytics
 //! included unless [`Config::analytics`] turns them off. Every write the

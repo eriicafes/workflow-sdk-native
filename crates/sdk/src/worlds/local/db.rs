@@ -1,6 +1,6 @@
 //! The Workflow SDK's Local World, `@workflow/world-local`: runs stored in
-//! SQLite, in the database world-local keeps in its data directory, so the
-//! SDK's CLI and web UI read the runs it stores.
+//! SQLite, in world-local's tables, and in a database of its own: world-local
+//! can't open it.
 //!
 //! [`Storage`] answers the protocol's World calls the way world-local's
 //! storage does. It is a Store ([`crate::worlds::Store`]): the core's
@@ -435,7 +435,7 @@ impl Storage {
     }
 }
 
-/// Brings the database's schema up to world-local's in one transaction,
+/// Brings the database's schema up to [`SCHEMA_VERSION`] in one transaction,
 /// refusing a database a newer release migrated.
 fn migrate(db: &Connection) -> Result<(), Error> {
     db.execute_batch("BEGIN IMMEDIATE")?;

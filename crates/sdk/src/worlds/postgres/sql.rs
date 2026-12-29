@@ -17,7 +17,7 @@ pub(super) fn run_object(payloads: bool) -> String {
         "'runId', r.id, 'workflowName', r.name, 'status', r.status, 'errorCode', r.error_code,
          'attributes', r.attributes, 'deploymentId', r.deployment_id,
          'encryptionPublicKey', r.encryption_public_key,
-         'specVersion', COALESCE(r.spec_version, 1),
+         'specVersion', COALESCE(r.spec_version::int4, 1),
          'createdAt', {}, 'updatedAt', {}, 'startedAt', {}, 'completedAt', {}, 'expiredAt', {},
          'executionContext', {}, 'startHook', {}",
         millis("r.created_at"),
@@ -112,11 +112,10 @@ pub(super) fn event_object(data: bool) -> String {
     format!(
         "jsonb_strip_nulls(jsonb_build_object('runId', e.run_id, 'eventId', e.id,
             'eventType', e.type, 'correlationId', e.correlation_id, 'createdAt', {},
-            'occurredAt', {}, 'resumeId', e.resume_id,
+            'resumeId', e.resume_id,
             'specVersion', COALESCE(e.spec_version, 1), 'consumedThrough', e.consumed_through,
             'data', {}))",
         millis("e.created_at"),
-        millis("e.occurred_at"),
         if data {
             base64("e.payload_cbor")
         } else {

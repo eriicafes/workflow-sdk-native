@@ -749,7 +749,7 @@ server's event feed when the server lists one.
 
 | Feature | What it adds |
 | --- | --- |
-| `local` | The Workflow SDK's Local World, which stores runs in SQLite where the SDK's CLI and web UI read them; `LocalWorld::open_temp` opens one in a temporary directory for tests. |
+| `local` | The Workflow SDK's Local World, which stores runs in SQLite; `LocalWorld::open_temp` opens one in a temporary directory for tests. |
 | `postgres` | The Workflow SDK's Postgres World, which stores runs in `@workflow/world-postgres`'s tables and delivers them with Graphile Worker. Needs Rust 1.94. |
 | `vercel` | Vercel's World, as `@workflow/world-vercel` runs workflows on Vercel. |
 | `handlers` | The RPC and webhook handlers on `http` types; `local`, `postgres`, `vercel`, `server` and `remote` turn it on. |
@@ -848,19 +848,18 @@ live feed of a run's events.
 | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS` | 30 | The longest a hook's token is kept past its run. |
 | `WORKFLOW_LOCAL_BASE_URL` | `http://localhost:$PORT` | The app's base URL, read when the World is asked, unless `Config::base_url` sets one. |
 
-There is no loopback HTTP queue. The SDK's CLI and web UI read and write
-`world.db`, but a resume, wake or replay they make is queued on
-world-local's own queue, which a Rust process doesn't receive: it reaches a
-running Rust app only once the app restarts and recovers the run. Tools
-that call the app's World Remote server reach it at once.
+There is no loopback HTTP queue. `world.db` holds world-local's tables, but
+world-local can't open it: the SDK's CLI and web UI reach the runs through
+the app's World Remote server.
 
 ## On Postgres
 
 The `postgres` feature stores runs in the tables of the Workflow SDK's
 `@workflow/world-postgres`, in the schema `workflow`, and delivers them
 with Graphile Worker for Rust (`graphile_worker`): each message is a job of
-the task `workflow_flows` in world-postgres's shape, so processes of either
-SDK can share a database. Opening the World migrates its tables and
+the task `workflow_flows` in world-postgres's shape, so its queue behaves
+as world-postgres's does. A database belongs to one language: its runs only
+run where their workflows are defined. Opening the World migrates its tables and
 Graphile Worker's, starts the worker, and queues again the runs that have
 not ended. Every write is decided by the World rules in one transaction.
 Processes may share the database: each runs a worker unless
@@ -895,11 +894,8 @@ world.close().await;
 With a retention set, Graphile Worker's cron sweeps every 5 minutes; a
 run the sweep deleted refuses later writes as an ended run does.
 
-The World runs lock ticks: a lock call that waits arms its key's tick,
-which hands on slots whose lease ran out or whose run ended, instead of
-waiting for the call's own retry. A tick waits as one Graphile job, keyed
-`lock-tick:<id>` in its own Graphile queue, so it never piles up or runs
-twice at once. `Config::max_lock_waiters`, `max_lock_concurrency` and
+As world-postgres does, the World runs no lock ticks: a lock call that
+waits retries on its own. `Config::max_lock_waiters`, `max_lock_concurrency` and
 `max_run_end_records` set the World rules' limits of those names, unset by
 default as in world-postgres.
 

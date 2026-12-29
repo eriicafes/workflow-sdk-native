@@ -1,5 +1,5 @@
 //! The World as a [`Store`](crate::worlds::Store): the core's sessions
-//! decide `events.create`, `events.createBatch`, `locks.tick`,
+//! decide `events.create`, `events.createBatch`,
 //! `runs.deleteData` and `runs.expire`, each write in one Postgres
 //! transaction.
 //!
@@ -18,12 +18,8 @@
 //! events, steps, waits, resumes, start hook admission and lock calls; a
 //! hook's (`h`) covers it and its disposal; a token's (`t`) its owner; a
 //! lock key's (`l`) and a rate limit key's (`q`) their state.
-//!
-//! The core names the lock ticks a lock write needs: a `putLockTick`
-//! write records one in `workflow_lock_ticks` if it isn't there yet.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value as Json;
 use sqlx::pool::PoolConnection;
@@ -33,22 +29,16 @@ use workflow_sdk_rs_core::rules::errors;
 use workflow_sdk_rs_protocol::entities::Hook;
 use workflow_sdk_rs_protocol::event::{Event, EventKind, EventType};
 use workflow_sdk_rs_protocol::rules::{
-    HookDisposal, HookResume, LockTickRecord, RulesCall, RulesLimits, RulesRead, RulesRecord,
-    RulesWrite, RunRecord, StartHookRejection, TokenOwner,
+    HookDisposal, HookResume, RulesCall, RulesLimits, RulesRead, RulesRecord, RulesWrite,
+    RunRecord, StartHookRejection, TokenOwner,
 };
 use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreCommit, StoreConfig, StoreRequest};
 use workflow_sdk_rs_protocol::time::Timestamp;
-use workflow_sdk_rs_protocol::world::{
-    LockHandoff, LockTickRef, LockTickResult, LocksTickInput, WorldError, WorldResult,
-};
+use workflow_sdk_rs_protocol::world::{LockHandoff, WorldError, WorldResult};
 
 use super::codec::{self, Sql};
 use super::sql;
 use crate::worlds::{BoxFuture, StoreTransaction};
-
-/// The most decisions one `locks.tick` makes while the rules name the next
-/// tick at now.
-const MAX_TICK_ROUNDS: usize = 1000;
 
 /// The database the World stores runs in.
 #[derive(Clone)]
@@ -74,6 +64,13 @@ pub(super) enum Fail {
 
 impl From<sqlx::Error> for Fail {
     fn from(error: sqlx::Error) -> Self {
+        // The World rules take an `attr_set` from a step or another writer
+        // whatever its correlation ID; the index refuses a repeated one.
+        if let sqlx::Error::Database(database) = &error
+            && database.constraint() == Some("workflow_events_entity_creation_unique")
+        {
+            return Fail::Refuse(errors::entity_conflict(database.message().to_owned()));
+        }
         Fail::Db(error)
     }
 }
@@ -180,56 +177,6 @@ impl Db {
         format!("{}:{kind}:{key}", self.schema)
     }
 
-    /// `locks.tick`: decides the tick with the World rules, and decides it
-    /// again straight away while they name the next tick at now, which they
-    /// do while `maxRunEndRecords` left calls of ended runs to close. Each
-    /// decision is a transaction of its own; the answer holds the slots
-    /// they all handed on and the last one's next tick.
-    pub(super) async fn tick(
-        &self,
-        now: Timestamp,
-        params: LocksTickInput,
-    ) -> Result<LockTickResult, WorldError> {
-        let mut handoffs = Vec::new();
-        for _ in 0..MAX_TICK_ROUNDS {
-            let ticking = Ticking {
-                db: self,
-                wrote: AtomicBool::new(false),
-            };
-            let answer =
-                crate::worlds::store::call(&ticking, now, RulesCall::LocksTick(params.clone()))
-                    .await
-                    .0;
-            let wrote = ticking.wrote.load(Ordering::Relaxed);
-            let result = match answer? {
-                WorldResult::LockTick(result) => result,
-                _ => {
-                    return Err(errors::internal(
-                        "internal error: the World rules answered a lock tick without its result"
-                            .into(),
-                    ));
-                }
-            };
-            handoffs.extend(result.lock_handoffs);
-            match result.next {
-                Some(next) if next.at <= now && wrote => continue,
-                next => {
-                    return Ok(LockTickResult {
-                        lock_handoffs: handoffs,
-                        next,
-                    });
-                }
-            }
-        }
-        Ok(LockTickResult {
-            lock_handoffs: handoffs,
-            next: Some(LockTickRef {
-                id: params.id,
-                at: now,
-            }),
-        })
-    }
-
     /// Decides a write in a call session on the World, and returns its
     /// answer with the slots its releases handed on that it doesn't hold.
     pub(super) async fn call(
@@ -297,7 +244,11 @@ impl Db {
                 Ok(true)
             }
             Ok(Some(commit)) => match store.commit(&mut session, &commit).await {
-                Ok(sql) => session.commit(&sql).await.map(|()| true).map_err(Fail::Db),
+                Ok(sql) => session
+                    .commit(&sql)
+                    .await
+                    .map(|()| true)
+                    .map_err(Fail::from),
                 Err(fail) => {
                     session.abort().await;
                     Err(fail)
@@ -334,51 +285,6 @@ impl crate::worlds::Store for Db {
 
     fn serve<'a>(&'a self, tx: &'a mut (dyn StoreTransaction + Send)) -> BoxFuture<'a, ()> {
         Box::pin(self.serve_tx(tx))
-    }
-}
-
-/// The World as the Store of a `locks.tick`, noting whether its decision
-/// wrote anything.
-struct Ticking<'a> {
-    db: &'a Db,
-    wrote: AtomicBool,
-}
-
-impl crate::worlds::Store for Ticking<'_> {
-    fn store_config(&self) -> StoreConfig {
-        self.db.store_config()
-    }
-
-    fn serve<'a>(&'a self, tx: &'a mut (dyn StoreTransaction + Send)) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            let mut noting = Noting {
-                tx,
-                wrote: &self.wrote,
-            };
-            self.db.serve_tx(&mut noting).await;
-        })
-    }
-}
-
-/// A transaction that notes whether it asked to commit a write.
-struct Noting<'a, 'b> {
-    tx: &'a mut (dyn StoreTransaction + Send + 'b),
-    wrote: &'a AtomicBool,
-}
-
-impl StoreTransaction for Noting<'_, '_> {
-    fn request(&mut self) -> Option<StoreRequest> {
-        let request = self.tx.request();
-        if let Some(StoreRequest::Commit { commit }) = &request
-            && !(commit.events.is_empty() && commit.writes.is_empty())
-        {
-            self.wrote.store(true, Ordering::Relaxed);
-        }
-        request
-    }
-
-    fn answer(&mut self, answer: StoreAnswer) {
-        self.tx.answer(answer);
     }
 }
 
@@ -637,12 +543,8 @@ impl Store<'_> {
                     .push(" AND key = ")
                     .text(key);
             }
-            RulesRead::LockTick { id } => {
-                sql.push("SELECT jsonb_build_object('key', key) FROM workflow.workflow_lock_ticks WHERE scope = ")
-                    .text(&self.db.scope)
-                    .push(" AND id = ")
-                    .text(id);
-            }
+            // The World runs no lock ticks.
+            RulesRead::LockTick { .. } => return None,
         }
         Some(sql.into_string())
     }
@@ -760,17 +662,7 @@ impl Store<'_> {
             RulesRead::RateKey { .. } => RulesRecord::RateKey {
                 state: codec::from_json(value, "rate limit key")?,
             },
-            // The World keeps lock keys under its scope, untagged.
-            RulesRead::LockTick { .. } => RulesRecord::LockTick {
-                tick: LockTickRecord {
-                    key: value
-                        .get("key")
-                        .and_then(Json::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    tag: String::new(),
-                },
-            },
+            RulesRead::LockTick { .. } => RulesRecord::None,
         })
     }
 
@@ -932,7 +824,6 @@ impl Store<'_> {
             RulesWrite::PutLockKey { key, .. } => vec![('l', key.clone())],
             RulesWrite::PutLockCall { call } => vec![('r', call.run_id.0.clone())],
             RulesWrite::PutRateKey { key, .. } => vec![('q', key.clone())],
-            // A tick's record names its key once and never changes.
             RulesWrite::PutLockTick { .. } => Vec::new(),
         }
     }
@@ -954,7 +845,7 @@ impl Store<'_> {
                     .push(", ")
                     .text(&run.workflow_name)
                     .push(", ")
-                    .int(run.spec_version)
+                    .text(&run.spec_version.to_string())
                     .push(", ")
                     .opt_bytes(
                         (!run.execution_context.is_empty())
@@ -1189,22 +1080,7 @@ impl Store<'_> {
             RulesWrite::DeleteRun { run_id } => {
                 super::retention::delete_run_sql(sql, &run_id.0);
             }
-            RulesWrite::PutLockTick {
-                id,
-                key,
-                deployment_id,
-                ..
-            } => {
-                sql.push("INSERT INTO workflow.workflow_lock_ticks (id, scope, key, deployment_id) VALUES (")
-                    .text(id)
-                    .push(", ")
-                    .text(scope)
-                    .push(", ")
-                    .text(key)
-                    .push(", ")
-                    .text(deployment_id)
-                    .push(") ON CONFLICT (id) DO NOTHING;\n");
-            }
+            RulesWrite::PutLockTick { .. } => {}
         }
     }
 }
@@ -1291,7 +1167,6 @@ fn lock_of(read: &RulesRead) -> Option<(char, String)> {
         RulesRead::Token { token } => ('t', token.clone()),
         RulesRead::LockKey { key, .. } => ('l', key.clone()),
         RulesRead::RateKey { key } => ('q', key.clone()),
-        // A tick's record names its key once and never changes.
         RulesRead::LockTick { .. } => return None,
     })
 }
@@ -1317,7 +1192,7 @@ pub(super) fn event_data(kind: &EventKind) -> Option<Vec<u8>> {
 
 /// Appends the insert of an event.
 fn insert_event(sql: &mut Sql, event: &Event, data: Option<&[u8]>, digest: Option<&str>) {
-    sql.push("INSERT INTO workflow.workflow_events (id, type, correlation_id, created_at, run_id, payload_cbor, spec_version, resume_id, resume_payload_digest, consumed_through, occurred_at) VALUES (")
+    sql.push("INSERT INTO workflow.workflow_events (id, type, correlation_id, created_at, run_id, payload_cbor, spec_version, resume_id, resume_payload_digest, consumed_through) VALUES (")
         .text(&event.event_id.to_string())
         .push(", ")
         .text(event.kind.event_type().as_str())
@@ -1337,11 +1212,5 @@ fn insert_event(sql: &mut Sql, event: &Event, data: Option<&[u8]>, digest: Optio
         .opt_text(digest)
         .push(", ")
         .opt_int(event.consumed_through.map(|through| through.min(i32::MAX as u64)))
-        .push(", ")
-        .opt_time(event.occurred_at.map(|at| at.0))
         .push(");\n");
 }
-
-#[cfg(test)]
-#[path = "store_tests.rs"]
-mod tests;

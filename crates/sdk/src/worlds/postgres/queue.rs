@@ -34,14 +34,6 @@
 //! makes another job of the same key wait for that delivery, and a key
 //! whose delivery completed is acknowledged without running again, as
 //! world-postgres's in-process dedup does.
-//!
-//! A lock tick's message is a job keyed `lock-tick:<id>` in place of its
-//! idempotency key, `lock-tick:<id>:<gridMs>`, and in the Graphile queue of
-//! the same name, due at the grid point the key names. Every arm of a tick
-//! while its job waits is that one job, due at the earliest time any of
-//! them asked for, so a tick has at most one job waiting; an arm from the
-//! tick's own delivery, whose job is taken, adds the next. The queue runs
-//! one of its jobs at a time, so two workers never run one tick at once.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -89,9 +81,6 @@ pub const COMPLETED_IDEMPOTENCY_CACHE_LIMIT: usize = 10_000;
 
 /// The Graphile priority of a handoff's job: ahead of the default 0.
 const HANDOFF_PRIORITY: i16 = -1;
-
-/// The start of a lock tick's job key and Graphile queue name.
-pub(super) const LOCK_TICK_JOB_PREFIX: &str = "lock-tick:";
 
 /// The spec version from which a run's orchestrator messages are
 /// serialized: a `{ timeoutSeconds: 0 }` is a handoff.
@@ -172,34 +161,21 @@ pub(super) struct NewJob {
     pub(super) task: Option<String>,
     pub(super) data: MessageData,
     pub(super) delay_seconds: Option<f64>,
-    /// When the job is due, in epoch milliseconds, in place of its delay.
-    pub(super) run_at_ms: Option<i64>,
     pub(super) job_key: String,
     pub(super) mode: &'static str,
     pub(super) priority: Option<i16>,
     pub(super) max_attempts: i16,
-    /// The Graphile queue the job runs in, one job at a time.
-    pub(super) queue_name: Option<String>,
-    /// Moves a waiting job of the same key to the job's due time when it is
-    /// earlier.
-    pub(super) earliest: bool,
 }
 
 impl NewJob {
     /// When the job is due, when not now.
     fn run_at(&self) -> Option<time::OffsetDateTime> {
-        match self.run_at_ms {
-            Some(ms) => {
-                time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).ok()
-            }
-            None => self
-                .delay_seconds
-                .filter(|delay| *delay > 0.0 && delay.is_finite())
-                .map(|delay| {
-                    time::OffsetDateTime::now_utc()
-                        + time::Duration::milliseconds((delay * 1000.0).ceil() as i64)
-                }),
-        }
+        self.delay_seconds
+            .filter(|delay| *delay > 0.0 && delay.is_finite())
+            .map(|delay| {
+                time::OffsetDateTime::now_utc()
+                    + time::Duration::milliseconds((delay * 1000.0).ceil() as i64)
+            })
     }
 }
 
@@ -220,17 +196,15 @@ pub(super) struct Jobs {
 impl Jobs {
     /// Adds a job through Graphile Worker's `add_job`, and returns its ID.
     pub(super) async fn add(&self, job: NewJob) -> Result<i64, String> {
-        let run_at = job.run_at();
         let task = job.task.clone().unwrap_or_else(|| self.flows_task.clone());
         let payload = serde_json::to_value(&job.data).map_err(|error| error.to_string())?;
         let graphile = super::schema::ident(&self.graphile_schema);
-        let added: i64 = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT ({graphile}.add_job(identifier => $1, payload => $2::json, queue_name => $3, run_at => $4::timestamptz, max_attempts => $5::int, job_key => $6, priority => $7::int, job_key_mode => $8)).id"
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT ({graphile}.add_job(identifier => $1, payload => $2::json, run_at => $3::timestamptz, max_attempts => $4::int, job_key => $5, priority => $6::int, job_key_mode => $7)).id"
         )))
         .bind(&task)
         .bind(&payload)
-        .bind(job.queue_name.as_deref())
-        .bind(run_at)
+        .bind(job.run_at())
         .bind(i32::from(job.max_attempts))
         .bind(&job.job_key)
         .bind(job.priority.map(i32::from))
@@ -238,22 +212,7 @@ impl Jobs {
         .fetch_one(&self.pool)
         .await
         .and_then(|row| row.try_get(0))
-        .map_err(|error| format!("adding a Graphile Worker job: {error}"))?;
-        if job.earliest {
-            // `preserve_run_at` kept the waiting job's due time: take this
-            // job's when it is earlier. The job is the waiting one only while
-            // no worker has taken it.
-            let run_at = run_at.unwrap_or_else(time::OffsetDateTime::now_utc);
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "UPDATE {graphile}._private_jobs SET run_at = $1 WHERE id = $2 AND locked_at IS NULL AND run_at > $1"
-            )))
-            .bind(run_at)
-            .bind(added)
-            .execute(&self.pool)
-            .await
-            .map_err(|error| format!("moving a lock tick's job: {error}"))?;
-        }
-        Ok(added)
+        .map_err(|error| format!("adding a Graphile Worker job: {error}"))
     }
 
     /// Queues a message, as world-postgres's `queue`. `job_key` replaces
@@ -283,23 +242,7 @@ impl Jobs {
         let data = STANDARD.encode(serde_json::to_vec(&json).unwrap_or_default());
         let message_id = format!("msg_{}", crate::client::ulid());
         let idempotency_key = Some(opts.idempotency_key).filter(|key| !key.is_empty());
-        let tick = match &message {
-            QueuePayload::LockTick(tick) => Some(format!("{LOCK_TICK_JOB_PREFIX}{}", tick.id)),
-            _ => None,
-        };
-        // The grid point a tick's arm names.
-        let run_at_ms = tick.as_ref().and_then(|key| {
-            idempotency_key
-                .as_deref()?
-                .strip_prefix(key.as_str())?
-                .strip_prefix(':')?
-                .parse::<i64>()
-                .ok()
-        });
-        let job_key = job_key.or_else(|| tick.clone());
-        let mode = if tick.is_some() {
-            "preserve_run_at"
-        } else if idempotency_key.is_some()
+        let mode = if idempotency_key.is_some()
             && (is_single_orchestrator(&message) || is_step(&message))
         {
             "unsafe_dedupe"
@@ -325,13 +268,10 @@ impl Jobs {
                 ..MessageData::default()
             },
             delay_seconds: opts.delay_seconds,
-            run_at_ms,
             job_key: key,
             mode,
             priority: None,
             max_attempts: MAX_JOB_ATTEMPTS,
-            earliest: tick.is_some(),
-            queue_name: tick,
         })
         .await
         .map_err(workflow_sdk_rs_core::rules::errors::internal)?;
@@ -581,7 +521,7 @@ impl Delivery {
         }
         let schema = self.leases_schema();
         let spec: Option<i32> = sqlx::query(sqlx::AssertSqlSafe(super::schema::qualify(
-            "SELECT spec_version FROM workflow.workflow_runs WHERE id = $1",
+            "SELECT spec_version::int4 FROM workflow.workflow_runs WHERE id = $1",
             &schema,
         )))
         .bind(&invoke.run_id.0)
@@ -612,13 +552,10 @@ impl Delivery {
                     ..data.clone()
                 },
                 delay_seconds: None,
-                run_at_ms: None,
                 job_key: format!("{}:stamped:{}", self.jobs.flows_task, data.message_id),
                 mode: "preserve_run_at",
                 priority: None,
                 max_attempts: MAX_JOB_ATTEMPTS,
-                queue_name: None,
-                earliest: false,
             })
             .await?;
         let _ = claimed;
@@ -691,13 +628,10 @@ impl Delivery {
                                 ..data.clone()
                             },
                             delay_seconds: Some(delay),
-                            run_at_ms: None,
                             job_key: data.follow_up_key(),
                             mode: "preserve_run_at",
                             priority: None,
                             max_attempts: counts.remaining,
-                            queue_name: None,
-                            earliest: false,
                         })
                         .await?;
                     return Ok(Settled::Rescheduled);
@@ -830,7 +764,6 @@ impl Delivery {
                 let counted = !handoff && single && orchestrator_run_id(message).is_some();
                 let attempt = counts.attempt;
                 let job_key = data.follow_up_key();
-                let queue = matches!(message, QueuePayload::LockTick(_)).then(|| job_key.clone());
                 let next = MessageData {
                     attempt: if handoff { attempt } else { attempt + 1 },
                     attempt_offset: if handoff {
@@ -865,13 +798,10 @@ impl Delivery {
                         task: Some(claimed.job.task_identifier().clone()),
                         data: next,
                         delay_seconds: Some(seconds),
-                        run_at_ms: None,
                         job_key,
                         mode: "preserve_run_at",
                         priority: handoff.then_some(HANDOFF_PRIORITY),
                         max_attempts: MAX_JOB_ATTEMPTS,
-                        queue_name: queue,
-                        earliest: false,
                     })
                     .await?;
                 Ok(Settled::Rescheduled)

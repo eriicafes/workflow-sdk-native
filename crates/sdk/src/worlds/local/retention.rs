@@ -98,7 +98,10 @@ pub(crate) fn purge_run(db: &Connection, run_id: &str, purged_before: bool) -> S
         "DELETE FROM stream_chunks WHERE run_id = ?",
         params![run_id],
     )?;
-    delete_stored(db, run_id)?;
+    db.execute(
+        "DELETE FROM stream_writers WHERE run_id = ?",
+        params![run_id],
+    )?;
     for (name, tag) in streams {
         db.execute(
             "INSERT INTO stream_chunks (name, idx, run_id, tag, data, eof) VALUES (?, 0, ?, ?, NULL, 1)",
@@ -126,18 +129,13 @@ pub(crate) fn delete_run(db: &Connection, run_id: &str) -> StoreResult<()> {
         "start_hook_rejections",
         "lock_calls",
         "stream_chunks",
+        "stream_writers",
         "snapshots",
+        "run_usage_purged",
         "runs",
     ] {
         db.execute(
             &format!("DELETE FROM {table} WHERE run_id = ?"),
-            params![run_id],
-        )?;
-    }
-    delete_stored(db, run_id)?;
-    if table_exists(db, USAGE_TABLE)? {
-        db.execute(
-            &format!("DELETE FROM {USAGE_TABLE} WHERE run_id = ?"),
             params![run_id],
         )?;
     }
@@ -146,13 +144,8 @@ pub(crate) fn delete_run(db: &Connection, run_id: &str) -> StoreResult<()> {
 
 /// How many chunks a writer of a stream has stored.
 pub(crate) fn stored_by(db: &Connection, name: &str, writer_id: &str) -> StoreResult<i64> {
-    if !table_exists(db, WRITERS_TABLE)? {
-        return Ok(0);
-    }
     let stored = db
-        .prepare_cached(&format!(
-            "SELECT stored FROM {WRITERS_TABLE} WHERE name = ? AND writer_id = ?"
-        ))?
+        .prepare_cached("SELECT stored FROM stream_writers WHERE name = ? AND writer_id = ?")?
         .query_row(params![name, writer_id], |row| row.get(0))
         .optional()?;
     Ok(stored.unwrap_or(0))
@@ -168,42 +161,13 @@ pub(crate) fn save_stored(
     tag: Option<&str>,
     stored: i64,
 ) -> StoreResult<()> {
-    if !table_exists(db, WRITERS_TABLE)? {
-        db.execute_batch(&format!(
-            "CREATE TABLE {WRITERS_TABLE} (
-              name TEXT NOT NULL,
-              writer_id TEXT NOT NULL,
-              run_id TEXT NOT NULL,
-              tag TEXT,
-              stored INTEGER NOT NULL,
-              PRIMARY KEY (name, writer_id)
-            ) WITHOUT ROWID;
-            CREATE INDEX {WRITERS_TABLE}_by_run ON {WRITERS_TABLE} (run_id);"
-        ))?;
-    }
-    db.prepare_cached(&format!(
-        "INSERT INTO {WRITERS_TABLE} (name, writer_id, run_id, tag, stored) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (name, writer_id) DO UPDATE SET stored = excluded.stored"
-    ))?
+    db.prepare_cached(
+        "INSERT INTO stream_writers (name, writer_id, run_id, tag, stored) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (name, writer_id) DO UPDATE SET stored = excluded.stored",
+    )?
     .execute(params![name, writer_id, run_id, tag, stored])?;
     Ok(())
 }
-
-/// Deletes what the writers of a run's streams have stored.
-fn delete_stored(db: &Connection, run_id: &str) -> StoreResult<()> {
-    if table_exists(db, WRITERS_TABLE)? {
-        db.execute(
-            &format!("DELETE FROM {WRITERS_TABLE} WHERE run_id = ?"),
-            params![run_id],
-        )?;
-    }
-    Ok(())
-}
-
-/// The table of how many chunks each writer of a stream has stored. It is
-/// made by the first such write, as the database is world-local's, whose
-/// schema has none.
-const WRITERS_TABLE: &str = "stream_writers";
 
 /// `purgeLateStepWrite`: deletes what a step still running when its run's
 /// data was deleted wrote since: its step's output and error, and its
@@ -296,11 +260,6 @@ fn scrub_event(db: &Connection, run_id: &str, seq: i64, doc: &str) -> StoreResul
     Ok(())
 }
 
-/// The table of purged runs' sizes. It is created on first use, outside the
-/// migrations, so the database's `user_version` stays the same for a
-/// world-local that predates it.
-const USAGE_TABLE: &str = "run_usage_purged";
-
 /// Where each event type carries the payloads Data Written counts.
 const PAYLOAD_PATHS: &[(&str, &[&str])] = &[
     (
@@ -389,14 +348,6 @@ fn value_bytes_sql(path: &str) -> String {
     )
 }
 
-fn table_exists(db: &Connection, table: &str) -> StoreResult<bool> {
-    Ok(db.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
-        params![table],
-        |row| row.get(0),
-    )?)
-}
-
 /// `savePurgedUsage`: saves what a run wrote up to `seq`, replacing an
 /// earlier save.
 fn save_purged_usage(
@@ -405,25 +356,12 @@ fn save_purged_usage(
     seq: i64,
     bytes: &EntityBytes,
 ) -> StoreResult<()> {
-    db.execute_batch(&format!(
-        "CREATE TABLE IF NOT EXISTS {USAGE_TABLE} (
-    run_id TEXT PRIMARY KEY,
-    -- The last log position the sizes below cover.
-    seq INTEGER NOT NULL,
-    run_bytes INTEGER NOT NULL,
-    step_bytes INTEGER NOT NULL,
-    hook_bytes INTEGER NOT NULL,
-    stream_bytes INTEGER NOT NULL
-  )"
-    ))?;
     db.execute(
-        &format!(
-            "INSERT INTO {USAGE_TABLE} (run_id, seq, run_bytes, step_bytes, hook_bytes, stream_bytes)
+        "INSERT INTO run_usage_purged (run_id, seq, run_bytes, step_bytes, hook_bytes, stream_bytes)
              VALUES (?, ?, ?, ?, ?, ?)
              ON CONFLICT (run_id) DO UPDATE SET seq = excluded.seq, run_bytes = excluded.run_bytes,
                step_bytes = excluded.step_bytes, hook_bytes = excluded.hook_bytes,
-               stream_bytes = excluded.stream_bytes"
-        ),
+               stream_bytes = excluded.stream_bytes",
         params![run_id, seq, bytes.run, bytes.step, bytes.hook, bytes.stream],
     )?;
     Ok(())
@@ -431,15 +369,9 @@ fn save_purged_usage(
 
 /// `readPurgedUsage`: a purged run's saved sizes, if any.
 fn read_purged_usage(db: &Connection, run_id: &str) -> StoreResult<Option<PurgedUsage>> {
-    use rusqlite::OptionalExtension;
-    if !table_exists(db, USAGE_TABLE)? {
-        return Ok(None);
-    }
     Ok(db
         .query_row(
-            &format!(
-                "SELECT seq, run_bytes, step_bytes, hook_bytes, stream_bytes FROM {USAGE_TABLE} WHERE run_id = ?"
-            ),
+            "SELECT seq, run_bytes, step_bytes, hook_bytes, stream_bytes FROM run_usage_purged WHERE run_id = ?",
             params![run_id],
             |row| {
                 Ok(PurgedUsage {

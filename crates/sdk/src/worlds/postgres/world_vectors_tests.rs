@@ -106,13 +106,6 @@ async fn play(url: &str, dir: &str, reference: Reference) {
 /// doesn't.
 fn diverges(reference: Reference, vector: &str, call: usize) -> Option<&'static str> {
     let reason = match (vector, call) {
-        ("calls the reference World does not serve", 0) => {
-            "the World runs lock ticks, and refuses a tick it did not name"
-        }
-        (
-            "world-local runs no lock ticks: a waiting call names no tick and locks.tick is not served",
-            4,
-        ) => "the World runs lock ticks, and refuses a tick it did not name",
         _ if reference == Reference::WorldLocal => return None,
         ("an in-band write is stamped with its occurredAt", 1) => {
             "the World sets the run's lifecycle times from the write's occurredAt"

@@ -151,7 +151,7 @@ pub struct Config {
     /// no maximum, as world-postgres does.
     pub max_lock_concurrency: Option<u64>,
     /// The most lock calls closed, lock key states, hooks and tokens one
-    /// transaction releases when a run ends, or a lock tick closes; the
+    /// transaction releases when a run ends; the
     /// World releases the rest in transactions of their own right after.
     /// `None` releases everything in the run's end, as world-postgres does.
     pub max_run_end_records: Option<u32>,

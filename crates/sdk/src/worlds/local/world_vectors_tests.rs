@@ -1,6 +1,6 @@
 //! The World vectors in `spec/vectors/world`, whose reference is world-sim,
 //! and in `spec/vectors/world-local`, whose reference is world-local itself,
-//! through world-local's database. Every call opens the data directory again,
+//! through the Local World's database. Every call opens the data directory again,
 //! so the vectors check what it stores as well as how it answers.
 
 use std::fs;

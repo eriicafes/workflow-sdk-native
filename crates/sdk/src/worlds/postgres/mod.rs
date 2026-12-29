@@ -1,6 +1,6 @@
 //! The Postgres World: runs stored in the tables of the Workflow SDK's
 //! `@workflow/world-postgres`, and delivered by Graphile Worker jobs in its
-//! shape, so its processes and this one may share a database.
+//! shape. A database belongs to one SDK, whose workflows its runs run.
 //!
 //! [`PostgresWorld`] is a Store ([`crate::worlds::Store`]): the core's
 //! sessions decide every write, each in one Postgres transaction. Each
@@ -36,15 +36,6 @@
 //! Graphile Worker's cron runs a sweep every 5 minutes that deletes the
 //! data, then the records, of runs that ended longer ago than that. A run
 //! the sweep deleted refuses its late writes as an ended run does.
-//!
-//! The World runs lock ticks, which world-postgres doesn't: a lock call
-//! that waits is answered with the tick that serves its key's queue for its
-//! deployment, which the runtime arms as a job of the flows task on the
-//! lock tick queue. Each tick is one Graphile job, keyed `lock-tick:<id>`
-//! in its own Graphile queue, so a tick has at most one job waiting, due
-//! at the earliest time any arm asked for, and two workers never run it at
-//! once. Its delivery decides `locks.tick` on the Store, wakes the
-//! runs it handed slots to, and arms the next tick while calls wait.
 //!
 //! With [`Config::encryption_keys`] (or `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`)
 //! or [`Config::get_encryption_key_for_run`], runs are encrypted with keys

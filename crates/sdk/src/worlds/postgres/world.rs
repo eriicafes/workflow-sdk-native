@@ -132,9 +132,6 @@ impl Storage {
                     .answer(now, RulesCall::EventsCreateBatch(input))
                     .await
             }
-            WorldCall::LocksTick(params) => {
-                self.db.tick(now, params).await.map(WorldResult::LockTick)
-            }
             WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
                 run_id,
                 deployment_id,
@@ -247,7 +244,7 @@ impl Storage {
             let locked: Vec<&str> = locked.iter().map(String::as_str).collect();
             sql.push(" AND (r.spec_version IS NULL OR NOT (r.status = 'running' AND NOT (r.id = ANY(")
                 .text_array(&locked)
-                .push(")) AND r.wake_pending = false AND r.spec_version > 1 AND (EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id) OR EXISTS (SELECT 1 FROM workflow.workflow_waits w WHERE w.run_id = r.id AND w.status = 'waiting')) AND NOT EXISTS (SELECT 1 FROM workflow.workflow_steps s WHERE s.run_id = r.id AND s.status IN ('pending', 'running')) AND NOT EXISTS (SELECT 1 FROM workflow.workflow_waits w WHERE w.run_id = r.id AND w.status = 'waiting' AND w.resume_at <= now())))");
+                .push(")) AND r.wake_pending = false AND r.spec_version::int4 > 1 AND (EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id) OR EXISTS (SELECT 1 FROM workflow.workflow_waits w WHERE w.run_id = r.id AND w.status = 'waiting')) AND NOT EXISTS (SELECT 1 FROM workflow.workflow_steps s WHERE s.run_id = r.id AND s.status IN ('pending', 'running')) AND NOT EXISTS (SELECT 1 FROM workflow.workflow_waits w WHERE w.run_id = r.id AND w.status = 'waiting' AND w.resume_at <= now())))");
         }
         sql.push(" ORDER BY r.created_at, r.id");
         let runs = self
@@ -399,7 +396,6 @@ impl PostgresWorld {
                     batch_outcome_barrier: true,
                     rate_limits: true,
                     locks: true,
-                    lock_ticks: true,
                     hook_resume_dedup: true,
                     hook_force_claim: true,
                     max_concurrency: true,
