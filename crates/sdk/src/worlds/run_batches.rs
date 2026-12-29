@@ -1,10 +1,6 @@
-//! The arguments and results of the World's optional members:
-//! `runs.getMany`, `runs.waitForTerminalStatus`, `runs.cancelMany` and
-//! `events.subscribe`.
+//! Calls that act on several runs at once: `runs.getMany` and
+//! `runs.cancelMany`.
 
-use std::time::Duration;
-
-use futures_util::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::status::Status;
@@ -17,19 +13,6 @@ pub struct RunsGetManyInput {
     /// The runs, in the order their results are returned.
     pub run_ids: Vec<RunId>,
     /// Whether the runs' payloads are read.
-    pub resolve_data: ResolveData,
-}
-
-/// The arguments of `runs.waitForTerminalStatus`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RunsWaitForTerminalStatusInput {
-    /// The run.
-    pub run_id: RunId,
-    /// The longest the call waits. It returns as soon as the run is
-    /// completed, failed or cancelled, and with the run as it then is once
-    /// the timeout passes, or earlier when the World can't wait that long.
-    pub timeout: Duration,
-    /// Whether the run's payloads are read.
     pub resolve_data: ResolveData,
 }
 
@@ -146,20 +129,3 @@ pub enum CancelOutcome {
     /// The cancellation failed; its code says why.
     Failed,
 }
-
-/// The arguments of `events.subscribe`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct EventsSubscribeInput {
-    /// The run.
-    pub run_id: RunId,
-    /// The slot the subscriber holds: the number of the run's events it
-    /// has read. The feed starts with the event after it.
-    pub after_slot: u64,
-}
-
-/// A live feed of a run's events, in log order, each event once and none
-/// skipped while it is healthy, with their data. The World ends it, after
-/// an error item when a transport failed it, whenever it stops delivering;
-/// dropping it unsubscribes. Best effort: the reader still reads the log,
-/// and takes a fed event only when it is the next slot it expects.
-pub type EventFeed = BoxStream<'static, Result<Event, WorldError>>;

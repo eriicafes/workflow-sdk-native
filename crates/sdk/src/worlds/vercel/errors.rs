@@ -6,7 +6,7 @@ use ciborium::value::Value;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::world::{LockHandoff, LockTickRef, WorldError, WorldErrorCode};
 
-use super::fetch::{FailureKind, Response};
+use super::backend::{FailureKind, Response};
 use crate::wire::cbor_x::{decode, field, from_json, normalize, uint};
 use crate::wire::{parse_http_date, parse_iso};
 

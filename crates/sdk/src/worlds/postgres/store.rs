@@ -1223,9 +1223,9 @@ const WAKING_EVENTS: [EventType; 6] = [
 
 /// Appends what a decision's commit announces and marks: `wake_pending` on
 /// the runs its events wake, a `NOTIFY` on
-/// [`RUN_EVENTS_TOPIC`](super::streams::RUN_EVENTS_TOPIC) for each run of
+/// [`RUN_EVENTS_TOPIC`](super::notify::RUN_EVENTS_TOPIC) for each run of
 /// spec 9 or later it writes events of, and one on
-/// [`RUN_STATUS_TOPIC`](super::streams::RUN_STATUS_TOPIC) for each run it
+/// [`RUN_STATUS_TOPIC`](super::notify::RUN_STATUS_TOPIC) for each run it
 /// ends. Postgres delivers a transaction's notifications once it commits.
 fn announce(sql: &mut Sql, decision: &StoreCommit) {
     let mut woken = BTreeSet::new();
@@ -1244,7 +1244,7 @@ fn announce(sql: &mut Sql, decision: &StoreCommit) {
             .push(" AND wake_pending IS NOT TRUE;\n");
     }
     for run_id in written {
-        sql.push(&format!("NOTIFY {}, ", super::streams::RUN_EVENTS_TOPIC))
+        sql.push(&format!("NOTIFY {}, ", super::notify::RUN_EVENTS_TOPIC))
             .text(run_id)
             .push(";\n");
     }
@@ -1259,7 +1259,7 @@ fn announce(sql: &mut Sql, decision: &StoreCommit) {
         })
         .collect();
     for run_id in ended {
-        sql.push(&format!("NOTIFY {}, ", super::streams::RUN_STATUS_TOPIC))
+        sql.push(&format!("NOTIFY {}, ", super::notify::RUN_STATUS_TOPIC))
             .text(run_id)
             .push(";\n");
     }

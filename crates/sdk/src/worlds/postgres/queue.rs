@@ -456,7 +456,7 @@ pub(super) struct Delivery {
     pub(super) jobs: Jobs,
     /// The storage the retention sweep sweeps, when the World keeps runs for
     /// a limited time.
-    pub(super) sweep: Option<super::Storage>,
+    pub(super) sweep: Option<super::world::Storage>,
     /// The retention sweep's task.
     pub(super) sweep_task: String,
     pub(super) leases: RunLeases,

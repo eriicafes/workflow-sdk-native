@@ -71,11 +71,11 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
         .unwrap();
         sqlx::Row::get::<i64, _>(&rows, 0)
     };
-    let position = crate::worlds::streams::WriterPosition {
+    let position = crate::worlds::streamer::WriterPosition {
         writer_id: "wrtr_1",
         chunk_seq: 0,
     };
-    let duplicate = crate::worlds::postgres::streams::append(
+    let duplicate = crate::worlds::postgres::streamer::append(
         &world.db,
         "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA",
         "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA-out",

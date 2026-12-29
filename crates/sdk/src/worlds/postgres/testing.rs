@@ -3,7 +3,8 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::worlds::postgres::{Config, Storage};
+use crate::worlds::postgres::Config;
+use crate::worlds::postgres::world::Storage;
 
 /// The database the tests run on, when `DATABASE_URL` names one.
 pub(super) fn database_url() -> Option<String> {

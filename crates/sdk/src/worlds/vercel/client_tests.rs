@@ -7,7 +7,7 @@ use workflow_sdk_rs_protocol::client::{ClientResult, DeleteDataOutcome};
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::WorldErrorCode;
 
-use crate::worlds::vercel::fetch::Method;
+use crate::worlds::vercel::backend::Method;
 use crate::worlds::vercel::testing::{
     Api, RUN, cbor_response, date, end, frames_response, json_response, map, step_created_meta,
     text,

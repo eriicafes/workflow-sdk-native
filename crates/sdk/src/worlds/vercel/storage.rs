@@ -25,9 +25,9 @@ use workflow_sdk_rs_protocol::world::{
 };
 
 use super::VercelWorld;
+use super::backend::{Failure, FailureKind, Method, Request, Response, component, form};
 use super::client;
 use super::errors::{self, Refusal, refusal};
-use super::fetch::{Failure, FailureKind, Method, Request, Response, component, form};
 use super::frames::{self, FRAMES_CONTENT_TYPE, Frames};
 use super::meta::{Params, payload_field, split};
 use crate::runtime::now;

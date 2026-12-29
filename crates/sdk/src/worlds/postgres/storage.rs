@@ -23,7 +23,7 @@ use workflow_sdk_rs_protocol::world::{
 
 use super::codec::Sql;
 use super::store::{Db, Fail, Session};
-use super::{sql, streams};
+use super::{notify, sql, streamer};
 
 /// The page size of `runs.list` when the call names none.
 const RUNS_PAGE_LIMIT: u32 = 200;
@@ -238,7 +238,7 @@ impl Db {
     pub(super) async fn client_call(
         &self,
         now: Timestamp,
-        notifications: &streams::Notifications,
+        notifications: &notify::Notifications,
         call: ClientCall,
     ) -> Result<ClientResult, WorldError> {
         let fail = Fail::into_world;
@@ -392,24 +392,24 @@ impl Db {
                 Ok(ClientResult::Hooks(page))
             }
             ClientCall::StreamsClose(stream) => {
-                streams::append(self, &stream.run_id.0, &stream.name, &[], true, None)
+                streamer::append(self, &stream.run_id.0, &stream.name, &[], true, None)
                     .await
                     .map_err(fail)?;
                 Ok(ClientResult::Done)
             }
             ClientCall::StreamsGetChunks(input) => {
                 let page = if input.wait.is_some() {
-                    streams::read_waiting(self, notifications, &input).await
+                    streamer::read_waiting(self, notifications, &input).await
                 } else {
-                    streams::read(self, &input).await
+                    streamer::read(self, &input).await
                 };
                 page.map(ClientResult::StreamChunks).map_err(fail)
             }
-            ClientCall::StreamsGetInfo(stream) => streams::info(self, &stream.name)
+            ClientCall::StreamsGetInfo(stream) => streamer::info(self, &stream.name)
                 .await
                 .map(ClientResult::StreamInfo)
                 .map_err(fail),
-            ClientCall::StreamsList(run) => streams::list(self, &run.run_id.0)
+            ClientCall::StreamsList(run) => streamer::list(self, &run.run_id.0)
                 .await
                 .map(ClientResult::StreamNames)
                 .map_err(fail),

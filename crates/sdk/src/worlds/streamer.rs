@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// A World's streams, the Workflow SDK's `Streamer` interface.
+pub trait Streamer: Send + Sync {
+    /// The World's streams.
+    fn streams(&self) -> &dyn Streams;
+}
+
+impl<W: Streamer + ?Sized> Streamer for Arc<W> {
+    fn streams(&self) -> &dyn Streams {
+        (**self).streams()
+    }
+}
+
 /// The sentinel of a write refused because its stream takes no more chunks,
 /// from a backend whose refusal fails the writing step without a retry.
 pub(crate) const STREAM_UNWRITABLE: &str = "stream_unwritable";

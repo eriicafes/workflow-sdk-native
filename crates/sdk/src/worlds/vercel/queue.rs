@@ -16,7 +16,7 @@ use workflow_sdk_rs_protocol::queue::{
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::world::WorldError;
 
-use super::fetch::{Method, Request, Response, component, find};
+use super::backend::{Method, Request, Response, component, find};
 use super::{errors, run_id};
 use crate::wire::delivery::Envelope;
 use crate::wire::{format_iso, parse_http_date, parse_iso};

@@ -28,8 +28,8 @@ use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::WorldError;
 
 use super::VercelWorld;
+use super::backend::{Method, Request, Response, component, form};
 use super::errors::{self, refusal};
-use super::fetch::{Method, Request, Response, component, form};
 use super::storage::{
     RequestConfig, body_value, entity, hook_entity, is_frames, read_frames, snapshot_headers,
 };

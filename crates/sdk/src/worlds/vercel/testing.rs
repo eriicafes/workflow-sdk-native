@@ -10,7 +10,7 @@ use tokio::net::{TcpListener, TcpStream};
 use workflow_sdk_rs_protocol::client::{ClientCall, ClientResult};
 use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 
-use super::fetch::{Method, Request, Response};
+use super::backend::{Method, Request, Response};
 use super::storage::Project;
 use super::{Config, VercelWorld};
 

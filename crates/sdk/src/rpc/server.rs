@@ -7,7 +7,6 @@ use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use workflow_sdk_rs_core::protocol::SPEC_VERSION;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
 use workflow_sdk_rs_core::protocol::entities::{self, Hook};
 use workflow_sdk_rs_core::protocol::ids::RunId;
@@ -15,8 +14,9 @@ use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{QueueBatchInput, QueueInput};
 use workflow_sdk_rs_core::protocol::world::Spec;
 
-use super::stream_write_session::{self, chunk_seq, write_dedupe};
-use super::{Body, PATH, VERSION_HEADER, events_feed, stream_read, usage};
+use super::server_events::{event_options, event_write};
+use super::server_streams_write_session::{self, chunk_seq, write_dedupe};
+use super::{Body, PATH, VERSION_HEADER, server_events_subscribe, server_streams_read};
 use crate::DeploymentId;
 use crate::reader::{get_chunks, index_cursor, index_of_cursor};
 use crate::start::start_deployment_id;
@@ -25,11 +25,11 @@ use crate::wire::{
     text, to_wire,
 };
 use crate::worlds::{
-    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsGetInput, HooksGetByTokenInput,
-    LocksTickInput, ResolveData, RunsCancelManyInput, RunsGetEncryptionKeyInput, RunsGetInput,
-    RunsGetManyInput, RunsWaitForTerminalStatusInput, StreamsCreateWriteSessionInput,
-    StreamsWriteMultiInput, World, WorldCapabilities, WorldError, WorldErrorCode,
-    create_stream_write_session, unsupported, world_error,
+    EventsCreateInput, EventsGetInput, HooksGetByTokenInput, LocksTickInput, ResolveData,
+    RunsCancelManyInput, RunsGetEncryptionKeyInput, RunsGetInput, RunsGetManyInput,
+    RunsWaitForTerminalStatusInput, StreamsCreateWriteSessionInput, StreamsWriteMultiInput, World,
+    WorldCapabilities, WorldError, WorldErrorCode, create_stream_write_session, unsupported,
+    world_error,
 };
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
@@ -86,11 +86,15 @@ impl Server {
         };
         match (request.method(), method) {
             (_, "") => refuse(StatusCode::NOT_FOUND, "not an RPC path"),
-            (&http::Method::GET, "streams.read") => stream_read::read(self.world.clone(), uri),
-            (&http::Method::GET, "streams.writeSession") => {
-                stream_write_session::upgrade(self.world.clone(), request)
+            (&http::Method::GET, "streams.read") => {
+                server_streams_read::read(self.world.clone(), uri)
             }
-            (&http::Method::GET, "events.subscribe") => events_feed::feed(self.world.clone(), uri),
+            (&http::Method::GET, "streams.writeSession") => {
+                server_streams_write_session::upgrade(self.world.clone(), request)
+            }
+            (&http::Method::GET, "events.subscribe") => {
+                server_events_subscribe::feed(self.world.clone(), uri)
+            }
             (&http::Method::POST, method) => self.call(method, &request).await,
             _ => {
                 let mut response = refuse(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
@@ -386,7 +390,7 @@ impl Server {
             }
             "analytics.usage.getRun" => {
                 let input = incoming(input, None);
-                usage::run_usage(world.as_ref(), &run_id(&input)?).await
+                crate::worlds::usage::run_usage(world.as_ref(), &run_id(&input)?).await
             }
             method if method.starts_with("analytics.") => {
                 if !world.features().analytics {
@@ -475,31 +479,8 @@ impl Server {
             })
     }
 
-    /// Answers an event write: the event and the entity it changed, or for
-    /// a `run_started` of a running run, the run alone.
-    async fn event_answer(
-        &self,
-        run_id: &RunId,
-        result: Result<EventResult, WorldError>,
-        resolve_none: bool,
-    ) -> Result<Value, Failure> {
-        match result {
-            Ok(mut result) => {
-                if resolve_none {
-                    strip_result(&mut result);
-                }
-                Ok(event_result(&result))
-            }
-            Err(error) if error.sentinel == "run_already_started" => {
-                let run = self.run(run_id, ResolveData::All).await?;
-                Ok(map(vec![("run", to_wire(&run)), ("allocated", int(0))]))
-            }
-            Err(error) => Err(self.detailed(run_id, error).await),
-        }
-    }
-
     /// Adds the details of an error that has some.
-    async fn detailed(&self, run_id: &RunId, error: WorldError) -> Failure {
+    pub(super) async fn detailed(&self, run_id: &RunId, error: WorldError) -> Failure {
         let details = match error.sentinel.as_str() {
             "run_expired" => match self.run(run_id, ResolveData::None).await {
                 Ok(run) => Some(map(vec![
@@ -535,36 +516,6 @@ impl Server {
             }
         }
         failure
-    }
-
-    /// `events.createBatch`, on a World with batches.
-    async fn create_batch(&self, mut input: Value) -> Result<Value, Failure> {
-        if !self.world.features().create_batch {
-            return Err(unsupported("events.createBatch").into());
-        }
-        if let Some(Value::Array(events)) = take(&mut input, "events") {
-            let events = events.into_iter().map(event_write).collect();
-            set(&mut input, "events", Value::Array(events));
-        }
-        let input: EventsCreateBatchInput = decode(input)?;
-        let batch = self.world.events().create_batch(input).await?;
-        let results = batch
-            .results
-            .into_iter()
-            .map(|item| match item {
-                Ok(result) => batch_item(&result),
-                Err(error) => batch_failure(refusal(error)),
-            })
-            .collect();
-        let mut value = map(vec![("results", Value::Array(results))]);
-        if let Some(allocated) = batch.allocated {
-            set(&mut value, "allocated", int(allocated as i64));
-        }
-        if !batch.events.is_empty() {
-            set(&mut value, "events", to_wire(&batch.events));
-            set(&mut value, "hasMore", Value::Bool(batch.has_more));
-        }
-        Ok(value)
     }
 
     /// `queue.queueBatch`: the World's batch, or one message at a time on a
@@ -635,95 +586,10 @@ fn client_output(result: ClientResult) -> Value {
     }
 }
 
-/// An event write's result as the RPC answers it: what the World returned,
-/// with `hasMore` only beside the events it returns.
-fn event_result(result: &EventResult) -> Value {
-    let mut value = to_wire(result);
-    take(&mut value, "hasMore");
-    if !result.events.is_empty() {
-        set(&mut value, "hasMore", Value::Bool(result.has_more));
-    }
-    value
-}
-
-/// A batch item that was written.
-fn batch_item(result: &EventResult) -> Value {
-    let mut value = map(vec![
-        ("status", int(200)),
-        ("event", to_wire(&result.event)),
-    ]);
-    if let Some(run) = &result.run {
-        set(&mut value, "run", to_wire(run));
-    }
-    if let Some(step) = &result.step {
-        set(&mut value, "step", to_wire(step));
-    }
-    if let Some(wait) = &result.wait {
-        set(&mut value, "wait", to_wire(wait));
-    }
-    if let Some(hook) = &result.hook {
-        set(&mut value, "hook", to_wire(hook));
-    }
-    value
-}
-
-/// A batch item that was refused: the error a single write would have
-/// failed with, and its status and code.
-fn batch_failure(failure: Failure) -> Value {
-    let error = wire::rpc_error(&failure);
-    let code = text(&error, "sdkCode")
-        .or(text(&error, "code"))
-        .unwrap_or("internal")
-        .to_owned();
-    map(vec![
-        ("status", int(i64::from(wire::status(&failure.error)))),
-        ("error", Value::Text(code)),
-        ("message", Value::Text(failure.error.message.clone())),
-        ("failure", error),
-    ])
-}
-
-/// Leaves out the payloads of an event write's result.
-fn strip_result(result: &mut EventResult) {
-    if let Some(event) = &mut result.event {
-        event.strip_data();
-    }
-    for event in &mut result.events {
-        event.strip_data();
-    }
-    if let Some(run) = &mut result.run {
-        run.strip_data();
-    }
-    if let Some(step) = &mut result.step {
-        step.strip_data();
-    }
-    if let Some(hook) = &mut result.hook {
-        hook.strip_data();
-    }
-}
-
-/// Reads an event write, whose missing spec version is the current one.
-fn event_write(mut event: Value) -> Value {
-    if integer(&event, "specVersion").unwrap_or(0) == 0 {
-        set(&mut event, "specVersion", int(i64::from(SPEC_VERSION)));
-    }
-    event
-}
-
-/// Reads an event write's options, dropping what is empty.
-fn event_options(mut options: Value) -> Value {
-    drop_empty(
-        &mut options,
-        &["resumeId", "resumePayloadDigest", "sinceCursor"],
-    );
-    read_resolve_data(&mut options);
-    options
-}
-
 /// Leaves only a `resolveData` of `none`. The Workflow SDK's Worlds read any
 /// other value as `all`, such as a replay's `skip-step-inputs`, which lets
 /// a World leave out step inputs.
-fn read_resolve_data(input: &mut Value) {
+pub(super) fn read_resolve_data(input: &mut Value) {
     if let Some(value) = take(input, "resolveData")
         && value.as_text() == Some("none")
     {
@@ -774,7 +640,7 @@ fn one_status(input: &mut Value) -> Result<(), Failure> {
 
 /// Names the errors of a World rules' refusal that only its message tells,
 /// so that a client can check for them.
-fn refusal(mut error: WorldError) -> Failure {
+pub(super) fn refusal(mut error: WorldError) -> Failure {
     let message = error.message.as_str();
     let missing = |entity: &str| message.starts_with(entity) && message.ends_with(" not found");
     let mut also = Vec::new();
@@ -823,7 +689,7 @@ fn chunks_input(mut input: Value) -> Value {
     input
 }
 
-fn decode<T: DeserializeOwned>(value: Value) -> Result<T, Failure> {
+pub(super) fn decode<T: DeserializeOwned>(value: Value) -> Result<T, Failure> {
     from_wire(value).map_err(|error| invalid(format!("decode input: {error}")))
 }
 

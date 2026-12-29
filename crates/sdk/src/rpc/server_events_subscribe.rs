@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 
 use super::server::refuse;
-use super::stream_read::{Body, query};
+use super::server_streams_read::{Body, query};
 use crate::wire::{self, Failure, Frame, map, to_wire};
 use crate::worlds::{EventFeed, EventsSubscribeInput, World, WorldError, unsupported};
 

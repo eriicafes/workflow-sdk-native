@@ -21,8 +21,8 @@ use workflow_sdk_rs_protocol::event::{Event, EventType};
 use workflow_sdk_rs_protocol::ids::EventId;
 use workflow_sdk_rs_protocol::world::{WorldError, WorldErrorCode};
 
+use super::notify::{Note, Notifications};
 use super::store::{Db, Fail};
-use super::streams::{Note, Notifications};
 use crate::worlds::{EventFeed, EventsSubscribeInput, RunsWaitForTerminalStatusInput, world_error};
 
 /// How often a terminal-status wait reads the run again without an

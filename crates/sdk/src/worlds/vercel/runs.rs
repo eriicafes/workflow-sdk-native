@@ -15,8 +15,8 @@ use workflow_sdk_rs_protocol::world::{
 };
 
 use super::VercelWorld;
+use super::backend::{Method, Request, component};
 use super::errors::{self, refusal};
-use super::fetch::{Method, Request, component};
 use super::storage::{body_value, entity};
 use crate::runtime::now;
 use crate::wire::cbor_x::{self, field, normalize, take_field};
@@ -125,7 +125,8 @@ impl VercelWorld {
         input: RunsWaitForTerminalStatusInput,
     ) -> BoxFuture<'_, Result<Run, WorldError>> {
         Box::pin(async move {
-            let budget = super::REQUEST_TIMEOUT.as_millis() as u64 - WAIT_TIMEOUT_HEADROOM_MS;
+            let budget =
+                super::world::REQUEST_TIMEOUT.as_millis() as u64 - WAIT_TIMEOUT_HEADROOM_MS;
             let wait_ms = (input.timeout.as_millis() as u64).min(budget);
             let base_url = self.request_config().base_url;
             let suppressed = LONG_POLL_UNSUPPORTED
@@ -328,7 +329,7 @@ mod tests {
     use workflow_sdk_rs_protocol::status::Status;
     use workflow_sdk_rs_protocol::world::WorldErrorCode;
 
-    use crate::worlds::vercel::fetch::Method;
+    use crate::worlds::vercel::backend::Method;
     use crate::worlds::vercel::testing::{
         Api, RUN, Reply, cbor_response, date, json_response, map, text,
     };

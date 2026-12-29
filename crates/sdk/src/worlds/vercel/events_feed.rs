@@ -88,7 +88,7 @@ pub(super) fn events_socket_url(base: &str, run_id: &RunId) -> Option<String> {
     Some(format!(
         "{scheme}://{}/websockets/v1/runs/{}",
         rest.trim_end_matches('/'),
-        super::fetch::component(run_id.as_str())
+        super::backend::component(run_id.as_str())
     ))
 }
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 use sqlx::PgPool;
 use workflow_sdk_rs_core::protocol::SPEC_VERSION_LOCKS;
 
-use super::keys::{EncryptionKeyEntry, EncryptionKeyFn};
+use super::encryption_keys::{EncryptionKeyEntry, EncryptionKeyFn};
 use crate::Error;
 
 /// The connection string used when the environment names none.

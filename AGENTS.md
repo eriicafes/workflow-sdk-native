@@ -50,7 +50,7 @@ run of the Workflow SDK's e2e suite check the core from Go.
   sqlx, a Store World, each write one transaction,
   its queue Graphile Worker jobs in world-postgres's shape through the
   `graphile_worker` crate, with lock ticks and world-postgres's run keys
-  (`keys.rs`); it needs Rust 1.94, which sqlx 0.9 requires,
+  (`encryption_keys.rs`); it needs Rust 1.94, which sqlx 0.9 requires,
   and its tests run on the database `DATABASE_URL` names), `vercel` (`worlds/vercel`:
   `@workflow/world-vercel`'s HTTP wire over reqwest, Vercel Queues, run
   keys and region-tagged run IDs, with the flow route's handler) and

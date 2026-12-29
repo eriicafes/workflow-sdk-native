@@ -6,8 +6,8 @@
 
 use workflow_sdk_rs_protocol::world::WorldError;
 
+use super::backend::{Method, Request, Response, component, form};
 use super::errors;
-use super::fetch::{Method, Request, Response, component, form};
 
 /// The request of the latest deployment for `deployment_id`:
 /// `GET {api_url}/v1/workflow/resolve-latest-deployment/{deployment_id}`,

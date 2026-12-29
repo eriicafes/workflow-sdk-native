@@ -4,8 +4,9 @@ use serde_json::Value;
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::WorldCall;
 
+use crate::worlds::postgres::Config;
 use crate::worlds::postgres::testing::{database_url, drop_storage, open};
-use crate::worlds::postgres::{Config, Storage};
+use crate::worlds::postgres::world::Storage;
 
 /// The time the lock tests' runs were created at.
 const LOCK_T0: i64 = 1_742_984_105_076;

@@ -27,7 +27,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinSet;
 
 use super::leases::{JobLocks, LockPolicy};
-use super::streams::{Note, Notifications};
+use super::notify::{Note, Notifications};
 use crate::worlds::BoxFuture;
 
 /// How often a renewing worker registers its slots again.
