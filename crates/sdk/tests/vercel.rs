@@ -163,7 +163,13 @@ async fn remote_worlds_ask_their_server_for_regional_run_ids() {
     let address = listener.local_addr().unwrap();
     let app = axum::Router::new().nest(
         "/v1/workflow",
-        workflow::worlds::remote::serve(fake.world.clone(), Default::default()),
+        workflow::worlds::remote::serve(
+            fake.world.clone(),
+            workflow::worlds::remote::ServeOptions {
+                token: None,
+                ..Default::default()
+            },
+        ),
     );
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let remote = workflow::worlds::remote::RemoteWorld::connect(

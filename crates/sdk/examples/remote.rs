@@ -12,15 +12,10 @@
 //! cargo run -p workflow-sdk-rs --example remote --features server,remote,testing
 //! ```
 
-use axum::body::{Body, to_bytes};
-use axum::extract::{Request, State};
-use axum::response::Response;
 use tokio::net::TcpListener;
 use workflow::rpc;
 use workflow::worlds::local::LocalWorld;
-use workflow::worlds::remote::{
-    self, Config, QueueHandler, RemoteExecutor, RemoteWorld, ServeOptions,
-};
+use workflow::worlds::remote::{self, Config, RemoteExecutor, RemoteWorld, ServeOptions};
 use workflow::{Registry, step, workflow};
 
 const TOKEN: &str = "a secret both sides share";
@@ -61,23 +56,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let remote = RemoteWorld::connect(client, Config::default())
         .await
         .map_err(|error| error.message)?;
-    let app = axum::Router::new()
-        .route(
-            "/.well-known/workflow/v1/flow",
-            axum::routing::post(flow_route),
-        )
-        .with_state(remote::queue(remote.clone(), Registry::registered()));
+    let app = remote::handler(remote.clone(), Registry::registered());
     tokio::spawn(async move { axum::serve(app_listener, app).await });
 
     let run = hello.start_on(&remote, "ada".into()).await?;
     println!("{}: {}", run.run_id(), run.return_value().await?);
     Ok(())
-}
-
-/// The app's flow route.
-async fn flow_route(State(flow): State<QueueHandler>, request: Request) -> Response {
-    let (parts, body) = request.into_parts();
-    let body = to_bytes(body, 8 << 20).await.unwrap_or_default();
-    let response = flow.handle(http::Request::from_parts(parts, body)).await;
-    response.map(Body::from)
 }

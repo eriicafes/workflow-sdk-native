@@ -32,8 +32,9 @@ WORKFLOW_REMOTE_DEPLOYMENT_ID=...
 ```
 
 `WORKFLOW_REMOTE_URL` is the server's base URL, which every route below is
-under. The app that serves the World chooses its path; there is no default. `WORKFLOW_REMOTE_TOKEN` and `WORKFLOW_REMOTE_DEPLOYMENT_ID`
-are optional; the deployment is described under
+under. The app that serves the World chooses its path; there is no default.
+`WORKFLOW_REMOTE_TOKEN` is the token the server requires.
+`WORKFLOW_REMOTE_DEPLOYMENT_ID` is optional and described under
 [Deployments](#deployments).
 
 The conformance vectors are in [`vectors/world-remote/`](vectors/world-remote/).

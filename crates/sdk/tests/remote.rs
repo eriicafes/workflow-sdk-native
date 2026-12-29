@@ -104,7 +104,19 @@ async fn requests_without_the_token_are_refused() {
         .unwrap();
     assert_eq!(response.status(), 401);
 
-    // Without a token, the server serves every request.
+    // By default the server requires the environment's token, and refuses
+    // every request when there is none.
+    let base = serve_with(LocalWorld::open_temp(Idle), ServeOptions::default()).await;
+    let response = http
+        .post(format!("{base}/rpc/world.spec"))
+        .header("content-type", "application/cbor")
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+
+    // Told to require no token, the server serves every request.
     let base = serve(LocalWorld::open_temp(Idle), None).await;
     let answer = rpc(&base, None, &Value::Map(vec![text("method", "world.spec")])).await;
     assert!(field(&answer, "output").is_some(), "{answer:?}");
@@ -129,8 +141,8 @@ async fn client_middleware_decides_who_is_served() {
         })
     });
     let options = ServeOptions {
+        token: None,
         middleware: vec![session],
-        ..ServeOptions::default()
     };
     let base = serve_with(LocalWorld::open_temp(Idle), options).await;
     let body = Vec::new();

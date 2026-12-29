@@ -23,8 +23,9 @@ pub type Middleware = Arc<dyn Fn(Request, Next) -> BoxFuture<'static, Response> 
 #[derive(Clone)]
 pub struct ServeOptions {
     /// The bearer token every request must carry, by default what
-    /// `WORKFLOW_REMOTE_TOKEN` holds. `None` leaves the check to
-    /// `middleware`, and an empty token refuses every request.
+    /// `WORKFLOW_REMOTE_TOKEN` holds. An empty token, the default when the
+    /// variable is unset, refuses every request. `None` requires no token,
+    /// which leaves the check to `middleware` or the network.
     pub token: Option<String>,
     /// Wraps the routes, inside the token check, the first outermost.
     pub middleware: Vec<Middleware>,
@@ -33,7 +34,7 @@ pub struct ServeOptions {
 impl Default for ServeOptions {
     fn default() -> Self {
         ServeOptions {
-            token: rpc::token_from_env(),
+            token: Some(rpc::token_from_env().unwrap_or_default()),
             middleware: Vec::new(),
         }
     }
@@ -48,8 +49,9 @@ impl Default for ServeOptions {
 ///     .nest("/v1/workflow", workflow::worlds::remote::serve(world, options));
 /// ```
 ///
-/// They execute no deliveries. They can read and change every run, and are
-/// open unless `options` protect them with a token or middleware.
+/// They execute no deliveries. They can read and change every run, so by
+/// default they serve only requests that carry the token
+/// `WORKFLOW_REMOTE_TOKEN` holds, and none when that is unset.
 pub fn serve(world: impl World, options: ServeOptions) -> Router {
     let server = rpc::Server::new(world);
     let mut routes = Router::new()

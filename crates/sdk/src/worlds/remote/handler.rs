@@ -1,4 +1,4 @@
-//! [`queue()`]: the app's flow route.
+//! The routes an app serves for the World: its flow route and its webhooks.
 
 use std::sync::Arc;
 
@@ -6,8 +6,16 @@ use bytes::Bytes;
 
 use super::RemoteWorld;
 use crate::client::queue_prefix;
+use crate::handlers::WebhookHandler;
 use crate::wire::delivery::{self, has_bearer};
 use crate::worlds::{BoundExecutor, BoxFuture, Executor, Runtime};
+
+/// The path, under an app's base URL, of the Workflow SDK's flow route.
+pub const FLOW_PATH: &str = "/.well-known/workflow/v1/flow";
+
+/// The largest delivery body [`handler`] reads.
+#[cfg(feature = "server")]
+const MAX_DELIVERY_BODY: usize = 8 << 20;
 
 /// Decides whether a request to the flow route comes from the server.
 pub type Authorize =
@@ -28,6 +36,33 @@ pub fn queue(world: RemoteWorld, executor: impl Executor) -> QueueHandler {
         authorize: None,
         executor: BoundExecutor::new(executor, Runtime::new(world)),
     }
+}
+
+/// Returns the handler of `world`'s webhooks, which answers on `http`
+/// types. Mount it at [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`;
+/// the hook token in the URL authorizes a request.
+pub fn webhook(world: RemoteWorld) -> WebhookHandler {
+    WebhookHandler::new(world)
+}
+
+/// Returns the app's workflow routes: [`queue()`] at [`FLOW_PATH`] and
+/// [`webhook()`] at [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`.
+/// Merge them at the root of the app's base URL.
+#[cfg(feature = "server")]
+pub fn handler(world: RemoteWorld, executor: impl Executor) -> axum::Router {
+    use axum::body::Body;
+    use axum::extract::{Request, State};
+
+    async fn flow(State(flow): State<QueueHandler>, request: Request) -> http::Response<Body> {
+        match crate::server::buffer(request, MAX_DELIVERY_BODY).await {
+            Ok(request) => flow.handle(request).await.map(Body::from),
+            Err(response) => response,
+        }
+    }
+    axum::Router::new()
+        .route(FLOW_PATH, axum::routing::any(flow))
+        .with_state(queue(world.clone(), executor))
+        .merge(crate::server::webhooks(world))
 }
 
 /// The app's flow route, which [`queue()`] returns.

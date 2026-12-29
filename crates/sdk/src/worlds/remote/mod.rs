@@ -27,13 +27,16 @@
 //! // POST /.well-known/workflow/v1/flow
 //! let response = flow.handle(request).await;
 //! ```
+//!
+//! With the `server` feature too, `handler` is an axum `Router` of the app's
+//! flow route and webhooks.
 
 #[cfg(feature = "server")]
 mod executor;
 #[cfg(feature = "remote")]
 mod feed;
 #[cfg(feature = "remote")]
-mod flow;
+mod handler;
 #[cfg(feature = "server")]
 mod serve;
 #[cfg(feature = "remote")]
@@ -45,8 +48,10 @@ mod world;
 pub use executor::{FlowUrl, RemoteExecutor};
 #[cfg(all(test, feature = "remote", feature = "server"))]
 pub(crate) use feed::FeedRead;
+#[cfg(all(feature = "remote", feature = "server"))]
+pub use handler::handler;
 #[cfg(feature = "remote")]
-pub use flow::{Authorize, QueueHandler, queue};
+pub use handler::{Authorize, FLOW_PATH, QueueHandler, queue, webhook};
 #[cfg(feature = "server")]
 pub use serve::{Middleware, ServeOptions, serve};
 #[cfg(feature = "remote")]

@@ -332,8 +332,8 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let options = ServeOptions {
+            token: None,
             middleware: vec![record],
-            ..ServeOptions::default()
         };
         let app = axum::Router::new().nest("/base", remote::serve(world, options));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });

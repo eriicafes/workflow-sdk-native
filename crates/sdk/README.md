@@ -1040,8 +1040,8 @@ export const config = withWorkflow({}, { packages: ["orders"] });
 ## Webhooks
 
 Each World serves its webhooks at the Workflow SDK's
-`/.well-known/workflow/v1/webhook/{token}`. `workflow::worlds::local`,
-`workflow::worlds::postgres` and `workflow::worlds::vercel` export
+`/.well-known/workflow/v1/webhook/{token}`. Each of
+`workflow::worlds::local`, `postgres`, `vercel` and `remote` exports
 `webhook(world)`, a framework-free handler on `http` types that the hook
 token in the URL authorizes, and with the `server` feature
 `workflow::server::webhooks(world)` is an axum `Router` of it to merge at the
@@ -1108,9 +1108,11 @@ World Remote serves a World to another process over HTTP (see
 
 With the `server` feature, `workflow::worlds::remote::serve` returns an axum
 `Router` that serves any Rust World, to nest under a path of the app's
-choosing. Its `ServeOptions` protect it with a token, which defaults to
-`WORKFLOW_REMOTE_TOKEN`, with middleware, or both. With neither it is open,
-and whoever reaches it can read and change every run. A World whose workflows
+choosing. It requires the token of its `ServeOptions`, which defaults to
+`WORKFLOW_REMOTE_TOKEN`, and refuses every request when that is unset.
+`middleware` runs after the token check. `token: None` requires no token:
+without middleware of its own, whoever reaches the World can then read and
+change every run. A World whose workflows
 run in another app executes its deliveries with a `RemoteExecutor`, which
 posts each one to that app's flow route:
 
@@ -1181,6 +1183,9 @@ let flow = workflow::worlds::remote::queue(world.clone(), workflow::Registry::re
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;
 ```
+
+With the `server` feature, `remote::handler(world, executor)` is an axum `Router`
+of the flow route and the webhooks, to merge at the root of the app.
 
 See [`examples/remote.rs`](examples/remote.rs).
 

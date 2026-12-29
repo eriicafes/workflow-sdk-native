@@ -94,9 +94,7 @@ async fn a_workflow_runs_on_a_remote_world() {
     // The app: the client, and the executor behind its flow route.
     let world = connect(&base, None).await;
     REMOTE.set(world.clone()).ok().expect("set once");
-    let app = axum::Router::new()
-        .route("/.well-known/workflow/v1/flow", axum::routing::any(handle))
-        .with_state(remote::queue(world.clone(), Registry::registered()));
+    let app = remote::handler(world.clone(), Registry::registered());
     tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });
 
     let run = workflow::start_on(&world, remote_order, 4).await.unwrap();
@@ -213,14 +211,6 @@ async fn connect(base: &str, deployment_id: Option<&str>) -> RemoteWorld {
     RemoteWorld::connect(client, config).await.unwrap()
 }
 
-/// The flow route.
-async fn handle(State(flow): State<QueueHandler>, request: Request) -> Response {
-    let (parts, body) = request.into_parts();
-    let body = to_bytes(body, 1 << 20).await.unwrap_or_default();
-    let response = flow.handle(http::Request::from_parts(parts, body)).await;
-    response.map(Body::from)
-}
-
 async fn timeout<T>(future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(20), future)
         .await
@@ -235,7 +225,10 @@ async fn handle_deployment(
     request: Request,
 ) -> Response {
     reached.lock().unwrap().push(deployment);
-    handle(State(flow), request).await
+    let (parts, body) = request.into_parts();
+    let body = to_bytes(body, 1 << 20).await.unwrap_or_default();
+    let response = flow.handle(http::Request::from_parts(parts, body)).await;
+    response.map(Body::from)
 }
 
 /// Returns an empty data directory for a test.
