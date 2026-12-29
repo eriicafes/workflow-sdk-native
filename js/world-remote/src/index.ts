@@ -35,7 +35,7 @@ import { createOptions, jsonEncoded, runCreatedData, startHookConflict, toEventR
 import { subscribeEvents } from "./events-feed.js";
 import { bearerAuthorizer, queueHandler, queueItem } from "./queue.js";
 import { RemoteWorldError, RPCClient, type RPC } from "./rpc.js";
-import { createReadableStream, getStreamChunks, readStream } from "./stream-reader.js";
+import { getStreamChunks, readStream } from "./stream-reader.js";
 import { RemoteStreamWriteSession } from "./stream-socket.js";
 import { bytes, durationNanoseconds, environment, page } from "./utils.js";
 
@@ -80,13 +80,6 @@ export interface RemoteWorldOptions {
 	fetch?: typeof globalThis.fetch;
 	headers?: HeadersInit;
 }
-
-/** An app's workflows and steps in the Workflow SDK's manifest shape. */
-export type Manifest = {
-	version: string;
-	workflows: Record<string, Record<string, { workflowId: string; graph: { nodes: unknown[]; edges: unknown[] } }>>;
-	steps: Record<string, Record<string, { stepId: string }>>;
-};
 
 /** A run's usage, read with `analytics.usage.getRun`. */
 type Usage = { getRun(runId: string): Promise<RunUsage> };
@@ -147,8 +140,6 @@ export class RemoteWorld implements World {
 	readonly analytics?: World["analytics"];
 	/** A run's usage, under the name readers of a World without analytics use. */
 	readonly experimental_usage?: Usage;
-	/** Reads the app's manifest. Only a server that serves one has it. */
-	readonly getManifest?: () => Promise<Manifest>;
 	/**
 	 * The app's deployment, which runs started through this World are pinned
 	 * to. Without the `deploymentId` option it is the deployment of the World
@@ -219,17 +210,12 @@ export class RemoteWorld implements World {
 		if (spec.environment) {
 			this.getEnvironment = () => spec.environment;
 		}
-		this.streams = RemoteWorld.createStreams(client, features);
-		const usage = features.usage ? RemoteWorld.createUsage(client) : undefined;
+		this.streams = RemoteWorld.createStreams(client);
+		const usage = RemoteWorld.createUsage(client);
 		if (features.analytics) {
 			this.analytics = RemoteWorld.createAnalytics(client, usage);
 		}
-		if (usage) {
-			this.experimental_usage = usage;
-		}
-		if (features.manifest) {
-			this.getManifest = () => client.call<Manifest>("world.getManifest");
-		}
+		this.experimental_usage = usage;
 	}
 
 	private static createRuns(client: RPCClient, features: RPC.Features): World["runs"] {
@@ -456,12 +442,9 @@ export class RemoteWorld implements World {
 		};
 	}
 
-	private static createStreams(client: RPCClient, features: RPC.Features): World["streams"] {
+	private static createStreams(client: RPCClient): World["streams"] {
 		return {
-			// Without a session the SDK writes with the methods below.
-			...(features.streamWriteSession
-				? { createWriteSession: (runId, name, options) => new RemoteStreamWriteSession(client, { runId, name, writerId: options.writerId }) }
-				: {}),
+			createWriteSession: (runId, name, options) => new RemoteStreamWriteSession(client, { runId, name, writerId: options.writerId }),
 			write: async (runId, name, chunk) => {
 				await client.call<RPC.Empty>("streams.write", { runId, name, chunk: bytes(chunk) });
 			},
@@ -471,8 +454,7 @@ export class RemoteWorld implements World {
 			close: async (runId, name) => {
 				await client.call<RPC.Empty>("streams.close", { runId, name });
 			},
-			get: async (runId, name, startIndex = 0) =>
-				features.streamRead ? readStream(client, { runId, name, startIndex }) : createReadableStream(client, { runId, name, startIndex }),
+			get: async (runId, name, startIndex = 0) => readStream(client, { runId, name, startIndex }),
 			list: async (runId) => (await client.call<string[] | null>("streams.list", { runId })) ?? [],
 			getChunks: async (runId, name, options = {}) => {
 				const result = await getStreamChunks(client, { runId, name, ...options });
@@ -511,7 +493,7 @@ export class RemoteWorld implements World {
 		};
 	}
 
-	private static createAnalytics(client: RPCClient, usage: Usage | undefined): World["analytics"] {
+	private static createAnalytics(client: RPCClient, usage: Usage): World["analytics"] {
 		return {
 			runs: {
 				get: (runId) => client.call<AnalyticsRun>("analytics.runs.get", { runId }),
@@ -544,7 +526,7 @@ export class RemoteWorld implements World {
 				get: (runId, waitId) => client.call<AnalyticsWait>("analytics.waits.get", { runId, waitId }),
 				list: (input) => client.call<PaginatedResponse<AnalyticsWait>>("analytics.waits.list", input).then(page),
 			},
-			...(usage ? { usage } : {}),
+			usage,
 		};
 	}
 }
@@ -562,13 +544,9 @@ function normalizeSpec(spec: Partial<RPC.Spec> | null): RPC.Spec {
 		capabilities: spec?.capabilities ?? {},
 		features: {
 			analytics: flag("analytics"),
-			usage: flag("usage"),
 			setAttributes: flag("setAttributes"),
 			deleteData: flag("deleteData"),
 			regionalRunIds: flag("regionalRunIds"),
-			manifest: flag("manifest"),
-			streamRead: flag("streamRead"),
-			streamWriteSession: flag("streamWriteSession"),
 			getMany: flag("getMany"),
 			cancelMany: flag("cancelMany"),
 			eventsFeed: flag("eventsFeed"),

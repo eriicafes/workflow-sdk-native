@@ -5,6 +5,7 @@ use ciborium::value::Value;
 use http::{StatusCode, header};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use workflow_sdk_rs_core::protocol::SPEC_VERSION;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
@@ -14,9 +15,9 @@ use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{QueueBatchInput, QueueInput};
 use workflow_sdk_rs_core::protocol::world::{EventsCreateOptions, Spec};
 
+use super::stream_write_session::{self, chunk_seq, write_dedupe};
 use super::{Body, PATH, VERSION_HEADER, events_feed, stream_read, usage};
 use crate::DeploymentId;
-use crate::handlers::Manifest;
 use crate::reader::get_chunks;
 use crate::start::start_deployment_id;
 use crate::wire::{
@@ -26,8 +27,9 @@ use crate::wire::{
 use crate::worlds::{
     BulkCancelWorkflowRunsRequest, EventResult, EventsCreateBatchInput, EventsCreateInput,
     EventsGetInput, HooksGetByTokenInput, LockTickParams, ResolveData, RunsGetEncryptionKeyInput,
-    RunsGetInput, RunsGetManyInput, RunsWaitForTerminalStatusInput, StreamsWriteMultiInput, World,
-    WorldError, WorldErrorCode, unsupported, world_error,
+    RunsGetInput, RunsGetManyInput, RunsWaitForTerminalStatusInput, StreamsCreateWriteSessionInput,
+    StreamsWriteMultiInput, World, WorldError, WorldErrorCode, create_write_session, unsupported,
+    world_error,
 };
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
@@ -38,21 +40,24 @@ pub(crate) const MAX_WAIT: Duration = Duration::from_secs(30);
 pub const MAX_BODY: usize = 8 << 20;
 
 /// Answers the RPC of a World: its calls at `POST <base>/rpc/{method}`, its
-/// stream reads at `GET <base>/rpc/streams.read` and, on a World with a
-/// feed, its event feed at `GET <base>/rpc/events.subscribe`.
+/// stream reads at `GET <base>/rpc/streams.read`, its stream writers' sockets
+/// at `GET <base>/rpc/streams.writeSession` and, on a World with a feed, its
+/// event feed at `GET <base>/rpc/events.subscribe`.
 ///
 /// It reads the method from the end of the request's path, so it works
 /// mounted under any base path, and does no authorization: mount it behind
-/// the app's own check, since the RPC can read and change every run. It
-/// doesn't serve the stream socket, which
-/// [`remote::serve`](crate::worlds::remote) does. Clones share the World.
+/// the app's own check, since the RPC can read and change every run.
+/// Clones share the World.
+///
+/// A socket needs the upgrade hyper adds to a request's extensions, so pass
+/// the framework's extensions on. Without it, as on a framework or platform
+/// that takes no WebSockets, the socket is refused and writers use the calls.
 #[derive(Clone)]
 pub struct Server {
     pub(crate) world: Arc<dyn World>,
-    manifest: Option<Arc<Value>>,
-    /// Whether the stream socket is served beside the RPC, which
-    /// `world.spec` announces as `streamWriteSession`.
-    write_session: bool,
+    /// Set once a write session of the World proved to be no deduper, so
+    /// that later writes open none.
+    plain_sessions: Arc<AtomicBool>,
 }
 
 impl Server {
@@ -60,23 +65,8 @@ impl Server {
     pub fn new(world: impl World) -> Self {
         Server {
             world: Arc::new(world),
-            manifest: None,
-            write_session: false,
+            plain_sessions: Arc::default(),
         }
-    }
-
-    /// Answers `world.getManifest` with `manifest`, the app's workflows and
-    /// steps. Without one, `world.getManifest` is not served.
-    pub fn manifest(mut self, manifest: &Manifest) -> Self {
-        self.manifest = Some(Arc::new(manifest.to_wire()));
-        self
-    }
-
-    /// Announces the stream socket, which the caller serves.
-    #[cfg(feature = "server")]
-    pub(crate) fn write_session(mut self) -> Self {
-        self.write_session = true;
-        self
     }
 
     /// Answers a request: a call's CBOR answer, or the frames of a stream
@@ -94,6 +84,9 @@ impl Server {
         match (request.method(), method) {
             (_, "") => refuse(StatusCode::NOT_FOUND, "not an RPC path"),
             (&http::Method::GET, "streams.read") => stream_read::read(self.world.clone(), uri),
+            (&http::Method::GET, "streams.writeSession") => {
+                stream_write_session::upgrade(self.world.clone(), request)
+            }
             (&http::Method::GET, "events.subscribe") => events_feed::feed(self.world.clone(), uri),
             (&http::Method::POST, method) => self.call(method, &request).await,
             _ => {
@@ -173,14 +166,6 @@ impl Server {
                 };
                 Ok(Value::Text(id))
             }
-            "world.getManifest" => match &self.manifest {
-                Some(manifest) => Ok(Value::clone(manifest)),
-                None => {
-                    let mut error = unsupported("world.getManifest");
-                    error.message = "the server has no manifest".into();
-                    Err(error.into())
-                }
-            },
             "runs.get" => {
                 let input = incoming(input, None);
                 let run_id = run_id(&input)?;
@@ -211,7 +196,10 @@ impl Server {
                 };
                 Ok(to_wire(&world.runs().wait_for_terminal_status(wait).await?))
             }
-            "runs.getMany" if world.features().get_many => {
+            "runs.getMany" => {
+                if !world.features().get_many {
+                    return Err(unsupported(method).into());
+                }
                 let input = incoming(input, None);
                 let run_ids = run_ids(&input)?;
                 let many = RunsGetManyInput {
@@ -229,7 +217,10 @@ impl Server {
                         .collect(),
                 ))
             }
-            "runs.cancelMany" if world.features().cancel_many => {
+            "runs.cancelMany" => {
+                if !world.features().cancel_many {
+                    return Err(unsupported(method).into());
+                }
                 let input: BulkCancelWorkflowRunsRequest = decode(incoming(input, None))?;
                 Ok(to_wire(&world.runs().cancel_many(input).await?))
             }
@@ -347,9 +338,31 @@ impl Server {
                         _ => Err(invalid("a chunk is not bytes")),
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+                let run_id = run_id(&input)?;
+                let name = text(&input, "name").unwrap_or_default().to_owned();
+                let writer_id = text(&input, "writerId").unwrap_or_default().to_owned();
+                if !writer_id.is_empty() && !self.plain_sessions.load(Ordering::Relaxed) {
+                    let writer = StreamsCreateWriteSessionInput {
+                        run_id: run_id.clone(),
+                        name: name.clone(),
+                        writer_id,
+                    };
+                    let mut session = create_write_session(self.world.clone(), writer).await?;
+                    let result = match session.deduper() {
+                        Some(deduper) => {
+                            Some(write_dedupe(deduper, chunk_seq(&input), chunks.clone()).await)
+                        }
+                        None => None,
+                    };
+                    let _ = session.release().await;
+                    if let Some(dedupe) = result {
+                        return Ok(map(vec![("dedupe", Value::Text(dedupe?.to_owned()))]));
+                    }
+                    self.plain_sessions.store(true, Ordering::Relaxed);
+                }
                 let write = StreamsWriteMultiInput {
-                    run_id: run_id(&input)?,
-                    name: text(&input, "name").unwrap_or_default().to_owned(),
+                    run_id,
+                    name,
                     chunks,
                 };
                 world.streams().write_multi(write).await?;
@@ -382,10 +395,6 @@ impl Server {
     fn spec(&self) -> Value {
         let mut features = self.world.features();
         features.create_batch = true;
-        features.usage = true;
-        features.manifest = self.manifest.is_some();
-        features.stream_read = true;
-        features.stream_write_session = self.write_session;
         to_wire(&Spec {
             rpc_version: wire::RPC_VERSION as u32,
             spec_version: self.world.spec_version(),

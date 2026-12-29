@@ -8,6 +8,7 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::response::Response;
 use axum::routing::any;
+use bytes::Bytes;
 
 pub use crate::handlers::WEBHOOK_PATH;
 
@@ -38,7 +39,7 @@ pub fn webhooks(world: impl World) -> Router {
 pub(crate) async fn buffer(
     request: Request,
     limit: usize,
-) -> Result<http::Request<bytes::Bytes>, Response> {
+) -> Result<http::Request<Bytes>, Response> {
     let (parts, body) = request.into_parts();
     match axum::body::to_bytes(body, limit).await {
         Ok(body) => Ok(http::Request::from_parts(parts, body)),

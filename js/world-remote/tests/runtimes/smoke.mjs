@@ -10,7 +10,7 @@ export async function smoke() {
     fetch: async (url) => {
       const output =
         String(url).endsWith("/rpc/world.spec")
-          ? { rpcVersion: 1, specVersion: 9, deploymentId: "dpl_1", capabilities: { inBandFence: true }, features: { streamRead: true } }
+          ? { rpcVersion: 1, specVersion: 9, deploymentId: "dpl_1", capabilities: { inBandFence: true }, features: { analytics: true } }
           : { runId: "wrun_1", status: "completed", input: new Uint8Array([1]), createdAt: new Date(0), updatedAt: new Date(0) };
       return new Response(encode({ output }), { headers: { "Content-Type": "application/cbor" } });
     },

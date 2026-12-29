@@ -20,6 +20,7 @@ use workflow_sdk_rs_core::protocol::world::{
     WorldResult,
 };
 
+use super::stream_writer::StreamWriter;
 use crate::rpc::{Client, transport};
 use crate::wire::{
     self, FrameReader, drop_empty, fill, flag, from_wire, get, int, integer, map, set, take, text,
@@ -71,6 +72,8 @@ struct Inner {
     deployment_id: Option<String>,
     base_url: Option<String>,
     spec: Spec,
+    /// When the server last declined a stream socket.
+    declined: crate::stream_socket::Declined,
 }
 
 impl RemoteWorld {
@@ -100,6 +103,7 @@ impl RemoteWorld {
                 deployment_id: config.deployment_id.filter(|id| !id.is_empty()),
                 base_url,
                 spec,
+                declined: Default::default(),
             }),
         })
     }
@@ -298,8 +302,7 @@ impl RemoteWorld {
     }
 
     /// Reads a stream's chunks: through the stream read route when the call
-    /// waits and the server serves it, and with `streams.getChunks`
-    /// otherwise.
+    /// waits, and with `streams.getChunks` otherwise.
     async fn get_chunks(
         &self,
         mut input: StreamsGetChunksInput,
@@ -315,7 +318,7 @@ impl RemoteWorld {
         };
         let wait = input.wait.map_or(0, |wait| wait.0);
         if let Some(start) = start {
-            if wait > 0 && self.inner.spec.features.stream_read {
+            if wait > 0 {
                 return self
                     .read_stream(
                         &input.run_id.0,
@@ -459,26 +462,31 @@ impl RemoteWorld {
     }
 
     /// Returns a writer that sends a stream's writes over the server's
-    /// stream socket, when the server serves it, writing
-    /// through the RPC while the socket opens and when it is declined or
-    /// fails.
+    /// stream socket, writing through the RPC while the socket opens and
+    /// when it is declined or fails, and that settles the writes whose
+    /// outcome is unknown. For five minutes after the server declined a
+    /// socket, writes go through the RPC alone.
     fn write_session(
         &self,
         input: crate::worlds::StreamsCreateWriteSessionInput,
     ) -> Option<Box<dyn crate::worlds::StreamWriteSession>> {
-        if !self.inner.spec.features.stream_write_session {
-            return None;
-        }
         let client = self.inner.client.clone();
-        let url = client.write_session_url(&input.run_id.0, &input.name, &input.writer_id)?;
-        let fallback = crate::worlds::direct_write_session(Arc::new(self.clone()), input);
+        let url = (!self.inner.declined.active())
+            .then(|| client.write_session_url(&input.run_id.0, &input.name, &input.writer_id))
+            .flatten();
+        let writer = StreamWriter::new(self.clone(), client.clone(), input);
+        let declining = self.inner.clone();
         Some(crate::stream_socket::open(
             crate::stream_socket::SocketOptions {
-                url: Some(url),
+                url,
                 headers: Box::new(move || client.socket_headers()),
-                fallback: crate::stream_socket::Fallback::Plain(fallback),
+                fallback: Box::new(writer),
                 reply_timeout: None,
-                on_decline: None,
+                on_decline: Some(Arc::new(move || {
+                    declining
+                        .declined
+                        .note(crate::stream_socket::STREAM_SOCKET_PAUSE)
+                })),
             },
         ))
     }

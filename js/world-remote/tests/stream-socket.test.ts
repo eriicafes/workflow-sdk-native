@@ -1,10 +1,10 @@
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { decode, encode } from "cbor-x";
 import { afterEach, expect, test, vi } from "vitest";
-import { WebSocketServer } from "ws";
+import { type WebSocket, WebSocketServer } from "ws";
 import { RPCClient } from "../src/rpc.js";
-import { RemoteStreamWriteSession, streamSocketThrottle } from "../src/stream-socket.js";
+import { RemoteStreamWriteSession, streamResend, streamSocketThrottle } from "../src/stream-socket.js";
 
 type Frame = { meta: Record<string, unknown>; chunks: string[] };
 
@@ -39,15 +39,23 @@ afterEach(async () => {
 });
 
 // listen serves upgrades with onSocket, or declines them when it is unset,
-// and records RPC calls.
-async function listen(onSocket?: WebSocketServer): Promise<{ url: string; calls: { method: string; input: Record<string, unknown> }[]; paths: string[] }> {
+// and records RPC calls, answering its stream writes with onWrite.
+async function listen(
+	onSocket?: WebSocketServer,
+	onWrite?: (input: Record<string, unknown>, response: ServerResponse) => void,
+): Promise<{ url: string; calls: { method: string; input: Record<string, unknown> }[]; paths: string[] }> {
 	const calls: { method: string; input: Record<string, unknown> }[] = [];
 	const paths: string[] = [];
 	const server = createServer(async (request, response) => {
 		const body: Buffer[] = [];
 		for await (const chunk of request) body.push(chunk as Buffer);
-		calls.push({ method: request.url?.split("/rpc/")[1] ?? "", input: decode(Buffer.concat(body)) as Record<string, unknown> });
+		const call = { method: request.url?.split("/rpc/")[1] ?? "", input: decode(Buffer.concat(body)) as Record<string, unknown> };
+		calls.push(call);
 		response.setHeader("Content-Type", "application/cbor");
+		if (onWrite && call.method === "streams.writeMulti") {
+			onWrite(call.input, response);
+			return;
+		}
 		response.end(encode({ output: {} }));
 	});
 	server.on("upgrade", (request, socket, head) => {
@@ -113,6 +121,21 @@ test("writes through RPC when the server declines the socket", async () => {
 	expect(calls.map((call) => call.method)).toEqual(["streams.writeMulti", "streams.close"]);
 });
 
+test("opens no socket for a while after the server declines one", async () => {
+	const { url, paths } = await listen();
+	const client = rpcClient(url);
+	const open = async () => {
+		const session = new RemoteStreamWriteSession(client, { runId: "wrun_1", name: "out", writerId: "wrtr_1" });
+		await connected(session);
+	};
+	await open();
+	await open();
+	expect(paths).toHaveLength(1);
+	client.socketDeclinedUntil = Date.now();
+	await open();
+	expect(paths).toHaveLength(2);
+});
+
 test("reports a closed stream from the socket", async () => {
 	const wss = new WebSocketServer({ noServer: true });
 	wss.on("connection", (ws) => {
@@ -124,9 +147,88 @@ test("reports a closed stream from the socket", async () => {
 	const { url } = await listen(wss);
 	const session = new RemoteStreamWriteSession(rpcClient(url), { runId: "wrun_1", name: "out", writerId: "wrtr_1" });
 	await connected(session);
-	await expect(session.write(0, ["a"])).rejects.toMatchObject({ code: "stream_closed" });
+	await expect(session.write(0, ["a"])).rejects.toMatchObject({ code: "stream_closed", fatal: true });
 	session.dispose();
 	wss.close();
+});
+
+test("reports a closed stream from RPC as fatal", async () => {
+	const { url } = await listen(undefined, (_, response) => {
+		response.end(encode({ error: { code: "conflict", message: "workflow: stream is closed", sentinel: "stream_closed" } }));
+	});
+	const session = new RemoteStreamWriteSession(rpcClient(url), { runId: "wrun_1", name: "out", writerId: "wrtr_1" });
+	await connected(session);
+	await expect(session.write(0, ["a"])).rejects.toMatchObject({ sentinel: "stream_closed", fatal: true });
+});
+
+// serveEnding serves sockets that end after `perSocket` writes as `end` has
+// them, and records each write as its socket's number and its chunks.
+async function serveEnding(end: (ws: WebSocket) => void, perSocket = 1) {
+	const writes: string[] = [];
+	let sockets = 0;
+	const wss = new WebSocketServer({ noServer: true });
+	wss.on("connection", (ws) => {
+		const socket = ++sockets;
+		let left = perSocket;
+		if (left === 0) end(ws);
+		ws.on("message", (data: Buffer) => {
+			const { meta, chunks } = decodeFrame(new Uint8Array(data));
+			writes.push(`${socket} ${chunks.join("")}`);
+			ws.send(reply({ type: "write_ack", reqId: meta.reqId }));
+			if (--left === 0) end(ws);
+		});
+	});
+	const { url, calls, paths } = await listen(wss);
+	const client = rpcClient(url);
+	const session = new RemoteStreamWriteSession(client, { runId: "wrun_1", name: "out", writerId: "wrtr_1" });
+	await connected(session);
+	const write = async (chunkSeq: number, chunk: string) => {
+		await session.write(chunkSeq, [chunk]);
+		// Lets the end of the socket arrive.
+		await new Promise((resolve) => setTimeout(resolve, 30));
+	};
+	return { writes, calls, paths, client, session, write };
+}
+
+const drain = (reason: string) => (ws: WebSocket) => ws.send(reply({ type: "drain", reason, graceMs: 1000 }));
+
+test.each([
+	["drains", drain("shutdown")],
+	["closes", (ws: WebSocket) => ws.close()],
+	["drops", (ws: WebSocket) => ws.terminate()],
+])("opens another socket after the server %s one while idle", async (_, end) => {
+	const { writes, calls, session, write } = await serveEnding(end);
+	for (const [index, chunk] of ["a", "b", "c", "d", "e", "f"].entries()) await write(index, chunk);
+	session.dispose();
+	expect(writes).toEqual(["1 a", "2 b", "3 c", "4 d", "5 e", "6 f"]);
+	expect(calls).toEqual([]);
+});
+
+test("opens no socket again with the authorization it was drained for", async () => {
+	const { writes, calls, paths, client, session, write } = await serveEnding(drain("auth_expiry"));
+	await write(0, "a");
+	await write(1, "b");
+	session.dispose();
+	expect(writes).toEqual(["1 a"]);
+	expect(calls).toHaveLength(1);
+	expect(paths).toHaveLength(1);
+	// The server did not decline the socket.
+	expect(client.socketDeclinedUntil).toBe(0);
+});
+
+test("gives up on sockets that end before a write", async () => {
+	const { writes, calls, paths, session, write } = await serveEnding(drain("shutdown"), 0);
+	// Lets each notice arrive before the next write.
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	const ready = session as unknown as { currentSocket(): Promise<unknown> };
+	for (let i = 0; i < 4; i++) {
+		await ready.currentSocket();
+		await new Promise((resolve) => setTimeout(resolve, 30));
+	}
+	await write(0, "a");
+	expect(paths).toHaveLength(4);
+	expect(writes).toEqual([]);
+	expect(calls).toHaveLength(1);
 });
 
 test("waits out a rate limit on the socket and falls back to RPC past its budget", async () => {
@@ -170,6 +272,95 @@ test("waits out a rate limit on the socket and falls back to RPC past its budget
 		wss.close();
 	} finally {
 		Object.assign(streamSocketThrottle, throttle);
+	}
+});
+
+// serveWriter serves a World that stores a write and then loses its answer for
+// the next `lose` writes, over the socket when `sockets` is set. It records
+// what the writer has stored unless `dedupes` is false.
+async function serveWriter({ sockets = false, dedupes = true } = {}) {
+	const state = { lose: 0, status: 0, writes: 0, socketWrites: 0, stored: [] as string[] };
+	const store = (chunkSeq: number, chunks: string[]) => {
+		state.writes++;
+		const fresh = dedupes ? chunks.slice(Math.max(state.stored.length - chunkSeq, 0)) : chunks;
+		state.stored.push(...fresh);
+		return dedupes ? { dedupe: fresh.length === 0 ? "duplicate" : "applied" } : {};
+	};
+	const wss = new WebSocketServer({ noServer: true });
+	wss.on("connection", (ws) => {
+		ws.on("message", (data: Buffer) => {
+			const { meta, chunks } = decodeFrame(new Uint8Array(data));
+			expect(meta.writerId).toBe("wrtr_1");
+			state.socketWrites++;
+			const result = store(meta.chunkSeq as number, chunks);
+			if (state.lose-- > 0) {
+				if (state.status) ws.send(reply({ type: "error", reqId: meta.reqId, status: state.status, message: "lost" }));
+				else ws.terminate();
+				return;
+			}
+			ws.send(reply({ type: "write_ack", reqId: meta.reqId, ...result }));
+		});
+	});
+	const { url } = await listen(sockets ? wss : undefined, (input, response) => {
+		expect(input.writerId).toBe("wrtr_1");
+		const result = store(
+			input.chunkSeq as number,
+			(input.chunks as Uint8Array[]).map((chunk) => new TextDecoder().decode(chunk)),
+		);
+		if (state.lose-- > 0) response.destroy();
+		else response.end(encode({ output: result }));
+	});
+	const session = new RemoteStreamWriteSession(rpcClient(url), { runId: "wrun_1", name: "out", writerId: "wrtr_1" });
+	await connected(session);
+	return { state, session };
+}
+
+test.each([
+	["the socket drops", true, 0],
+	["the socket answers 503", true, 503],
+	["the RPC drops", false, 0],
+])("stores once a write whose answer %s", async (_, sockets, status) => {
+	const { state, session } = await serveWriter({ sockets });
+	await session.write(0, ["a", "b"]);
+	Object.assign(state, { lose: 2, status });
+	await session.write(2, ["c"]);
+	await session.write(3, ["d"]);
+	session.dispose();
+	expect(state.stored).toEqual(["a", "b", "c", "d"]);
+	expect(state.writes).toBe(5);
+	// The writer went back to a socket after the lost write.
+	expect(state.socketWrites).toBe(sockets ? 3 : 0);
+});
+
+test("fails the writer when resends do not settle a write", async () => {
+	const { baseMs } = streamResend;
+	streamResend.baseMs = 1;
+	try {
+		const { state, session } = await serveWriter();
+		await session.write(0, ["a"]);
+		state.lose = Number.POSITIVE_INFINITY;
+		const error = await session.write(1, ["b"]).catch((error) => error);
+		expect(error.name).toBe("StreamWriteOutcomeUnknownError");
+		expect(state.writes).toBe(2 + streamResend.attempts);
+		await expect(session.write(2, ["c"])).rejects.toBe(error);
+		await expect(session.close()).rejects.toBe(error);
+		expect(state.stored).toEqual(["a", "b"]);
+	} finally {
+		streamResend.baseMs = baseMs;
+	}
+});
+
+test.each([
+	["the first write", true, []],
+	["a server that does not dedupe", false, ["a"]],
+])("sends no lost write again on %s", async (_, dedupes, before) => {
+	for (const sockets of [true, false]) {
+		const { state, session } = await serveWriter({ sockets, dedupes });
+		for (const chunk of before) await session.write(0, [chunk]);
+		state.lose = 1;
+		await expect(session.write(before.length, ["b"])).rejects.toMatchObject({ name: "StreamWriteOutcomeUnknownError" });
+		expect(state.stored).toEqual([...before, "b"]);
+		session.dispose();
 	}
 });
 

@@ -35,20 +35,12 @@ export namespace RPC {
 	export type Features = {
 		/** The analytics methods. */
 		analytics: boolean;
-		/** `analytics.usage.getRun`. */
-		usage: boolean;
 		/** `runs.setAttributes`. */
 		setAttributes: boolean;
 		/** `runs.deleteDataMany`. */
 		deleteData: boolean;
 		/** Run IDs minted by `world.createRunId`, which the SDK's synchronous `createRunId` can't call. */
 		regionalRunIds: boolean;
-		/** `world.getManifest`. */
-		manifest: boolean;
-		/** Stream reads at `GET {url}/rpc/streams.read`. */
-		streamRead: boolean;
-		/** The stream socket at `GET {url}/rpc/streams.writeSession`. */
-		streamWriteSession: boolean;
 		/** `runs.getMany`. */
 		getMany: boolean;
 		/** `runs.cancelMany`. */
@@ -396,6 +388,8 @@ export class RPCClient {
 	readonly url: string;
 	readonly fetch: typeof globalThis.fetch;
 	readonly headers: HeadersInit;
+	/** When stream writers may open sockets again, in milliseconds since the epoch, after the server declined one. */
+	socketDeclinedUntil = 0;
 
 	constructor(options: ClientOptions) {
 		const { url, fetch: fetchImplementation = globalThis.fetch, headers = {} } = options;

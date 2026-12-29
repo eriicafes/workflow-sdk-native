@@ -57,8 +57,8 @@ run of the Workflow SDK's e2e suite check the core from Go.
   `remote` (`worlds/remote`: `RemoteWorld`, over the RPC client in
   `src/rpc`). Its other features are `handlers` (on `http` types: the RPC
   server in `src/rpc` and the webhook handler each World exports, in
-  `src/handlers`), `server` (on axum: `worlds::remote::serve` with the
-  stream socket, the delivery executor and the webhook route) and `client`.
+  `src/handlers`), `server` (on axum: `worlds::remote::serve`, the
+  delivery executor and the webhook route) and `client`.
   Its examples are in `examples/`.
 - `crates/sdk-macros`: the SDK's procedural macros
   (`workflow-sdk-rs-macros`).

@@ -738,19 +738,6 @@ pub struct Features {
     /// which caps the hops of a wait's timer. `None` means no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_queue_delay_ms: Option<u64>,
-    /// `deployments.manifest`.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub manifest: bool,
-    /// The stream read calls.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub stream_read: bool,
-    /// The stream write sessions a writer sends its chunks over. Without it
-    /// chunks are written with `streams.writeMulti`.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub stream_write_session: bool,
-    /// `usage.*`.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub usage: bool,
     /// `runs.getMany`: the World reads several runs in one operation.
     /// Without it they are read one at a time with `runs.get`.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -815,13 +802,6 @@ const FEATURE_METHODS: &[(&str, FeatureFlag)] = &[
     ("runs.deleteDataMany", |f| &mut f.delete_data),
     ("regionForRunId", |f| &mut f.regional_run_ids),
     ("events.createBatch", |f| &mut f.create_batch),
-    ("getManifest", |f| &mut f.manifest),
-    ("streams.get", |f| &mut f.stream_read),
-    ("streams.createWriteSession", |f| {
-        &mut f.stream_write_session
-    }),
-    ("experimental_usage.", |f| &mut f.usage),
-    ("analytics.usage.", |f| &mut f.usage),
     ("runs.getMany", |f| &mut f.get_many),
     ("runs.cancelMany", |f| &mut f.cancel_many),
     ("events.subscribe", |f| &mut f.events_feed),
@@ -1038,24 +1018,18 @@ mod tests {
         let features = Features {
             analytics: true,
             create_batch: true,
-            usage: true,
             events_feed: true,
             ..Features::default()
         };
         let methods = features.methods();
         assert_eq!(
             methods,
-            [
-                "analytics.*",
-                "events.createBatch",
-                "experimental_usage.*",
-                "events.subscribe"
-            ]
+            ["analytics.*", "events.createBatch", "events.subscribe"]
         );
         assert_eq!(Features::from_methods(&methods), features);
         // A World's own method names, as the SDK's World has them.
         let read =
             Features::from_methods(&["analytics.runs.list", "analytics.usage.getRun", "runs.get"]);
-        assert!(read.analytics && read.usage && !read.create_batch);
+        assert!(read.analytics && !read.create_batch);
     }
 }

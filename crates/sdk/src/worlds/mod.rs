@@ -111,7 +111,8 @@ pub(crate) use self::streams::STREAM_UNWRITABLE;
 #[cfg(any(feature = "vercel", feature = "remote"))]
 pub(crate) use self::streams::direct_write_session;
 pub use self::streams::{
-    StreamWriteSession, Streams, StreamsCreateWriteSessionInput, create_write_session,
+    StreamWriteDeduper, StreamWriteSession, Streams, StreamsCreateWriteSessionInput,
+    create_write_session,
 };
 pub use self::world::{Events, Hooks, Queue, Runs, Steps, Storage, Streamer, World, get_each};
 pub use crate::clock::Clock;

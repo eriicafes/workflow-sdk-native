@@ -35,13 +35,9 @@ test("leaves out the members of features the server does not serve", async () =>
 	const { world } = await fakeWorld(() => undefined, { features: { unknown: true } });
 	expect(world._spec.features).toEqual({
 		analytics: false,
-		usage: false,
 		setAttributes: false,
 		deleteData: false,
 		regionalRunIds: false,
-		manifest: false,
-		streamRead: false,
-		streamWriteSession: false,
 		getMany: false,
 		cancelMany: false,
 		eventsFeed: false,
@@ -51,13 +47,10 @@ test("leaves out the members of features the server does not serve", async () =>
 	expect(world.runs.cancelMany).toBeUndefined();
 	expect(world.events.subscribe).toBeUndefined();
 	expect(world.analytics).toBeUndefined();
-	expect(world.experimental_usage).toBeUndefined();
-	expect(world.getManifest).toBeUndefined();
 	expect(world.runs.experimentalSetAttributes).toBeUndefined();
 	expect(world.runs.deleteDataMany).toBeUndefined();
 	expect(world.resolveLatestDeploymentId).toBeUndefined();
 	expect(world.capabilities).toEqual({});
-	expect(world.streams.createWriteSession).toBeUndefined();
 	expect(world).not.toHaveProperty("createRunId");
 	expect(world.getEnvironment).toBeUndefined();
 });
@@ -66,7 +59,7 @@ test("builds the members of the features the server serves", async () => {
 	const { world } = await fakeWorld(() => undefined, {
 		environment: "preview",
 		capabilities: { deploymentAffinity: true },
-		features: { streamWriteSession: true, analytics: true, usage: true, setAttributes: true, deleteData: true, manifest: true, streamRead: true, getMany: true, cancelMany: true, eventsFeed: true, maxQueueDelayMs: 900_000 },
+		features: { analytics: true, setAttributes: true, deleteData: true, getMany: true, cancelMany: true, eventsFeed: true, maxQueueDelayMs: 900_000 },
 	});
 	expect(world.runs.getMany).toBeDefined();
 	expect(world.runs.cancelMany).toBeDefined();
@@ -74,7 +67,6 @@ test("builds the members of the features the server serves", async () => {
 	expect(world.analytics?.runs).toBeDefined();
 	expect(world.analytics?.usage).toBeDefined();
 	expect(world.experimental_usage).toBe(world.analytics?.usage);
-	expect(world.getManifest).toBeDefined();
 	expect(world.runs.experimentalSetAttributes).toBeDefined();
 	expect(world.runs.deleteDataMany).toBeDefined();
 	expect(world.resolveLatestDeploymentId).toBeDefined();
@@ -103,8 +95,8 @@ test("reads and cancels runs in one call each when the server lists them", async
 });
 
 test("fails a listed batch the server refuses, without falling back", async () => {
-	const { world, calls } = await fakeWorld(() => rpcFailure({ code: "invalid_argument", message: 'unknown method "runs.getMany"' }), { features: { getMany: true } });
-	await expect(world.runs.getMany?.(["wrun_1"])).rejects.toMatchObject({ code: "invalid_argument" });
+	const { world, calls } = await fakeWorld(() => rpcFailure({ code: "unimplemented", message: "runs.getMany is not supported by this World", sentinel: "unsupported" }), { features: { getMany: true } });
+	await expect(world.runs.getMany?.(["wrun_1"])).rejects.toMatchObject({ code: "unimplemented" });
 	expect(calls.map((call) => call.method)).toEqual(["runs.getMany"]);
 });
 
@@ -324,7 +316,7 @@ test("builds a run's usage from the World's aggregates", async () => {
 		calls: { wait: 0 },
 		dataPurged: false,
 	};
-	const { world, calls } = await fakeWorld(() => aggregates, { features: { usage: true } });
+	const { world, calls } = await fakeWorld(() => aggregates);
 	// Without analytics, usage is read under its earlier name.
 	expect(world.analytics).toBeUndefined();
 	const usage = await world.experimental_usage!.getRun("wrun_01");
@@ -341,23 +333,12 @@ test("reports usage failures with the codes the SDK's readers check", async () =
 		wrun_chained: { code: "deadline_exceeded", message: "slow", sentinel: "deadline_exceeded", also: [{ sentinel: "usage_read_failed" }] },
 		wrun_missing: { code: "not_found", message: "no run", sentinel: "run_not_found" },
 	};
-	const { world } = await fakeWorld(({ input }) => rpcFailure(failures[input.runId as string]!), { features: { analytics: true, usage: true } });
+	const { world } = await fakeWorld(({ input }) => rpcFailure(failures[input.runId as string]!), { features: { analytics: true } });
 	const usage = world.analytics!.usage!;
 	await expect(usage.getRun("wrun_unavailable")).rejects.toMatchObject({ code: USAGE_UNAVAILABLE, status: 501 });
 	await expect(usage.getRun("wrun_failed")).rejects.toMatchObject({ code: USAGE_READ_FAILED, status: 500 });
 	await expect(usage.getRun("wrun_chained")).rejects.toMatchObject({ code: USAGE_READ_FAILED, status: 504 });
 	await expect(usage.getRun("wrun_missing")).rejects.toMatchObject({ name: "WorkflowRunNotFoundError", code: "not_found" });
-});
-
-test("reads the manifest unchanged", async () => {
-	const manifest = {
-		version: "1.0.0",
-		workflows: { "example.com/app": { Order: { workflowId: "workflow//example.com/app//Order", graph: { nodes: [], edges: [] } } } },
-		steps: { "example.com/app": { charge: { stepId: "step//example.com/app//charge" } } },
-	};
-	const { world, calls } = await fakeWorld(() => manifest, { features: { manifest: true } });
-	expect(await world.getManifest!()).toEqual(manifest);
-	expect(calls).toMatchObject([{ method: "world.getManifest" }]);
 });
 
 // feedFrame returns an event feed frame.

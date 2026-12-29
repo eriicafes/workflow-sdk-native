@@ -31,9 +31,8 @@ const world = await createWorld({
 ```
 
 `createWorld` makes the handshake, and the World has the optional members,
-such as `analytics`, usage, `getManifest`, `runs.getMany`,
-`runs.cancelMany`, `streams.createWriteSession` and `events.subscribe`, only for the features the server
-serves. Without the batches the Workflow SDK reads and cancels runs one at
+such as `analytics`, `runs.getMany`, `runs.cancelMany` and
+`events.subscribe`, only for the features the server serves. Without the batches the Workflow SDK reads and cancels runs one at
 a time, and without the event feed it polls a run's log.
 
 ## Deliveries
@@ -67,6 +66,14 @@ route, so a run keeps running on the code that started it. Without a
 
 The Workflow SDK makes run IDs synchronously, so the World can't ask the
 server for one: a run started with a `region` gets an ID without it.
+
+## Stream writes
+
+A stream write that gets no answer or a 5xx may or may not be stored. When the
+server can store a repeated write once, the World sends it again, up to 4
+times in 15 seconds. Otherwise, or when that doesn't settle it, the write
+fails with an error named `StreamWriteOutcomeUnknownError`, as does every
+later write of that writer.
 
 ## Servers
 

@@ -36,8 +36,8 @@ mod feed;
 mod flow;
 #[cfg(feature = "server")]
 mod serve;
-#[cfg(feature = "server")]
-mod socket;
+#[cfg(feature = "remote")]
+mod stream_writer;
 #[cfg(feature = "remote")]
 mod world;
 

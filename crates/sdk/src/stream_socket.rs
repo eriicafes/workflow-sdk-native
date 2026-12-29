@@ -16,8 +16,8 @@
 //! `{type: "error", reqId, status, message, retryAfter}`, and may send
 //! `{type: "drain", reason, graceMs}` before it closes the socket.
 //! `chunkSeq` is the writer's own count of the chunks it sent before the
-//! write. A write names its writer in `writerId` when its server may store a
-//! write sent again once. Such a server adds `dedupe` to the `write_ack`:
+//! write, and `writerId` names the writer, so that a server can store a write
+//! sent again once. Such a server adds `dedupe` to the `write_ack`:
 //! `applied`, or `duplicate` for a write it already stored.
 
 use std::sync::{Arc, OnceLock};
@@ -83,7 +83,7 @@ pub(crate) struct SocketOptions {
     pub(crate) headers: Box<dyn Fn() -> Vec<(String, String)> + Send + Sync>,
     /// Writes while the socket opens, when the server declines it or it
     /// fails, and after the server drains it.
-    pub(crate) fallback: Fallback,
+    pub(crate) fallback: Box<dyn ResendingSession>,
     /// The longest wait for the reply to one request.
     pub(crate) reply_timeout: Option<Duration>,
     /// Called when the server answers the upgrade with an ordinary HTTP
@@ -91,22 +91,9 @@ pub(crate) struct SocketOptions {
     pub(crate) on_decline: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-/// What a socket writer writes through without its socket.
-pub(crate) enum Fallback {
-    /// Stores again a write whose outcome is unknown. Only the Remote World
-    /// has one.
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
-    Plain(Box<dyn StreamWriteSession>),
-    /// Settles a write whose outcome is unknown. Only the Vercel World has
-    /// one.
-    #[cfg_attr(not(feature = "vercel"), allow(dead_code))]
-    Resending(Box<dyn ResendingSession>),
-}
-
-/// The fallback of a backend that can store a write sent again once. With
-/// one, a write names its writer and its position among the writer's chunks,
-/// a write that fails fails the writer for good, and the writer opens its
-/// socket again after the server drains it or closes it while idle.
+/// What a socket writer writes through without its socket. A write names its
+/// writer and its position among the writer's chunks, so a server can store
+/// one sent again once.
 pub(crate) trait ResendingSession: StreamWriteSession {
     /// Identifies the writer in its socket writes.
     fn writer_id(&self) -> &str;
@@ -131,45 +118,11 @@ pub(crate) trait ResendingSession: StreamWriteSession {
     ) -> BoxFuture<'_, Result<(), WorldError>>;
 }
 
-impl Fallback {
-    fn resends(&self) -> bool {
-        matches!(self, Fallback::Resending(_))
-    }
-
-    async fn write(&mut self, chunk_seq: usize, chunks: Vec<Payload>) -> Result<(), WorldError> {
-        match self {
-            Fallback::Plain(session) => session.write(chunks).await,
-            Fallback::Resending(session) => session.write_at(chunk_seq, chunks).await,
-        }
-    }
-
-    async fn release(&mut self) -> Result<(), WorldError> {
-        match self {
-            Fallback::Plain(session) => session.release().await,
-            Fallback::Resending(session) => session.release().await,
-        }
-    }
-
-    async fn dispose(&mut self) -> Result<(), WorldError> {
-        match self {
-            Fallback::Plain(session) => session.dispose().await,
-            Fallback::Resending(session) => session.dispose().await,
-        }
-    }
-
-    async fn close(&mut self) -> Result<(), WorldError> {
-        match self {
-            Fallback::Plain(session) => session.close().await,
-            Fallback::Resending(session) => session.close().await,
-        }
-    }
-}
-
 /// Returns a writer that opens a stream socket in the background and
-/// writes through the fallback until it is open. A write whose socket fails
-/// before the server acknowledges it is settled by a [`ResendingSession`],
-/// and otherwise sent again through the fallback, so a chunk may be stored
-/// twice but is never lost.
+/// writes through the fallback until it is open. The fallback settles a write
+/// whose socket fails before the server acknowledges it. A write that fails
+/// fails the writer for good. The writer opens its socket again after the
+/// server drains it or closes it while idle.
 pub(crate) fn open(options: SocketOptions) -> Box<dyn StreamWriteSession> {
     let mut session = SocketSession {
         options,
@@ -221,7 +174,7 @@ struct SocketSession {
     chunk_seq: usize,
     /// The sockets opened again since the last write a socket acknowledged.
     reconnects: u32,
-    /// Why a resending writer can't go on.
+    /// Why the writer can't go on.
     failed: Option<WorldError>,
     done: bool,
 }
@@ -376,8 +329,8 @@ impl SocketSession {
     }
 
     /// Takes the socket once its dial has ended, without waiting for the
-    /// first. A socket the server drained or closed is given up, and a
-    /// resending writer waits for a new one.
+    /// first. A socket the server drained or closed is given up, and the
+    /// writer waits for a new one.
     async fn ready(&mut self) {
         loop {
             if let Some(dial) = &mut self.dial {
@@ -394,8 +347,7 @@ impl SocketSession {
         }
     }
 
-    /// Gives up a socket no request waits on, and opens another for a
-    /// resending writer, at most [`MAX_RECONNECTS`] times in a row. A server
+    /// Gives up a socket no request waits on, and opens another, at most [`MAX_RECONNECTS`] times in a row. A server
     /// that drained the socket for its authorization gets a new one or none.
     async fn reconnect(&mut self) {
         let expired = self
@@ -409,7 +361,7 @@ impl SocketSession {
             })
             .and_then(|socket| socket.authorization.clone());
         self.give_up(CloseCode::Normal, "drained").await;
-        if self.options.fallback.resends() && self.reconnects < MAX_RECONNECTS {
+        if self.reconnects < MAX_RECONNECTS {
             self.reconnects += 1;
             self.dial(RECONNECT_TIMEOUT, expired, true);
         }
@@ -444,9 +396,7 @@ impl SocketSession {
         let count = chunks.len();
         let result = self.write_socket(chunks).await;
         self.chunk_seq += count;
-        if self.options.fallback.resends()
-            && let Err(error) = &result
-        {
+        if let Err(error) = &result {
             self.failed = Some(error.clone());
             self.stop_dial().await;
             self.give_up(CloseCode::Error, "stream write failed").await;
@@ -458,18 +408,18 @@ impl SocketSession {
         self.ready().await;
         let seq = self.chunk_seq;
         if self.socket.is_none() {
-            return self.options.fallback.write(seq, payloads(chunks)).await;
+            return self.options.fallback.write_at(seq, payloads(chunks)).await;
         }
         let body = join_chunks(chunks.iter().map(Vec::as_slice));
-        let mut meta = vec![
+        let meta = map(vec![
             ("type", Value::Text("write".into())),
             ("chunkSeq", int(seq as i64)),
             ("numChunks", int(chunks.len() as i64)),
-        ];
-        if let Fallback::Resending(session) = &self.options.fallback {
-            meta.push(("writerId", Value::Text(session.writer_id().to_owned())));
-        }
-        let meta = map(meta);
+            (
+                "writerId",
+                Value::Text(self.options.fallback.writer_id().to_owned()),
+            ),
+        ]);
         let sent = self
             .request_retrying("write_ack", |req_id| {
                 let mut meta = meta.clone();
@@ -483,22 +433,19 @@ impl SocketSession {
         let reason = match sent {
             Ok(reply) => {
                 self.reconnects = 0;
-                if let Fallback::Resending(session) = &mut self.options.fallback {
-                    session.acknowledged(reply.dedupe.as_deref());
-                }
+                self.options.fallback.acknowledged(reply.dedupe.as_deref());
                 return Ok(());
             }
             Err(Failure::NotSent) => {
                 // The server refused the write without applying it, so it
                 // and the writes after it go through the fallback.
                 self.give_up(CloseCode::Normal, "throttled").await;
-                return self.options.fallback.write(seq, payloads(chunks)).await;
+                return self.options.fallback.write_at(seq, payloads(chunks)).await;
             }
             Err(Failure::Refused(status, message)) => {
                 let mut error = refusal(status, message);
-                let resends = self.options.fallback.resends();
-                if !resends || status < 500 {
-                    if resends && error.sentinel == "stream_closed" {
+                if status < 500 {
+                    if error.sentinel == "stream_closed" {
                         error.sentinel = STREAM_UNWRITABLE.to_owned();
                     }
                     return Err(error);
@@ -510,16 +457,12 @@ impl SocketSession {
         // The write may or may not have landed.
         self.give_up(CloseCode::Error, "unknown stream write outcome")
             .await;
-        match &mut self.options.fallback {
-            // Storing it again keeps the chunks, at the cost of a possible
-            // duplicate.
-            Fallback::Plain(session) => session.write(payloads(chunks)).await,
-            Fallback::Resending(session) => {
-                session.resend(reason, seq, payloads(chunks)).await?;
-                self.reconnect().await;
-                Ok(())
-            }
-        }
+        self.options
+            .fallback
+            .resend(reason, seq, payloads(chunks))
+            .await?;
+        self.reconnect().await;
+        Ok(())
     }
 
     /// Sends the request `frame` makes for a request ID and waits for
@@ -761,6 +704,72 @@ fn http_date(value: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
+/// Bounds how often a write whose outcome is unknown is sent again. The
+/// first resend goes out at once, and each later one waits twice as long as
+/// the one before it.
+pub(crate) struct Resends {
+    /// How many times the write was sent again.
+    pub(crate) count: u32,
+    started: tokio::time::Instant,
+}
+
+impl Resends {
+    const MAX: u32 = 4;
+    const BASE: Duration = Duration::from_millis(500);
+    /// How long after the first a resend may still start, so a step blocked
+    /// on the write fails while it still has time to be retried.
+    const DEADLINE: Duration = Duration::from_secs(15);
+
+    /// Counts the first resend.
+    pub(crate) fn start() -> Resends {
+        Resends {
+            count: 1,
+            started: tokio::time::Instant::now(),
+        }
+    }
+
+    /// Returns the wait before another resend, which it counts, after one
+    /// that failed with `status`, or `None` when that was the last. No
+    /// answer, a 5xx and a 429 leave the outcome unknown. Any other answer
+    /// is final.
+    pub(crate) fn next(&mut self, status: Option<u16>) -> Option<Duration> {
+        let unknown = status.is_none_or(|status| status >= 500 || status == 429);
+        let wait = Self::BASE * (1 << (self.count - 1));
+        if !unknown || self.count == Self::MAX || self.started.elapsed() + wait > Self::DEADLINE {
+            return None;
+        }
+        self.count += 1;
+        Some(wait)
+    }
+}
+
+/// How long a World writes streams without a socket after a server declines
+/// one.
+pub(crate) const STREAM_SOCKET_PAUSE: Duration = Duration::from_secs(5 * 60);
+
+/// When a World may ask again for what a server declined.
+#[derive(Default)]
+pub(crate) struct Declined(std::sync::Mutex<Option<std::time::Instant>>);
+
+impl Declined {
+    /// Reports whether the World is not to ask yet.
+    pub(crate) fn active(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some_and(|until| std::time::Instant::now() < until)
+    }
+
+    /// Notes that a server declined, for `pause`.
+    pub(crate) fn note(&self, pause: Duration) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(std::time::Instant::now() + pause);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -799,7 +808,7 @@ mod tests {
         let mut session = open(SocketOptions {
             url: Some(url),
             headers: Box::new(Vec::new),
-            fallback: Fallback::Plain(Box::new(Recorder(log.clone()))),
+            fallback: Box::new(Recorder(log.clone())),
             reply_timeout: None,
             on_decline: Some(Arc::new(move || *noted.lock().unwrap() = true)),
         });
@@ -820,13 +829,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_write_the_socket_loses_is_stored_through_the_fallback() {
+    async fn the_fallback_settles_a_write_the_socket_loses() {
         let (url, _) = serve(vec![Reply::Drop]).await;
         let (mut session, log) = session(&url);
         open_socket().await;
         session.write(chunks(&["a", "b"])).await.unwrap();
         session.write(chunks(&["c"])).await.unwrap();
-        assert_eq!(*log.lock().unwrap(), ["write 2", "write 1"]);
+        assert_eq!(*log.lock().unwrap(), ["resend 2", "write 1"]);
     }
 
     #[tokio::test]
@@ -858,7 +867,7 @@ mod tests {
         let (mut session, log) = session(&url);
         open_socket().await;
         let error = session.write(chunks(&["a"])).await.unwrap_err();
-        assert_eq!(error.sentinel, "stream_closed");
+        assert_eq!(error.sentinel, STREAM_UNWRITABLE);
         assert!(log.lock().unwrap().is_empty());
     }
 
@@ -960,7 +969,7 @@ mod tests {
         let session = open(SocketOptions {
             url: Some(url.to_owned()),
             headers: Box::new(|| vec![("authorization".into(), "Bearer t".into())]),
-            fallback: Fallback::Plain(Box::new(Recorder(log.clone()))),
+            fallback: Box::new(Recorder(log.clone())),
             reply_timeout: None,
             on_decline: None,
         });
@@ -986,6 +995,28 @@ mod tests {
         fn note(&self, what: String) -> BoxFuture<'static, Result<(), WorldError>> {
             self.0.lock().unwrap().push(what);
             Box::pin(std::future::ready(Ok(())))
+        }
+    }
+
+    impl ResendingSession for Recorder {
+        fn writer_id(&self) -> &str {
+            "wrtr_1"
+        }
+        fn write_at(
+            &mut self,
+            _: usize,
+            chunks: Vec<Payload>,
+        ) -> BoxFuture<'_, Result<(), WorldError>> {
+            self.write(chunks)
+        }
+        fn acknowledged(&mut self, _: Option<&str>) {}
+        fn resend(
+            &mut self,
+            _: String,
+            _: usize,
+            chunks: Vec<Payload>,
+        ) -> BoxFuture<'_, Result<(), WorldError>> {
+            self.note(format!("resend {}", chunks.len()))
         }
     }
 

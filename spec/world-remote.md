@@ -43,8 +43,8 @@ The conformance vectors are in [`vectors/world-remote/`](vectors/world-remote/).
 | Route | Purpose |
 | --- | --- |
 | `POST {base}/rpc/{method}` | The RPC. |
-| `GET {base}/rpc/streams.read?runId=&name=&startIndex=` | A stream read, when the handshake's `features.streamRead` is set. |
-| `GET {base}/rpc/streams.writeSession?runId=&name=&writerId=` | The stream socket for a writer, when the handshake's `features.streamWriteSession` is set. |
+| `GET {base}/rpc/streams.read?runId=&name=&startIndex=` | A stream read. |
+| `GET {base}/rpc/streams.writeSession?runId=&name=&writerId=` | The stream socket for a writer, which a server may leave out. |
 | `GET {base}/rpc/events.subscribe?runId=&afterSlot=` | A run's event feed, when the handshake's `features.eventsFeed` is set. |
 
 A server reads the method from what follows the last `/rpc/` of the path, so
@@ -99,7 +99,7 @@ client reports as such. A request with another content type is refused with
   `runId`, `createdAt`, `seqInBand`. An acronym is one word: `runId`,
   `deploymentId`, `baseUrl`. Maps that hold data keep their
   keys as they are: `attributes`, `executionContext`, `traceCarrier`, a
-  webhook response's `header`, the manifest's `workflows` and `steps`.
+  webhook response's `header`.
 - **Unknown keys** are ignored by both sides, and a missing key is its
   type's zero value: `""`, `0`, `false`, null.
 - **Lists** may be null when empty. A reader treats null as `[]`.
@@ -205,14 +205,10 @@ world.spec() -> {
   capabilities: { ... },
   features: {
     analytics: bool,
-    usage: bool,
     setAttributes: bool,
     deleteData: bool,
     regionalRunIds: bool,
     createBatch: bool,
-    manifest: bool,
-    streamRead: bool,
-    streamWriteSession: bool,
     getMany: bool,
     cancelMany: bool,
     eventsFeed: bool,
@@ -236,8 +232,6 @@ world.spec() -> {
 - `features` names the optional parts of the RPC the server serves. The
   client builds the matching World members only for those that are set:
   - `analytics`: the `analytics.*` methods and `world.analytics`.
-  - `usage`: `analytics.usage.getRun`, as `world.analytics.usage`, or as
-    `world.experimental_usage` without `analytics`.
   - `setAttributes`: `runs.setAttributes` stores attributes. Without it the
     World has no attribute writes.
   - `deleteData`: `runs.deleteDataMany`.
@@ -245,23 +239,20 @@ world.spec() -> {
     `world.createRunId` for them.
   - `createBatch`: the client writes a run's events with
     `events.createBatch`. A server sets it.
-  - `manifest`: `world.getManifest`.
-  - `streamRead`: the stream read route.
-  - `streamWriteSession`: the stream socket. Without it a writer uses the
-    `streams.*` methods.
   - `getMany`: `runs.getMany`. Without it the client reads the runs one at
     a time with `runs.get`.
   - `cancelMany`: `runs.cancelMany`. Without it the client cancels the runs
     one at a time.
   - `eventsFeed`: the event feed route. Without it the client's World has
     no live feed of a run's events.
-
-  A server sets `getMany`, `cancelMany` and `eventsFeed` only when its World
-  has the method itself, and refuses an unset one's method as an unknown
-  method. A client chooses by the flags alone, never from an error: a server
-  that sets one and then refuses its call fails the call.
   - `maxQueueDelayMs`: the furthest ahead the World's queue accepts a
     message; absent or 0 for no limit.
+
+  A server sets `getMany`, `cancelMany` and `eventsFeed` only when its World
+  has the method itself. A call the World does not support, such as the
+  method of an unset flag, fails with `unsupported`. A client chooses by the
+  flags alone, never from an error: a server that sets one and then refuses
+  its call fails the call.
 
 ### Methods
 
@@ -276,7 +267,6 @@ those of the records under Records.
 | `world.getDeploymentId` | none | text |
 | `world.resolveLatestDeploymentId` | none | text |
 | `world.createRunId` | `{region, runId?}` | a run ID |
-| `world.getManifest` | none | `Manifest`, with feature `manifest` |
 
 `world.resolveLatestDeploymentId` answers the World's newest deployment, or
 its own when it has no deployment affinity. `world.createRunId` answers a new
@@ -380,7 +370,7 @@ names the next tick, if any.
 | Method | Input | Output |
 | --- | --- | --- |
 | `streams.write` | `{runId, name, chunk: bytes}` | `{}` |
-| `streams.writeMulti` | `{runId, name, chunks: [bytes]}` | `{}` |
+| `streams.writeMulti` | `{runId, name, chunks: [bytes], writerId?, chunkSeq?}` | `{dedupe?}`, see [the stream socket](#the-stream-socket) |
 | `streams.close` | `{runId, name}` | `{}` |
 | `streams.getChunks` | `{runId, name, cursor, startIndex, limit, wait: duration}` | `{data: [{index, data: bytes}], cursor, hasMore, done, retryAfter: duration}` |
 | `streams.getInfo` | `{runId, name}` | `{tailIndex, done}` |
@@ -404,7 +394,7 @@ before it reads again after an empty page. `limit` 0 is the World's default.
 take and answer the Workflow SDK's `Analytics` inputs and records, under the
 naming rules above.
 
-**Usage** (feature `usage`)
+**Usage**
 
 | Method | Input | Output |
 | --- | --- | --- |
@@ -530,12 +520,6 @@ QueueOptions = {
   deploymentId?, idempotencyKey?, delaySeconds?: float,
   retentionSeconds?: float, specVersion?,
 }
-
-Manifest = {
-  version,
-  workflows: {file: {name: {workflowId, graph: {nodes: [any], edges: [any]}}}},
-  steps: {file: {name: {stepId}}},
-}
 ```
 
 `eventCount` and `expectedSeqInBand` on writes are the counts the writer
@@ -543,15 +527,9 @@ expects the run's log to be at, which the World fences an `inBand` write on.
 `allocated` is the slots a write took, which the writer advances its fence
 by; when it is absent the writer infers it.
 
-The manifest lists an app's workflows and steps as the SDK's build writes
-`.well-known/workflow/v1/manifest.json`, keyed by the file or package that
-declares them, then by their short name. A Go app lists each workflow
-`workflow//<package path>//<name>` under its package path and name, with an
-empty graph.
-
 ## Stream reads
 
-With `features.streamRead`, a stream is read with
+A stream is read with
 `GET {base}/rpc/streams.read?runId={runId}&name={name}&startIndex=N`.
 `startIndex` defaults to 0 and is negative to count back
 from the stream's end. The server answers 200 and a body that it writes as
@@ -570,9 +548,7 @@ frame = u32_be(meta_len) || cbor(meta) || u32_be(body_len) || body
 
 A reader buffers frames, which may be split across or packed into network
 reads. A body that ends without `end` or `error` was cut off: the reader
-reads again with `startIndex` one past the last chunk it received. Without
-`features.streamRead`, a reader calls `streams.getChunks` with a `wait` in a
-loop.
+reads again with `startIndex` one past the last chunk it received.
 
 ## The event feed
 
@@ -596,18 +572,17 @@ frame of an `unsupported` error.
 
 ## The stream socket
 
-With `features.streamWriteSession`, a writer that writes a stream many times
-may hold a WebSocket at
+A writer that writes a stream many times may hold a WebSocket at
 `GET {base}/rpc/streams.writeSession?runId={runId}&name={name}&writerId={id}`.
 `writerId` is required. Every message is a binary frame in the stream read's
 encoding:
 
-- A write is `{type: "write", reqId, chunkSeq, numChunks}` with the chunks
-  in the body. `chunkSeq` is the writer's count of the chunks it sent
-  before, which a server may observe and does not enforce.
+- A write is `{type: "write", reqId, chunkSeq, numChunks, writerId?}` with
+  the chunks in the body. `chunkSeq` is the writer's count of the chunks it
+  sent before.
 - A close is `{type: "close", reqId}` with an empty body. It closes the
   stream for every writer.
-- The server answers each request with `{type: "write_ack", reqId}` or
+- The server answers each request with `{type: "write_ack", reqId, dedupe?}` or
   `{type: "close_ack", reqId}`, or `{type: "error", reqId, status, message,
   retryAfter}`, and may send `{type: "drain", reason, graceMs}` before it
   closes the socket.
@@ -616,13 +591,28 @@ encoding:
   date, and through the RPC once it has waited 30 seconds in all.
 - A writer sends at most 1000 chunks and 1 MiB of chunk bytes in one write;
   a larger chunk goes alone.
-- A client opens the socket when the handshake's
-  `features.streamWriteSession` is set, in the background, and writes through the `streams.*` methods until
-  it is open, after the server declines or drains it, and after it fails.
-  A write the socket loses before its acknowledgment is written again
-  through the RPC, so a chunk may be stored twice but is never lost, and a
-  close it loses is sent again through the RPC, which is harmless since a
-  close can be repeated.
+- A client opens the socket in the background, and writes through the
+  `streams.*` methods until it is open, after the server declines or drains
+  it, and after it fails. A server without the socket declines it by refusing
+  the upgrade, and the client opens none for the next five minutes. It may
+  open another after the server drains, closes or loses one, but not with the
+  authorization a drain for `auth_expiry` ended.
+  A close the socket loses is sent again through the RPC, which is harmless
+  since a close can be repeated.
+
+A server may store a repeated write once. For a write that names its
+`writerId`, on the socket or in `streams.writeMulti`, it keeps how many chunks
+the writer has stored in the stream, in the transaction that appends them, and
+appends only the chunks past that count. It answers `dedupe: "applied"`, or
+`dedupe: "duplicate"` when it had stored them all. It accepts a `chunkSeq`
+past its count. A server that does not do this leaves `dedupe` out.
+
+A write's outcome is unknown when no answer came or a 5xx did. Once the server
+has answered one of the writer's writes with a `dedupe`, the client sends such
+a write again through the RPC with the same `writerId`, `chunkSeq` and chunks,
+up to 4 times: at once, then after 500 ms, doubling, starting none after 15
+seconds. Before that, or when no attempt settles it, the write fails the
+writer.
 
 ## Deliveries
 

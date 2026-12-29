@@ -10,6 +10,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ciborium::value::Value;
 use futures_util::{SinkExt, StreamExt};
+use http_body_util::{BodyExt, StreamBody};
 use serde_json::Value as Json;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
@@ -380,7 +381,6 @@ async fn remote_worlds_write_streams_over_the_socket() {
     let options = ServeOptions {
         token: Some(TOKEN.into()),
         middleware: vec![count],
-        ..ServeOptions::default()
     };
     let base = serve_with(world.clone(), options).await;
     let remote: Arc<dyn World> = Arc::new(connect(&base, Some(TOKEN.into())).await.unwrap());
@@ -493,6 +493,83 @@ async fn the_stream_socket_writes_and_closes() {
         .headers_mut()
         .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
     assert!(tokio_tungstenite::connect_async(request).await.is_err());
+}
+
+#[tokio::test]
+async fn the_rpc_server_takes_sockets_on_hyper_alone() {
+    let world = LocalWorld::open_temp(Idle);
+    let run = create_run(&serve(world.clone(), Some(TOKEN)).await, "hyper").await;
+    let server = rpc::Server::new(world);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let server = server.clone();
+            let service =
+                hyper::service::service_fn(move |request: http::Request<hyper::body::Incoming>| {
+                    let server = server.clone();
+                    async move {
+                        let (parts, body) = request.into_parts();
+                        let body = body.collect().await?.to_bytes();
+                        let response = server.handle(http::Request::from_parts(parts, body)).await;
+                        Ok::<_, hyper::Error>(response.map(|body| {
+                            StreamBody::new(body.map(|chunk| chunk.map(hyper::body::Frame::data)))
+                        }))
+                    }
+                });
+            tokio::spawn(
+                hyper::server::conn::http1::Builder::new()
+                    .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                    .with_upgrades(),
+            );
+        }
+    });
+    let url = format!("ws://{address}/rpc/streams.writeSession?runId={run}&name=out&writerId=w1");
+    let (mut socket, _) = tokio_tungstenite::connect_async(url.as_str())
+        .await
+        .unwrap();
+    let close = Value::Map(vec![
+        text("type", "close"),
+        (Value::Text("reqId".into()), Value::Integer(1.into())),
+    ]);
+    socket
+        .send(Message::Binary(frame(&close, &[]).into()))
+        .await
+        .unwrap();
+    let ack = next_frame(&mut socket).await;
+    assert_eq!(field(&ack, "type"), Some(&Value::Text("close_ack".into())));
+
+    // A page of another host can't open one with the server's cookies.
+    let mut request = url.into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("origin", "https://evil.example.com".parse().unwrap());
+    let refused = tokio_tungstenite::connect_async(request).await.unwrap_err();
+    assert!(refused.to_string().contains("403"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_socket_the_server_cannot_take_is_refused() {
+    let server = rpc::Server::new(LocalWorld::open_temp(Idle));
+    let status = async |query: &str, socket: bool| {
+        let mut request = http::Request::get(format!("/rpc/streams.writeSession{query}"))
+            .header("host", "example.com");
+        if socket {
+            request = request
+                .header("connection", "keep-alive, Upgrade")
+                .header("upgrade", "websocket")
+                .header("sec-websocket-version", "13")
+                .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==");
+        }
+        let request = request.body(bytes::Bytes::new()).unwrap();
+        server.handle(request).await.status().as_u16()
+    };
+    assert_eq!(status("?runId=wrun_1&name=out", true).await, 400);
+    let writer = "?runId=wrun_1&name=out&writerId=w1";
+    assert_eq!(status(writer, false).await, 426);
+    // The request carries no upgrade, as on a platform without WebSockets.
+    assert_eq!(status(writer, true).await, 501);
 }
 
 #[tokio::test]
@@ -644,7 +721,6 @@ async fn the_client_handshakes_and_calls() {
     let local = LocalWorld::open_temp(Idle);
     assert_eq!(world.get_deployment_id(), local.get_deployment_id());
     assert!(world.features().create_batch);
-    assert!(world.features().stream_write_session);
     let missing = world
         .hooks()
         .get_by_token(HooksGetByTokenInput {

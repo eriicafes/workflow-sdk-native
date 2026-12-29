@@ -36,7 +36,6 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::OnceCell;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
-use workflow::handlers::Manifest;
 use workflow::rpc;
 use workflow::server::webhooks;
 use workflow::worlds::local::LocalWorld;
@@ -60,11 +59,13 @@ async fn main() -> Result<()> {
     let address = var("HARNESS_ADDR").unwrap_or_else(|| "127.0.0.1:0".into());
     let listener = TcpListener::bind(address).await?;
     let base_url = format!("http://{}", listener.local_addr()?);
-    let mut options = ServeOptions::default();
+    let options = ServeOptions {
+        token: var("WORKFLOW_REMOTE_TOKEN"),
+        ..ServeOptions::default()
+    };
     let (executor, app): (Arc<dyn Executor>, Router) = match var("HARNESS_APP").as_deref() {
         Some("rust") => {
             let app = fixtures::App::new();
-            options.manifest = Some(Manifest::of(&app.registry));
             let routes = app_routes(
                 app.manifest(),
                 rpc::Client::new(format!("{base_url}{PREFIX}")),

@@ -75,6 +75,27 @@ pub trait StreamWriteSession: Send {
 
     /// Closes the stream for every writer and gives up the writer.
     fn close(&mut self) -> BoxFuture<'_, Result<(), WorldError>>;
+
+    /// The session as a [`StreamWriteDeduper`], when its World records what
+    /// each writer has stored. `None` by default.
+    fn deduper(&mut self) -> Option<&mut dyn StreamWriteDeduper> {
+        None
+    }
+}
+
+/// A [`StreamWriteSession`] of a World that records what each writer has
+/// stored. An [`rpc::Server`](crate::rpc::Server) writes through it, and its
+/// answers tell a client that it can send a write again.
+pub trait StreamWriteDeduper: Send {
+    /// [`write`](StreamWriteSession::write), but appends only the chunks the
+    /// session's writer has not stored before, in this session or another.
+    /// `chunk_seq` is the writer's position of the first of them: how many
+    /// chunks it wrote before. Returns whether it had stored them all.
+    fn write_dedupe(
+        &mut self,
+        chunk_seq: usize,
+        chunks: Vec<Payload>,
+    ) -> BoxFuture<'_, Result<bool, WorldError>>;
 }
 
 /// Returns a writer of a stream of `world`: the World's own when its

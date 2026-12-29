@@ -91,48 +91,6 @@ export function readStream(client: RPCClient, input: { runId: string; name: stri
 	});
 }
 
-// createReadableStream reads a stream's chunks as they arrive, polling the
-// World, which holds each request until a chunk arrives or the poll interval
-// passes.
-export function createReadableStream(client: RPCClient, input: RPC.GetStreamChunksInput & { pollIntervalMs?: number }): ReadableStream<Uint8Array> {
-	const { pollIntervalMs = 100, ...request } = input;
-	let cursor = request.cursor ?? "";
-	let cancelled = false;
-	return new ReadableStream({
-		cancel() {
-			cancelled = true;
-		},
-		async pull(controller) {
-			try {
-				// A pull that enqueues nothing is not called again, so it reads
-				// until it has a chunk or the stream is closed.
-				while (!cancelled) {
-					const result = await getStreamChunks(client, { ...request, cursor, waitMs: pollIntervalMs });
-					// Once a page returns a cursor, it replaces startIndex.
-					if (result.cursor !== null) {
-						cursor = result.cursor;
-					}
-					if (cancelled) {
-						return;
-					}
-					for (const chunk of result.data) {
-						controller.enqueue(chunk.data);
-					}
-					if (result.done && !result.hasMore) {
-						controller.close();
-						return;
-					}
-					if (result.data.length > 0) {
-						return;
-					}
-				}
-			} catch (error) {
-				controller.error(error);
-			}
-		},
-	});
-}
-
 // getStreamChunks returns a page of a stream's chunks, waiting up to waitMs
 // for one when none is available yet.
 export async function getStreamChunks(client: RPCClient, input: RPC.GetStreamChunksInput): Promise<RPC.StreamChunksResult> {

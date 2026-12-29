@@ -2522,23 +2522,6 @@ export type Features = {
    */
   maxQueueDelayMs?: number | null;
   /**
-   * `deployments.manifest`.
-   */
-  manifest?: boolean;
-  /**
-   * The stream read calls.
-   */
-  streamRead?: boolean;
-  /**
-   * The stream write sessions a writer sends its chunks over. Without it
-   * chunks are written with `streams.writeMulti`.
-   */
-  streamWriteSession?: boolean;
-  /**
-   * `usage.*`.
-   */
-  usage?: boolean;
-  /**
    * `runs.getMany`: the World reads several runs in one operation.
    * Without it they are read one at a time with `runs.get`.
    */

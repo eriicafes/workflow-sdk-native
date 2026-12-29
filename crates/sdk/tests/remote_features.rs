@@ -24,7 +24,8 @@ use workflow::worlds::{
     QueueBatchResult, QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult, Run,
     Runs, RunsDeleteDataManyInput, RunsGetEncryptionKeyInput, RunsGetInput, RunsGetManyInput,
     RunsListInput, RunsSetAttributesInput, RunsWaitForTerminalStatusInput, Runtime, Steps, Storage,
-    Streamer, Streams, World, WorldCapabilities, WorldError, WorldErrorCode, unsupported,
+    Streamer, Streams, StreamsCreateWriteSessionInput, World, WorldCapabilities, WorldError,
+    WorldErrorCode, create_write_session, unsupported,
 };
 use workflow_sdk_rs_core::protocol::event::{Event, EventKind, NewEvent};
 use workflow_sdk_rs_core::protocol::ids::RunId;
@@ -191,6 +192,73 @@ async fn a_server_world_without_a_feed_lists_none() {
 }
 
 #[tokio::test]
+async fn writers_open_no_socket_for_a_while_after_one_is_declined() {
+    let server = Server::start(Mode::NoSocket).await;
+    let world: Arc<dyn World> = Arc::new(server.connect().await);
+    let run_id = server.create_run(None).await;
+    server.calls.lock().unwrap().clear();
+    let mut calls = Vec::new();
+    for writer in ["wrtr_1", "wrtr_2"] {
+        let input = StreamsCreateWriteSessionInput {
+            run_id: run_id.clone(),
+            name: "out".into(),
+            writer_id: writer.into(),
+        };
+        let mut session = create_write_session(world.clone(), input).await.unwrap();
+        // The refusal answers the socket opening in the background.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        session
+            .write(vec![Payload::from(b"a".to_vec())])
+            .await
+            .unwrap();
+        calls.extend(server.taken());
+    }
+    assert_eq!(count(&calls, "streams.writeSession"), 1, "{calls:?}");
+    assert_eq!(count(&calls, "streams.writeMulti"), 2, "{calls:?}");
+}
+
+#[tokio::test]
+async fn calls_the_world_lacks_are_unsupported() {
+    let server = rpc::Server::new(Served {
+        inner: LocalWorld::open_temp(Idle),
+        mode: Mode::Bare,
+    });
+    for (method, code) in [
+        ("runs.getMany", "unimplemented"),
+        ("runs.cancelMany", "unimplemented"),
+        ("analytics.runs.list", "unimplemented"),
+        ("runs.unknown", "invalid_argument"),
+    ] {
+        let mut input = Vec::new();
+        let ids = Value::Array(vec![Value::Text("wrun_1".into())]);
+        ciborium::into_writer(
+            &Value::Map(vec![(Value::Text("runIds".into()), ids)]),
+            &mut input,
+        )
+        .unwrap();
+        let request = http::Request::post(format!("/rpc/{method}"))
+            .header("content-type", "application/cbor")
+            .body(input.into())
+            .unwrap();
+        let mut response = server.handle(request).await;
+        let body = response.body_mut().next().await.unwrap().unwrap();
+        let answer: Value = ciborium::from_reader(body.as_ref()).unwrap();
+        let field = |value: &Value, key: &str| {
+            value
+                .as_map()
+                .and_then(|entries| entries.iter().find(|(name, _)| name.as_text() == Some(key)))
+                .map(|(_, value)| value.clone())
+        };
+        let error = field(&answer, "error").expect(method);
+        assert_eq!(
+            field(&error, "code"),
+            Some(Value::Text(code.into())),
+            "{method}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_feed_skips_pings_and_ends_with_the_server() {
     let ping = frame("ping", Vec::new());
     let end = frame("end", Vec::new());
@@ -228,6 +296,10 @@ enum Mode {
     Refuses,
     /// No feed.
     NoFeed,
+    /// Declines the stream socket.
+    NoSocket,
+    /// No batches, feed or analytics.
+    Bare,
 }
 
 /// A served World and the RPC methods and routes it was called with.
@@ -245,6 +317,11 @@ impl Server {
             Box::pin(async move {
                 let method = request.uri().path().trim_start_matches("/rpc/");
                 recorded.lock().unwrap().push(method.to_owned());
+                if mode == Mode::NoSocket && method == "streams.writeSession" {
+                    let mut refusal = Response::new(Body::empty());
+                    *refusal.status_mut() = http::StatusCode::NOT_FOUND;
+                    return refusal;
+                }
                 next.run(request).await
             })
         });
@@ -443,7 +520,8 @@ impl World for Served {
         Features {
             get_many: batches,
             cancel_many: batches,
-            events_feed: self.mode != Mode::NoFeed,
+            events_feed: !matches!(self.mode, Mode::NoFeed | Mode::Bare),
+            analytics: self.mode != Mode::Bare,
             ..self.inner.features()
         }
     }

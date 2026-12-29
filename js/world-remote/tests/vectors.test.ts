@@ -40,7 +40,7 @@ describe("remoteError", () => {
 		const envelope = hex(vector.cbor as string);
 		expect(decode(envelope)).toEqual({ error: decode(encode(unmark(vector.error))) });
 		const respond = () => new Response(envelope, { headers: { "Content-Type": "application/cbor" } });
-		const { world } = await fakeWorld(respond, { features: { analytics: true, usage: true } });
+		const { world } = await fakeWorld(respond, { features: { analytics: true } });
 		// A usage failure is reported by the usage read, and any other by
 		// every call.
 		const usage = expected.code.startsWith("USAGE_");
@@ -112,7 +112,7 @@ describe("remoteStreamRead", () => {
 		const world = await createWorld({
 			url,
 			fetch: async (input, init) => {
-				if (init?.method === "POST") return rpcResponse(handshake({ features: { streamRead: true } }));
+				if (init?.method === "POST") return rpcResponse(handshake());
 				startIndexes.push(new URL(String(input)).searchParams.get("startIndex") ?? "");
 				const reads = (bodies.shift() ?? []).map(hex);
 				return new Response(

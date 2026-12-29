@@ -2,29 +2,16 @@
 //! outcome is unknown, as the write session of `@workflow/world-vercel` does.
 
 use std::sync::Arc;
-use std::time::Duration;
 
-use tokio::time::Instant;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_protocol::world::WorldError;
 
 use super::storage::{Fault, MAX_CHUNKS_PER_STREAM_WRITE};
 use super::{VercelWorld, errors};
-use crate::stream_socket::ResendingSession;
+use crate::stream_socket::{ResendingSession, Resends};
 use crate::worlds::{
     BoxFuture, STREAM_UNWRITABLE, StreamWriteSession, StreamsCreateWriteSessionInput,
 };
-
-/// The most times a write whose outcome is unknown is sent again.
-const RESEND_MAX_ATTEMPTS: u32 = 4;
-
-/// The wait before the second resend, which each later one doubles. The
-/// first goes out at once.
-const RESEND_BASE: Duration = Duration::from_millis(500);
-
-/// How long after the first a resend may still start, so a step blocked on
-/// the write fails while it still has time to be retried.
-const RESEND_DEADLINE: Duration = Duration::from_secs(15);
 
 /// Writes a stream through HTTP for one writer. Each write names the writer
 /// and the position of its first chunk among the writer's chunks. Once the
@@ -101,10 +88,9 @@ impl StreamWriter {
                 "Stream write outcome unknown ({reason}); the backend has not confirmed it can deduplicate a resend, so the write was not resent"
             )));
         }
-        let started = Instant::now();
-        let mut resends = 0;
+        let mut attempts = Resends::start();
         let failure = loop {
-            resends += 1;
+            let resends = attempts.count;
             let fault = match self.put(chunk_seq, chunks, true).await {
                 Ok(dedupe) => {
                     let outcome = match dedupe.as_deref() {
@@ -119,19 +105,12 @@ impl StreamWriter {
                 }
                 Err(fault) => fault,
             };
-            let again = fault
-                .status
-                .is_none_or(|status| status >= 500 || status == 429);
-            let wait = RESEND_BASE * (1 << (resends - 1));
-            if !again
-                || resends == RESEND_MAX_ATTEMPTS
-                || started.elapsed() + wait > RESEND_DEADLINE
-            {
+            let Some(wait) = attempts.next(fault.status) else {
                 break fault;
-            }
+            };
             tokio::time::sleep(wait).await;
         };
-        let error = &failure.error.message;
+        let (error, resends) = (&failure.error.message, attempts.count);
         tracing::warn!(
             %run_id, %stream, %writer_id, chunk_seq, chunks = count, %reason, resends, %error,
             "[world-vercel] stream write outcome unknown, failed"

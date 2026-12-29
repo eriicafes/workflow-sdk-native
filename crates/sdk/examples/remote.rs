@@ -16,7 +16,6 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
 use axum::response::Response;
 use tokio::net::TcpListener;
-use workflow::handlers::Manifest;
 use workflow::rpc;
 use workflow::worlds::local::LocalWorld;
 use workflow::worlds::remote::{
@@ -51,7 +50,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let world = LocalWorld::open_temp(RemoteExecutor::new(flow, Some(TOKEN.into())));
     let options = ServeOptions {
         token: Some(TOKEN.into()),
-        manifest: Some(Manifest::of(&Registry::registered())),
         ..ServeOptions::default()
     };
     let routes = axum::Router::new().nest("/v1/workflow", remote::serve(world, options));

@@ -99,13 +99,9 @@ const WIRE = [
         capabilities: { hookRetention: { active: true }, atomicStartHook: { active: true }, maxConcurrency: true, inBandFence: true, hookForceClaim: true },
         features: {
           analytics: true,
-          usage: true,
           setAttributes: true,
           deleteData: false,
           regionalRunIds: false,
-          manifest: true,
-          streamRead: true,
-          streamWriteSession: true,
           maxQueueDelayMs: 0,
           getMany: true,
           cancelMany: false,

@@ -5406,22 +5406,6 @@
           "minimum": 0,
           "description": "The furthest ahead the queue accepts a message, in milliseconds,\nwhich caps the hops of a wait's timer. `None` means no limit."
         },
-        "manifest": {
-          "type": "boolean",
-          "description": "`deployments.manifest`."
-        },
-        "streamRead": {
-          "type": "boolean",
-          "description": "The stream read calls."
-        },
-        "streamWriteSession": {
-          "type": "boolean",
-          "description": "The stream write sessions a writer sends its chunks over. Without it\nchunks are written with `streams.writeMulti`."
-        },
-        "usage": {
-          "type": "boolean",
-          "description": "`usage.*`."
-        },
         "getMany": {
           "type": "boolean",
           "description": "`runs.getMany`: the World reads several runs in one operation.\nWithout it they are read one at a time with `runs.get`."

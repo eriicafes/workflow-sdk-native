@@ -7,10 +7,8 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::middleware::{Next, from_fn};
 use axum::response::Response;
-use axum::routing::{any, get};
+use axum::routing::any;
 
-use super::socket;
-use crate::handlers::Manifest;
 use crate::rpc::{self, MAX_BODY};
 use crate::server::buffer;
 use crate::wire::delivery::has_bearer;
@@ -30,9 +28,6 @@ pub struct ServeOptions {
     pub token: Option<String>,
     /// Wraps the routes, inside the token check, the first outermost.
     pub middleware: Vec<Middleware>,
-    /// The app's workflows and steps, which `world.getManifest` answers.
-    /// Without one, `world.getManifest` is not served.
-    pub manifest: Option<Manifest>,
 }
 
 impl Default for ServeOptions {
@@ -40,15 +35,13 @@ impl Default for ServeOptions {
         ServeOptions {
             token: rpc::token_from_env(),
             middleware: Vec::new(),
-            manifest: None,
         }
     }
 }
 
 /// Returns the routes that serve `world` to other processes over World
-/// Remote: the calls, stream reads and event feed of an
-/// [`rpc::Server`](crate::rpc::Server), and the stream socket. Nest them
-/// under a base path of the app's choice, which the clients' URL ends in:
+/// Remote, those of an [`rpc::Server`](crate::rpc::Server). Nest them under a
+/// base path of the app's choice, which the clients' URL ends in:
 ///
 /// ```ignore
 /// let app = axum::Router::new()
@@ -58,12 +51,8 @@ impl Default for ServeOptions {
 /// They execute no deliveries. They can read and change every run, and are
 /// open unless `options` protect them with a token or middleware.
 pub fn serve(world: impl World, options: ServeOptions) -> Router {
-    let mut server = rpc::Server::new(world).write_session();
-    if let Some(manifest) = &options.manifest {
-        server = server.manifest(manifest);
-    }
+    let server = rpc::Server::new(world);
     let mut routes = Router::new()
-        .route("/rpc/streams.writeSession", get(socket::upgrade))
         .route(
             "/rpc/{method}",
             any(

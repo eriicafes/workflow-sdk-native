@@ -70,6 +70,17 @@ impl Client {
 
     /// Calls a method and returns its output, or the error it failed with.
     pub(crate) async fn call(&self, method: &str, input: Value) -> Result<Value, WorldError> {
+        self.send(method, input)
+            .await
+            .map_err(|failure| *failure.error)
+    }
+
+    /// [`call`](Client::call), whose failure has the server's status.
+    pub(crate) async fn send(&self, method: &str, input: Value) -> Result<Value, CallFailure> {
+        let unanswered = |error: &dyn std::fmt::Display| CallFailure {
+            status: None,
+            error: Box::new(transport(format!("{method}: {error}"))),
+        };
         let mut request = self
             .request(reqwest::Method::POST, format!("{}{PATH}{method}", self.url))
             .header(http::header::CONTENT_TYPE, wire::CONTENT_TYPE)
@@ -77,22 +88,22 @@ impl Client {
         if !input.is_null() {
             request = request.body(wire::encode(&input));
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| transport(format!("{method}: {error}")))?;
+        let response = request.send().await.map_err(|error| unanswered(&error))?;
         let status = response.status();
         if status != http::StatusCode::OK {
-            return Err(transport(format!("{method}: the server answered {status}")));
+            return Err(CallFailure {
+                status: Some(status.as_u16()),
+                error: Box::new(transport(format!("{method}: the server answered {status}"))),
+            });
         }
-        let body = response
-            .bytes()
-            .await
-            .map_err(|error| transport(format!("{method}: {error}")))?;
-        let mut answer =
-            wire::decode(&body).map_err(|error| transport(format!("{method}: {error}")))?;
+        let body = response.bytes().await.map_err(|error| unanswered(&error))?;
+        let mut answer = wire::decode(&body).map_err(|error| unanswered(&error))?;
         if let Some(error) = take(&mut answer, "error").filter(|error| !error.is_null()) {
-            return Err(wire::world_error_from(&error));
+            let error = Box::new(wire::world_error_from(&error));
+            return Err(CallFailure {
+                status: Some(wire::status(&error)),
+                error,
+            });
         }
         Ok(incoming(
             take(&mut answer, "output").unwrap_or(Value::Null),
@@ -164,6 +175,14 @@ impl Client {
             None => request,
         }
     }
+}
+
+/// A failed call.
+pub(crate) struct CallFailure {
+    /// The HTTP status of the failure, or `None` when the server gave no
+    /// answer.
+    pub(crate) status: Option<u16>,
+    pub(crate) error: Box<WorldError>,
 }
 
 /// The error of a request the server did not answer as the RPC does.

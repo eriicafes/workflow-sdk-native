@@ -44,7 +44,6 @@ const fullWorld = {
   events: { create() {}, createBatch() {}, subscribe() {} },
   streams: { get() {} },
   regionForRunId() {},
-  getManifest() {},
   getEnvironment: () => "production",
   specVersion: 11,
 };
@@ -56,7 +55,7 @@ test("a World is described by its declared capabilities and its methods", () => 
   assert.equal(description.specVersion, 11);
   // The SDK's Worlds declare no queue limit.
   assert.equal(description.maxQueueDelayMs, undefined);
-  for (const name of ["events.createBatch", "runs.getMany", "streams.get", "analytics.usage", "regionForRunId", "getManifest"]) {
+  for (const name of ["events.createBatch", "runs.getMany", "streams.get", "analytics.usage", "regionForRunId"]) {
     assert.ok(description.methods.includes(name), name);
   }
   // A World's methods on its prototypes count.

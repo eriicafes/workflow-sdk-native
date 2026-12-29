@@ -18,16 +18,16 @@ mod client;
 mod events_feed;
 mod server;
 mod stream_read;
+mod stream_write_session;
 mod usage;
 
 #[cfg(feature = "remote")]
 pub use client::Client;
 #[cfg(feature = "remote")]
-pub(crate) use client::transport;
+pub(crate) use client::{CallFailure, transport};
 pub use server::{MAX_BODY, Server};
 pub use stream_read::Body;
-#[cfg(feature = "server")]
-pub(crate) use stream_read::query;
+use stream_read::query;
 
 /// What separates the server's base path from a method in a request's path.
 const PATH: &str = "/rpc/";

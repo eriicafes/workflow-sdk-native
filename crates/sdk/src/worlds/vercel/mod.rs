@@ -194,10 +194,6 @@ pub struct Options {
     /// `https://$VERCEL_URL` as it is when asked, as world-vercel does,
     /// else `http://localhost:$PORT`.
     pub base_url: String,
-    /// Whether the World serves run usage, `analytics.usage.getRun`.
-    /// `from_env` sets it when `WORKFLOW_EXPERIMENTAL_VERCEL_USAGE` is `1`
-    /// or `true`, in any case.
-    pub usage: bool,
 }
 
 impl Options {
@@ -230,12 +226,6 @@ impl Options {
                 <[u8; 32]>::try_from(key).ok()
             }),
             base_url: String::new(),
-            usage: matches!(
-                var("WORKFLOW_EXPERIMENTAL_VERCEL_USAGE")
-                    .to_ascii_lowercase()
-                    .as_str(),
-                "1" | "true"
-            ),
         }
     }
 }
@@ -255,9 +245,9 @@ struct Inner {
     /// Run keys fetched from Vercel's API, by deployment and run.
     keys: Mutex<RunKeys>,
     /// When the backend last declined a stream socket.
-    declined: Declined,
+    declined: crate::stream_socket::Declined,
     /// When the backend last refused to leave step inputs out of a log.
-    keeps_step_inputs: Declined,
+    keeps_step_inputs: crate::stream_socket::Declined,
 }
 
 impl VercelWorld {
@@ -907,7 +897,7 @@ impl VercelWorld {
         if self.proxy().is_some() || self.inner.options.streams_over_http {
             return None;
         }
-        use crate::stream_socket::{escape, socket_url};
+        use crate::stream_socket::{STREAM_SOCKET_PAUSE, escape, socket_url};
         let url = (!self.inner.declined.active())
             .then(|| {
                 let path = format!(
@@ -924,9 +914,7 @@ impl VercelWorld {
             crate::stream_socket::SocketOptions {
                 url,
                 headers: Box::new(move || headers.config().headers),
-                fallback: crate::stream_socket::Fallback::Resending(Box::new(
-                    stream_writer::StreamWriter::new(self.clone(), input),
-                )),
+                fallback: Box::new(stream_writer::StreamWriter::new(self.clone(), input)),
                 reply_timeout: Some(REQUEST_TIMEOUT),
                 on_decline: Some(Arc::new(move || {
                     declining.inner.declined.note(STREAM_SOCKET_PAUSE)
@@ -1009,7 +997,6 @@ impl VercelWorld {
     fn base_features(&self) -> Features {
         Features {
             max_queue_delay_ms: Some(self.inner.options.max_delay * 1000),
-            usage: self.inner.options.usage,
             ..storage::features()
         }
     }
@@ -1166,33 +1153,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// How long the World writes streams without a socket after a server declines
-/// one.
-const STREAM_SOCKET_PAUSE: Duration = Duration::from_secs(5 * 60);
-
-/// When the World may ask again for what a server declined.
-#[derive(Default)]
-struct Declined(Mutex<Option<std::time::Instant>>);
-
-impl Declined {
-    /// Reports whether the World is not to ask yet.
-    fn active(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .is_some_and(|until| std::time::Instant::now() < until)
-    }
-
-    /// Notes that a server declined, for `pause`.
-    fn note(&self, pause: Duration) {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            Some(std::time::Instant::now() + pause);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1211,7 +1171,10 @@ mod tests {
         let world = VercelWorld::new(options.clone());
         world.set_oidc_token("t");
         assert!(world.write_session(input.clone()).is_some());
-        world.inner.declined.note(STREAM_SOCKET_PAUSE);
+        world
+            .inner
+            .declined
+            .note(crate::stream_socket::STREAM_SOCKET_PAUSE);
         assert!(world.write_session(input.clone()).is_some());
         let over_http = VercelWorld::new(Options {
             streams_over_http: true,

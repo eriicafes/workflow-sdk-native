@@ -2016,8 +2016,6 @@ type Features struct {
 	// `runs.getMany`: the World reads several runs in one operation.
 	// Without it they are read one at a time with `runs.get`.
 	GetMany bool `cbor:"getMany,omitempty"`
-	// `deployments.manifest`.
-	Manifest bool `cbor:"manifest,omitempty"`
 	// The furthest ahead the queue accepts a message, in milliseconds,
 	// which caps the hops of a wait's timer. `None` means no limit.
 	MaxQueueDelayMs *uint64 `cbor:"maxQueueDelayMs,omitempty"`
@@ -2025,13 +2023,6 @@ type Features struct {
 	RegionalRunIDs bool `cbor:"regionalRunIds,omitempty"`
 	// `runs.setAttributes`.
 	SetAttributes bool `cbor:"setAttributes,omitempty"`
-	// The stream read calls.
-	StreamRead bool `cbor:"streamRead,omitempty"`
-	// The stream write sessions a writer sends its chunks over. Without it
-	// chunks are written with `streams.writeMulti`.
-	StreamWriteSession bool `cbor:"streamWriteSession,omitempty"`
-	// `usage.*`.
-	Usage bool `cbor:"usage,omitempty"`
 }
 
 // Feed is what the host feeds the session: the answers to its actions that are
@@ -15751,18 +15742,6 @@ func (v *Features) fieldCount() int {
 	if v.MaxQueueDelayMs != nil {
 		n++
 	}
-	if v.Manifest {
-		n++
-	}
-	if v.StreamRead {
-		n++
-	}
-	if v.StreamWriteSession {
-		n++
-	}
-	if v.Usage {
-		n++
-	}
 	if v.GetMany {
 		n++
 	}
@@ -15799,22 +15778,6 @@ func (v *Features) encodeFields(e *encoder) {
 	if v.MaxQueueDelayMs != nil {
 		e.text("maxQueueDelayMs")
 		e.uint(uint64((*v.MaxQueueDelayMs)))
-	}
-	if v.Manifest {
-		e.text("manifest")
-		e.bool(bool(v.Manifest))
-	}
-	if v.StreamRead {
-		e.text("streamRead")
-		e.bool(bool(v.StreamRead))
-	}
-	if v.StreamWriteSession {
-		e.text("streamWriteSession")
-		e.bool(bool(v.StreamWriteSession))
-	}
-	if v.Usage {
-		e.text("usage")
-		e.bool(bool(v.Usage))
 	}
 	if v.GetMany {
 		e.text("getMany")
@@ -15857,14 +15820,6 @@ func (v *Features) decodeCBOR(d *decoder) {
 				(*p0) = uint64(d.uint64())
 				v.MaxQueueDelayMs = p0
 			}
-		case "manifest":
-			v.Manifest = d.boolean()
-		case "streamRead":
-			v.StreamRead = d.boolean()
-		case "streamWriteSession":
-			v.StreamWriteSession = d.boolean()
-		case "usage":
-			v.Usage = d.boolean()
 		case "getMany":
 			v.GetMany = d.boolean()
 		case "cancelMany":

@@ -994,8 +994,7 @@ socket, except through the API proxy or with
 `WORKFLOW_EVENTS_TRANSPORT=http`; `runs.waitForTerminalStatus` holds the
 read on the backend; `runs.cancelMany` cancels up to 500 runs in one
 request. `Options::base_url` sets the app's base URL, `https://$VERCEL_URL`
-by default, and run usage is served when
-`WORKFLOW_EXPERIMENTAL_VERCEL_USAGE` is `1` or `true`. The flow route's
+by default. The flow route's
 response to an orchestrator message names the steps it ran, at most ten, in
 `x-vercel-internal-workflow-step-ids`, as world-vercel's
 `recordStepExecution` does. Serve the
@@ -1116,14 +1115,12 @@ run in another app executes its deliveries with a `RemoteExecutor`, which
 posts each one to that app's flow route:
 
 ```rust
-use workflow::handlers::Manifest;
 use workflow::worlds::remote::{self, RemoteExecutor, ServeOptions};
 
 let flow = "http://localhost:3000/.well-known/workflow/v1/flow";
 let world = workflow::worlds::local::LocalWorld::open_default(RemoteExecutor::new(flow, Some(token.clone())))?;
 let options = ServeOptions {
     token: Some(token),
-    manifest: Some(Manifest::registered()),
     ..ServeOptions::default()
 };
 let app = axum::Router::new().nest("/v1/workflow", remote::serve(world, options));
@@ -1137,7 +1134,9 @@ with the World declaring deployment affinity, as the Local World does with
 started it.
 
 `workflow::rpc::Server` is the same RPC as a framework-free handler on `http`
-types, without the stream socket and without any check of its own.
+types, without any check of its own. It serves the stream socket when the
+request carries hyper's upgrade in its extensions, as axum's do, and refuses
+it otherwise, so writers use plain calls.
 
 ### Connecting
 
@@ -1166,9 +1165,12 @@ without `runs.getMany` each run is read with `runs.get`, without
 `runs.cancelMany` `workflow::cancel_runs` cancels one run at a time, and
 without `events.subscribe` there is no live feed. Streams are written over the
 server's stream socket when it serves one, and through the RPC while the
-socket opens or when it fails. A write whose socket fails before it is
-acknowledged is sent again through the RPC, so a chunk may be stored twice but
-is never lost.
+socket opens or when it fails. A write that gets no answer or a 5xx may or may
+not be stored. When the server's World records what each writer has stored,
+through `StreamWriteDeduper`, such a write is sent again, up to 4 times in 15
+seconds, and stored once. Otherwise, or when the resends don't settle it, the
+write fails with an error named `StreamWriteOutcomeUnknownError`, as does every
+later write of that writer, and the step is retried.
 
 An app that also executes serves its flow route with
 `workflow::worlds::remote::queue`, which requires the client's token. Without
