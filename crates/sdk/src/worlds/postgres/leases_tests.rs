@@ -50,11 +50,7 @@ fn leases(world: &PostgresWorld) -> RunLeases {
 
 fn locks(world: &PostgresWorld) -> JobLocks {
     let config = world.config();
-    JobLocks::new(
-        world.pool().clone(),
-        &config.graphile_schema,
-        &config.schema,
-    )
+    JobLocks::new(world.pool().clone(), &config.graphile_schema)
 }
 
 /// Adds a job of the flows task, returning its ID.
@@ -290,23 +286,14 @@ async fn locks_are_renewed_swept_and_acknowledged_by_their_holder() {
     assert!(!locks.renew(job, "w2").await.unwrap());
     assert!(locks.renew(job, "w1").await.unwrap());
     let tasks = [TASK.to_owned()];
-    let policy = LockPolicy::All(Duration::from_secs(60));
+    let policy = LockPolicy::Release(Duration::from_secs(60));
     assert_eq!(
         locks.sweep(policy, &tasks).await.unwrap(),
         0,
         "just renewed"
     );
     lock_job(&world, job, "w1", Duration::from_secs(3600)).await;
-    // Under the default policy only jobs owning a lease, of registered
-    // workers, are swept.
-    let runs = LockPolicy::RunLeases(Duration::from_secs(60));
-    assert_eq!(locks.sweep(runs, &tasks).await.unwrap(), 0);
-    locks.register(&["w1".to_owned()]).await.unwrap();
-    leases(&world)
-        .claim("wrun_e", job, &left("locked"), LeftKind::Wake, false)
-        .await
-        .unwrap();
-    assert_eq!(locks.sweep(runs, &tasks).await.unwrap(), 1);
+    assert_eq!(locks.sweep(policy, &tasks).await.unwrap(), 1);
     assert!(
         !locks.acknowledge(job, "w1").await.unwrap(),
         "its lock was released"
@@ -314,7 +301,6 @@ async fn locks_are_renewed_swept_and_acknowledged_by_their_holder() {
     lock_job(&world, job, "w2", Duration::ZERO).await;
     assert!(locks.acknowledge(job, "w2").await.unwrap());
     assert!(job_keys(&world).await.is_empty());
-    locks.cleanup().await.unwrap();
     drop_world(world).await;
 }
 
@@ -322,11 +308,11 @@ async fn locks_are_renewed_swept_and_acknowledged_by_their_holder() {
 fn lock_policies_follow_job_lock_stale_seconds() {
     assert_eq!(
         LockPolicy::of(None),
-        LockPolicy::RunLeases(Duration::from_secs(300))
+        LockPolicy::Release(Duration::from_secs(300))
     );
     assert_eq!(LockPolicy::of(Some(0)), LockPolicy::Off);
     let all = LockPolicy::of(Some(8));
-    assert_eq!(all, LockPolicy::All(Duration::from_secs(8)));
+    assert_eq!(all, LockPolicy::Release(Duration::from_secs(8)));
     assert_eq!(all.renew_interval(), Some(Duration::from_secs(2)));
     assert_eq!(all.sweep_interval(), Some(Duration::from_secs(4)));
     assert_eq!(LockPolicy::Off.renew_interval(), None);

@@ -30,12 +30,6 @@ use super::leases::{JobLocks, LockPolicy};
 use super::notify::{Note, Notifications};
 use crate::worlds::BoxFuture;
 
-/// How often a renewing worker registers its slots again.
-const REREGISTER_INTERVAL: Duration = Duration::from_secs(60 * 60);
-
-/// How often a sweeping process forgets the workers of exited processes.
-const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
-
 /// A job a slot claimed.
 #[derive(Clone)]
 pub(super) struct Claimed {
@@ -81,14 +75,6 @@ impl Runner {
         let worker_ids: Vec<String> = (0..options.concurrency.max(1))
             .map(|_| worker_id())
             .collect();
-        if options.lock_policy.renew_interval().is_some()
-            && let Err(error) = options.locks.register(&worker_ids).await
-        {
-            tracing::warn!(
-                %error,
-                "[world-postgres] failed to register the workers as renewing their locks"
-            );
-        }
         let (stop, stopped) = watch::channel(false);
         let ids = worker_ids.clone();
         let handle = tokio::spawn(run(options, db, details, handler, stopped, ids));
@@ -142,7 +128,6 @@ async fn run(
         options.locks.clone(),
         options.lock_policy,
         options.tasks.clone(),
-        worker_ids.clone(),
     ));
     let mut notes = options.notifications.subscribe();
     'slots: loop {
@@ -330,19 +315,11 @@ async fn deliver(
     let _ = free.send(worker_id).await;
 }
 
-/// The worker's background upkeep: the stale-lock sweep, registering its
-/// slots as renewing, and forgetting exited workers.
-async fn maintain(
-    locks: JobLocks,
-    policy: LockPolicy,
-    tasks: Vec<String>,
-    worker_ids: Vec<String>,
-) {
+/// The worker's stale-lock sweep.
+async fn maintain(locks: JobLocks, policy: LockPolicy, tasks: Vec<String>) {
     let Some(interval) = policy.sweep_interval() else {
         return;
     };
-    let mut registered = tokio::time::Instant::now();
-    let mut cleaned = tokio::time::Instant::now();
     loop {
         // Jittered, so processes started together don't sweep together.
         let jitter =
@@ -357,14 +334,6 @@ async fn maintain(
             Err(error) => {
                 tracing::debug!(%error, "[world-postgres] failed to sweep stale job locks")
             }
-        }
-        if registered.elapsed() >= REREGISTER_INTERVAL {
-            registered = tokio::time::Instant::now();
-            let _ = locks.register(&worker_ids).await;
-        }
-        if cleaned.elapsed() >= CLEANUP_INTERVAL {
-            cleaned = tokio::time::Instant::now();
-            let _ = locks.cleanup().await;
         }
     }
 }

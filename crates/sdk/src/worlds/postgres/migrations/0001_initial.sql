@@ -172,11 +172,6 @@ CREATE TABLE workflow.workflow_run_delivery_leases (
 	claimed_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE workflow.workflow_job_lock_holders (
-	worker_id text PRIMARY KEY,
-	renewed_at timestamptz NOT NULL DEFAULT now()
-);
-
 CREATE TABLE workflow.workflow_stream_writers (
 	stream_id varchar NOT NULL,
 	writer_id varchar NOT NULL,

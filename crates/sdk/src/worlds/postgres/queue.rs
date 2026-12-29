@@ -286,22 +286,27 @@ fn is_step(message: &QueuePayload) -> bool {
         .is_some_and(|message| message.step_id.is_some())
 }
 
-/// The run of an orchestrator message.
+/// The run of an orchestrator message. An intermediate hop of a long wait's
+/// timer is not one: left on a lease, it would never send the next hop.
 fn orchestrator_run_id(message: &QueuePayload) -> Option<&str> {
     message
         .invoke()
-        .filter(|message| message.step_id.is_none())
+        .filter(|message| {
+            message.step_id.is_none()
+                && message
+                    .wait_continuation
+                    .as_ref()
+                    .is_none_or(|wait| wait.resume_at_ms.is_none())
+        })
         .map(|message| message.run_id.0.as_str())
 }
 
-/// Whether a message is an orchestrator message of a run of spec 9 or
-/// later, by the spec version it carries in any of its fields, as
-/// world-postgres reads it: a run's start carries its run's in its input.
+/// Whether a message is of a run of spec 9 or later, by the spec version it
+/// carries in any of its fields, as world-postgres reads it: a run's start
+/// carries its run's in its input.
 fn is_single_orchestrator(message: &QueuePayload) -> bool {
     message.invoke().is_some_and(|message| {
-        message.step_id.is_none()
-            && run_spec_version(message)
-                .is_some_and(|spec| spec >= SPEC_VERSION_SINGLE_ORCHESTRATOR)
+        run_spec_version(message).is_some_and(|spec| spec >= SPEC_VERSION_SINGLE_ORCHESTRATOR)
     })
 }
 
@@ -892,7 +897,9 @@ async fn post(
 #[cfg(test)]
 mod tests {
     use workflow_sdk_rs_core::protocol::ids::{RunId, StepId};
-    use workflow_sdk_rs_core::protocol::queue::{RunInput, WorkflowInvokePayload};
+    use workflow_sdk_rs_core::protocol::queue::{
+        RunInput, WaitContinuation, WorkflowInvokePayload,
+    };
 
     use super::*;
 
@@ -923,9 +930,28 @@ mod tests {
             .run_spec_version =
             9)));
         assert!(!is_single_orchestrator(&invoke(|_| {})));
-        assert!(!is_single_orchestrator(&invoke(|message| {
+    }
+
+    /// Neither a step nor an intermediate hop of a wait's timer waits for the
+    /// run's lease, though a step's handoff is still one.
+    #[test]
+    fn steps_and_wait_hops_are_not_serialized() {
+        let step = invoke(|message| {
             message.run_spec_version = 11;
             message.step_id = Some(StepId("step_1".to_owned()));
-        })));
+        });
+        assert!(is_single_orchestrator(&step));
+        assert_eq!(orchestrator_run_id(&step), None);
+        let timer = |resume_at_ms| {
+            invoke(|message| {
+                message.wait_continuation = Some(WaitContinuation {
+                    correlation_id: "wait_1".to_owned(),
+                    resume_at_ms,
+                    ..WaitContinuation::default()
+                });
+            })
+        };
+        assert_eq!(orchestrator_run_id(&timer(Some(Timestamp(1)))), None);
+        assert_eq!(orchestrator_run_id(&timer(None)), Some("wrun_1"));
     }
 }

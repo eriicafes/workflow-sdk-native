@@ -45,10 +45,8 @@ pub const UNPINNED_DEPLOYMENT_ID: &str = "postgres";
 pub const MAX_JOB_PREFIX_LENGTH: usize =
     128 - "flows:".len() - "wrun_".len() - 26 - ":executor".len();
 
-/// The stale window of a delivery's job lock when none is configured: jobs
-/// that own a run's delivery lease, of workers registered as renewing, are
-/// released for redelivery once their lock goes unrenewed this long.
-pub const DEFAULT_RUN_LEASE_LOCK_STALE_SECONDS: u64 = 300;
+/// The stale window of a delivery's job lock when none is configured.
+pub const DEFAULT_JOB_LOCK_STALE_SECONDS: u64 = 300;
 
 /// The lowest spec version `WORKFLOW_SPEC_VERSION` may set.
 const SPEC_VERSION_SUPPORTS_SLOT_IDENTITY: u32 = 6;
@@ -125,12 +123,8 @@ pub struct Config {
     pub shutdown_grace: Duration,
     /// Seconds a running delivery's job lock may go unrenewed before another
     /// process releases it for redelivery, as world-postgres's
-    /// `jobLockStaleSeconds`. `None` renews every delivery's lock and
-    /// releases only the jobs that own a run's delivery lease, of workers
-    /// registered as renewing, after
-    /// [`DEFAULT_RUN_LEASE_LOCK_STALE_SECONDS`]; `Some(0)` neither renews nor
-    /// releases; any other value releases every job of the World's tasks
-    /// after that long.
+    /// `jobLockStaleSeconds`. `None` is [`DEFAULT_JOB_LOCK_STALE_SECONDS`],
+    /// and `Some(0)` neither renews nor releases locks.
     pub job_lock_stale_seconds: Option<u64>,
     /// How long the data of an ended run is kept, if not for good.
     pub data_retention: Option<Duration>,

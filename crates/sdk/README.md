@@ -889,7 +889,7 @@ world.close().await;
 | `WORKFLOW_POSTGRES_JOB_PREFIX` | `workflow_` | The prefix of the World's Graphile tasks. |
 | `WORKFLOW_POSTGRES_DEPLOYMENT_ID` | | The deployment this process serves: its jobs get their own tasks. |
 | `WORKFLOW_QUEUE_NAMESPACE` | | The queue namespace the World's runs are delivered on. |
-| `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS` | | How long a job's lock may go unrenewed: unset renews and releases the locks of jobs holding a run's lease after 300 seconds, `0` renews none, any other value every job's. |
+| `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS` | `300` | How long a job's lock may go unrenewed before another process delivers the job; `0` neither renews nor releases locks. |
 
 With a retention set, Graphile Worker's cron sweeps every 5 minutes; a
 run the sweep deleted refuses later writes as an ended run does.

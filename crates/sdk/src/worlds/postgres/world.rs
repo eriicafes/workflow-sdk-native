@@ -465,7 +465,7 @@ impl PostgresWorld {
                 poll_interval: config.poll_interval,
                 shutdown_grace: config.shutdown_grace,
                 lock_policy: policy,
-                locks: JobLocks::new(pool.clone(), &config.graphile_schema, &config.schema),
+                locks: JobLocks::new(pool.clone(), &config.graphile_schema),
                 notifications: self.inner.storage.notifications.clone(),
             },
             Arc::new(move |claimed| {

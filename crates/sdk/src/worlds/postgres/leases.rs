@@ -356,29 +356,25 @@ impl RunLeases {
     }
 }
 
-/// How a World's workers renew their jobs' locks and release stale ones,
-/// as world-postgres's `jobLockStaleSeconds` resolves it.
+/// How a World's workers renew their jobs' locks and release stale ones.
+/// world-postgres leaves a crashed step's job to Graphile Worker's four-hour
+/// reset unless `jobLockStaleSeconds` is set, for the sake of workers that
+/// predate the renewal. Every worker of this World renews, so every stale
+/// lock is released.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LockPolicy {
     /// Locks are neither renewed nor released early.
     Off,
-    /// Locks are renewed; a sweep releases the stale locks of jobs that own
-    /// a run's delivery lease, held by workers registered as renewing.
-    RunLeases(Duration),
-    /// Locks are renewed; a sweep releases every stale lock of the World's
-    /// tasks.
-    All(Duration),
+    /// Locks are renewed, and a sweep releases those unrenewed for this long.
+    Release(Duration),
 }
 
 impl LockPolicy {
     /// The policy of `jobLockStaleSeconds`.
     pub(super) fn of(stale_seconds: Option<u64>) -> Self {
-        match stale_seconds {
-            None => LockPolicy::RunLeases(Duration::from_secs(
-                super::config::DEFAULT_RUN_LEASE_LOCK_STALE_SECONDS,
-            )),
-            Some(0) => LockPolicy::Off,
-            Some(seconds) => LockPolicy::All(Duration::from_secs(seconds)),
+        match stale_seconds.unwrap_or(super::config::DEFAULT_JOB_LOCK_STALE_SECONDS) {
+            0 => LockPolicy::Off,
+            seconds => LockPolicy::Release(Duration::from_secs(seconds)),
         }
     }
 
@@ -386,7 +382,7 @@ impl LockPolicy {
     pub(super) fn stale(self) -> Option<Duration> {
         match self {
             LockPolicy::Off => None,
-            LockPolicy::RunLeases(stale) | LockPolicy::All(stale) => Some(stale),
+            LockPolicy::Release(stale) => Some(stale),
         }
     }
 
@@ -412,17 +408,13 @@ impl LockPolicy {
 pub(super) struct JobLocks {
     pool: PgPool,
     graphile: String,
-    holders: String,
-    leases: String,
 }
 
 impl JobLocks {
-    pub(super) fn new(pool: PgPool, graphile_schema: &str, schema: &str) -> Self {
+    pub(super) fn new(pool: PgPool, graphile_schema: &str) -> Self {
         JobLocks {
             pool,
             graphile: ident(graphile_schema),
-            holders: super::schema::qualify("workflow.workflow_job_lock_holders", schema),
-            leases: super::schema::qualify(LEASES, schema),
         }
     }
 
@@ -485,22 +477,8 @@ impl JobLocks {
         }
     }
 
-    /// Registers workers as renewing their locks.
-    pub(super) async fn register(&self, worker_ids: &[String]) -> Result<(), sqlx::Error> {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO {} AS holders (worker_id, renewed_at) SELECT DISTINCT unnest($1::text[]), now() ON CONFLICT (worker_id) DO UPDATE SET renewed_at = excluded.renewed_at",
-            self.holders
-        )))
-        .bind(worker_ids)
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
-    }
-
     /// Releases the locks of `tasks`' jobs unrenewed for longer than the
-    /// policy's stale window: every one under [`LockPolicy::All`], and
-    /// those owning a run's lease, held by a registered worker, under
-    /// [`LockPolicy::RunLeases`]. Returns how many.
+    /// policy's stale window. Returns how many.
     pub(super) async fn sweep(
         &self,
         policy: LockPolicy,
@@ -510,32 +488,14 @@ impl JobLocks {
             return Ok(0);
         };
         let g = &self.graphile;
-        let scoped = match policy {
-            LockPolicy::RunLeases(_) => format!(
-                " AND EXISTS (SELECT 1 FROM {} AS leases WHERE leases.owner_job_id = jobs.id) AND EXISTS (SELECT 1 FROM {} AS holders WHERE holders.worker_id = jobs.locked_by)",
-                self.leases, self.holders
-            ),
-            _ => String::new(),
-        };
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "WITH stale AS (SELECT jobs.id, jobs.job_queue_id, jobs.locked_by FROM {g}._private_jobs AS jobs JOIN {g}._private_tasks AS tasks ON tasks.id = jobs.task_id WHERE jobs.locked_at < now() - make_interval(secs => $1::double precision) AND tasks.identifier = ANY($2::text[]){scoped} FOR UPDATE OF jobs SKIP LOCKED), released AS (UPDATE {g}._private_jobs AS jobs SET locked_at = NULL, locked_by = NULL, run_at = greatest(jobs.run_at, now()) FROM stale WHERE jobs.id = stale.id RETURNING jobs.id), released_queues AS (UPDATE {g}._private_job_queues AS job_queues SET locked_at = NULL, locked_by = NULL FROM stale WHERE job_queues.id = stale.job_queue_id AND job_queues.locked_by = stale.locked_by) SELECT id FROM released"
+            "WITH stale AS (SELECT jobs.id, jobs.job_queue_id, jobs.locked_by FROM {g}._private_jobs AS jobs JOIN {g}._private_tasks AS tasks ON tasks.id = jobs.task_id WHERE jobs.locked_at < now() - make_interval(secs => $1::double precision) AND tasks.identifier = ANY($2::text[]) FOR UPDATE OF jobs SKIP LOCKED), released AS (UPDATE {g}._private_jobs AS jobs SET locked_at = NULL, locked_by = NULL, run_at = greatest(jobs.run_at, now()) FROM stale WHERE jobs.id = stale.id RETURNING jobs.id), released_queues AS (UPDATE {g}._private_job_queues AS job_queues SET locked_at = NULL, locked_by = NULL FROM stale WHERE job_queues.id = stale.job_queue_id AND job_queues.locked_by = stale.locked_by) SELECT id FROM released"
         )))
         .bind(stale.as_secs_f64())
         .bind(tasks)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.len() as u64)
-    }
-
-    /// Forgets workers that hold no job and have not registered for a day.
-    pub(super) async fn cleanup(&self) -> Result<(), sqlx::Error> {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DELETE FROM {} AS holders WHERE holders.renewed_at < now() - interval '1 day' AND NOT EXISTS (SELECT 1 FROM {}._private_jobs AS jobs WHERE jobs.locked_by = holders.worker_id)",
-            self.holders, self.graphile
-        )))
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
     }
 }
 
