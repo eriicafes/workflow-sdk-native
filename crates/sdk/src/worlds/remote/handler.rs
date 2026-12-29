@@ -7,6 +7,7 @@ use bytes::Bytes;
 use super::RemoteWorld;
 use crate::client::queue_prefix;
 use crate::handlers::WebhookHandler;
+use crate::runtime::assert_checked;
 use crate::wire::delivery::{self, has_bearer};
 use crate::worlds::{BoundExecutor, BoxFuture, Executor, Runtime};
 
@@ -25,10 +26,12 @@ pub type Authorize =
 ///
 /// # Panics
 ///
-/// When the World has neither a
+/// When `executor` is a [`Registry`](crate::Registry) that holds no workflows
+/// or steps, and when the World has neither a
 /// [`Config::public_url`](super::Config::public_url) nor `WORKFLOW_PUBLIC_URL`,
 /// which the URLs of its runs' webhooks are made under.
 pub fn flow(world: RemoteWorld, executor: impl Executor) -> FlowHandler {
+    assert_checked(&executor);
     assert!(
         world.has_public_url(),
         "remote::Config::public_url or WORKFLOW_PUBLIC_URL is required to execute workflows"

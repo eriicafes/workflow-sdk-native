@@ -41,7 +41,7 @@ async fn runs_are_stored_in_the_data_directory() {
 
     let reopened = LocalWorld::open(Config {
         data_dir: Some(dir.clone()),
-        executor: Some(Arc::new(Registry::new())),
+        executor: Some(Arc::new(Registry::registered())),
         ..Config::default()
     })
     .unwrap();
@@ -744,7 +744,7 @@ impl Executor for Idle {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn health_checks_are_answered_through_the_queue() {
-    let world = LocalWorld::open_temp(Registry::new());
+    let world = LocalWorld::open_temp(Registry::registered());
     let result = workflow::health_check(
         &world,
         workflow::HealthCheckOptions {

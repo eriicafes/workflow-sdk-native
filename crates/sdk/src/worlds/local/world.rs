@@ -83,7 +83,8 @@ impl LocalWorld {
     ///
     /// # Panics
     ///
-    /// When the directory can't be created.
+    /// When the directory can't be created, or `executor` is a
+    /// [`Registry`](crate::Registry) that holds no workflows or steps.
     pub fn open_temp(executor: impl Executor) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -107,7 +108,11 @@ impl LocalWorld {
     /// unless `config` turns recovery off. The World delivers with
     /// [`Config::executor`], or posts to the app's flow route without one, on
     /// tasks of the Tokio runtime it is opened or first queues a message in.
+    /// An executor whose [`Executor::check`] fails is refused.
     pub fn open(config: Config) -> Result<Self, Error> {
+        if let Some(executor) = &config.executor {
+            executor.check()?;
+        }
         let public_url = public_url(config.public_url.as_deref())?;
         let clock = config.clock.clone();
         let mut store = Storage::open(&config, clock.timestamp()).map_err(local_error)?;

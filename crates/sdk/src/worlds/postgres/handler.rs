@@ -2,6 +2,7 @@
 
 use super::PostgresWorld;
 use crate::handlers::WebhookHandler;
+use crate::runtime::assert_checked;
 use crate::worlds::flow_route::{FlowHandler, same_key};
 use crate::worlds::{BoundExecutor, Executor, Runtime, World};
 
@@ -12,7 +13,13 @@ use crate::worlds::{BoundExecutor, Executor, Runtime, World};
 /// once and keeps in the database for every process that shares it; `WORKFLOW_QUEUE_AUTH=off` serves
 /// every delivery. A request with a `__health` query parameter is answered as
 /// the Workflow SDK's `withHealthCheck` answers.
+///
+/// # Panics
+///
+/// When `executor` is a [`Registry`](crate::Registry) that holds no workflows
+/// or steps.
 pub fn flow(world: PostgresWorld, executor: impl Executor) -> FlowHandler {
+    assert_checked(&executor);
     let key = world.queue_key().to_owned();
     let spec_version = world.spec_version();
     let queue_prefix = world.queue_prefix().to_owned();
@@ -35,6 +42,10 @@ pub fn webhook(world: PostgresWorld) -> WebhookHandler {
 /// [`FLOW_PATH`](crate::handlers::FLOW_PATH) and [`webhook()`] at
 /// [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`. Merge them at the
 /// root of the app's base URL.
+///
+/// # Panics
+///
+/// As [`flow()`] does.
 #[cfg(feature = "server")]
 pub fn handler(world: PostgresWorld, executor: impl Executor) -> axum::Router {
     let flow = flow(world.clone(), executor);

@@ -54,6 +54,21 @@ pub trait Executor: Send + Sync + 'static {
         message: QueuePayload,
         meta: QueueMeta,
     ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>>;
+
+    /// Fails for an executor that would fail every run, such as a
+    /// [`Registry`] that holds no workflows or steps. Opening a World with
+    /// one returns the error, and a World's `flow` panics with it.
+    fn check(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// Panics with the error of `executor`'s [`Executor::check`].
+#[track_caller]
+pub(crate) fn assert_checked(executor: &impl Executor) {
+    if let Err(error) = executor.check() {
+        panic!("{error}");
+    }
 }
 
 impl std::fmt::Debug for dyn Executor {
@@ -71,6 +86,13 @@ impl Executor for Registry {
     ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>> {
         Box::pin(runtime.execute(self, message, meta))
     }
+
+    fn check(&self) -> Result<(), Error> {
+        if self.is_empty() {
+            return Err(Error::new("no workflows or steps are registered"));
+        }
+        Ok(())
+    }
 }
 
 impl<E: Executor + ?Sized> Executor for Arc<E> {
@@ -81,6 +103,10 @@ impl<E: Executor + ?Sized> Executor for Arc<E> {
         meta: QueueMeta,
     ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>> {
         (**self).execute(runtime, message, meta)
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        (**self).check()
     }
 }
 

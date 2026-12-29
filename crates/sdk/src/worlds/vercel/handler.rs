@@ -4,11 +4,18 @@ use bytes::Bytes;
 
 use super::{VercelWorld, step_ids};
 use crate::handlers::WebhookHandler;
+use crate::runtime::assert_checked;
 use crate::worlds::{BoundExecutor, Executor, Runtime, World as _};
 
 /// Returns the handler of the flow route Vercel Queues pushes `world`'s
 /// messages to, which executes each with `executor`.
+///
+/// # Panics
+///
+/// When `executor` is a [`Registry`](crate::Registry) that holds no workflows
+/// or steps.
 pub fn flow(world: VercelWorld, executor: impl Executor) -> FlowHandler {
+    assert_checked(&executor);
     let runtime = Runtime::new(world.clone());
     FlowHandler {
         executor: BoundExecutor::new(executor, runtime),

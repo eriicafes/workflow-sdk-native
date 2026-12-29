@@ -167,6 +167,11 @@ impl Registry {
         self.steps.get(name).copied()
     }
 
+    /// Reports whether it holds nothing besides the built-in steps.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.workflows.is_empty() && self.steps.len() == crate::builtin_steps::BUILTIN_STEPS.len()
+    }
+
     /// The registry the core checks deliveries against.
     pub(crate) fn protocol(&self) -> worker::Registry {
         worker::Registry {

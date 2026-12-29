@@ -286,6 +286,10 @@ impl<E: Executor> Executor for CheckReplays<E> {
             delivery
         }
     }
+
+    fn check(&self) -> Result<(), Error> {
+        self.executor.check()
+    }
 }
 
 impl Default for TestWorld {

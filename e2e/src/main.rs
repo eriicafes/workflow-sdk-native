@@ -131,7 +131,7 @@ fn app_routes(manifest: serde_json::Value, client: rpc::Client, public_url: Stri
                 ..remote::Config::default()
             };
             let world = RemoteWorld::connect(client, config).await?;
-            Ok(remote::flow(world, Registry::new()))
+            Ok(remote::flow(world, Registry::registered()))
         });
         match connected.await {
             Ok(flow) => respond(flow, request).await,

@@ -362,8 +362,14 @@ impl PostgresWorld {
     ///    they start once its port accepts connections, after the World has
     ///    opened.
     /// 4. Neither: no worker runs in this process.
+    ///
+    /// An executor whose [`Executor::check`](crate::worlds::Executor::check)
+    /// fails is refused.
     pub async fn open(mut config: Config) -> Result<Self, Error> {
         let executor = config.executor.take();
+        if let Some(executor) = &executor {
+            executor.check()?;
+        }
         let world = Self::connect(Settings::new(config)?).await?;
         let config = &world.inner.config;
         if config.skip_workers {

@@ -221,7 +221,7 @@ async fn analytics_can_be_turned_off() {
     let dir = data_dir("analytics");
     let world = LocalWorld::open(Config {
         analytics: Some(false),
-        executor: Some(Arc::new(Registry::new())),
+        executor: Some(Arc::new(Registry::registered())),
         data_dir: Some(dir.clone()),
         ..Config::default()
     })
@@ -364,4 +364,24 @@ impl Executor for Done {
     ) -> BoxFuture<'a, Result<QueueHandlerResult, workflow::Error>> {
         Box::pin(std::future::ready(Ok(QueueHandlerResult::default())))
     }
+}
+
+#[test]
+fn an_empty_registry_is_refused() {
+    let opened = LocalWorld::open(Config {
+        data_dir: Some(data_dir("empty-registry")),
+        executor: Some(Arc::new(Registry::new())),
+        ..Config::default()
+    });
+    let error = opened.err().unwrap();
+    assert!(error.to_string().contains("no workflows or steps"));
+}
+
+#[tokio::test]
+#[should_panic(expected = "no workflows or steps are registered")]
+async fn a_flow_route_refuses_an_empty_registry() {
+    local::flow(
+        LocalWorld::open_temp(Registry::registered()),
+        Registry::new(),
+    );
 }
