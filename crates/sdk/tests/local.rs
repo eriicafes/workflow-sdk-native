@@ -486,8 +486,10 @@ async fn too_many() -> Result<(), workflow::Error> {
 async fn limited(calls: u32) -> Result<u32, workflow::Error> {
     let mut passed = 0;
     for _ in 0..calls {
+        // Shorter than the period, so the second call is refused, and long
+        // enough that a busy machine reaches the World within the first.
         let options = workflow::RateLimitOptions::new("limited", 1, Duration::from_secs(60))
-            .max_wait(Duration::from_secs(1));
+            .max_wait(Duration::from_secs(30));
         match workflow::rate_limit(options).await {
             Ok(()) => passed += 1,
             Err(error) if workflow::RateLimitMaxWaitError::is(&error) => break,
