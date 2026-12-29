@@ -101,7 +101,7 @@ impl Client {
         if let Some(error) = take(&mut answer, "error").filter(|error| !error.is_null()) {
             let error = Box::new(wire::world_error_from(&error));
             return Err(CallFailure {
-                status: Some(wire::status(&error)),
+                status: Some(error.status.unwrap_or_else(|| wire::status(&error))),
                 error,
             });
         }

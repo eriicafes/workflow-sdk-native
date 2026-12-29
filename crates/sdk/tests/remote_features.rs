@@ -27,6 +27,7 @@ use workflow::worlds::{
     Streamer, Streams, StreamsCreateWriteSessionInput, World, WorldCapabilities, WorldError,
     WorldErrorCode, create_write_session, unsupported,
 };
+use workflow_sdk_rs_core::protocol::entities::AttributeChange;
 use workflow_sdk_rs_core::protocol::event::{Event, EventKind, NewEvent};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::world::EventsCreateOptions;
@@ -227,6 +228,7 @@ async fn calls_the_world_lacks_are_unsupported() {
         ("runs.getMany", "unimplemented"),
         ("runs.cancelMany", "unimplemented"),
         ("analytics.runs.list", "unimplemented"),
+        ("events.createBatch", "unimplemented"),
         ("runs.unknown", "invalid_argument"),
     ] {
         let mut input = Vec::new();
@@ -256,6 +258,42 @@ async fn calls_the_world_lacks_are_unsupported() {
             "{method}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_server_leaves_out_the_capabilities_the_rpc_cannot_carry() {
+    let world = Server::start(Mode::Plain).await.connect().await;
+    let capabilities = world.capabilities();
+    assert!(capabilities.max_concurrency);
+    assert!(!capabilities.invoke);
+    assert!(!capabilities.experimental_queue_hold);
+    assert!(!capabilities.dynamic_workflow_code);
+    assert!(!capabilities.resolved_hook_resume);
+}
+
+#[tokio::test]
+async fn set_attributes_returns_the_attributes_in_one_call() {
+    let server = Server::start(Mode::Plain).await;
+    let world = server.connect().await;
+    let run_id = server.create_run(None).await;
+    server.calls.lock().unwrap().clear();
+    let attributes = world
+        .runs()
+        .set_attributes(RunsSetAttributesInput {
+            run_id,
+            changes: vec![AttributeChange {
+                key: "owner".into(),
+                value: Some("ada".into()),
+            }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        attributes,
+        BTreeMap::from([("owner".to_owned(), "ada".to_owned())])
+    );
+    assert_eq!(server.taken(), ["runs.setAttributes"]);
 }
 
 #[tokio::test]
@@ -512,7 +550,13 @@ struct Served {
 
 impl World for Served {
     fn capabilities(&self) -> WorldCapabilities {
-        self.inner.capabilities()
+        WorldCapabilities {
+            invoke: true,
+            experimental_queue_hold: true,
+            dynamic_workflow_code: true,
+            resolved_hook_resume: true,
+            ..self.inner.capabilities()
+        }
     }
 
     fn features(&self) -> Features {
@@ -522,6 +566,7 @@ impl World for Served {
             cancel_many: batches,
             events_feed: !matches!(self.mode, Mode::NoFeed | Mode::Bare),
             analytics: self.mode != Mode::Bare,
+            create_batch: self.mode != Mode::Bare,
             ..self.inner.features()
         }
     }

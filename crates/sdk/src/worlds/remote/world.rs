@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use workflow_sdk_rs_core::protocol::world::{
-    EventsGetInput, RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
+    EventsGetInput, RunsGetEncryptionKeyInput, StreamsWriteMultiInput,
 };
 
 use ciborium::value::Value;
@@ -21,6 +21,7 @@ use workflow_sdk_rs_core::protocol::world::{
 };
 
 use super::stream_writer::StreamWriter;
+use crate::reader::{index_cursor, index_of_cursor};
 use crate::rpc::{Client, transport};
 use crate::wire::{
     self, FrameReader, drop_empty, fill, flag, from_wire, get, int, integer, map, set, take, text,
@@ -279,22 +280,14 @@ impl RemoteWorld {
             ClientCall::RunsList(input) if input.status.as_ref().is_some_and(Vec::is_empty) => {
                 Ok(ClientResult::Runs(Page::default()))
             }
-            ClientCall::RunsSetAttributes(input) => {
-                let run_id = input.run_id.clone();
-                let call = ClientCall::RunsSetAttributes(input);
-                let (method, input) = split(&call);
-                self.rpc(method, input).await?;
-                let get = RunsGetInput {
-                    run_id,
-                    resolve_data: ResolveData::None,
-                };
-                let output = self.rpc("runs.get", to_wire(&get)).await?;
-                let run: workflow_sdk_rs_core::protocol::entities::Run = read(fill_run(output))?;
-                Ok(ClientResult::Attributes(run.attributes))
-            }
             ClientCall::StreamsGetChunks(input) => self.get_chunks(input).await,
             call => {
-                let (method, input) = split(&call);
+                let (method, mut input) = split(&call);
+                if let ClientCall::AnalyticsRunsList(_) = call
+                    && let Some(status) = take(&mut input, "status")
+                {
+                    set(&mut input, "status", Value::Array(vec![status]));
+                }
                 let output = self.rpc(method, input).await?;
                 client_result(&call, output)
             }
@@ -307,13 +300,8 @@ impl RemoteWorld {
         &self,
         mut input: StreamsGetChunksInput,
     ) -> Result<ClientResult, WorldError> {
-        let start = match input
-            .cursor
-            .as_deref()
-            .map(|cursor| cursor.strip_prefix(INDEX_CURSOR))
-        {
-            Some(Some(index)) => index.parse::<i64>().ok(),
-            Some(None) => None,
+        let start = match input.cursor.as_deref() {
+            Some(cursor) => index_of_cursor(cursor),
             None => Some(input.start_index.unwrap_or(0)),
         };
         let wait = input.wait.map_or(0, |wait| wait.0);
@@ -324,6 +312,7 @@ impl RemoteWorld {
                         &input.run_id.0,
                         &input.name,
                         start,
+                        input.limit,
                         Duration::from_millis(wait),
                     )
                     .await
@@ -345,16 +334,28 @@ impl RemoteWorld {
         run_id: &str,
         name: &str,
         start: i64,
+        limit: Option<u32>,
         wait: Duration,
     ) -> Result<StreamChunksPage, WorldError> {
         let request = self.inner.client.read_stream(run_id, name, start);
         let deadline = tokio::time::Instant::now() + wait;
         let mut read = StreamRead::new(start);
-        let page = |read: &StreamRead| StreamChunksPage {
-            data: read.chunks.clone(),
-            cursor: Some(format!("{INDEX_CURSOR}{}", read.next)),
-            has_more: false,
-            done: read.end == Some(End::End),
+        let page = |read: &StreamRead| {
+            let mut data = read.chunks.clone();
+            let mut next = read.next;
+            // The next read reads what is past the limit again.
+            let past = limit.and_then(|limit| data.get(limit as usize));
+            let has_more = past.is_some();
+            if let Some(past) = past {
+                next = past.index as i64;
+                data.truncate(limit.unwrap_or_default() as usize);
+            }
+            StreamChunksPage {
+                data,
+                cursor: Some(index_cursor(next)),
+                has_more,
+                done: read.end == Some(End::End),
+            }
         };
         let mut response = match tokio::time::timeout_at(deadline, request.send()).await {
             Ok(Ok(response)) if response.status().is_success() => response,
@@ -642,10 +643,6 @@ crate::worlds::serve_namespaces!(
     subscribe = subscribe_events if listed
 );
 
-/// The cursor of a read through the stream read route: the index of the
-/// next chunk.
-const INDEX_CURSOR: &str = "index:";
-
 /// How a stream read ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum End {
@@ -719,7 +716,11 @@ fn split(call: &ClientCall) -> (&'static str, Value) {
 fn client_result(call: &ClientCall, output: Value) -> Result<ClientResult, WorldError> {
     Ok(match call {
         ClientCall::RunsList(_) => ClientResult::Runs(read(fill_page(output, fill_run))?),
-        ClientCall::RunsSetAttributes(_) => ClientResult::Attributes(Default::default()),
+        ClientCall::RunsSetAttributes(_) => {
+            let mut output = output;
+            let attributes = take(&mut output, "attributes");
+            ClientResult::Attributes(read(attributes.unwrap_or_else(|| map(Vec::new())))?)
+        }
         ClientCall::RunsDeleteDataMany(_) => ClientResult::DeletedData(read(output)?),
         ClientCall::StepsGet(_) => ClientResult::Step(Box::new(read(fill_step(output))?)),
         ClientCall::StepsList(_) => ClientResult::Steps(read(fill_page(output, fill_step))?),
@@ -782,13 +783,7 @@ fn batch_result(output: Value) -> Result<EventBatchResult, WorldError> {
         } else if let Some(failure) = get(&item, "failure") {
             results.push(Err(wire::world_error_from(failure)));
         } else {
-            results.push(Err(wire::world_error_from(&map(vec![
-                ("code", get(&item, "error").cloned().unwrap_or(Value::Null)),
-                (
-                    "message",
-                    get(&item, "message").cloned().unwrap_or(Value::Null),
-                ),
-            ]))));
+            results.push(Err(crate::worlds::unexpected("events.createBatch")));
         }
     }
     let events = match get(&output, "events") {

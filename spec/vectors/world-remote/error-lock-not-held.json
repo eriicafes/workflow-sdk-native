@@ -1,0 +1,18 @@
+{
+  "name": "a lock release refused for good",
+  "source": "spec/world-remote.md",
+  "kind": "remoteError",
+  "error": {
+    "code": "invalid_argument",
+    "message": "workflow: the lock is not held",
+    "sentinel": "lock-not-held",
+    "sdkCode": "lock-not-held",
+    "status": 422
+  },
+  "cbor": "b90001656572726f72b9000564636f646570696e76616c69645f617267756d656e74676d657373616765781e776f726b666c6f773a20746865206c6f636b206973206e6f742068656c646873656e74696e656c6d6c6f636b2d6e6f742d68656c646773646b436f64656d6c6f636b2d6e6f742d68656c64667374617475731901a6",
+  "expect": {
+    "name": "WorkflowWorldError",
+    "code": "lock-not-held",
+    "status": 422
+  }
+}

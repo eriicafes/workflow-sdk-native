@@ -55,23 +55,20 @@ pub struct StreamsCreateWriteSessionInput {
 
 /// Appends to one stream on behalf of one writer, which other writers of
 /// the stream do not wait for, as the Workflow SDK's `StreamWriteSession`
-/// does. After [`release`](StreamWriteSession::release),
-/// [`dispose`](StreamWriteSession::dispose) or
+/// does. After [`dispose`](StreamWriteSession::dispose) or
 /// [`close`](StreamWriteSession::close) it accepts no more writes.
 pub trait StreamWriteSession: Send {
     /// Appends chunks in order. A closed stream drops them, or refuses
     /// them with a conflict, as [`Streams::write_multi`] does.
     fn write(&mut self, chunks: Vec<Payload>) -> BoxFuture<'_, Result<(), WorldError>>;
 
-    /// Gives up the writer and its transport once its writes are stored,
-    /// leaving the stream open for other writers.
+    /// Gives up the transport of an idle writer, leaving the stream open. The
+    /// writer can still write and close, such as over stateless requests.
     fn release(&mut self) -> BoxFuture<'_, Result<(), WorldError>>;
 
     /// Gives up the writer and its transport after a failed write, without
     /// closing the stream.
-    fn dispose(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
-        self.release()
-    }
+    fn dispose(&mut self) -> BoxFuture<'_, Result<(), WorldError>>;
 
     /// Closes the stream for every writer and gives up the writer.
     fn close(&mut self) -> BoxFuture<'_, Result<(), WorldError>>;
@@ -153,6 +150,10 @@ impl StreamWriteSession for DirectWriteSession {
     }
 
     fn release(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn dispose(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
         self.done = true;
         Box::pin(std::future::ready(Ok(())))
     }
@@ -170,5 +171,5 @@ impl StreamWriteSession for DirectWriteSession {
 }
 
 fn writer_done() -> WorldError {
-    world_error(WorldErrorCode::Internal, "stream writer is released")
+    world_error(WorldErrorCode::Internal, "stream writer is done")
 }

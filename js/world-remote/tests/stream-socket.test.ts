@@ -112,6 +112,45 @@ test("writes and closes a stream over the socket", async () => {
 	wss.close();
 });
 
+test("writes and closes through RPC after a release", async () => {
+	const wss = new WebSocketServer({ noServer: true });
+	const closed: Promise<unknown>[] = [];
+	const socketWrites: string[][] = [];
+	wss.on("connection", (ws) => {
+		closed.push(new Promise((resolve) => ws.on("close", resolve)));
+		ws.on("message", (data: Buffer) => {
+			const frame = decodeFrame(new Uint8Array(data));
+			socketWrites.push(frame.chunks);
+			ws.send(reply({ type: "write_ack", reqId: frame.meta.reqId }));
+		});
+	});
+	const { url, calls, paths } = await listen(wss);
+	const input = { runId: "wrun_1", name: "out", writerId: "wrtr_1" };
+	const session = new RemoteStreamWriteSession(rpcClient(url), input);
+	await connected(session);
+	await session.write(0, ["a"]);
+	await session.release();
+	await closed[0];
+	await session.write(1, ["b"]);
+	await session.release();
+	await session.close();
+	expect(socketWrites).toEqual([["a"]]);
+	expect(calls.map((call) => call.method)).toEqual(["streams.writeMulti", "streams.close"]);
+	expect(calls[0].input).toMatchObject({ writerId: "wrtr_1", chunkSeq: 1 });
+
+	// A socket still opening when its writer is released is closed.
+	const opening = new RemoteStreamWriteSession(rpcClient(url), input);
+	await opening.release();
+	await opening.write(0, ["c"]);
+	await connected(opening);
+	await vi.waitFor(() => expect(closed).toHaveLength(2));
+	await closed[1];
+	await opening.write(1, ["d"]);
+	expect(socketWrites).toEqual([["a"]]);
+	expect(paths).toHaveLength(2);
+	wss.close();
+});
+
 test("writes through RPC when the server declines the socket", async () => {
 	const { url, calls } = await listen();
 	const session = new RemoteStreamWriteSession(rpcClient(url), { runId: "wrun_1", name: "out", writerId: "wrtr_1" });

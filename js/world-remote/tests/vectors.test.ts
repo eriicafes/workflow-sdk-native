@@ -138,7 +138,8 @@ describe("remoteStreamRead", () => {
 		expect(chunks).toEqual(expected.chunks.map((chunk) => chunk.data));
 		expect(startIndexes).toEqual([String(vector.startIndex), ...(reconnect ? [String(reconnect.startIndex)] : [])]);
 		if (expected.end === "error") {
-			expect(failure).toMatchObject(expected.error ?? {});
+			const { sdkCode, ...error } = expected.error ?? {};
+			expect(failure).toMatchObject({ ...error, ...(sdkCode ? { code: sdkCode } : {}) });
 		} else {
 			expect(failure).toBeUndefined();
 		}

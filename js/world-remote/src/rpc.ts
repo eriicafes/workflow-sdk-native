@@ -27,7 +27,7 @@ export namespace RPC {
 		deploymentId: string;
 		/** The World's environment, such as `production`, or empty. */
 		environment: string;
-		/** The Workflow SDK World capabilities the World implements, in the SDK's names. */
+		/** The Workflow SDK World capabilities the RPC carries, in the SDK's names. */
 		capabilities: unknown;
 		features: Features;
 	};
@@ -41,6 +41,8 @@ export namespace RPC {
 		deleteData: boolean;
 		/** Run IDs minted by `world.createRunId`, which the SDK's synchronous `createRunId` can't call. */
 		regionalRunIds: boolean;
+		/** `events.createBatch`. */
+		createBatch: boolean;
 		/** `runs.getMany`. */
 		getMany: boolean;
 		/** `runs.cancelMany`. */
@@ -123,6 +125,8 @@ export namespace RPC {
 		wait?: Wait;
 		stepCreated?: boolean;
 		allocated?: number;
+		/** The most events the World lets the run record, or zero for no limit. */
+		maxEvents?: number;
 		events?: Event[];
 		hasMore?: boolean;
 		lockHandoffs?: LockHandoff[];
@@ -134,6 +138,7 @@ export namespace RPC {
 		status: number;
 		error?: string;
 		message?: string;
+		failure?: Error;
 		event?: Event;
 		run?: Run;
 		step?: Step;
@@ -176,6 +181,10 @@ export namespace RPC {
 		code: string;
 		message: string;
 		sentinel?: string;
+		/** The code the Workflow SDK gives the error, such as `run-expired`. */
+		sdkCode?: string;
+		/** The HTTP status, when it isn't the code's. */
+		status?: number;
 		conflictingRunId?: string;
 		/** Nanoseconds a throttled failure asks the caller to wait. */
 		retryAfter?: number;
@@ -249,13 +258,10 @@ const sdkErrorNames: Record<string, string> = {
 	in_band_superseded: "InBandSupersededError",
 };
 
-// lockRefusalCodes are the sentinels of a lock write the World refused for
-// good, which are the Workflow SDK's LOCK_REFUSAL_CODES.
-const lockRefusalCodes: ReadonlySet<string> = new Set(["lock-request-mismatch", "lock-acquired-without-lock-created", "lock-not-held", "lock-call-unknown"]);
-
 export class RemoteWorldError extends Error {
+	/** The Workflow SDK's code of the error, or the RPC's when the SDK gives it none. */
 	readonly code: string;
-	status?: number;
+	readonly status?: number;
 	/** The sentinel error the server reported, such as run_not_found. */
 	readonly sentinel?: string;
 	/** The other sentinels of the failure's chain. */
@@ -296,9 +302,7 @@ export class RemoteWorldError extends Error {
 		// of the World is its WorkflowWorldError, which callers read the
 		// status of.
 		this.name = (sentinel && sdkErrorNames[sentinel]) || (sentinel || status !== undefined ? "WorkflowWorldError" : "RemoteWorldError");
-		// A lock write refused for good is read by its Workflow SDK code
-		// (LOCK_REFUSAL_CODES), which the sentinel is.
-		this.code = sentinel && lockRefusalCodes.has(sentinel) ? sentinel : code;
+		this.code = code;
 		this.status = status;
 		this.sentinel = sentinel;
 		this.also = also;
@@ -349,7 +353,6 @@ export class RemoteWorldError extends Error {
 				break;
 			}
 			case "in_band_superseded":
-				this.status = 412;
 				this.seq = count("seq");
 				this.seqInBand = count("seqInBand");
 				break;
@@ -377,11 +380,11 @@ const rpcErrorStatus: Record<string, number> = {
 
 /** Returns the error an RPC error envelope describes. */
 export function remoteError(error: RPC.Error): RemoteWorldError {
-	const { code, message, sentinel, conflictingRunId, retryAfter, details, also } = error;
+	const { code, message, sentinel, sdkCode, status, conflictingRunId, retryAfter, details, also } = error;
 	const seconds = retryAfter ? Math.ceil(Number(retryAfter) / 1e9) : undefined;
 	const fields = details && typeof details === "object" && !(details instanceof Uint8Array) ? (fromWire(details) as Record<string, unknown>) : undefined;
 	const chain = (also ?? []).map((kind) => kind.sentinel).filter((name) => typeof name === "string" && name !== "");
-	return new RemoteWorldError(code, message, rpcErrorStatus[code] ?? 500, sentinel || undefined, conflictingRunId || undefined, seconds, fields, chain);
+	return new RemoteWorldError(sdkCode || code, message, status || (rpcErrorStatus[code] ?? 500), sentinel || undefined, conflictingRunId || undefined, seconds, fields, chain);
 }
 
 export class RPCClient {

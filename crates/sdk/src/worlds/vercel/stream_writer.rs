@@ -182,6 +182,10 @@ impl StreamWriteSession for StreamWriter {
         self.direct.release()
     }
 
+    fn dispose(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+        self.direct.dispose()
+    }
+
     fn close(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
         self.direct.close()
     }

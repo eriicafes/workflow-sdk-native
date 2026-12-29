@@ -1,5 +1,4 @@
 import type { CreateEventParams, Event, EventResult, PaginatedResponse } from "@workflow/world";
-import { START_HOOK_ADMISSION_REJECTED_CODE } from "@workflow/world";
 import { toHook, toRun, toStep, toWait } from "./entities.js";
 import { RemoteWorldError, type RPC } from "./rpc.js";
 import { base64Decode, base64Encode, page } from "./utils.js";
@@ -47,6 +46,9 @@ export function createOptions(options: CreateEventParams | undefined): Record<st
 		...(options.resumeId ? { resumeId: options.resumeId } : {}),
 		...(options.resumePayloadDigest ? { resumePayloadDigest: options.resumePayloadDigest } : {}),
 		...(options.afterStepBody ? { afterStepBody: true } : {}),
+		...(options.skipPreload ? { skipPreload: true } : {}),
+		...(options.replayDivergenceCount !== undefined ? { replayDivergenceCount: options.replayDivergenceCount } : {}),
+		...(options.replayDivergenceEventIds?.length ? { replayDivergenceEventIds: options.replayDivergenceEventIds } : {}),
 		// The SDK passes the step's creation time as epoch milliseconds.
 		...(typeof options.stepCreatedAt === "number" && Number.isFinite(options.stepCreatedAt) ? { stepCreatedAt: new Date(options.stepCreatedAt) } : {}),
 	};
@@ -63,6 +65,8 @@ export function toEventResult(result: RPC.EventResult): EventResult {
 		...(result.wait ? { wait: toWait(result.wait) } : {}),
 		...(result.stepCreated ? { stepCreated: true } : {}),
 		...(result.allocated !== undefined ? { allocated: result.allocated } : {}),
+		// The SDK would read a limit of 0 as a ceiling of zero events.
+		...(result.maxEvents ? { maxEvents: result.maxEvents } : {}),
 		...(result.events ? { events: result.events.map(withEventData), cursor: null, hasMore: result.hasMore ?? false } : {}),
 		...(result.lockHandoffs?.length ? { lockHandoffs: result.lockHandoffs } : {}),
 		...(result.lockTick ? { lockTick: { id: result.lockTick.id, at: result.lockTick.at.getTime() } } : {}),
@@ -145,7 +149,7 @@ function decodePayload(text: string): Uint8Array | string {
 
 // dateFields are the eventData fields that hold times, which the World
 // stores as RFC 3339 strings.
-const dateFields = ["resumeAt", "retryAfter", "tokenRetentionUntil"];
+const dateFields = ["resumeAt", "retryAfter", "tokenRetentionUntil", "acquireAt", "expiresAt", "retryAt", "heldAt", "leaseExpiresAt"];
 
 // reviveDates replaces the times among fields with Dates.
 function reviveDates(fields: Record<string, unknown>): void {
@@ -163,19 +167,12 @@ const START_HOOK_ADMISSION_DISABLED_CODE = "START_HOOK_ADMISSION_DISABLED";
 
 // startHookConflict returns a refused start hook as the Workflow SDK's
 // HookConflictError, which start() recognizes by its name, naming the run that
-// holds the token, and a rejected candidate as its WorkflowWorldError with
-// code START_HOOK_ADMISSION_REJECTED, and a candidate answered while admission
-// is switched off as its WorkflowWorldError with code
-// START_HOOK_ADMISSION_DISABLED, which start() does not take as the
-// candidate's outcome. Other errors are returned as they are.
+// holds the token. A candidate answered while admission is switched off is its
+// WorkflowWorldError with the reason "disabled", which start() does not take
+// as the candidate's outcome. Other errors are returned as they are.
 export function startHookConflict(error: unknown, token: string): unknown {
 	if (error instanceof RemoteWorldError && error.sentinel === "start_hook_disabled") {
 		return Object.assign(new Error(error.message), { name: "WorkflowWorldError", code: START_HOOK_ADMISSION_DISABLED_CODE, status: 400, reason: "disabled", cause: error });
-	}
-	if (error instanceof RemoteWorldError && error.sentinel === "start_hook_rejected") {
-		// A candidate the World will never admit is the SDK's
-		// WorkflowWorldError with code START_HOOK_ADMISSION_REJECTED.
-		return Object.assign(new Error(error.message), { name: "WorkflowWorldError", code: START_HOOK_ADMISSION_REJECTED_CODE, cause: error });
 	}
 	if (!(error instanceof RemoteWorldError) || error.sentinel !== "hook_conflict" || !error.conflictingRunId) {
 		return error;

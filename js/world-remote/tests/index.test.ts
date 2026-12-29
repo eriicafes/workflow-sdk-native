@@ -35,6 +35,7 @@ test("leaves out the members of features the server does not serve", async () =>
 	const { world } = await fakeWorld(() => undefined, { features: { unknown: true } });
 	expect(world._spec.features).toEqual({
 		analytics: false,
+		createBatch: false,
 		setAttributes: false,
 		deleteData: false,
 		regionalRunIds: false,
@@ -46,6 +47,7 @@ test("leaves out the members of features the server does not serve", async () =>
 	expect(world.runs.getMany).toBeUndefined();
 	expect(world.runs.cancelMany).toBeUndefined();
 	expect(world.events.subscribe).toBeUndefined();
+	expect(world.events.createBatch).toBeUndefined();
 	expect(world.analytics).toBeUndefined();
 	expect(world.runs.experimentalSetAttributes).toBeUndefined();
 	expect(world.runs.deleteDataMany).toBeUndefined();
@@ -59,11 +61,12 @@ test("builds the members of the features the server serves", async () => {
 	const { world } = await fakeWorld(() => undefined, {
 		environment: "preview",
 		capabilities: { deploymentAffinity: true },
-		features: { analytics: true, setAttributes: true, deleteData: true, getMany: true, cancelMany: true, eventsFeed: true, maxQueueDelayMs: 900_000 },
+		features: { analytics: true, setAttributes: true, deleteData: true, createBatch: true, getMany: true, cancelMany: true, eventsFeed: true, maxQueueDelayMs: 900_000 },
 	});
 	expect(world.runs.getMany).toBeDefined();
 	expect(world.runs.cancelMany).toBeDefined();
 	expect(world.events.subscribe).toBeDefined();
+	expect(world.events.createBatch).toBeDefined();
 	expect(world.analytics?.runs).toBeDefined();
 	expect(world.analytics?.usage).toBeDefined();
 	expect(world.experimental_usage).toBe(world.analytics?.usage);
@@ -357,3 +360,8 @@ function feedFrame(meta: Record<string, unknown>, body: Uint8Array = new Uint8Ar
 function feedEvent(slot: number): Record<string, unknown> {
 	return { runId: "wrun 1", eventId: `evnt_${String(slot).padStart(26, "0")}`, eventType: "run_cancelled", createdAt: new Date(0), specVersion: 9 };
 }
+
+test("leaves out the capabilities the RPC cannot carry", async () => {
+	const { world } = await fakeWorld(() => null, { capabilities: { inBandFence: true, invoke: true, experimental_queueHold: true, dynamicWorkflowCode: true, resolvedHookResume: true } });
+	expect(world.capabilities).toEqual({ inBandFence: true });
+});

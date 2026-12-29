@@ -476,6 +476,7 @@ impl LocalWorld {
             analytics: self.inner.analytics,
             set_attributes: true,
             delete_data: true,
+            create_batch: true,
             ..Features::default()
         }
     }

@@ -1,0 +1,17 @@
+{
+  "name": "a wait completed out of band",
+  "source": "spec/world-remote.md",
+  "kind": "remoteError",
+  "error": {
+    "code": "conflict",
+    "message": "workflow: a wait is completed in band",
+    "sentinel": "wait_completion_out_of_band",
+    "sdkCode": "wait-completion-in-band-only"
+  },
+  "cbor": "b90001656572726f72b9000464636f646568636f6e666c696374676d6573736167657825776f726b666c6f773a2061207761697420697320636f6d706c6574656420696e2062616e646873656e74696e656c781b776169745f636f6d706c6574696f6e5f6f75745f6f665f62616e646773646b436f6465781c776169742d636f6d706c6574696f6e2d696e2d62616e642d6f6e6c79",
+  "expect": {
+    "name": "WorkflowWorldError",
+    "code": "wait-completion-in-band-only",
+    "status": 409
+  }
+}

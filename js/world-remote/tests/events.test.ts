@@ -41,12 +41,12 @@ test("writes event data as JSON and shapes event results like the Workflow SDK",
 			default:
 				return {
 					results: [
-						{ status: 409, error: "conflict", message: "workflow: run is terminal" },
+						{ status: 410, error: "run-expired", message: "workflow: run is terminal", failure: { code: "conflict", message: "workflow: run is terminal", sentinel: "run_expired", sdkCode: "run-expired", status: 410 } },
 						{ status: 200, event: { runId: "wrun_01", eventId: "evnt_03", eventType: "wait_created", correlationId: "wait_01", data: null } },
 					],
 				};
 		}
-	});
+		}, { features: { createBatch: true } });
 
 	const result = await world.events.create(
 		"wrun_01",
@@ -71,7 +71,7 @@ test("writes event data as JSON and shapes event results like the Workflow SDK",
 		{ event: { eventType: "wait_created", correlationId: "wait_01", eventData: { resumeAt: new Date(0) } } },
 	] as never);
 	expect(batch.results).toEqual([
-		{ status: 409, error: "conflict", message: "workflow: run is terminal" },
+		{ status: 410, error: "run-expired", message: "workflow: run is terminal" },
 		{ status: 200, event: { runId: "wrun_01", eventId: "evnt_03", eventType: "wait_created", correlationId: "wait_01" }, run: undefined, step: undefined },
 	]);
 });
@@ -83,11 +83,11 @@ test("creates a start hook with its run and reports a refused one as the SDK's H
 				case "wrun_02":
 					return rpcFailure({ code: "conflict", message: "taken", sentinel: "hook_conflict", conflictingRunId: "wrun_01" });
 				case "wrun_03":
-					return rpcFailure({ code: "invalid_argument", message: "too old", sentinel: "start_hook_rejected" });
+					return rpcFailure({ code: "invalid_argument", message: "too old", sentinel: "start_hook_rejected", sdkCode: "START_HOOK_ADMISSION_REJECTED" });
 				case "wrun_04":
 					return { event: { runId: "wrun_04", eventId: "evnt_01", eventType: "run_created", data: null }, run: { runId: "wrun_04", startedAt: null, completedAt: null, startHook: { token: "tok", hookId: "hook_04" } }, allocated: 1 };
 				case "wrun_05":
-					return rpcFailure({ code: "invalid_argument", message: "off", sentinel: "start_hook_disabled" });
+					return rpcFailure({ code: "invalid_argument", message: "off", sentinel: "start_hook_disabled", sdkCode: "START_HOOK_ADMISSION_DISABLED" });
 				default:
 					return { event: { runId: "wrun_01", eventId: "evnt_01", eventType: "run_created", data: null }, run: { runId: "wrun_01", startedAt: null, completedAt: null }, allocated: 1 };
 			}
@@ -174,4 +174,35 @@ test("lists events by correlation ID with the method's camel case name", async (
 	const { world, calls } = await fakeWorld(() => ({ data: null, hasMore: false }));
 	expect((await world.events.listByCorrelationId({ runId: "wrun_01", correlationId: "hook_01" } as never)).data).toEqual([]);
 	expect(calls).toMatchObject([{ method: "events.listByCorrelationId", input: { runId: "wrun_01", correlationId: "hook_01" } }]);
+});
+
+test("reads the times of lock and rate limit events as Dates", async () => {
+	const time = "2026-01-02T03:04:05.000Z";
+	const names = ["acquireAt", "expiresAt", "retryAt", "heldAt", "leaseExpiresAt"];
+	const data = text(JSON.stringify({ key: "k", ...Object.fromEntries(names.map((name) => [name, time])) }));
+	const { world } = await fakeWorld(() => ({ runId: "wrun_01", eventId: "evnt_01", eventType: "lock_acquired", correlationId: "lock_01", data }));
+	const event = await world.events.get("wrun_01", "evnt_01");
+	expect((event as { eventData: unknown }).eventData).toEqual({ key: "k", ...Object.fromEntries(names.map((name) => [name, new Date(time)])) });
+});
+
+test("sends a write's preload and divergence options, and returns the run's event limit", async () => {
+	let maxEvents = 25_000;
+	const { world, calls } = await fakeWorld(() => ({ stepCreated: false, maxEvents }));
+	const options = { skipPreload: true, replayDivergenceCount: 2, replayDivergenceEventIds: ["evnt_02"] } as const;
+	const start = () => world.events.create("wrun_01", { eventType: "run_started" }, options);
+	expect(await start()).toMatchObject({ maxEvents: 25_000 });
+	expect(calls[0].input.options).toEqual(options);
+	maxEvents = 0;
+	expect(await start()).not.toHaveProperty("maxEvents");
+});
+
+test("refuses a resume that requires deduplication on a World that does not declare it", async () => {
+	const event = { eventType: "hook_received", correlationId: "hook_01", eventData: { payload: text("p") } } as never;
+	const options = { resumeId: "resume_01", requireHookResumeDedup: true };
+	const without = await fakeWorld(() => ({}), { capabilities: { resolvedHookResume: true } });
+	await expect(without.world.events.create("wrun_01", event, options)).rejects.toMatchObject({ name: "WorkflowWorldError", status: 400 });
+	expect(without.calls).toEqual([]);
+	const declared = await fakeWorld(() => ({}), { capabilities: { hookResumeDedup: true } });
+	await declared.world.events.create("wrun_01", event, options);
+	expect(declared.calls[0].input.options).toEqual({ resumeId: "resume_01" });
 });

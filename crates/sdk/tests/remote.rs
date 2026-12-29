@@ -22,7 +22,7 @@ use workflow::worlds::remote::{self, Config, Middleware, RemoteWorld, ServeOptio
 use workflow::worlds::{
     BoxFuture, Executor, HooksGetByTokenInput, Payload, Queue, QueueHandlerResult, QueueMeta,
     QueuePayload, Runtime, Storage, StreamRef, Streamer, StreamsCreateWriteSessionInput,
-    StreamsGetChunksInput, World, create_write_session,
+    StreamsGetChunksInput, StreamsWriteMultiInput, World, create_write_session,
 };
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::time::Millis;
@@ -338,6 +338,12 @@ async fn stream_reads_answer_on_http_types() {
         .await
         .unwrap();
     sessions[0].release().await.unwrap();
+    // A released writer can still write; a disposed one can't.
+    sessions[0]
+        .write(vec![Payload::from(b"c".to_vec())])
+        .await
+        .unwrap();
+    sessions[0].dispose().await.unwrap();
     assert!(
         sessions[0]
             .write(vec![Payload::from(b"x".to_vec())])
@@ -660,6 +666,88 @@ async fn an_event_read_takes_any_resolve_data() {
     }
     assert_eq!(answers[1], answers[0]);
     assert_eq!(answers[2], answers[0]);
+}
+
+/// A client reads which error a refusal is from its sentinels, not its
+/// message.
+#[tokio::test]
+async fn refusals_are_named() {
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
+    let run = create_run(&base, "w").await;
+    let event = |event_type: &str, id: &str, data: &str| {
+        let data = Value::Bytes(data.as_bytes().to_vec());
+        let event = Value::Map(vec![
+            text("eventType", event_type),
+            text("correlationId", id),
+            (Value::Text("data".into()), data),
+        ]);
+        let input = Value::Map(vec![
+            text("runId", &run),
+            (Value::Text("event".into()), event),
+        ]);
+        call("events.create", input)
+    };
+    let sentinel = async |envelope: Value| {
+        let answer = rpc(&base, Some(TOKEN), &envelope).await;
+        let error = field(&answer, "error").unwrap_or_else(|| panic!("{answer:?}"));
+        let also = field(error, "also").and_then(Value::as_array);
+        let name = |error| field(error, "sentinel").and_then(Value::as_text);
+        let mut names = vec![name(error).unwrap_or_default().to_owned()];
+        names.extend(also.into_iter().flatten().filter_map(name).map(Into::into));
+        names
+    };
+    let missing = Value::Map(vec![
+        text("runId", &run),
+        text("eventId", "evnt_00000000000000000000000099"),
+    ]);
+    assert_eq!(
+        sentinel(call("events.get", missing)).await,
+        ["event_not_found"]
+    );
+    let done = event("step_completed", "step_none", r#"{"result":"MQ=="}"#);
+    assert_eq!(sentinel(done).await, ["step_not_found"]);
+    rpc(&base, Some(TOKEN), &event("run_cancelled", "", "{}")).await;
+    let late = event("step_created", "step_a", r#"{"stepName":"a"}"#);
+    let names = sentinel(late).await;
+    assert!(names.contains(&"entity_conflict".to_owned()), "{names:?}");
+    assert!(names.contains(&"run_expired".to_owned()), "{names:?}");
+}
+
+#[tokio::test]
+async fn a_read_that_waits_keeps_to_its_limit() {
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
+    let world = connect(&base, Some(TOKEN.into())).await.unwrap();
+    let run_id = RunId(create_run(&base, "streams").await);
+    let chunks = [b"a", b"b", b"c"].map(|chunk| chunk.to_vec().into());
+    let write = StreamsWriteMultiInput {
+        run_id: run_id.clone(),
+        name: "out".into(),
+        chunks: chunks.to_vec(),
+    };
+    world.streams().write_multi(write).await.unwrap();
+    let stream = StreamRef {
+        run_id: run_id.clone(),
+        name: "out".into(),
+    };
+    world.streams().close(stream).await.unwrap();
+    let mut cursor = None;
+    for (indexes, more) in [(vec![0, 1], true), (vec![2], false)] {
+        let page = world
+            .streams()
+            .get_chunks(StreamsGetChunksInput {
+                run_id: run_id.clone(),
+                name: "out".into(),
+                cursor,
+                start_index: None,
+                limit: Some(2),
+                wait: Some(Millis(5000)),
+            })
+            .await
+            .unwrap();
+        let read: Vec<_> = page.data.iter().map(|chunk| chunk.index).collect();
+        assert_eq!((read, page.has_more), (indexes, more));
+        cursor = page.cursor;
+    }
 }
 
 /// The Local World has no batches: the server writes an in-band batch's

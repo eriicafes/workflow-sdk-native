@@ -13,12 +13,12 @@ use workflow_sdk_rs_core::protocol::entities::{self, Hook};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{QueueBatchInput, QueueInput};
-use workflow_sdk_rs_core::protocol::world::{EventsCreateOptions, Spec};
+use workflow_sdk_rs_core::protocol::world::Spec;
 
 use super::stream_write_session::{self, chunk_seq, write_dedupe};
 use super::{Body, PATH, VERSION_HEADER, events_feed, stream_read, usage};
 use crate::DeploymentId;
-use crate::reader::get_chunks;
+use crate::reader::{get_chunks, index_cursor, index_of_cursor};
 use crate::start::start_deployment_id;
 use crate::wire::{
     self, Failure, drop_empty, from_wire, get, incoming, int, integer, invalid, map, set, take,
@@ -28,13 +28,16 @@ use crate::worlds::{
     BulkCancelWorkflowRunsRequest, EventResult, EventsCreateBatchInput, EventsCreateInput,
     EventsGetInput, HooksGetByTokenInput, LockTickParams, ResolveData, RunsGetEncryptionKeyInput,
     RunsGetInput, RunsGetManyInput, RunsWaitForTerminalStatusInput, StreamsCreateWriteSessionInput,
-    StreamsWriteMultiInput, World, WorldError, WorldErrorCode, create_write_session, unsupported,
-    world_error,
+    StreamsWriteMultiInput, World, WorldCapabilities, WorldError, WorldErrorCode,
+    create_write_session, unsupported, world_error,
 };
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
 /// `streams.getChunks`.
 pub(crate) const MAX_WAIT: Duration = Duration::from_secs(30);
+
+/// The inputs' lists, which a client may send as null when empty.
+const LISTS: [&str; 5] = ["events", "runIds", "eventIds", "chunks", "messages"];
 
 /// The largest RPC request body, which a framework should read at most.
 pub const MAX_BODY: usize = 8 << 20;
@@ -145,7 +148,12 @@ impl Server {
         } else {
             wire::decode(request.body()).map_err(invalid)?
         };
-        let input = if input.is_null() { empty() } else { input };
+        let mut input = if input.is_null() { empty() } else { input };
+        for list in LISTS {
+            if get(&input, list).is_some_and(Value::is_null) {
+                set(&mut input, list, Value::Array(Vec::new()));
+            }
+        }
         self.dispatch(method, input).await
     }
 
@@ -178,7 +186,7 @@ impl Server {
             }
             "runs.list" => {
                 let mut input = incoming(input, None);
-                drop_empty(&mut input, &["workflowName", "status"]);
+                drop_empty(&mut input, &["workflowName"]);
                 self.client_call("runs.list", input).await
             }
             "runs.waitForTerminalStatus" => {
@@ -225,9 +233,8 @@ impl Server {
                 Ok(to_wire(&world.runs().cancel_many(input).await?))
             }
             "runs.setAttributes" => {
-                let input = incoming(input, None);
-                self.client_call("runs.setAttributes", input).await?;
-                Ok(empty())
+                let attributes = self.client_call(method, incoming(input, None)).await?;
+                Ok(map(vec![("attributes", attributes)]))
             }
             "runs.deleteDataMany"
             | "steps.get"
@@ -288,7 +295,7 @@ impl Server {
                     run_id: run_id(&input)?,
                     event_id: text(&input, "eventId").unwrap_or_default().into(),
                 };
-                let mut event = world.events().get(get).await?.event;
+                let mut event = world.events().get(get).await.map_err(refusal)?.event;
                 if resolve_none(&input) {
                     event.iter_mut().for_each(|event| event.strip_data());
                 }
@@ -374,8 +381,7 @@ impl Server {
             }
             "streams.getChunks" => {
                 let input: StreamsGetChunksInput = decode(chunks_input(incoming(input, None)))?;
-                let page = get_chunks(world.as_ref(), input).await?;
-                Ok(to_wire(&page))
+                read_chunks(world.as_ref(), input).await
             }
             "analytics.usage.getRun" => {
                 let input = incoming(input, None);
@@ -393,21 +399,32 @@ impl Server {
 
     /// The handshake.
     fn spec(&self) -> Value {
-        let mut features = self.world.features();
-        features.create_batch = true;
+        // The RPC has no form for what these need: an invoke call, a held
+        // message, a run's workflow code, and a hook resume that is refused
+        // unless it is deduplicated.
+        let capabilities = WorldCapabilities {
+            invoke: false,
+            experimental_queue_hold: false,
+            dynamic_workflow_code: false,
+            resolved_hook_resume: false,
+            ..self.world.capabilities()
+        };
         to_wire(&Spec {
             rpc_version: wire::RPC_VERSION as u32,
             spec_version: self.world.spec_version(),
             deployment_id: self.world.get_deployment_id(),
             environment: self.world.get_environment(),
-            capabilities: self.world.capabilities(),
-            features,
+            capabilities,
+            features: self.world.features(),
         })
     }
 
     /// Makes a client call from its RPC input, and answers its result.
     async fn client_call(&self, method: &str, input: Value) -> Result<Value, Failure> {
-        let input = list_input(input);
+        let mut input = list_input(input);
+        if method == "analytics.runs.list" {
+            one_status(&mut input)?;
+        }
         let call: ClientCall = decode(map(vec![
             ("method", Value::Text(method.to_owned())),
             ("input", input),
@@ -422,7 +439,7 @@ impl Server {
                     also: Vec::new(),
                 });
             }
-            result => result?,
+            result => result.map_err(refusal)?,
         };
         Ok(client_output(result))
     }
@@ -507,87 +524,44 @@ impl Server {
             }),
             _ => None,
         };
-        Failure {
-            error: Box::new(error),
-            details,
-            also: Vec::new(),
+        let mut failure = refusal(error);
+        if details.is_some() {
+            failure.details = details;
         }
+        for (_, details) in &mut failure.also {
+            if let Some(details) = details {
+                set(details, "runId", Value::Text(run_id.0.clone()));
+            }
+        }
+        failure
     }
 
-    /// `events.createBatch`: the World's batch, or one write at a time on a
-    /// World without batches.
+    /// `events.createBatch`, on a World with batches.
     async fn create_batch(&self, mut input: Value) -> Result<Value, Failure> {
-        let run_id = run_id(&input)?;
+        if !self.world.features().create_batch {
+            return Err(unsupported("events.createBatch").into());
+        }
         if let Some(Value::Array(events)) = take(&mut input, "events") {
             let events = events.into_iter().map(event_write).collect();
             set(&mut input, "events", Value::Array(events));
         }
         let input: EventsCreateBatchInput = decode(input)?;
-        if self.world.features().create_batch {
-            let batch = self.world.events().create_batch(input).await?;
-            let results = batch
-                .results
-                .into_iter()
-                .map(|item| match item {
-                    Ok(result) => batch_item(&result),
-                    Err(error) => batch_failure(Failure::from(error)),
-                })
-                .collect();
-            let mut value = map(vec![("results", Value::Array(results))]);
-            if let Some(allocated) = batch.allocated {
-                set(&mut value, "allocated", int(allocated as i64));
-            }
-            if !batch.events.is_empty() {
-                set(&mut value, "events", to_wire(&batch.events));
-                set(&mut value, "hasMore", Value::Bool(batch.has_more));
-            }
-            return Ok(value);
+        let batch = self.world.events().create_batch(input).await?;
+        let results = batch
+            .results
+            .into_iter()
+            .map(|item| match item {
+                Ok(result) => batch_item(&result),
+                Err(error) => batch_failure(refusal(error)),
+            })
+            .collect();
+        let mut value = map(vec![("results", Value::Array(results))]);
+        if let Some(allocated) = batch.allocated {
+            set(&mut value, "allocated", int(allocated as i64));
         }
-        // One write at a time. Each write of an in-band batch is in band, and
-        // expects the slots the writes before it took. Each reports what it
-        // skipped since the one before it.
-        let mut results = Vec::new();
-        let mut skipped = Vec::new();
-        let mut has_more = false;
-        let mut allocated = 0;
-        let mut event_count = input.event_count;
-        for event in input.events {
-            let create = EventsCreateInput {
-                run_id: run_id.clone(),
-                event,
-                options: EventsCreateOptions {
-                    event_count,
-                    in_band: input.in_band,
-                    expected_seq_in_band: input
-                        .expected_seq_in_band
-                        .map(|expected| expected + allocated),
-                    skip_preload: true,
-                    ..EventsCreateOptions::default()
-                },
-            };
-            match self.world.events().create(create).await {
-                Ok(result) => {
-                    allocated += result.allocated.unwrap_or(1);
-                    let slot = result
-                        .event
-                        .as_ref()
-                        .and_then(|event| event.event_id.slot());
-                    event_count = event_count.max(slot.filter(|_| event_count.is_some()));
-                    results.push(batch_item(&result));
-                    has_more |= result.has_more;
-                    skipped.extend(result.events);
-                }
-                Err(error) if error.sentinel == "in_band_superseded" => return Err(error.into()),
-                Err(error) => results.push(batch_failure(Failure::from(error))),
-            }
-        }
-        let mut value = map(vec![
-            ("results", Value::Array(results)),
-            ("allocated", int(allocated as i64)),
-        ]);
-        if !skipped.is_empty() {
-            set(&mut value, "events", to_wire(&skipped));
-            set(&mut value, "hasMore", Value::Bool(has_more));
+        if !batch.events.is_empty() {
+            set(&mut value, "events", to_wire(&batch.events));
+            set(&mut value, "hasMore", Value::Bool(batch.has_more));
         }
         Ok(value)
     }
@@ -692,11 +666,14 @@ fn batch_item(result: &EventResult) -> Value {
     value
 }
 
-/// A batch item that was refused: the status and code a single write
-/// would have failed with, and the error, which Rust clients read.
+/// A batch item that was refused: the error a single write would have
+/// failed with, and its status and code.
 fn batch_failure(failure: Failure) -> Value {
     let error = wire::rpc_error(&failure);
-    let code = text(&error, "code").unwrap_or("internal").to_owned();
+    let code = text(&error, "sdkCode")
+        .or(text(&error, "code"))
+        .unwrap_or("internal")
+        .to_owned();
     map(vec![
         ("status", int(i64::from(wire::status(&failure.error)))),
         ("error", Value::Text(code)),
@@ -751,6 +728,91 @@ fn read_resolve_data(input: &mut Value) {
     {
         set(input, "resolveData", value);
     }
+}
+
+/// `streams.getChunks`. Its cursor goes on after the page even when no more
+/// chunks are written, which a World's may not: the next chunk's index then
+/// stands in for it.
+async fn read_chunks(
+    world: &dyn World,
+    mut input: StreamsGetChunksInput,
+) -> Result<Value, Failure> {
+    if let Some(index) = input.cursor.as_deref().and_then(index_of_cursor) {
+        input.cursor = None;
+        input.start_index = Some(index);
+    }
+    let asked = input.cursor.clone();
+    let start = input.start_index.unwrap_or(0);
+    let mut page = get_chunks(world, input).await?;
+    if page.cursor.as_ref().is_none_or(String::is_empty) {
+        page.cursor = match page.data.last() {
+            Some(last) => Some(index_cursor(last.index as i64 + 1)),
+            None if asked.is_some() => asked,
+            // An index from the end has no place until there are chunks.
+            None => (start >= 0).then(|| index_cursor(start)),
+        };
+    }
+    Ok(to_wire(&page))
+}
+
+/// Reads `analytics.runs.list`'s `status`, a list on the wire, as the one
+/// status a World filters by.
+fn one_status(input: &mut Value) -> Result<(), Failure> {
+    match take(input, "status") {
+        Some(Value::Array(mut statuses)) if statuses.len() <= 1 => {
+            if let Some(status) = statuses.pop() {
+                set(input, "status", status);
+            }
+        }
+        Some(Value::Array(_)) => return Err(invalid("more than one status")),
+        Some(status) => set(input, "status", status),
+        None => {}
+    }
+    Ok(())
+}
+
+/// Names the errors of a World rules' refusal that only its message tells,
+/// so that a client can check for them.
+fn refusal(mut error: WorldError) -> Failure {
+    let message = error.message.as_str();
+    let missing = |entity: &str| message.starts_with(entity) && message.ends_with(" not found");
+    let mut also = Vec::new();
+    match error.sentinel.as_str() {
+        "entity_conflict" => {
+            if message.starts_with("Workflow run ") && message.ends_with(" already exists") {
+                error.sentinel = "run_already_exists".into();
+            } else if let Some(status) = finished_status(message) {
+                let details = map(vec![("runStatus", Value::Text(status.to_owned()))]);
+                also.push(("run_expired", Some(details)));
+            }
+        }
+        "" if matches!(error.name.as_deref(), None | Some("WorkflowWorldError")) => {
+            let sentinel = if missing("Step ") {
+                "step_not_found"
+            } else if missing("Wait ") || missing("Event ") {
+                "event_not_found"
+            } else if message.starts_with("Invalid runId")
+                || error.code == WorldErrorCode::InvalidArgument
+            {
+                "event_invalid"
+            } else {
+                ""
+            };
+            error.sentinel = sentinel.into();
+        }
+        _ => {}
+    }
+    Failure {
+        also,
+        ..Failure::from(error)
+    }
+}
+
+/// The status of the finished run a refusal's message names.
+fn finished_status(message: &str) -> Option<&str> {
+    let (before, after) = message.split_once("terminal state \"")?;
+    let of_run = before.ends_with("run from ") || before.ends_with("run in ");
+    after.strip_suffix('"').filter(|_| of_run)
 }
 
 /// Reads `streams.getChunks`'s input: an empty cursor is none, and `limit`

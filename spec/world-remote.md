@@ -103,7 +103,8 @@ client reports as such. A request with another content type is refused with
   webhook response's `header`.
 - **Unknown keys** are ignored by both sides, and a missing key is its
   type's zero value: `""`, `0`, `false`, null.
-- **Lists** may be null when empty. A reader treats null as `[]`.
+- **Lists** may be null when empty. A reader treats null as `[]`, except in
+  the `status` of `runs.list`, where null is every status and `[]` is none.
 - **Times** are CBOR tag 0 RFC 3339 strings with up to nanosecond
   precision. A client may send untagged RFC 3339 strings.
 - **Durations** are integers of nanoseconds.
@@ -124,6 +125,8 @@ RPCError = {
   code: text,
   message: text,
   sentinel?: text,
+  sdkCode?: text,
+  status?: uint,
   details?: any,
   conflictingRunId?: text,
   retryAfter?: duration,
@@ -132,63 +135,69 @@ RPCError = {
 ```
 
 `code` classifies the failure and `sentinel` names the error it is, which
-the client turns into the Workflow SDK error the runtime checks for. A
-failure that is several errors at once names the first in `sentinel` and the
-rest in `also`, in this table's order. A client reports a failure as each
+the client turns into the Workflow SDK error the runtime checks for, or into
+a `WorkflowWorldError` when the table names none. `sdkCode` is the `code` the
+SDK gives that error, which the client's error has too.
+
+A failure that is several errors at once names the first in `sentinel` and
+the rest in `also`, in this table's order. A client reports a failure as each
 error it names, so an SDK error named in `also` is reported too. `details`
 holds the fields of an error that has some, as a map with lower camel case
 keys.
 
-| Sentinel | Code | SDK error | Details |
-| --- | --- | --- | --- |
-| `start_unconfirmed` | `internal` | | |
-| `workflow_not_registered` | `not_found` | | |
-| `run_not_found` | `not_found` | `WorkflowRunNotFoundError` | |
-| `step_not_found` | `not_found` | | |
-| `event_not_found` | `not_found` | | |
-| `hook_not_found` | `not_found` | `HookNotFoundError` | `token` |
-| `event_invalid` | `invalid_argument` | | |
-| `lock-request-mismatch` | `invalid_argument` | `WorkflowWorldError` with this `code` | |
-| `lock-acquired-without-lock-created` | `invalid_argument` | `WorkflowWorldError` with this `code` | |
-| `lock-not-held` | `invalid_argument` | `WorkflowWorldError` with this `code` | |
-| `lock-call-unknown` | `invalid_argument` | `WorkflowWorldError` with this `code` | |
-| `entity_conflict` | `conflict` | `EntityConflictError` | |
-| `run_not_supported` | `invalid_argument` | `RunNotSupportedError` | `runSpecVersion`, `worldSpecVersion` |
-| `attribute_invalid` | `invalid_argument` | `AttributeValidationError` | |
-| `too_early` | `too_early` | `TooEarlyError` | `retryAfter`, and on a lock claim `retryAt`, `lockTick`, `lockHandoffs` |
-| `run_already_exists` | `conflict` | `EntityConflictError` | |
-| `run_expired` | `conflict` | `RunExpiredError` | `runId`, `runStatus`, `expiredAt` |
-| `step_not_startable` | `conflict` | | |
-| `stream_closed` | `conflict` | | |
-| `stream_expired` | `not_found` | `StreamExpiredError` | `runId`, `streamId`, `expiredAt` |
-| `hook_conflict` | `conflict` | `HookConflictError` | `token`, `runId` |
-| `start_hook_rejected` | `invalid_argument` | | |
-| `start_hook_disabled` | `invalid_argument` | | |
-| `hook_not_active` | `conflict` | | |
-| `hook_force_claimed` | `conflict` | `HookForceClaimedError` | `token`, `runId`, `hookId` |
-| `in_band_superseded` | `conflict` | `InBandSupersededError`, status 412 | `seq`, `seqInBand` |
-| `run_cancelled` | `conflict` | | |
-| `resume_not_queued` | `internal` | | |
-| `webhook_request_too_large` | `invalid_argument` | | |
-| `deployment_unavailable` | `internal` | | |
-| `deployment_mismatch` | `internal` | | |
-| `corrupted_event_log` | `internal` | | |
-| `delete_data_invalid` | `invalid_argument` | | |
-| `usage_unavailable` | `unimplemented` | error code `USAGE_UNAVAILABLE` | |
-| `usage_read_failed` | `internal` | error code `USAGE_READ_FAILED` | |
-| `unsupported` | `unimplemented` | | |
-| `throttled` | `resource_exhausted` | `ThrottleError` | |
-| `cancelled` | `cancelled` | | |
-| `deadline_exceeded` | `deadline_exceeded` | | |
+| Sentinel | Code | SDK error | SDK code | Status | Details |
+| --- | --- | --- | --- | --- | --- |
+| `start_unconfirmed` | `internal` | | | | |
+| `workflow_not_registered` | `not_found` | | | | |
+| `run_not_found` | `not_found` | `WorkflowRunNotFoundError` | | | |
+| `step_not_found` | `not_found` | | | | |
+| `event_not_found` | `not_found` | | | | |
+| `hook_not_found` | `not_found` | `HookNotFoundError` | | | `token` |
+| `event_invalid` | `invalid_argument` | | | | |
+| `lock-request-mismatch` | `invalid_argument` | | `lock-request-mismatch` | 422 | |
+| `lock-acquired-without-lock-created` | `invalid_argument` | | `lock-acquired-without-lock-created` | 422 | |
+| `lock-not-held` | `invalid_argument` | | `lock-not-held` | 422 | |
+| `lock-call-unknown` | `invalid_argument` | | `lock-call-unknown` | 422 | |
+| `wait_completion_out_of_band` | `conflict` | | `wait-completion-in-band-only` | | |
+| `entity_conflict` | `conflict` | `EntityConflictError` | | | |
+| `run_not_supported` | `invalid_argument` | `RunNotSupportedError` | | | `runSpecVersion`, `worldSpecVersion` |
+| `attribute_invalid` | `invalid_argument` | `AttributeValidationError` | | | |
+| `too_early` | `too_early` | `TooEarlyError` | | | `retryAfter`, and on a lock claim `retryAt`, `lockTick`, `lockHandoffs` |
+| `run_already_exists` | `conflict` | `EntityConflictError` | | | |
+| `run_expired` | `conflict` | `RunExpiredError` | `run-expired` | 410 | `runId`, `runStatus`, `expiredAt` |
+| `step_not_startable` | `conflict` | | | | |
+| `stream_closed` | `conflict` | | | | |
+| `stream_expired` | `not_found` | `StreamExpiredError` | `stream-expired` | 410 | `runId`, `streamId`, `expiredAt` |
+| `hook_conflict` | `conflict` | `HookConflictError` | | | `token`, `runId` |
+| `start_hook_rejected` | `invalid_argument` | | `START_HOOK_ADMISSION_REJECTED` | | |
+| `start_hook_disabled` | `invalid_argument` | | `START_HOOK_ADMISSION_DISABLED` | | |
+| `hook_not_active` | `conflict` | | | | |
+| `hook_force_claimed` | `conflict` | `HookForceClaimedError` | | | `token`, `runId`, `hookId` |
+| `in_band_superseded` | `conflict` | `InBandSupersededError` | `in-band-superseded` | 412 | `seq`, `seqInBand` |
+| `run_cancelled` | `conflict` | | | | |
+| `resume_not_queued` | `internal` | | | | |
+| `webhook_request_too_large` | `invalid_argument` | | | | |
+| `deployment_unavailable` | `internal` | | | | |
+| `deployment_mismatch` | `internal` | | | | |
+| `corrupted_event_log` | `internal` | | | | |
+| `delete_data_invalid` | `invalid_argument` | | | | |
+| `usage_unavailable` | `unimplemented` | | `USAGE_UNAVAILABLE` | | |
+| `usage_read_failed` | `internal` | | `USAGE_READ_FAILED` | | |
+| `unsupported` | `unimplemented` | | | | |
+| `throttled` | `resource_exhausted` | `ThrottleError` | | | |
+| `cancelled` | `cancelled` | | | | |
+| `deadline_exceeded` | `deadline_exceeded` | | | | |
 
 A failure with no sentinel has the code `invalid_argument` for a request the
-server could not decode or route, such as an unknown method, and `internal`
-otherwise. `retryAfter` is set for `throttled` and `too_early` when the World
-said how long to wait. `conflictingRunId` repeats the `runId` of a
-`hook_conflict`.
+server could not decode or route, such as an unknown method. Any other has
+the code that fits it, or `internal`, and in `sdkCode` the SDK's code when
+the World gave one, such as `batch-earlier-position-failed`. `retryAfter` is
+set for `throttled` and `too_early` when the World said how long to wait.
+`conflictingRunId` repeats the `runId` of a `hook_conflict`.
 
-A client reports a failure with the HTTP status of its code: `not_found`
-404, `invalid_argument` 400, `conflict` 409, `unimplemented` 501,
+A server sends `status` for the errors with one in the table. A client
+reports a failure with that HTTP status, or without one with its code's:
+`not_found` 404, `invalid_argument` 400, `conflict` 409, `unimplemented` 501,
 `resource_exhausted` 429, `too_early` 425, `cancelled` 499,
 `deadline_exceeded` 504, and 500 otherwise.
 
@@ -228,8 +237,10 @@ world.spec() -> {
 - `capabilities` are Workflow SDK World capabilities, in the SDK's names and
   shapes (`WorldCapabilities` in `@workflow/world`): `hookRetention` and
   `atomicStartHook` are `{active: bool}`, the others are booleans. The client
-  uses them as its World's capabilities as they are, read with the SDK's
-  `parseWorldCapabilities`, which drops what it does not know.
+  uses them as its World's capabilities, read with the SDK's
+  `parseWorldCapabilities`, which drops what it does not know. A server leaves
+  out, and a client ignores, those the RPC cannot carry: `invoke`,
+  `experimental_queueHold`, `dynamicWorkflowCode` and `resolvedHookResume`.
 - `features` names the optional parts of the RPC the server serves. The
   client builds the matching World members only for those that are set:
   - `analytics`: the `analytics.*` methods and `world.analytics`.
@@ -239,7 +250,7 @@ world.spec() -> {
   - `regionalRunIds`: run IDs carry a region, and the client asks
     `world.createRunId` for them.
   - `createBatch`: the client writes a run's events with
-    `events.createBatch`. A server sets it.
+    `events.createBatch`. Without it the client writes them one at a time.
   - `getMany`: `runs.getMany`. Without it the client reads the runs one at
     a time with `runs.get`.
   - `cancelMany`: `runs.cancelMany`. Without it the client cancels the runs
@@ -249,8 +260,8 @@ world.spec() -> {
   - `maxQueueDelayMs`: the furthest ahead the World's queue accepts a
     message; absent or 0 for no limit.
 
-  A server sets `getMany`, `cancelMany` and `eventsFeed` only when its World
-  has the method itself. A call the World does not support, such as the
+  A server sets `createBatch`, `getMany`, `cancelMany` and `eventsFeed` only
+  when its World has the method itself. A call the World does not support, such as the
   method of an unset flag, fails with `unsupported`. A client chooses by the
   flags alone, never from an error: a server that sets one and then refuses
   its call fails the call.
@@ -283,7 +294,7 @@ region when the client made the ID.
 | `runs.getMany` | `{runIds: [text], resolveData}` | `[Run or null]`, with `features.getMany` |
 | `runs.waitForTerminalStatus` | `{runId, timeout: duration, resolveData}` | `Run` |
 | `runs.cancelMany` | `{runIds: [text], cancelReason?}` | `{summary, results}`, with `features.cancelMany` |
-| `runs.setAttributes` | `{runId, changes: [{key, value?}], writer?: {type, stepId?, attempt?}, allowReservedAttributes}` | `{}` |
+| `runs.setAttributes` | `{runId, changes: [{key, value?}], writer?: {type, stepId?, attempt?}, allowReservedAttributes}` | `{attributes: {text: text}}`, the run's attributes after the changes |
 | `runs.deleteDataMany` | `{runIds: [text]}` | `{summary, results}` |
 | `runs.getEncryptionKey` | `{runId, deploymentId}` | bytes, or null when the run is not encrypted |
 
@@ -379,6 +390,9 @@ names the next tick, if any.
 
 `streams.getChunks` reads after `cursor`, or from `startIndex` when the
 cursor is empty. A negative `startIndex` counts back from the stream's end.
+The answer's `cursor` continues after its chunks even when `hasMore` is
+false, so a reader of an open stream passes it back. It is empty only when
+nothing was read and there was no cursor or `startIndex` to go on from.
 When no chunk is there yet and the stream is not done, it holds the request
 until a chunk arrives or `wait` passes, then answers an empty page. A server
 caps `wait` at 30 seconds. `retryAfter` asks the reader to wait that long
@@ -393,7 +407,8 @@ before it reads again after an empty page. `limit` 0 is the World's default.
 `analytics.events.listByCorrelationId`, `analytics.hooks.get`,
 `analytics.hooks.list`, `analytics.waits.get` and `analytics.waits.list`
 take and answer the Workflow SDK's `Analytics` inputs and records, under the
-naming rules above.
+naming rules above. The `status` of `analytics.runs.list` is a list of
+statuses; a World that filters by one refuses more with `invalid_argument`.
 
 **Usage**
 
@@ -484,7 +499,8 @@ EventWrite = {
 
 EventOptions = {
   eventCount?, sinceCursor, resolveData, inBand, expectedSeqInBand?, resumeId,
-  resumePayloadDigest, afterStepBody, stepCreatedAt?: time,
+  resumePayloadDigest, afterStepBody, stepCreatedAt?: time, skipPreload,
+  replayDivergenceCount?, replayDivergenceEventIds?: [string],
 }
 
 EventResult = {
@@ -498,7 +514,7 @@ LockHandoff = {runId, correlationId, fencingToken, workflowName?, deploymentId?}
 LockTickRef = {id, at: time}
 
 EventBatchResult = {
-  results: [{status, error?, message?, event?, run?, step?, wait?}],
+  results: [{status, error?, message?, failure?: RPCError, event?, run?, step?, wait?}],
   allocated?, events?: [Event], hasMore?,
 }
 
@@ -525,6 +541,14 @@ QueueOptions = {
 
 `eventCount` and `expectedSeqInBand` on writes are the counts the writer
 expects the run's log to be at, which the World fences an `inBand` write on.
+An `inBand` write without `expectedSeqInBand` fails with `invalid_argument` and
+writes nothing.
+
+A batch item's `status` is 200, or for an event that was refused the status a
+single write would have failed with. `failure` is then that write's error,
+`message` its message, and `error` its `sdkCode`, or its `code` when it has
+none.
+
 `allocated` is the slots a write took, which the writer advances its fence
 by; when it is absent the writer infers it.
 

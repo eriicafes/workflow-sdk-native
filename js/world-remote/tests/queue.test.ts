@@ -39,7 +39,7 @@ test("forwards reserved attributes", async () => {
 			if (method === "events.create") {
 				return { event: { runId: "wrun_01", eventId: "evnt_01", eventType: "run_created", data: null }, allocated: 1 };
 			}
-			return { runId: "wrun_01", attributes: {} };
+			return { attributes: { $parentRunId: "wrun_00" } };
 		},
 		{ features: { setAttributes: true } },
 	);
@@ -47,9 +47,11 @@ test("forwards reserved attributes", async () => {
 		eventType: "run_created",
 		eventData: { workflowName: "wf", input: new Uint8Array(), attributes: { $retention: "0" }, allowReservedAttributes: true },
 	} as never);
-	await world.runs.experimentalSetAttributes?.("wrun_01", [{ key: "$parentRunId", value: "wrun_00" }] as never, { allowReservedAttributes: true });
+	const set = await world.runs.experimentalSetAttributes?.("wrun_01", [{ key: "$parentRunId", value: "wrun_00" }] as never, { allowReservedAttributes: true });
 
 	expect(eventData(calls[0])).toMatchObject({ allowReservedAttributes: true, attributes: { $retention: "0" } });
+	expect(set).toEqual({ attributes: { $parentRunId: "wrun_00" } });
+	expect(calls.map((call) => call.method)).toEqual(["events.create", "runs.setAttributes"]);
 	expect(calls.find((call) => call.method === "runs.setAttributes")?.input).toMatchObject({ allowReservedAttributes: true });
 });
 

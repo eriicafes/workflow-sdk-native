@@ -338,6 +338,7 @@ fn read_failed(error: WorldError) -> Failure {
         .iter()
         .copied()
         .filter(|known| *known == rpc_sentinel(&error.sentinel))
+        .map(|known| (known, None))
         .collect();
     Failure {
         error: Box::new(WorldError {

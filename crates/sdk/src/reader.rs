@@ -62,6 +62,20 @@ pub(crate) async fn get_chunks(
     }
 }
 
+/// The `streams.getChunks` cursor of World Remote that goes on at a chunk's
+/// index.
+pub(crate) fn index_cursor(index: i64) -> String {
+    format!("{INDEX_CURSOR}{index}")
+}
+
+/// The chunk index an [`index_cursor`] goes on at, `None` for a World's own
+/// cursor.
+pub(crate) fn index_of_cursor(cursor: &str) -> Option<i64> {
+    cursor.strip_prefix(INDEX_CURSOR)?.parse().ok()
+}
+
+const INDEX_CURSOR: &str = "index:";
+
 /// Reads a stream's chunks a page at a time, from a start index, with the
 /// World's cursor once it gives one: what every stream read shares.
 pub(crate) struct Pager {

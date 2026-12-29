@@ -90,6 +90,8 @@ export class RemoteStreamWriteSession {
 	private reopening = false;
 	private reopens = 0;
 	private done = false;
+	/** Set once the writer is released, after which it writes through RPC. */
+	private released = false;
 	private dedupes = false;
 	/** Why the writer can't go on: after a failed write it can't tell its position. */
 	private failed?: { error: unknown };
@@ -134,7 +136,8 @@ export class RemoteStreamWriteSession {
 				socket = opening;
 				opening.binaryType = "arraybuffer";
 				const open = () => {
-					if (settled) {
+					if (settled || this.released) {
+						settle(undefined);
 						opening.close();
 						return;
 					}
@@ -223,7 +226,7 @@ export class RemoteStreamWriteSession {
 		const expired = this.draining === "auth_expiry" ? this.authorization : undefined;
 		this.giveUp();
 		this.draining = undefined;
-		if (this.done || this.reopens >= MAX_REOPENS) return false;
+		if (this.done || this.released || this.reopens >= MAX_REOPENS) return false;
 		if (expired !== undefined && expired === new Headers(this.client.headers).get("authorization")) return false;
 		this.reopens++;
 		this.reopening = true;
@@ -391,8 +394,10 @@ export class RemoteStreamWriteSession {
 		this.done = true;
 	}
 
+	/** Gives up the socket of an idle writer, whose later writes and close go through RPC. */
 	async release(): Promise<void> {
-		this.dispose();
+		this.released = true;
+		this.giveUp();
 	}
 
 	dispose(): void {

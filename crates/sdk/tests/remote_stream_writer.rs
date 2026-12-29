@@ -35,6 +35,10 @@ async fn a_lost_write_is_stored_once() {
         writer.write(chunks(&["d"])).await.unwrap();
         writer.release().await.unwrap();
         assert_eq!(server.stored().await, "abcd", "sockets: {sockets}");
+        writer.write(chunks(&["e"])).await.unwrap();
+        writer.dispose().await.unwrap();
+        assert_eq!(server.stored().await, "abcde", "sockets: {sockets}");
+        assert!(writer.write(chunks(&["f"])).await.is_err());
         // The answers were lost, and not only spared.
         assert!(server.drop.load(Ordering::SeqCst) <= 0);
         assert!(server.world.writes.load(Ordering::SeqCst) > 3);
@@ -227,6 +231,10 @@ impl StreamWriteSession for Session {
     }
 
     fn release(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn dispose(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
         Box::pin(std::future::ready(Ok(())))
     }
 

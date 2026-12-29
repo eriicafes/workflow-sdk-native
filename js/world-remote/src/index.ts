@@ -179,7 +179,7 @@ export class RemoteWorld implements World {
 		const { features, specVersion } = spec;
 		this._spec = spec;
 		this.specVersion = specVersion;
-		this.capabilities = parseWorldCapabilities(spec.capabilities) ?? {};
+		this.capabilities = carriedCapabilities(spec.capabilities);
 		const authorize = options.authorizeDelivery ?? bearerAuthorizer(undefined);
 		this.createQueueHandler = (prefix, handler) => queueHandler(prefix, handler, authorize);
 		const { deploymentId } = options;
@@ -197,7 +197,7 @@ export class RemoteWorld implements World {
 		}) as NonNullable<World["getEncryptionKeyForRun"]>;
 		this.runs = RemoteWorld.createRuns(client, features);
 		this.steps = RemoteWorld.createSteps(client);
-		this.events = RemoteWorld.createEvents(client, features);
+		this.events = RemoteWorld.createEvents(client, features, this.capabilities);
 		this.hooks = RemoteWorld.createHooks(client);
 		this.queue = (queueName, message, opts) => client.call<{ messageId: MessageId | null }>("queue.queue", { queueName, ...queueItem(message, opts) });
 		this.queueBatch = RemoteWorld.createQueueBatch(client);
@@ -273,9 +273,8 @@ export class RemoteWorld implements World {
 			...(features.setAttributes
 				? {
 						experimentalSetAttributes: async (runId, changes, options) => {
-							await client.call<RPC.Empty>("runs.setAttributes", { runId, changes, ...(options?.allowReservedAttributes ? { allowReservedAttributes: true } : {}) });
-							const run = await client.call<Pick<RPC.Run, "attributes">>("runs.get", { runId, resolveData: "none" });
-							return { attributes: run.attributes };
+							const result = await client.call<Pick<RPC.Run, "attributes">>("runs.setAttributes", { runId, changes, ...(options?.allowReservedAttributes ? { allowReservedAttributes: true } : {}) });
+							return { attributes: result.attributes ?? {} };
 						},
 					}
 				: {}),
@@ -305,7 +304,31 @@ export class RemoteWorld implements World {
 		};
 	}
 
-	private static createEvents(client: RPCClient, features: RPC.Features): World["events"] {
+	private static createEvents(client: RPCClient, features: RPC.Features, capabilities: NonNullable<World["capabilities"]>): World["events"] {
+		const createBatch: NonNullable<World["events"]["createBatch"]> = async (runId, events, options) => {
+			const result = await client.call<RPC.EventBatchResult>("events.createBatch", {
+				runId,
+				events: events.map(({ event, occurredAt, consumedThrough }) => ({
+					eventType: event.eventType,
+					correlationId: event.correlationId ?? "",
+					data: jsonEncoded(event.eventData),
+					...(event.specVersion !== undefined ? { specVersion: event.specVersion } : {}),
+					...(occurredAt ? { occurredAt } : {}),
+					...(options?.inBand && consumedThrough !== undefined ? { consumedThrough } : {}),
+				})),
+				...(options?.inBand ? { inBand: true, expectedSeqInBand: options.expectedSeqInBand } : {}),
+				...(options?.eventCount !== undefined ? { eventCount: options.eventCount } : {}),
+			});
+			return {
+				results: (result.results ?? []).map((item) =>
+					item.status === 200 && item.event
+						? { status: 200 as const, event: withEventData(item.event), run: item.run && toRun(item.run), step: item.step && toStep(item.step), ...(item.wait ? { wait: toWait(item.wait) } : {}) }
+						: { status: item.status, error: item.error ?? "internal", message: item.message ?? "" },
+				),
+				...(result.allocated !== undefined ? { allocated: result.allocated } : {}),
+				...(result.events ? { events: result.events.map(withEventData), hasMore: result.hasMore ?? false } : {}),
+			} as EventBatchResult;
+		};
 		return {
 			// The SDK's runtime polls the run's log without a feed.
 			...(features.eventsFeed
@@ -342,6 +365,11 @@ export class RemoteWorld implements World {
 						},
 					) as Promise<EventResult<"run_created">>;
 				}
+				if (options?.requireHookResumeDedup && !capabilities.hookResumeDedup) {
+					// Nothing was written, so the SDK resumes the hook without
+					// requiring it.
+					return Promise.reject(new RemoteWorldError("invalid_argument", "world-remote: the World does not declare hookResumeDedup, which this hook resume requires", 400));
+				}
 				return client
 					.call<RPC.EventResult>("events.create", {
 						runId,
@@ -362,30 +390,8 @@ export class RemoteWorld implements World {
 						throw startHook ? startHookConflict(error, startHook.token) : error;
 					});
 			},
-			createBatch: async (runId, events, options) => {
-				const result = await client.call<RPC.EventBatchResult>("events.createBatch", {
-					runId,
-					events: events.map(({ event, occurredAt, consumedThrough }) => ({
-						eventType: event.eventType,
-						correlationId: event.correlationId ?? "",
-						data: jsonEncoded(event.eventData),
-						...(event.specVersion !== undefined ? { specVersion: event.specVersion } : {}),
-						...(occurredAt ? { occurredAt } : {}),
-						...(options?.inBand && consumedThrough !== undefined ? { consumedThrough } : {}),
-					})),
-					...(options?.inBand ? { inBand: true, expectedSeqInBand: options.expectedSeqInBand } : {}),
-					...(options?.eventCount !== undefined ? { eventCount: options.eventCount } : {}),
-				});
-				return {
-					results: (result.results ?? []).map((item) =>
-						item.status === 200 && item.event
-							? { status: 200 as const, event: withEventData(item.event), run: item.run && toRun(item.run), step: item.step && toStep(item.step), ...(item.wait ? { wait: toWait(item.wait) } : {}) }
-							: { status: item.status, error: item.error ?? "internal", message: item.message ?? "" },
-					),
-					...(result.allocated !== undefined ? { allocated: result.allocated } : {}),
-					...(result.events ? { events: result.events.map(withEventData), hasMore: result.hasMore ?? false } : {}),
-				} as EventBatchResult;
-			},
+			// Without it, the SDK writes each event on its own.
+			...(features.createBatch ? { createBatch } : {}),
 			get: async (runId, eventId, params) => withEventData(await client.call<RPC.Event>("events.get", { runId, eventId, ...params })),
 			list: async (input) => {
 				// The caller's signal aborts the request and is not part of it.
@@ -531,6 +537,13 @@ export class RemoteWorld implements World {
 	}
 }
 
+// carriedCapabilities reads a server's capabilities without the ones this
+// client has no RPC for, which the SDK would otherwise rely on.
+function carriedCapabilities(value: unknown): NonNullable<World["capabilities"]> {
+	const { invoke: _invoke, experimental_queueHold: _queueHold, dynamicWorkflowCode: _code, resolvedHookResume: _resume, ...carried } = parseWorldCapabilities(value) ?? {};
+	return carried;
+}
+
 // normalizeSpec reads a handshake, with missing features off and unknown ones
 // dropped.
 function normalizeSpec(spec: Partial<RPC.Spec> | null): RPC.Spec {
@@ -547,6 +560,7 @@ function normalizeSpec(spec: Partial<RPC.Spec> | null): RPC.Spec {
 			setAttributes: flag("setAttributes"),
 			deleteData: flag("deleteData"),
 			regionalRunIds: flag("regionalRunIds"),
+			createBatch: flag("createBatch"),
 			getMany: flag("getMany"),
 			cancelMany: flag("cancelMany"),
 			eventsFeed: flag("eventsFeed"),

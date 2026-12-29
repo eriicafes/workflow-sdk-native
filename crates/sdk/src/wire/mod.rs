@@ -420,8 +420,9 @@ pub(crate) struct Failure {
     pub(crate) error: Box<WorldError>,
     /// The fields of an error that has some.
     pub(crate) details: Option<Value>,
-    /// The other errors the failure is, by their RPC sentinels.
-    pub(crate) also: Vec<&'static str>,
+    /// The other errors the failure is, by their RPC sentinels, each with
+    /// its fields when it has some.
+    pub(crate) also: Vec<(&'static str, Option<Value>)>,
 }
 
 impl From<WorldError> for Failure {
@@ -449,6 +450,19 @@ struct Kind {
     sentinel: &'static str,
     code: &'static str,
     name: Option<&'static str>,
+    /// The code the Workflow SDK gives the error.
+    sdk_code: Option<&'static str>,
+    /// The HTTP status, when it isn't the code's.
+    status: Option<u16>,
+}
+
+impl Kind {
+    /// Returns the kind with its Workflow SDK code and HTTP status.
+    const fn sdk(mut self, code: &'static str, status: Option<u16>) -> Kind {
+        self.sdk_code = Some(code);
+        self.status = status;
+        self
+    }
 }
 
 const fn kind(sentinel: &'static str, code: &'static str, name: Option<&'static str>) -> Kind {
@@ -456,11 +470,17 @@ const fn kind(sentinel: &'static str, code: &'static str, name: Option<&'static 
         sentinel,
         code,
         name,
+        sdk_code: None,
+        status: None,
     }
 }
 
+const fn lock_refusal(sentinel: &'static str) -> Kind {
+    kind(sentinel, "invalid_argument", None).sdk(sentinel, Some(422))
+}
+
 /// The sentinel table, in its order.
-const KINDS: [Kind; 39] = [
+const KINDS: [Kind; 40] = [
     kind("start_unconfirmed", "internal", None),
     kind("workflow_not_registered", "not_found", None),
     kind(
@@ -471,15 +491,12 @@ const KINDS: [Kind; 39] = [
     kind("step_not_found", "not_found", None),
     kind("event_not_found", "not_found", None),
     kind("hook_not_found", "not_found", Some("HookNotFoundError")),
-    kind("lock-request-mismatch", "invalid_argument", None),
-    kind(
-        "lock-acquired-without-lock-created",
-        "invalid_argument",
-        None,
-    ),
-    kind("lock-not-held", "invalid_argument", None),
-    kind("lock-call-unknown", "invalid_argument", None),
+    lock_refusal("lock-request-mismatch"),
+    lock_refusal("lock-acquired-without-lock-created"),
+    lock_refusal("lock-not-held"),
+    lock_refusal("lock-call-unknown"),
     kind("event_invalid", "invalid_argument", None),
+    kind("wait_completion_out_of_band", "conflict", None).sdk("wait-completion-in-band-only", None),
     kind("entity_conflict", "conflict", Some("EntityConflictError")),
     kind(
         "run_not_supported",
@@ -497,13 +514,16 @@ const KINDS: [Kind; 39] = [
         "conflict",
         Some("EntityConflictError"),
     ),
-    kind("run_expired", "conflict", Some("RunExpiredError")),
+    kind("run_expired", "conflict", Some("RunExpiredError")).sdk("run-expired", Some(410)),
     kind("step_not_startable", "conflict", None),
     kind("stream_closed", "conflict", None),
-    kind("stream_expired", "not_found", Some("StreamExpiredError")),
+    kind("stream_expired", "not_found", Some("StreamExpiredError"))
+        .sdk("stream-expired", Some(410)),
     kind("hook_conflict", "conflict", Some("HookConflictError")),
-    kind("start_hook_rejected", "invalid_argument", None),
-    kind("start_hook_disabled", "invalid_argument", None),
+    kind("start_hook_rejected", "invalid_argument", None)
+        .sdk("START_HOOK_ADMISSION_REJECTED", None),
+    kind("start_hook_disabled", "invalid_argument", None)
+        .sdk("START_HOOK_ADMISSION_DISABLED", None),
     kind("hook_not_active", "conflict", None),
     kind(
         "hook_force_claimed",
@@ -514,7 +534,8 @@ const KINDS: [Kind; 39] = [
         "in_band_superseded",
         "conflict",
         Some("InBandSupersededError"),
-    ),
+    )
+    .sdk("in-band-superseded", Some(412)),
     kind("run_cancelled", "conflict", None),
     kind("resume_not_queued", "internal", None),
     kind("webhook_request_too_large", "invalid_argument", None),
@@ -522,8 +543,8 @@ const KINDS: [Kind; 39] = [
     kind("deployment_mismatch", "internal", None),
     kind("corrupted_event_log", "internal", None),
     kind("delete_data_invalid", "invalid_argument", None),
-    kind("usage_unavailable", "unimplemented", None),
-    kind("usage_read_failed", "internal", None),
+    kind("usage_unavailable", "unimplemented", None).sdk("USAGE_UNAVAILABLE", None),
+    kind("usage_read_failed", "internal", None).sdk("USAGE_READ_FAILED", None),
     kind("unsupported", "unimplemented", None),
     kind("throttled", "resource_exhausted", Some("ThrottleError")),
     kind("cancelled", "cancelled", None),
@@ -531,7 +552,11 @@ const KINDS: [Kind; 39] = [
 ];
 
 /// The Rust sentinels whose RPC names differ, as `(rust, rpc)`.
-const RENAMED: [(&str, &str); 4] = [
+const RENAMED: [(&str, &str); 5] = [
+    (
+        "wait-completion-in-band-only",
+        "wait_completion_out_of_band",
+    ),
     ("START_HOOK_ADMISSION_REJECTED", "start_hook_rejected"),
     ("START_HOOK_ADMISSION_DISABLED", "start_hook_disabled"),
     ("DEPLOYMENT_MISMATCH", "deployment_mismatch"),
@@ -556,34 +581,52 @@ fn rust_sentinel(sentinel: &str) -> &str {
 
 /// Returns a failure as the RPC's error. The failure's sentinel and the
 /// ones in `also` are put in the table's order, the first named in
-/// `sentinel` and the rest in `also`.
+/// `sentinel` and the rest in `also`. A sentinel the table lacks is a code
+/// of the Workflow SDK's, sent as `sdkCode` alone.
 pub(crate) fn rpc_error(failure: &Failure) -> Value {
     let error = &failure.error;
-    let mut sentinels: Vec<&str> = Vec::new();
-    if !error.sentinel.is_empty() {
-        sentinels.push(rpc_sentinel(&error.sentinel));
+    let mut sentinels: Vec<(&str, Option<Value>)> = Vec::new();
+    let mut sdk_code = None;
+    if let Some(kind) = kind_of(error) {
+        sentinels.push((kind.sentinel, failure.details.clone()));
+    } else if !error.sentinel.is_empty() {
+        sdk_code = Some(error.sentinel.as_str());
     }
-    sentinels.extend(failure.also.iter().copied());
+    sentinels.extend(failure.also.iter().cloned());
     let position = |sentinel: &str| {
         KINDS
             .iter()
             .position(|kind| kind.sentinel == sentinel)
             .unwrap_or(KINDS.len())
     };
-    sentinels.sort_by_key(|sentinel| position(sentinel));
-    sentinels.dedup();
-    let first = sentinels.first().copied();
-    let code = first
-        .and_then(|sentinel| KINDS.iter().find(|kind| kind.sentinel == sentinel))
-        .map_or(code_name(error.code), |kind| kind.code);
+    sentinels.sort_by_key(|(sentinel, _)| position(sentinel));
+    sentinels.dedup_by_key(|(sentinel, _)| *sentinel);
+    let first = sentinels
+        .first()
+        .and_then(|(sentinel, _)| KINDS.iter().find(|kind| kind.sentinel == *sentinel));
+    let code = first.map_or(code_name(error.code), |kind| kind.code);
+    let sdk_code = first.and_then(|kind| kind.sdk_code).or(sdk_code);
     let mut value = map(vec![
         ("code", Value::Text(code.to_owned())),
         ("message", Value::Text(error.message.clone())),
     ]);
-    if let Some(sentinel) = first {
-        set(&mut value, "sentinel", Value::Text(sentinel.to_owned()));
+    if let Some(kind) = first {
+        set(
+            &mut value,
+            "sentinel",
+            Value::Text(kind.sentinel.to_owned()),
+        );
     }
-    let mut details = failure.details.clone();
+    if let Some(sdk_code) = sdk_code {
+        set(&mut value, "sdkCode", Value::Text(sdk_code.to_owned()));
+    }
+    if let Some(status) = first.and_then(|kind| kind.status) {
+        set(&mut value, "status", int(i64::from(status)));
+    }
+    let mut details = match sentinels.first() {
+        Some((_, details)) => details.clone(),
+        None => failure.details.clone(),
+    };
     // A lock claim's refusal says when, and what wakes the call.
     let mut detail = |key: &str, item: Value| {
         let details = details.get_or_insert_with(|| map(Vec::new()));
@@ -644,7 +687,13 @@ pub(crate) fn rpc_error(failure: &Failure) -> Value {
     if sentinels.len() > 1 {
         let also = sentinels[1..]
             .iter()
-            .map(|sentinel| map(vec![("sentinel", Value::Text((*sentinel).to_owned()))]))
+            .map(|(sentinel, details)| {
+                let mut kind = map(vec![("sentinel", Value::Text((*sentinel).to_owned()))]);
+                if let Some(details) = details {
+                    set(&mut kind, "details", details.clone());
+                }
+                kind
+            })
             .collect();
         set(&mut value, "also", Value::Array(also));
     }
@@ -674,6 +723,9 @@ pub(crate) fn world_error_from(value: &Value) -> WorldError {
         && let Some(other) = also.iter().find(|other| reported(other))
     {
         sentinel = (*other).to_owned();
+    }
+    if sentinel.is_empty() {
+        sentinel = text(value, "sdkCode").unwrap_or_default().to_owned();
     }
     let name = text(value, "name").map(str::to_owned).or_else(|| {
         KINDS
@@ -717,8 +769,19 @@ pub(crate) fn world_error_from(value: &Value) -> WorldError {
             .unwrap_or_default(),
         seq: detail("seq").and_then(|seq| from_wire(seq.clone()).ok()),
         seq_in_band: detail("seqInBand").and_then(|seq| from_wire(seq.clone()).ok()),
-        status: None,
+        status: integer(value, "status").and_then(|status| u16::try_from(status).ok()),
     }
+}
+
+/// The table's entry for a World error, by its sentinel, or by its name when
+/// it has no sentinel.
+fn kind_of(error: &WorldError) -> Option<&'static Kind> {
+    if error.sentinel.is_empty() {
+        let name = error.name.as_deref()?;
+        return KINDS.iter().find(|kind| kind.name == Some(name));
+    }
+    let sentinel = rpc_sentinel(&error.sentinel);
+    KINDS.iter().find(|kind| kind.sentinel == sentinel)
 }
 
 /// Reports whether a World error refuses a hook for a token another run
@@ -738,8 +801,8 @@ fn reported(sentinel: &str) -> bool {
 
 /// The HTTP status a client reports a World error with.
 pub(crate) fn status(error: &WorldError) -> u16 {
-    if error.sentinel == "in_band_superseded" {
-        return 412;
+    if let Some(status) = kind_of(error).and_then(|kind| kind.status) {
+        return status;
     }
     match error.code {
         WorldErrorCode::NotFound => 404,

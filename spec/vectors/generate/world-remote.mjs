@@ -187,8 +187,8 @@ const ERRORS = [
   {
     file: 'error-in-band-superseded',
     name: 'an in-band write behind the log carries its counts and status 412',
-    error: { code: 'conflict', message: 'workflow: in-band write superseded', sentinel: 'in_band_superseded', details: { seq: 7, seqInBand: 4 } },
-    expect: { name: 'InBandSupersededError', code: 'conflict', status: 412, fields: { seq: 7, seqInBand: 4 } },
+    error: { code: 'conflict', message: 'workflow: in-band write superseded', sentinel: 'in_band_superseded', sdkCode: 'in-band-superseded', status: 412, details: { seq: 7, seqInBand: 4 } },
+    expect: { name: 'InBandSupersededError', code: 'in-band-superseded', status: 412, fields: { seq: 7, seqInBand: 4 } },
   },
   {
     file: 'error-throttled',
@@ -203,14 +203,28 @@ const ERRORS = [
       code: 'conflict',
       message: 'workflow: run expired',
       sentinel: 'run_expired',
+      sdkCode: 'run-expired',
+      status: 410,
       details: { runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX', runStatus: 'completed', expiredAt: time('2025-03-27T10:15:05Z') },
     },
-    expect: { name: 'RunExpiredError', code: 'conflict', status: 409, fields: { runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX', runStatus: 'completed', expiredAt: '2025-03-27T10:15:05.000Z' } },
+    expect: { name: 'RunExpiredError', code: 'run-expired', status: 410, fields: { runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX', runStatus: 'completed', expiredAt: '2025-03-27T10:15:05.000Z' } },
+  },
+  {
+    file: 'error-wait-completion-in-band-only',
+    name: 'a wait completed out of band',
+    error: { code: 'conflict', message: 'workflow: a wait is completed in band', sentinel: 'wait_completion_out_of_band', sdkCode: 'wait-completion-in-band-only' },
+    expect: { name: 'WorkflowWorldError', code: 'wait-completion-in-band-only', status: 409 },
+  },
+  {
+    file: 'error-lock-not-held',
+    name: 'a lock release refused for good',
+    error: { code: 'invalid_argument', message: 'workflow: the lock is not held', sentinel: 'lock-not-held', sdkCode: 'lock-not-held', status: 422 },
+    expect: { name: 'WorkflowWorldError', code: 'lock-not-held', status: 422 },
   },
   {
     file: 'error-usage-unavailable',
     name: 'usage a World cannot count',
-    error: { code: 'unimplemented', message: 'workflow: run usage is unavailable', sentinel: 'usage_unavailable' },
+    error: { code: 'unimplemented', message: 'workflow: run usage is unavailable', sentinel: 'usage_unavailable', sdkCode: 'USAGE_UNAVAILABLE' },
     expect: { code: 'USAGE_UNAVAILABLE', status: 501 },
   },
   {
@@ -256,14 +270,14 @@ for (const { file, name, error, expect } of ERRORS) {
 {
   const body = Buffer.concat([
     frame({ type: 'chunks', index: 0, numChunks: 1 }, chunkBody(['a'])),
-    frame({ type: 'error', error: { code: 'not_found', message: 'workflow: stream expired', sentinel: 'stream_expired' } }),
+    frame({ type: 'error', error: { code: 'not_found', message: 'workflow: stream expired', sentinel: 'stream_expired', sdkCode: 'stream-expired', status: 410 } }),
   ]);
   vector('stream-read-error', {
     name: 'an error frame ends the read with the RPC error',
     kind: 'remoteStreamRead',
     startIndex: 0,
     reads: [body.toString('hex')],
-    expect: { chunks: [{ index: 0, data: 'a' }], end: 'error', error: { code: 'not_found', sentinel: 'stream_expired' } },
+    expect: { chunks: [{ index: 0, data: 'a' }], end: 'error', error: { code: 'not_found', sentinel: 'stream_expired', sdkCode: 'stream-expired' } },
   });
 }
 {

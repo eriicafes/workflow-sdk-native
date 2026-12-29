@@ -63,7 +63,7 @@ test("raises a throttled RPC failure as the SDK's ThrottleError", async () => {
 test("reports World failures as the SDK's error classes with their fields", async () => {
 	const failures: Record<string, Record<string, unknown>> = {
 		wrun_claimed: { code: "conflict", message: "taken", sentinel: "hook_force_claimed", details: { token: "tok", runId: "wrun_new", hookId: "hook_new" } },
-		wrun_fenced: { code: "conflict", message: "stale", sentinel: "in_band_superseded", details: { seq: 9, seqInBand: 4 } },
+		wrun_fenced: { code: "conflict", message: "stale", sentinel: "in_band_superseded", sdkCode: "in-band-superseded", status: 412, details: { seq: 9, seqInBand: 4 } },
 		wrun_conflict: { code: "conflict", message: "held", sentinel: "hook_conflict", conflictingRunId: "wrun_owner", details: { token: "tok", runId: "wrun_owner", start: false } },
 		wrun_step: { code: "not_found", message: "no step", sentinel: "step_not_found" },
 		wrun_chain: { code: "conflict", message: "chain", sentinel: "hook_conflict", also: [{ sentinel: "entity_conflict" }] },
@@ -97,12 +97,17 @@ test("reads the lock fields of a lock write's answer and refusal", async () => {
 });
 
 test("reports a lock write refused for good by its Workflow SDK code", async () => {
-	const { world } = await fakeWorld(() => rpcFailure({ code: "invalid_argument", message: "not held", sentinel: "lock-not-held", details: { code: "lock-not-held", message: "not held" } }));
+	const { world } = await fakeWorld(() => rpcFailure({ code: "invalid_argument", message: "not held", sentinel: "lock-not-held", sdkCode: "lock-not-held", status: 422, details: { code: "lock-not-held", message: "not held" } }));
 	const release = world.events.create("wrun_01", { eventType: "lock_released", correlationId: "lock_01", eventData: { fencingToken: 7 } } as never);
-	await expect(release).rejects.toMatchObject({ name: "WorkflowWorldError", code: "lock-not-held", sentinel: "lock-not-held" });
+	await expect(release).rejects.toMatchObject({ name: "WorkflowWorldError", code: "lock-not-held", sentinel: "lock-not-held", status: 422 });
 });
 
 test("reports a transport failure with its status", async () => {
 	const { world } = await fakeWorld(() => new Response("unauthorized", { status: 401 }));
 	await expect(world.runs.get("wrun_01")).rejects.toMatchObject({ name: "WorkflowWorldError", code: "http_error", status: 401, message: "world-remote: RPC request failed with 401" });
+});
+
+test("reports the Workflow SDK's code and status of a failure", async () => {
+	const { world } = await fakeWorld(() => rpcFailure({ code: "conflict", message: "in band only", sentinel: "wait_completion_out_of_band", sdkCode: "wait-completion-in-band-only" }));
+	await expect(world.runs.get("wrun_01")).rejects.toMatchObject({ name: "WorkflowWorldError", code: "wait-completion-in-band-only", status: 409 });
 });

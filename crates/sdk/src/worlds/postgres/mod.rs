@@ -749,6 +749,7 @@ impl PostgresWorld {
             set_attributes: true,
             delete_data: true,
             analytics: true,
+            create_batch: true,
             ..Features::default()
         }
     }

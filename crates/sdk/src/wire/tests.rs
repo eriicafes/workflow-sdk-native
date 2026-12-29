@@ -108,9 +108,29 @@ fn error_vectors() {
         match expect["code"].as_str().unwrap() {
             "USAGE_READ_FAILED" => assert_eq!(error.sentinel, "usage_read_failed", "{name}"),
             "USAGE_UNAVAILABLE" => assert_eq!(error.sentinel, "usage_unavailable", "{name}"),
-            code => assert_eq!(super::code_name(error.code), code, "{name}"),
+            _ => {
+                let code = vector["error"]["code"].as_str().unwrap();
+                assert_eq!(super::code_name(error.code), code, "{name}");
+            }
         }
-        if let Some(expected) = expect["name"].as_str() {
+        // The error encodes again with the same code and status, unless it
+        // had several names, of which a client's error keeps one.
+        if vector["error"].get("also").is_none() {
+            let sent = super::rpc_error(&error.clone().into());
+            for (key, value) in [
+                ("sdkCode", super::text(&sent, "sdkCode").map(Json::from)),
+                (
+                    "status",
+                    super::integer(&sent, "status").map(|n| Json::from(n as u64)),
+                ),
+            ] {
+                assert_eq!(value.as_ref(), vector["error"].get(key), "{name} {key}");
+            }
+        }
+        if let Some(expected) = expect["name"]
+            .as_str()
+            .filter(|n| *n != "WorkflowWorldError")
+        {
             assert_eq!(error.name.as_deref(), Some(expected), "{name}");
         }
         let fields = &expect["fields"];
@@ -128,7 +148,7 @@ fn error_vectors() {
         }
         count += 1;
     }
-    assert_eq!(count, 9);
+    assert_eq!(count, 11);
 }
 
 #[test]
@@ -372,13 +392,36 @@ fn errors_name_their_sentinels_in_table_order() {
     let failure = super::Failure {
         error: Box::new(error),
         details: None,
-        also: vec!["deadline_exceeded"],
+        also: vec![("deadline_exceeded", None)],
     };
     let value = super::rpc_error(&failure);
     assert_eq!(super::text(&value, "sentinel"), Some("usage_read_failed"));
     assert_eq!(super::text(&value, "code"), Some("internal"));
     let read = super::world_error_from(&value);
     assert_eq!(read.sentinel, "usage_read_failed");
+}
+
+#[test]
+fn errors_outside_the_table_travel_as_the_sdks_code() {
+    let mut error = crate::worlds::world_error(WorldErrorCode::Conflict, "refused");
+    error.sentinel = "batch-earlier-position-failed".into();
+    let value = super::rpc_error(&error.into());
+    assert_eq!(super::text(&value, "sentinel"), None);
+    assert_eq!(
+        super::text(&value, "sdkCode"),
+        Some("batch-earlier-position-failed")
+    );
+    let read = super::world_error_from(&value);
+    assert_eq!(read.sentinel, "batch-earlier-position-failed");
+}
+
+#[test]
+fn an_error_named_without_a_sentinel_takes_its_names() {
+    let mut error = crate::worlds::world_error(WorldErrorCode::Internal, "too long");
+    error.name = Some("AttributeValidationError".into());
+    let value = super::rpc_error(&error.into());
+    assert_eq!(super::text(&value, "sentinel"), Some("attribute_invalid"));
+    assert_eq!(super::text(&value, "code"), Some("invalid_argument"));
 }
 
 #[test]

@@ -574,7 +574,6 @@ impl StreamWriteSession for SocketSession {
             if self.done {
                 return Ok(());
             }
-            self.done = true;
             self.stop_dial().await;
             self.give_up(CloseCode::Normal, "released").await;
             self.options.fallback.release().await
@@ -660,7 +659,7 @@ fn refusal(status: u16, message: String) -> WorldError {
 }
 
 fn writer_done() -> WorldError {
-    world_error(WorldErrorCode::Internal, "stream writer is released")
+    world_error(WorldErrorCode::Internal, "stream writer is done")
 }
 
 /// Reads a 429's `retryAfter`, a `Retry-After` header's value: seconds, or
