@@ -167,7 +167,7 @@ pub struct Event {
 // records it for hosts that write the same bytes.
 #[cfg_attr(feature = "schema", schemars(extend("x-flatten" = "")))]
 #[serde(rename_all = "camelCase")]
-pub struct NewEvent {
+pub struct CreateEventRequest {
     /// The event's type and data. The data reads from `data`, or from
     /// `eventData` as the Workflow SDK's World names it.
     #[serde(flatten)]
@@ -866,7 +866,9 @@ mod read {
     use serde::de::{self, DeserializeSeed, IntoDeserializer, MapAccess, Visitor};
     use serde::{Deserialize, Deserializer, forward_to_deserialize_any};
 
-    use super::{Event, EventKind, EventType, NewEvent, StepResultData, StepTelemetry, millis};
+    use super::{
+        CreateEventRequest, Event, EventKind, EventType, StepResultData, StepTelemetry, millis,
+    };
     use crate::ids::{CorrelationId, EventId, RunId};
     use crate::payload::Payload;
     use crate::tagged::{Buffered, FIRST, Ordered};
@@ -897,7 +899,7 @@ mod read {
     }
 
     #[derive(Deserialize)]
-    #[serde(remote = "NewEvent", rename_all = "camelCase")]
+    #[serde(remote = "CreateEventRequest", rename_all = "camelCase")]
     struct NewEventFields {
         kind: EventKind,
         #[serde(default)]
@@ -909,7 +911,7 @@ mod read {
         spec_version: u32,
     }
 
-    impl<'de> Deserialize<'de> for NewEvent {
+    impl<'de> Deserialize<'de> for CreateEventRequest {
         fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
             NewEventFields::deserialize(WithKind(deserializer))
         }

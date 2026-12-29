@@ -49,7 +49,7 @@ func newMemoryStore(tb testing.TB, opts ...core.Option) *memoryStore {
 
 // create decides one events.create in a call session, committing what it
 // asks to commit, and returns its answer.
-func (s *memoryStore) create(event protocol.NewEvent, options *protocol.EventsCreateOptions) protocol.CallNextDone {
+func (s *memoryStore) create(event protocol.CreateEventRequest, options *protocol.EventsCreateOptions) protocol.CallNextDone {
 	s.tb.Helper()
 	ctx := context.Background()
 	version, err := s.instance.ProtocolVersion(ctx)
@@ -158,12 +158,12 @@ func (s *memoryStore) commit(commit protocol.StoreCommit) {
 
 // startRun creates and starts the run, and returns its in-band count.
 func (s *memoryStore) startRun() uint64 {
-	s.create(protocol.NewEvent{
+	s.create(protocol.CreateEventRequest{
 		EventType: "run_created", SpecVersion: 9,
 		Data: rawData(s.tb, protocol.RunCreatedData{WorkflowName: "order", DeploymentID: "dpl_1", Input: protocol.Payload("devl[1]")}),
 	}, nil)
 	expected := uint64(1)
-	s.create(protocol.NewEvent{EventType: "run_started", SpecVersion: 9}, s.inBand(expected))
+	s.create(protocol.CreateEventRequest{EventType: "run_started", SpecVersion: 9}, s.inBand(expected))
 	return expected + 1
 }
 
@@ -175,12 +175,12 @@ func (s *memoryStore) inBand(expected uint64) *protocol.EventsCreateOptions {
 // step runs one inline step in-band: its first step_started, with its
 // input, and its step_completed. It returns the next in-band count.
 func (s *memoryStore) step(expected uint64, id string, payload protocol.Payload) uint64 {
-	s.create(protocol.NewEvent{
+	s.create(protocol.CreateEventRequest{
 		EventType: "step_started", SpecVersion: 9, CorrelationID: id, OccurredAt: &s.now,
 		Data: rawData(s.tb, protocol.StepStartedData{StepName: "add", Input: payload, Inline: true, WorkflowName: "order", Attempt: 1}),
 	}, s.inBand(expected))
 	expected++
-	s.create(protocol.NewEvent{
+	s.create(protocol.CreateEventRequest{
 		EventType: "step_completed", SpecVersion: 9, CorrelationID: id, OccurredAt: &s.now,
 		Data: rawData(s.tb, protocol.StepResultData{StepName: "add", Result: payload, Attempt: 1}),
 	}, s.inBand(expected))

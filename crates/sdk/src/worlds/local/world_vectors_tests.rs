@@ -48,7 +48,8 @@ fn world_local_vectors() {
 #[test]
 fn stream_chunks_number_from_one() {
     use workflow_sdk_rs_protocol::client::{
-        ClientCall, ClientResult, RunRef, StreamInfo, StreamRef, StreamsGetChunksInput,
+        ClientCall, ClientResult, StreamInfoResponse, StreamsCloseInput, StreamsGetChunksInput,
+        StreamsGetInfoInput, StreamsListInput,
     };
     use workflow_sdk_rs_protocol::ids::RunId;
 
@@ -64,12 +65,12 @@ fn stream_chunks_number_from_one() {
         });
         world.call(Timestamp(0), call).unwrap();
     }
-    let stream = StreamRef {
+    let stream = StreamsCloseInput {
         run_id: run_id.clone(),
         name: name.clone(),
     };
     world
-        .client_call(Timestamp(0), ClientCall::StreamsClose(stream.clone()))
+        .client_call(Timestamp(0), ClientCall::StreamsClose(stream))
         .unwrap();
     let db = rusqlite::Connection::open(data_dir.join(DATABASE_FILE_NAME)).unwrap();
     let rows: Vec<(i64, Option<Vec<u8>>, bool)> = db
@@ -134,16 +135,25 @@ fn stream_chunks_number_from_one() {
     assert_eq!(tail.data[0].data.as_bytes(), b"c");
     assert_eq!(
         world
-            .client_call(Timestamp(0), ClientCall::StreamsGetInfo(stream))
+            .client_call(
+                Timestamp(0),
+                ClientCall::StreamsGetInfo(StreamsGetInfoInput {
+                    run_id: run_id.clone(),
+                    name: name.clone()
+                })
+            )
             .unwrap(),
-        ClientResult::StreamInfo(StreamInfo {
+        ClientResult::StreamInfo(StreamInfoResponse {
             tail_index: 2,
             done: true,
         })
     );
     assert_eq!(
         world
-            .client_call(Timestamp(0), ClientCall::StreamsList(RunRef { run_id }))
+            .client_call(
+                Timestamp(0),
+                ClientCall::StreamsList(StreamsListInput { run_id })
+            )
             .unwrap(),
         ClientResult::StreamNames(vec![name])
     );

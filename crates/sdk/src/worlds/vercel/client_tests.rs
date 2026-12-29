@@ -327,7 +327,7 @@ async fn analytics() {
 
 #[tokio::test]
 async fn analytics_are_served_through_the_world_and_its_rpc() {
-    use crate::worlds::{RunRef, World};
+    use crate::worlds::{AnalyticsRunsGetInput, World};
 
     let run = || {
         cbor_response(
@@ -348,7 +348,7 @@ async fn analytics_are_served_through_the_world_and_its_rpc() {
     let analytics = api.world.analytics().expect("the World serves analytics");
     let read = analytics
         .runs()
-        .get(RunRef { run_id: RUN.into() })
+        .get(AnalyticsRunsGetInput { run_id: RUN.into() })
         .await
         .unwrap();
     assert_eq!(read.created_at, NOW);

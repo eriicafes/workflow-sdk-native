@@ -12,7 +12,7 @@ use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 
 use super::fetch::{Method, Request, Response};
 use super::storage::Project;
-use super::{Options, VercelWorld};
+use super::{Config, VercelWorld};
 
 /// What the API answers a request with.
 pub(super) enum Reply {
@@ -47,7 +47,7 @@ impl Api {
                 tokio::spawn(serve(stream, queued.clone(), received.clone()));
             }
         });
-        let world = VercelWorld::new(Options {
+        let world = VercelWorld::new(Config {
             api_url: format!("http://{address}"),
             token: Some("token".into()),
             project: Some(Project {
@@ -55,7 +55,7 @@ impl Api {
                 team_id: "team_1".into(),
                 environment: String::new(),
             }),
-            ..Options::default()
+            ..Config::default()
         });
         Api {
             world,

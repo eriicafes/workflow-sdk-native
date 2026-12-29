@@ -9,12 +9,12 @@ use futures_util::StreamExt;
 use serde::Serialize;
 use workflow_sdk_rs_core::aside::NOTIFY_RETRY_DELAYS;
 use workflow_sdk_rs_core::protocol::client::{
-    DeleteDataOutcome, DeleteDataResult, DeleteDataSummary, DeleteRunDataResult, Pagination,
-    ResolveData, RunsDeleteDataManyInput, SortOrder,
+    DeleteDataOutcome, DeleteDataSummary, DeleteRunDataResult, DeleteRunsDataResult,
+    PaginationOptions, ResolveData, RunsDeleteDataManyInput, SortOrder,
 };
 use workflow_sdk_rs_core::protocol::entities;
 use workflow_sdk_rs_core::protocol::event::{
-    EventKind, JsonValue, NewEvent, RunCancelledData, WaitCompletedData, WaitCreatedData,
+    CreateEventRequest, EventKind, JsonValue, RunCancelledData, WaitCompletedData, WaitCreatedData,
 };
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::queue::{
@@ -31,8 +31,8 @@ use crate::children::COMPLETION_TOKEN_PREFIX;
 use crate::client::world_failure;
 use crate::client::{Client, queue_prefix, queue_prefix_for};
 use crate::worlds::{
-    BULK_CANCEL_MAX_RUN_IDS, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsRequest,
-    BulkCancelWorkflowRunsResult, CancelManySummary, CancelOutcome, World, world_error,
+    BULK_CANCEL_MAX_RUN_IDS, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsResult,
+    CancelOutcome, CancelSummary, RunsCancelManyInput, World, world_error,
 };
 
 /// The execution context key naming the run a child's end notifies.
@@ -78,7 +78,7 @@ pub(crate) async fn cancel_run(
         Some(_) => SPEC_VERSION_LEGACY,
         None => SPEC_VERSION,
     };
-    let event = NewEvent {
+    let event = CreateEventRequest {
         kind: EventKind::RunCancelled(
             reason
                 .filter(|reason| !reason.is_empty())
@@ -371,10 +371,10 @@ pub(crate) async fn wake_up_run(
     loop {
         let input = EventsListInput {
             run_id: run_id.clone(),
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 cursor: cursor.take(),
                 sort_order: Some(SortOrder::Asc),
-                ..Pagination::default()
+                ..PaginationOptions::default()
             },
             resolve_data: ResolveData::None,
         };
@@ -429,7 +429,7 @@ pub(crate) async fn wake_up_run(
     let mut stopped = 0;
     let mut failures = 0;
     for (wait, data) in &pending {
-        let event = NewEvent {
+        let event = CreateEventRequest {
             kind: EventKind::WaitCompleted((!legacy).then_some(WaitCompletedData {
                 resume_at: Some(data.resume_at),
             })),
@@ -490,7 +490,7 @@ pub(crate) async fn cancel_runs(
 ) -> Result<BulkCancelWorkflowRunsResult, Error> {
     check_run_ids("cancel_runs", &run_ids, BULK_CANCEL_MAX_RUN_IDS)?;
     if world.features().cancel_many {
-        let input = BulkCancelWorkflowRunsRequest {
+        let input = RunsCancelManyInput {
             run_ids,
             cancel_reason: reason,
         };
@@ -542,7 +542,7 @@ pub(crate) async fn cancel_runs(
         .collect()
         .await;
     Ok(BulkCancelWorkflowRunsResult {
-        summary: CancelManySummary::of(&results),
+        summary: CancelSummary::of(&results),
         results,
     })
 }
@@ -572,7 +572,7 @@ const DELETE_RUNS_STEP_RETRY_DELAY: Duration = Duration::from_secs(10);
 pub(crate) async fn delete_runs(
     world: &Arc<dyn World>,
     run_ids: Vec<RunId>,
-) -> Result<DeleteDataResult, Error> {
+) -> Result<DeleteRunsDataResult, Error> {
     check_run_ids("delete_runs", &run_ids, DELETE_RUNS_MAX_RUN_IDS)?;
     let in_step = crate::step::get_step_metadata().is_some();
     let mut results = request_deletion(world, &run_ids, in_step).await?;
@@ -609,7 +609,7 @@ pub(crate) async fn delete_runs(
             .into());
         }
     }
-    Ok(DeleteDataResult {
+    Ok(DeleteRunsDataResult {
         summary: DeleteDataSummary::of(&results),
         results,
     })
@@ -787,12 +787,12 @@ mod tests {
 
         fn cancel_many(
             &self,
-            input: BulkCancelWorkflowRunsRequest,
+            input: RunsCancelManyInput,
         ) -> BoxFuture<'_, Result<BulkCancelWorkflowRunsResult, WorldError>> {
             Box::pin(async move {
                 let mut results = Vec::new();
                 for run_id in input.run_ids {
-                    let event = NewEvent {
+                    let event = CreateEventRequest {
                         kind: EventKind::RunCancelled(None),
                         correlation_id: String::new(),
                         occurred_at: None,
@@ -811,7 +811,7 @@ mod tests {
                     results.push(BulkCancelWorkflowRunResult::new(run_id, outcome));
                 }
                 Ok(BulkCancelWorkflowRunsResult {
-                    summary: CancelManySummary::of(&results),
+                    summary: CancelSummary::of(&results),
                     results,
                 })
             })

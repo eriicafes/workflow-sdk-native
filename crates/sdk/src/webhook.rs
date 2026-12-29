@@ -17,7 +17,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use workflow_sdk_rs_core::envelope::{Compression, Encryption};
-use workflow_sdk_rs_core::protocol::client::StreamRef;
+use workflow_sdk_rs_core::protocol::client::StreamsCloseInput;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::world::{StreamsWriteMultiInput, WorldErrorCode};
 
@@ -322,7 +322,7 @@ impl WebhookRequest {
             Err(error) if closed(&error) => return Ok(()),
             Err(error) => return Err(crate::client::world_failure(error)),
         }
-        let close = StreamRef {
+        let close = StreamsCloseInput {
             run_id: run.run_id.clone(),
             name: name.to_owned(),
         };

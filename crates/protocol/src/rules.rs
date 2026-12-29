@@ -19,7 +19,7 @@ use crate::ids::{HookId, RunId, StepId};
 use crate::tagged::tagged;
 use crate::time::Timestamp;
 use crate::world::{
-    EventsCreateBatchInput, EventsCreateInput, LockHandoff, LockTickParams, WorldError, WorldResult,
+    EventsCreateBatchInput, EventsCreateInput, LockHandoff, LocksTickInput, WorldError, WorldResult,
 };
 
 /// Starts a rules machine for one World call.
@@ -55,7 +55,7 @@ pub enum RulesCall {
     /// `locks.tick`: the housekeeping of the tick's lock key, answered with
     /// a `lockTick` result.
     #[serde(rename = "locks.tick")]
-    LocksTick(LockTickParams),
+    LocksTick(LocksTickInput),
     /// `runs.reclaim`: continues the release of an ended run whose end left
     /// records to release (a decision's `reclaimPending`). Answered with
     /// `done`.

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use super::{OrchestratorDelivery, State};
 use crate::delivery::{Action, retry};
-use crate::protocol::client::{EventsListByCorrelationIdInput, Pagination};
+use crate::protocol::client::{EventsListByCorrelationIdInput, PaginationOptions};
 use crate::protocol::event::{Event, EventKind, JsonValue};
 use crate::protocol::ids::EventId;
 use crate::protocol::sandbox::{
@@ -935,10 +935,10 @@ impl OrchestratorDelivery {
         WorldCall::EventsListByCorrelationId(EventsListByCorrelationIdInput {
             run_id: self.message.run_id.clone(),
             correlation_id: id.to_owned(),
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 cursor,
                 sort_order: Some(crate::protocol::client::SortOrder::Asc),
-                ..Pagination::default()
+                ..PaginationOptions::default()
             },
             resolve_data: crate::protocol::client::ResolveData::All,
         })

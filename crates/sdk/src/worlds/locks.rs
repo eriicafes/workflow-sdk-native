@@ -6,5 +6,5 @@ use super::*;
 /// Workflow SDK's `WorldLocks`.
 pub trait WorldLocks: Send + Sync {
     /// Runs a lock tick: hands free slots of the tick's lock queue to its waiting calls, and names the next tick while calls still wait.
-    fn tick(&self, input: LockTickParams) -> BoxFuture<'_, Result<LockTickResult, WorldError>>;
+    fn tick(&self, input: LocksTickInput) -> BoxFuture<'_, Result<LockTickResult, WorldError>>;
 }

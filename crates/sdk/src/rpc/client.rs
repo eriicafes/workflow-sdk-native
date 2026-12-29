@@ -38,7 +38,7 @@ impl Client {
 
     /// Sends `token` as a bearer token with every request, in place of
     /// `WORKFLOW_REMOTE_TOKEN`'s, and requires it of the deliveries
-    /// [`remote::queue`](crate::worlds::remote::queue()) serves. An empty
+    /// [`remote::flow`](crate::worlds::remote::flow()) serves. An empty
     /// token sends none.
     pub fn token(mut self, token: impl Into<String>) -> Self {
         self.token = Some(token.into()).filter(|token| !token.is_empty());

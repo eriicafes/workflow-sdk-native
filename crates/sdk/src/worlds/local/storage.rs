@@ -17,11 +17,12 @@
 //! analytics.
 
 use std::path::PathBuf;
+use std::time::Duration;
 use workflow_sdk_rs_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
 use rusqlite::{Connection, TransactionBehavior};
 use workflow_sdk_rs_protocol::entities::{Hook, Run};
-use workflow_sdk_rs_protocol::event::{Event, EventKind, NewEvent, StepResultData};
+use workflow_sdk_rs_protocol::event::{CreateEventRequest, Event, EventKind, StepResultData};
 use workflow_sdk_rs_protocol::payload::Payload;
 use workflow_sdk_rs_protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
@@ -57,9 +58,9 @@ pub const DATABASE_FILE_NAME: &str = "world.db";
 /// otherwise.
 pub const DEFAULT_MAX_EVENTS: u32 = 25_000;
 
-/// The longest a hook's token is kept past its run, in days, unless
+/// The longest a hook's token is kept past its run, unless
 /// `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS` says otherwise.
-pub const DEFAULT_HOOK_RETENTION_LIMIT_DAYS: f64 = 30.0;
+pub const DEFAULT_HOOK_RETENTION_LIMIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// The spec version new runs get unless `WORKFLOW_SPEC_VERSION` says
 /// otherwise: world-local declares the fence, rate limits and locks.
@@ -93,8 +94,8 @@ pub struct Config {
     pub spec_version: u32,
     /// The most events a run records.
     pub max_events: u32,
-    /// The longest a hook's token is kept past its run, in days.
-    pub hook_retention_limit_days: f64,
+    /// The longest a hook's token is kept past its run.
+    pub hook_retention_limit: Duration,
     /// Declares that the World's executor delivers each message to the
     /// deployment it is addressed to, such as a remote executor that posts
     /// to each deployment's flow route. Runs then replay only on the
@@ -143,7 +144,7 @@ impl Config {
             tag: None,
             spec_version: DEFAULT_SPEC_VERSION,
             max_events: DEFAULT_MAX_EVENTS,
-            hook_retention_limit_days: DEFAULT_HOOK_RETENTION_LIMIT_DAYS,
+            hook_retention_limit: DEFAULT_HOOK_RETENTION_LIMIT,
             deployment_affinity: false,
             recover_active_runs: true,
             analytics: true,
@@ -181,10 +182,10 @@ impl Config {
                 .and_then(|value| value.parse().ok())
                 .filter(|max| *max > 0)
                 .unwrap_or(DEFAULT_MAX_EVENTS),
-            hook_retention_limit_days: var("WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS")
-                .and_then(|value| value.parse().ok())
-                .filter(|days: &f64| days.is_finite() && *days >= 0.0)
-                .unwrap_or(DEFAULT_HOOK_RETENTION_LIMIT_DAYS),
+            hook_retention_limit: var("WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS")
+                .and_then(|value| value.parse::<f64>().ok())
+                .and_then(|days| Duration::try_from_secs_f64(days * 86_400.0).ok())
+                .unwrap_or(DEFAULT_HOOK_RETENTION_LIMIT),
             recover_active_runs: flag(var("WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS"), true),
             analytics: flag(var("WORKFLOW_LOCAL_ANALYTICS"), true),
             queue_concurrency: var("WORKFLOW_LOCAL_QUEUE_CONCURRENCY")
@@ -254,7 +255,7 @@ impl Storage {
         migrate(&db)?;
         let limits = Limits {
             max_events: config.max_events,
-            hook_retention_days: config.hook_retention_limit_days,
+            hook_retention_days: config.hook_retention_limit.as_secs_f64() / 86_400.0,
         };
         Ok(Storage {
             db,
@@ -539,7 +540,7 @@ impl Storage {
         for (step_id, step_name) in orphaned {
             let input = EventsCreateInput {
                 run_id: run.run_id.clone(),
-                event: NewEvent {
+                event: CreateEventRequest {
                     kind: EventKind::StepRetrying(StepResultData {
                         step_name,
                         error: Some(Payload::from(ORPHANED_STEP_ERROR)),

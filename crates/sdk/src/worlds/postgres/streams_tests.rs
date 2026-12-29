@@ -1,7 +1,8 @@
 //! The storage's streams.
 
 use workflow_sdk_rs_protocol::client::{
-    ClientCall, ClientResult, RunRef, StreamInfo, StreamRef, StreamsGetChunksInput,
+    ClientCall, ClientResult, StreamInfoResponse, StreamsCloseInput, StreamsGetChunksInput,
+    StreamsGetInfoInput, StreamsListInput,
 };
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::time::Timestamp;
@@ -26,12 +27,12 @@ async fn streams_read_from_index_zero_and_end_at_their_close() {
         });
         world.call(Timestamp(0), call).await.unwrap();
     }
-    let stream = StreamRef {
+    let stream = StreamsCloseInput {
         run_id: run_id.clone(),
         name: name.clone(),
     };
     world
-        .client_call(Timestamp(0), ClientCall::StreamsClose(stream.clone()))
+        .client_call(Timestamp(0), ClientCall::StreamsClose(stream))
         .await
         .unwrap();
     // Chunks written after the stream's end are dropped.
@@ -88,17 +89,26 @@ async fn streams_read_from_index_zero_and_end_at_their_close() {
     assert_eq!(tail.data[0].index, 2);
     assert_eq!(
         world
-            .client_call(Timestamp(0), ClientCall::StreamsGetInfo(stream))
+            .client_call(
+                Timestamp(0),
+                ClientCall::StreamsGetInfo(StreamsGetInfoInput {
+                    run_id: run_id.clone(),
+                    name: name.clone()
+                })
+            )
             .await
             .unwrap(),
-        ClientResult::StreamInfo(StreamInfo {
+        ClientResult::StreamInfo(StreamInfoResponse {
             tail_index: 2,
             done: true,
         })
     );
     assert_eq!(
         world
-            .client_call(Timestamp(0), ClientCall::StreamsList(RunRef { run_id }))
+            .client_call(
+                Timestamp(0),
+                ClientCall::StreamsList(StreamsListInput { run_id })
+            )
             .await
             .unwrap(),
         ClientResult::StreamNames(vec![name])

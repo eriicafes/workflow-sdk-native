@@ -290,7 +290,7 @@ region when the client made the ID.
 | Method | Input | Output |
 | --- | --- | --- |
 | `runs.get` | `{runId, resolveData}` | `Run` |
-| `runs.list` | `{workflowName, status: [text], pagination, resolveData}` | `Page<Run>` |
+| `runs.list` | `{workflowName, status: [text], pagination, resolveData}` | `PaginatedResponse<Run>` |
 | `runs.getMany` | `{runIds: [text], resolveData}` | `[Run or null]`, with `features.getMany` |
 | `runs.waitForTerminalStatus` | `{runId, timeout: duration, resolveData}` | `Run` |
 | `runs.cancelMany` | `{runIds: [text], cancelReason?}` | `{summary, results}`, with `features.cancelMany` |
@@ -325,7 +325,7 @@ of its `results` is `{runId, outcome, reason?, status?, code?, retryable?}`.
 | Method | Input | Output |
 | --- | --- | --- |
 | `steps.get` | `{runId, stepId, resolveData}` | `Step` |
-| `steps.list` | `{runId, pagination, resolveData}` | `Page<Step>` |
+| `steps.list` | `{runId, pagination, resolveData}` | `PaginatedResponse<Step>` |
 
 **Events**
 
@@ -334,8 +334,8 @@ of its `results` is `{runId, outcome, reason?, status?, code?, retryable?}`.
 | `events.create` | `{runId, event: EventWrite, options: EventOptions}` | `EventResult` |
 | `events.createBatch` | `{runId, inBand, expectedSeqInBand?, eventCount?, events: [EventWrite]}` | `EventBatchResult` |
 | `events.get` | `{runId, eventId, resolveData}` | `Event` |
-| `events.list` | `{runId, pagination, resolveData}` | `Page<Event>`, `snapshot: {seq, seqInBand}` and `maxEvents?` |
-| `events.listByCorrelationId` | `{runId, correlationId, pagination, resolveData}` | `Page<Event>` |
+| `events.list` | `{runId, pagination, resolveData}` | `PaginatedResponse<Event>`, `snapshot: {seq, seqInBand}` and `maxEvents?` |
+| `events.listByCorrelationId` | `{runId, correlationId, pagination, resolveData}` | `PaginatedResponse<Event>` |
 
 `events.create` with a `run_created` creates its run, as the Workflow SDK's
 `events.create` does: the event's `data` is the run's creation, a
@@ -350,7 +350,7 @@ run under a new ID, and a `specVersion` of 0 creates it at the World's. A
 | --- | --- | --- |
 | `hooks.get` | `{hookId, resolveData}` | `Hook` |
 | `hooks.getByToken` | `{token, resolveData}` | `Hook` |
-| `hooks.list` | `{pagination, runId, resolveData}` | `Page<Hook>` |
+| `hooks.list` | `{pagination, runId, resolveData}` | `PaginatedResponse<Hook>` |
 
 **Queue**
 
@@ -447,7 +447,7 @@ the client does each with the World methods above, as the Workflow SDK's
 ### Records
 
 ```
-Page<T> = {data: [T], cursor, hasMore}
+PaginatedResponse<T> = {data: [T], cursor, hasMore}
 
 pagination = {cursor, limit, sortOrder}       sortOrder "asc", "desc" or ""
 

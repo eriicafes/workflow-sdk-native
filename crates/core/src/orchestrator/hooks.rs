@@ -21,7 +21,7 @@ use crate::delivery::{
 use crate::protocol::entities::{HookForceClaim, StartHook};
 use crate::protocol::event::JsonValue;
 use crate::protocol::event::{
-    EventKind, HookCreatedData, HookDisposedData, HookReceivedData, NewEvent,
+    CreateEventRequest, EventKind, HookCreatedData, HookDisposedData, HookReceivedData,
 };
 use crate::protocol::ids::{HookId, RunId};
 use crate::protocol::payload::EncodedValue;
@@ -69,7 +69,7 @@ pub(super) struct HookWrites {
     reload: bool,
     /// The run's end, when the pass completed or failed: the hooks are
     /// recorded as the run ends, and a refused write does not stop it.
-    pub(super) end: Option<Box<NewEvent>>,
+    pub(super) end: Option<Box<CreateEventRequest>>,
     /// The hooks the pass wrote whose disposal is skipped: their creation
     /// conflicted, or the World already held it.
     pub(super) skipped: HashSet<String>,
@@ -322,7 +322,7 @@ impl OrchestratorDelivery {
         &mut self,
         now: Timestamp,
         pass: Pass,
-        end: Option<NewEvent>,
+        end: Option<CreateEventRequest>,
     ) -> Action {
         let writes = HookWrites {
             pass: Box::new(pass),
@@ -514,7 +514,7 @@ impl OrchestratorDelivery {
         if held {
             return self.begin_pass(now);
         }
-        let event = NewEvent {
+        let event = CreateEventRequest {
             kind: EventKind::HookReceived(HookReceivedData {
                 payload: Some(input.payload.clone()),
                 token: input.token.clone(),

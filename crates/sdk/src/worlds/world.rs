@@ -37,7 +37,7 @@ pub trait Queue: Send + Sync {
     fn queue_batch(
         &self,
         input: QueueBatchInput,
-    ) -> BoxFuture<'_, Result<QueueBatchResult, WorldError>> {
+    ) -> BoxFuture<'_, Result<Vec<QueueBatchResult>, WorldError>> {
         Box::pin(async move { Ok(queue_each(self, input).await) })
     }
 }
@@ -112,6 +112,15 @@ pub trait World: Storage + Queue + Streamer + 'static {
     /// default.
     fn close(&self) -> BoxFuture<'_, Result<(), WorldError>> {
         Box::pin(std::future::ready(Ok(())))
+    }
+
+    /// Resolves the 32-byte key the run's payloads are encrypted with, or `None` when they are not encrypted.
+    fn get_encryption_key_for_run(
+        &self,
+        input: RunsGetEncryptionKeyInput,
+    ) -> BoxFuture<'_, Result<Option<Payload>, WorldError>> {
+        let _ = input;
+        Box::pin(std::future::ready(Ok(None)))
     }
 
     /// Resolves the newest deployment in the same environment as the
@@ -199,7 +208,7 @@ impl<W: Queue + ?Sized> Queue for Arc<W> {
     fn queue_batch(
         &self,
         input: QueueBatchInput,
-    ) -> BoxFuture<'_, Result<QueueBatchResult, WorldError>> {
+    ) -> BoxFuture<'_, Result<Vec<QueueBatchResult>, WorldError>> {
         (**self).queue_batch(input)
     }
 }
@@ -244,6 +253,13 @@ impl<W: World + ?Sized> World for Arc<W> {
         (**self).close()
     }
 
+    fn get_encryption_key_for_run(
+        &self,
+        input: RunsGetEncryptionKeyInput,
+    ) -> BoxFuture<'_, Result<Option<Payload>, WorldError>> {
+        (**self).get_encryption_key_for_run(input)
+    }
+
     fn resolve_latest_deployment_id(&self) -> Option<BoxFuture<'_, Result<String, WorldError>>> {
         (**self).resolve_latest_deployment_id()
     }
@@ -279,17 +295,20 @@ pub trait Runs: Send + Sync {
     fn get(&self, input: RunsGetInput) -> BoxFuture<'_, Result<Run, WorldError>>;
 
     /// Lists runs, newest first unless the pagination says otherwise.
-    fn list(&self, input: RunsListInput) -> BoxFuture<'_, Result<Page<Run>, WorldError>>;
+    fn list(
+        &self,
+        input: RunsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Run>, WorldError>>;
 
     /// Reads several runs: one per ID, in their order, `None` for an ID of
     /// no run. By default it reads each with [`get`](Self::get), as
-    /// [`get_each`] does; a World that reads them in one operation
+    /// [`get_runs_each`] does; a World that reads them in one operation
     /// overrides it and lists `get_many` in its features.
     fn get_many(
         &self,
         input: RunsGetManyInput,
     ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
-        Box::pin(get_each(self, input))
+        Box::pin(get_runs_each(self, input))
     }
 
     /// Waits for a run to be completed, failed or cancelled and returns it,
@@ -327,19 +346,10 @@ pub trait Runs: Send + Sync {
     /// at a time.
     fn cancel_many(
         &self,
-        input: BulkCancelWorkflowRunsRequest,
+        input: RunsCancelManyInput,
     ) -> BoxFuture<'_, Result<BulkCancelWorkflowRunsResult, WorldError>> {
         let _ = input;
         Box::pin(std::future::ready(Err(unsupported("runs.cancelMany"))))
-    }
-
-    /// Resolves the 32-byte key the run's payloads are encrypted with, or `None` when they are not encrypted.
-    fn get_encryption_key(
-        &self,
-        input: RunsGetEncryptionKeyInput,
-    ) -> BoxFuture<'_, Result<Option<Payload>, WorldError>> {
-        let _ = input;
-        Box::pin(std::future::ready(Ok(None)))
     }
 
     /// Changes a run's attributes outside its workflow and returns them. Feature `setAttributes`.
@@ -355,7 +365,7 @@ pub trait Runs: Send + Sync {
     fn delete_data_many(
         &self,
         input: RunsDeleteDataManyInput,
-    ) -> BoxFuture<'_, Result<DeleteDataResult, WorldError>> {
+    ) -> BoxFuture<'_, Result<DeleteRunsDataResult, WorldError>> {
         let _ = input;
         Box::pin(std::future::ready(Err(unsupported("runs.deleteDataMany"))))
     }
@@ -367,7 +377,10 @@ pub trait Steps: Send + Sync {
     fn get(&self, input: StepsGetInput) -> BoxFuture<'_, Result<Step, WorldError>>;
 
     /// Lists a run's steps.
-    fn list(&self, input: StepsListInput) -> BoxFuture<'_, Result<Page<Step>, WorldError>>;
+    fn list(
+        &self,
+        input: StepsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Step>, WorldError>>;
 }
 
 /// A World's event log.
@@ -389,13 +402,13 @@ pub trait Events: Send + Sync {
     fn get(&self, input: EventsGetInput) -> BoxFuture<'_, Result<EventResult, WorldError>>;
 
     /// Lists a run's events, in log order unless the pagination says otherwise.
-    fn list(&self, input: EventsListInput) -> BoxFuture<'_, Result<EventsPage, WorldError>>;
+    fn list(&self, input: EventsListInput) -> BoxFuture<'_, Result<EventListResponse, WorldError>>;
 
     /// Lists the events of one step, hook or wait of a run.
     fn list_by_correlation_id(
         &self,
         input: EventsListByCorrelationIdInput,
-    ) -> BoxFuture<'_, Result<Page<Event>, WorldError>>;
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Event>, WorldError>>;
 
     /// Subscribes to a live feed of a run's events after a slot, which a
     /// running delivery reads to learn of events other writers commit
@@ -419,14 +432,17 @@ pub trait Hooks: Send + Sync {
     fn get_by_token(&self, input: HooksGetByTokenInput) -> BoxFuture<'_, Result<Hook, WorldError>>;
 
     /// Lists hooks, of every run or of one.
-    fn list(&self, input: HooksListInput) -> BoxFuture<'_, Result<Page<Hook>, WorldError>>;
+    fn list(
+        &self,
+        input: HooksListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Hook>, WorldError>>;
 }
 
 /// Reads several runs one at a time with [`Runs::get`]: one per ID, in
 /// their order, `None` for an ID of no run. It is the default of
 /// [`Runs::get_many`], and the fallback of a World whose backend has no
 /// batch read.
-pub async fn get_each<R: Runs + ?Sized>(
+pub async fn get_runs_each<R: Runs + ?Sized>(
     runs: &R,
     input: RunsGetManyInput,
 ) -> Result<Vec<Option<Run>>, WorldError> {

@@ -25,7 +25,7 @@ use super::hooks::{HookOptions, rejected};
 use super::{OrchestratorDelivery, State};
 use crate::delivery::{Action, devalue_text};
 use crate::devalue;
-use crate::protocol::client::StreamRef;
+use crate::protocol::client::StreamsCloseInput;
 use crate::protocol::event::{EventKind, HookReceivedData};
 use crate::protocol::ids::RunId;
 use crate::protocol::payload::{EncodedValue, Payload};
@@ -153,7 +153,7 @@ impl OrchestratorDelivery {
         mut writes: HookWrites,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
-        let stream = StreamRef {
+        let stream = StreamsCloseInput {
             run_id: RunId(self.run().run_id.0.clone()),
             name: abort_stream_name(&writes.abort_token),
         };

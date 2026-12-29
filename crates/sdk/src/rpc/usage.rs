@@ -7,8 +7,8 @@ use workflow_sdk_rs_core::protocol::ids::RunId;
 
 use crate::wire::{Failure, int, map, rpc_sentinel, to_wire};
 use crate::worlds::{
-    EventsListInput, Pagination, ResolveData, RunRef, RunsGetInput, StreamsGetChunksInput, World,
-    WorldError, WorldErrorCode, world_error,
+    EventsListInput, PaginationOptions, ResolveData, RunsGetInput, StreamsGetChunksInput,
+    StreamsListInput, World, WorldError, WorldErrorCode, world_error,
 };
 
 /// Counts a run's usage as the Workflow SDK's `RunUsageAggregates`.
@@ -23,9 +23,9 @@ pub(crate) async fn run_usage(world: &dyn World, run_id: &RunId) -> Result<Value
     loop {
         let input = EventsListInput {
             run_id: run_id.clone(),
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 cursor: cursor.take(),
-                ..Pagination::default()
+                ..PaginationOptions::default()
             },
             resolve_data: ResolveData::All,
         };
@@ -54,7 +54,7 @@ pub(crate) async fn run_usage(world: &dyn World, run_id: &RunId) -> Result<Value
 
 /// The bytes written to a run's streams.
 async fn stream_bytes(world: &dyn World, run_id: &RunId) -> Result<u64, Failure> {
-    let input = RunRef {
+    let input = StreamsListInput {
         run_id: run_id.clone(),
     };
     let names = world.streams().list(input).await.map_err(read_failed)?;

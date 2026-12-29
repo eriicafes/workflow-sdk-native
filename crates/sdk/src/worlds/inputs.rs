@@ -40,7 +40,7 @@ pub const BULK_CANCEL_MAX_RUN_IDS: usize = 500;
 /// The arguments of `runs.cancelMany`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BulkCancelWorkflowRunsRequest {
+pub struct RunsCancelManyInput {
     /// The runs, from 1 to [`BULK_CANCEL_MAX_RUN_IDS`] distinct IDs.
     pub run_ids: Vec<RunId>,
     /// The reason recorded on each `run_cancelled`, at most 512 characters.
@@ -54,7 +54,7 @@ pub struct BulkCancelWorkflowRunsRequest {
 #[serde(rename_all = "camelCase")]
 pub struct BulkCancelWorkflowRunsResult {
     /// The count of each outcome.
-    pub summary: CancelManySummary,
+    pub summary: CancelSummary,
     /// The outcome of each run.
     pub results: Vec<BulkCancelWorkflowRunResult>,
 }
@@ -62,7 +62,7 @@ pub struct BulkCancelWorkflowRunsResult {
 /// The counts of `runs.cancelMany`'s outcomes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CancelManySummary {
+pub struct CancelSummary {
     /// The runs asked for.
     pub requested: u32,
     /// Runs this call cancelled.
@@ -77,7 +77,7 @@ pub struct CancelManySummary {
     pub failed: u32,
 }
 
-impl CancelManySummary {
+impl CancelSummary {
     /// Counts the outcomes of `results`.
     pub fn of(results: &[BulkCancelWorkflowRunResult]) -> Self {
         let mut summary = Self {

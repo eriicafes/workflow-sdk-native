@@ -6,7 +6,7 @@ use serde_json::json;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::world::{WorldCall, WorldErrorCode, WorldResult};
 
-use super::{Config, Operation};
+use super::{Operation, RequestConfig};
 use crate::worlds::vercel::errors::refusal;
 use crate::worlds::vercel::fetch::{Method, find};
 use crate::worlds::vercel::testing::{
@@ -91,7 +91,7 @@ async fn proxy_headers() {
     assert_eq!(request.header("x-vercel-project-id"), Some("prj_1"));
     assert_eq!(request.header("x-vercel-team-id"), Some("team_1"));
     assert_eq!(request.header("accept"), Some("application/cbor"));
-    let direct = Config::direct("", None, Some("oidc"), 9);
+    let direct = RequestConfig::direct("", None, Some("oidc"), 9);
     assert_eq!(direct.base_url, "https://vercel-workflow.com/api");
     assert_eq!(find(&direct.headers, "authorization"), Some("Bearer oidc"));
     assert_eq!(
@@ -627,7 +627,7 @@ fn operation(call: serde_json::Value) -> Operation {
         team_id: "team_1".into(),
         environment: String::new(),
     };
-    Operation::new(Config::proxy("", &project, "token", 9), call, NOW)
+    Operation::new(RequestConfig::proxy("", &project, "token", 9), call, NOW)
 }
 
 fn runs_get() -> serde_json::Value {

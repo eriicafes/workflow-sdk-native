@@ -20,7 +20,7 @@ use super::{Body, query};
 use crate::wire::{self, Frame, FrameReader, get, int, map, split_chunks};
 use crate::worlds::{
     StreamWriteDeduper, StreamWriteSession, StreamsCreateWriteSessionInput, World,
-    create_write_session,
+    create_stream_write_session,
 };
 
 type WebSocket = WebSocketStream<TokioIo<Upgraded>>;
@@ -125,7 +125,7 @@ async fn serve_socket(
     input: StreamsCreateWriteSessionInput,
     mut socket: WebSocket,
 ) {
-    let mut session = match create_write_session(world, input).await {
+    let mut session = match create_stream_write_session(world, input).await {
         Ok(session) => session,
         Err(_) => {
             let _ = socket.send(Message::Close(None)).await;

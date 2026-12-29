@@ -18,8 +18,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use workflow_sdk_rs_protocol::client::{
     AnalyticsAttributesListInput, AnalyticsRunsListInput, ClientCall, ClientResult,
-    DeleteDataResult, DeleteRunDataResult, Page, Pagination, ResolveData, StreamChunksPage,
-    StreamInfo,
+    DeleteRunDataResult, DeleteRunsDataResult, PaginatedResponse, PaginationOptions, ResolveData,
+    StreamChunksResponse, StreamInfoResponse,
 };
 use workflow_sdk_rs_protocol::entities::{Hook, Run, Step as StepRecord};
 use workflow_sdk_rs_protocol::event::Event;
@@ -31,7 +31,7 @@ use super::VercelWorld;
 use super::errors::{self, refusal};
 use super::fetch::{Method, Request, Response, component, form};
 use super::storage::{
-    Config, body_value, entity, hook_entity, is_frames, read_frames, snapshot_headers,
+    RequestConfig, body_value, entity, hook_entity, is_frames, read_frames, snapshot_headers,
 };
 use crate::runtime::now;
 use crate::wire::cbor_x::{self, field, normalize, set_field, take_field, uint};
@@ -65,7 +65,7 @@ impl VercelWorld {
     /// Answers a client call Vercel's workflow API serves, sending its
     /// requests and retrying them as the SDK does.
     pub(super) async fn client_call(&self, call: ClientCall) -> Result<ClientResult, WorldError> {
-        let mut operation = ClientOperation::new(self.config(), prepare(call)?);
+        let mut operation = ClientOperation::new(self.request_config(), prepare(call)?);
         loop {
             let handled = match self.send(&operation.request(now())).await {
                 Ok(response) => operation.handle(now(), &response),
@@ -89,7 +89,7 @@ impl VercelWorld {
 
 /// One client call in progress.
 struct ClientOperation {
-    config: Config,
+    config: RequestConfig,
     call: Call,
     /// Retries of a read after a server failure or a lost connection.
     retries: u32,
@@ -179,7 +179,7 @@ struct Fault {
 
 impl ClientOperation {
     /// Prepares a client call.
-    fn new(config: Config, call: Call) -> Self {
+    fn new(config: RequestConfig, call: Call) -> Self {
         Self {
             config,
             call,
@@ -281,7 +281,7 @@ impl ClientOperation {
                     }
                     data.push(run);
                 }
-                Handled::Done(Ok(ClientResult::Runs(Page {
+                Handled::Done(Ok(ClientResult::Runs(PaginatedResponse {
                     data,
                     cursor,
                     has_more,
@@ -759,8 +759,8 @@ fn read_response(read: &Read, response: &Response) -> Result<ClientResult, World
         }
         Read::Hook { strip } => ClientResult::Hook(Box::new(hook(value, *strip)?)),
         Read::Hooks { strip } => ClientResult::Hooks(page(value, |item| hook(item, *strip))?),
-        Read::Chunks => ClientResult::StreamChunks(parse::<StreamChunksPage>(value, "chunks")?),
-        Read::Info => ClientResult::StreamInfo(parse::<StreamInfo>(value, "stream info")?),
+        Read::Chunks => ClientResult::StreamChunks(parse::<StreamChunksResponse>(value, "chunks")?),
+        Read::Info => ClientResult::StreamInfo(parse::<StreamInfoResponse>(value, "stream info")?),
         Read::AnalyticsRun => ClientResult::AnalyticsRun(parse(value, "analytics run")?),
         Read::AnalyticsRuns => ClientResult::AnalyticsRuns(parse(value, "analytics runs")?),
         Read::AnalyticsAttributes => {
@@ -834,7 +834,7 @@ fn read_events(read: &mut EventsRead, operation: &str, response: &Response) -> H
         }
     }
     let cursor = next.or_else(|| read.resumed.clone());
-    Handled::Done(Ok(ClientResult::CorrelatedEvents(Page {
+    Handled::Done(Ok(ClientResult::CorrelatedEvents(PaginatedResponse {
         data,
         cursor,
         has_more,
@@ -853,7 +853,7 @@ pub(crate) fn snapshot_counts(
 
 /// The answer of `runs.deleteDataMany`, the World's purge outcomes in the
 /// SDK's words.
-fn deleted_data(mut value: Value, ids: &[RunId]) -> Result<DeleteDataResult, WorldError> {
+fn deleted_data(mut value: Value, ids: &[RunId]) -> Result<DeleteRunsDataResult, WorldError> {
     let Some(Value::Array(items)) = take_field(&mut value, "results") else {
         return Err(schema("delete-data response has no results"));
     };
@@ -903,7 +903,7 @@ fn deleted_data(mut value: Value, ids: &[RunId]) -> Result<DeleteDataResult, Wor
                 .expect("every requested run has a result")
         })
         .collect();
-    Ok(DeleteDataResult { summary, results })
+    Ok(DeleteRunsDataResult { summary, results })
 }
 
 fn step(value: Value, strip: bool) -> Result<StepRecord, WorldError> {
@@ -926,9 +926,9 @@ fn hook(value: Value, strip: bool) -> Result<Hook, WorldError> {
 fn page<T>(
     value: Value,
     item: impl Fn(Value) -> Result<T, WorldError>,
-) -> Result<Page<T>, WorldError> {
+) -> Result<PaginatedResponse<T>, WorldError> {
     let (items, cursor, has_more) = page_parts(value)?;
-    Ok(Page {
+    Ok(PaginatedResponse {
         data: items.into_iter().map(item).collect::<Result<_, _>>()?,
         cursor,
         has_more,
@@ -1146,7 +1146,7 @@ fn is_id(id: &str, prefixes: &[&str]) -> bool {
 }
 
 /// The query after the cursor of an events read.
-fn list_tail(pagination: &Pagination, resolve: ResolveData) -> Vec<(&'static str, String)> {
+fn list_tail(pagination: &PaginationOptions, resolve: ResolveData) -> Vec<(&'static str, String)> {
     let mut tail = Vec::new();
     if let Some(limit) = pagination.limit {
         tail.push(("limit", limit.to_string()));
@@ -1187,7 +1187,7 @@ impl Query {
         self.opt("limit", limit.filter(|limit| *limit > 0));
     }
 
-    fn sort(&mut self, pagination: &Pagination) {
+    fn sort(&mut self, pagination: &PaginationOptions) {
         self.opt("sortOrder", pagination.sort_order.as_ref().map(name_of));
     }
 
@@ -1195,7 +1195,7 @@ impl Query {
     fn pagination(
         &mut self,
         method: &str,
-        pagination: &Pagination,
+        pagination: &PaginationOptions,
         max: u32,
     ) -> Result<(), WorldError> {
         if let Some(limit) = pagination.limit {

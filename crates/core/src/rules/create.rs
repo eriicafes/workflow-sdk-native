@@ -11,8 +11,8 @@ use crate::protocol::entities::{
     AttributeChange, Hook, HookForceClaim, Run, StartHook, Step, Wait,
 };
 use crate::protocol::event::{
-    Event, EventKind, EventType, HookConflictData, HookCreatedData, HookDisposedData,
-    LockAcquiredData, LockCreatedData, LockReleasedData, NewEvent, RateAcquiredData,
+    CreateEventRequest, Event, EventKind, EventType, HookConflictData, HookCreatedData,
+    HookDisposedData, LockAcquiredData, LockCreatedData, LockReleasedData, RateAcquiredData,
     RateCreatedData, RateFailedData, RunCreatedData, StepCreatedData,
 };
 use crate::protocol::ids::{EventId, HookId, RunId, StepId};
@@ -111,7 +111,7 @@ impl Created {
 pub(crate) fn create(
     tx: &mut Tx<'_>,
     run_id: &str,
-    new: NewEvent,
+    new: CreateEventRequest,
     params: &Params,
 ) -> Result<Created> {
     validate_request(tx, run_id, &new)?;
@@ -159,14 +159,14 @@ pub(crate) fn check_fence(tx: &mut Tx<'_>, run_id: &str, expected: Option<u64>) 
 fn create_in_transaction(
     tx: &mut Tx<'_>,
     run_id: &str,
-    new: NewEvent,
+    new: CreateEventRequest,
     params: &Params,
 ) -> Result<Created> {
     let at = match params.occurred_at {
         Some(occurred_at) if params.in_band => occurred_at,
         _ => tx.now,
     };
-    let NewEvent {
+    let CreateEventRequest {
         kind,
         correlation_id,
         spec_version,
@@ -1045,7 +1045,7 @@ fn run_for_late_step_check(tx: &Tx<'_>, run: Option<&Run>, run_id: &str) -> Resu
 }
 
 /// Checks a request without the World's records.
-fn validate_request(tx: &Tx<'_>, run_id: &str, new: &NewEvent) -> Result<()> {
+fn validate_request(tx: &Tx<'_>, run_id: &str, new: &CreateEventRequest) -> Result<()> {
     let days = tx.limits.hook_retention_days;
     let limit_ms = (days * DAY_MS as f64) as i64;
     let limit_message =

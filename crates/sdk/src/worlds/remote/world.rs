@@ -10,7 +10,8 @@ use ciborium::value::Value;
 use serde::de::DeserializeOwned;
 use workflow_sdk_rs_core::protocol::client::ResolveData;
 use workflow_sdk_rs_core::protocol::client::{
-    ClientCall, ClientResult, Page, StreamChunk, StreamChunksPage, StreamsGetChunksInput,
+    ClientCall, ClientResult, PaginatedResponse, StreamChunk, StreamChunksResponse,
+    StreamsGetChunksInput,
 };
 use workflow_sdk_rs_core::protocol::entities::{Hook, Run};
 use workflow_sdk_rs_core::protocol::payload::Payload;
@@ -62,7 +63,7 @@ impl Config {
 /// [`serve`](super) serves.
 ///
 /// The server pushes its runs' deliveries to the app's flow route, which
-/// [`queue`](super::queue()) serves.
+/// [`flow`](super::flow()) serves.
 #[derive(Clone)]
 pub struct RemoteWorld {
     inner: Arc<Inner>,
@@ -278,7 +279,7 @@ impl RemoteWorld {
         }
         match call {
             ClientCall::RunsList(input) if input.status.as_ref().is_some_and(Vec::is_empty) => {
-                Ok(ClientResult::Runs(Page::default()))
+                Ok(ClientResult::Runs(PaginatedResponse::default()))
             }
             ClientCall::StreamsGetChunks(input) => self.get_chunks(input).await,
             call => {
@@ -336,7 +337,7 @@ impl RemoteWorld {
         start: i64,
         limit: Option<u32>,
         wait: Duration,
-    ) -> Result<StreamChunksPage, WorldError> {
+    ) -> Result<StreamChunksResponse, WorldError> {
         let request = self.inner.client.read_stream(run_id, name, start);
         let deadline = tokio::time::Instant::now() + wait;
         let mut read = StreamRead::new(start);
@@ -350,7 +351,7 @@ impl RemoteWorld {
                 next = past.index as i64;
                 data.truncate(limit.unwrap_or_default() as usize);
             }
-            StreamChunksPage {
+            StreamChunksResponse {
                 data,
                 cursor: Some(index_cursor(next)),
                 has_more,
@@ -526,7 +527,7 @@ impl RemoteWorld {
     ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
         Box::pin(async move {
             if !self.inner.spec.features.get_many {
-                return crate::worlds::get_each(self, input).await;
+                return crate::worlds::get_runs_each(self, input).await;
             }
             let wire = map(vec![
                 (
@@ -588,7 +589,7 @@ impl RemoteWorld {
     /// as its World does. Unsupported otherwise, as on a World without it.
     fn cancel_runs(
         &self,
-        input: crate::worlds::BulkCancelWorkflowRunsRequest,
+        input: crate::worlds::RunsCancelManyInput,
     ) -> BoxFuture<'_, Result<crate::worlds::BulkCancelWorkflowRunsResult, WorldError>> {
         Box::pin(async move {
             if !self.inner.spec.features.cancel_many {

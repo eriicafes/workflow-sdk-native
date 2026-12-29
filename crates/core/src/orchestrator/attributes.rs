@@ -13,7 +13,7 @@ use super::hooks::rejected;
 use crate::affinity::run_write_spec_version;
 use crate::protocol::entities::{AttributeChange, AttributeWriter, Run};
 use crate::protocol::event::JsonValue;
-use crate::protocol::event::{AttrSetData, Event, EventKind, NewEvent};
+use crate::protocol::event::{AttrSetData, CreateEventRequest, Event, EventKind};
 use crate::protocol::worker::{CommandReply, ErrorClass, Job, StepInvocation};
 use crate::protocol::world::{EventsCreateInput, EventsCreateOptions, WorldCall};
 
@@ -110,7 +110,7 @@ pub(crate) fn step_write(
     CommandReply::Call {
         call: Box::new(WorldCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: run.run_id.clone(),
-            event: NewEvent {
+            event: CreateEventRequest {
                 kind: EventKind::AttrSet(data),
                 correlation_id: String::new(),
                 occurred_at: None,

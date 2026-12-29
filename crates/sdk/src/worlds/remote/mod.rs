@@ -23,7 +23,7 @@
 //! ```ignore
 //! let client = workflow::rpc::Client::new("https://worlds.example.com/v1/workflow");
 //! let world = remote::RemoteWorld::connect(client, remote::Config::from_env()).await?;
-//! let flow = remote::queue(world.clone(), workflow::Registry::registered());
+//! let flow = remote::flow(world.clone(), workflow::Registry::registered());
 //! // POST /.well-known/workflow/v1/flow
 //! let response = flow.handle(request).await;
 //! ```
@@ -51,7 +51,7 @@ pub use executor::{FlowUrl, RemoteExecutor};
 #[cfg(all(feature = "remote", feature = "server"))]
 pub use handler::handler;
 #[cfg(feature = "remote")]
-pub use handler::{Authorize, FLOW_PATH, QueueHandler, queue, webhook};
+pub use handler::{Authorize, FLOW_PATH, FlowHandler, flow, webhook};
 #[cfg(feature = "server")]
 pub use serve::{Middleware, ServeOptions, serve};
 #[cfg(feature = "remote")]

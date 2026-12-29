@@ -26,7 +26,7 @@ use super::{
 };
 use crate::delivery::{Action, Appended, retry, retry_call};
 use crate::protocol::entities::Run;
-use crate::protocol::event::{Event, EventKind, NewEvent};
+use crate::protocol::event::{CreateEventRequest, Event, EventKind};
 use crate::protocol::ids::EventId;
 use crate::protocol::queue::RunInput;
 use crate::protocol::status::Status;
@@ -156,7 +156,7 @@ impl OrchestratorDelivery {
 
     /// The write of the first delivery's `run_started`, fenced right after
     /// the run's creation.
-    pub(super) fn start_call(&self, started: NewEvent) -> WorldCall {
+    pub(super) fn start_call(&self, started: CreateEventRequest) -> WorldCall {
         let mut call = self.event_call(started);
         if let WorldCall::EventsCreate(create) = &mut call {
             create.options.event_count = Some(FIRST_EVENT_SLOT);

@@ -16,10 +16,11 @@ use workflow::worlds::local::LocalWorld;
 use workflow::worlds::remote::{self, Config, Middleware, RemoteWorld, ServeOptions};
 use workflow::worlds::{
     BoxFuture, Events, Executor, Hooks, Payload, Queue, QueueHandlerResult, QueueInput, QueueMeta,
-    QueuePayload, QueueResult, RunRef, Runs, Runtime, Steps, Storage, StreamChunksPage, StreamInfo,
-    StreamRef, StreamWriteDeduper, StreamWriteSession, Streamer, Streams,
-    StreamsCreateWriteSessionInput, StreamsGetChunksInput, StreamsWriteMultiInput, World,
-    WorldCapabilities, WorldError, WorldErrorCode, create_write_session, unsupported,
+    QueuePayload, QueueResult, Runs, Runtime, Steps, Storage, StreamChunksResponse,
+    StreamInfoResponse, StreamWriteDeduper, StreamWriteSession, Streamer, Streams,
+    StreamsCloseInput, StreamsCreateWriteSessionInput, StreamsGetChunksInput, StreamsGetInfoInput,
+    StreamsListInput, StreamsWriteMultiInput, World, WorldCapabilities, WorldError, WorldErrorCode,
+    create_stream_write_session, unsupported,
 };
 use workflow_sdk_rs_core::protocol::ids::RunId;
 
@@ -157,7 +158,9 @@ impl Server {
             name: "out".into(),
             writer_id: "wrtr_1".into(),
         };
-        let writer = create_write_session(Arc::new(world), input).await.unwrap();
+        let writer = create_stream_write_session(Arc::new(world), input)
+            .await
+            .unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
         writer
     }
@@ -239,7 +242,7 @@ impl StreamWriteSession for Session {
     }
 
     fn close(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
-        self.world.inner.streams().close(StreamRef {
+        self.world.inner.streams().close(StreamsCloseInput {
             run_id: self.input.run_id.clone(),
             name: self.input.name.clone(),
         })
@@ -255,22 +258,25 @@ impl Streams for Lossy {
         self.inner.streams().write_multi(input)
     }
 
-    fn close(&self, input: StreamRef) -> BoxFuture<'_, Result<(), WorldError>> {
+    fn close(&self, input: StreamsCloseInput) -> BoxFuture<'_, Result<(), WorldError>> {
         self.inner.streams().close(input)
     }
 
     fn get_chunks(
         &self,
         input: StreamsGetChunksInput,
-    ) -> BoxFuture<'_, Result<StreamChunksPage, WorldError>> {
+    ) -> BoxFuture<'_, Result<StreamChunksResponse, WorldError>> {
         self.inner.streams().get_chunks(input)
     }
 
-    fn get_info(&self, input: StreamRef) -> BoxFuture<'_, Result<StreamInfo, WorldError>> {
+    fn get_info(
+        &self,
+        input: StreamsGetInfoInput,
+    ) -> BoxFuture<'_, Result<StreamInfoResponse, WorldError>> {
         self.inner.streams().get_info(input)
     }
 
-    fn list(&self, input: RunRef) -> BoxFuture<'_, Result<Vec<String>, WorldError>> {
+    fn list(&self, input: StreamsListInput) -> BoxFuture<'_, Result<Vec<String>, WorldError>> {
         self.inner.streams().list(input)
     }
 

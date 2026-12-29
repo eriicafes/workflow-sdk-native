@@ -9,7 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use workflow_sdk_rs_core::envelope::{self, Encryption, RunKeys};
-use workflow_sdk_rs_core::protocol::client::StreamRef;
+use workflow_sdk_rs_core::protocol::client::StreamsCloseInput;
 use workflow_sdk_rs_core::protocol::entities::Hook;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
@@ -143,7 +143,7 @@ pub(crate) async fn resume(
             .write_multi(write)
             .await
             .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, world_failure(e)))?;
-        let close = StreamRef {
+        let close = StreamsCloseInput {
             run_id: hook.run_id.clone(),
             name: name.clone(),
         };

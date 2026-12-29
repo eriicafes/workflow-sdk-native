@@ -541,7 +541,7 @@ impl<'de, E: de::Error> Deserializer<'de> for BufferedDeserializer<E> {
 mod tests {
     use serde_json::{from_value, json};
 
-    use crate::event::{Event, EventKind, NewEvent};
+    use crate::event::{CreateEventRequest, Event, EventKind};
     use crate::queue::QueuePayload;
     use crate::worker::{Answer, Command, StepOutcome};
 
@@ -623,10 +623,14 @@ mod tests {
             );
         }
         // An event read without its payloads.
-        let bare: NewEvent =
+        let bare: CreateEventRequest =
             from_value(json!({"specVersion": 9, "eventType": "step_completed"})).unwrap();
         assert_eq!(bare.kind, EventKind::StepCompleted(Default::default()));
-        let error = |value| from_value::<NewEvent>(value).unwrap_err().to_string();
+        let error = |value| {
+            from_value::<CreateEventRequest>(value)
+                .unwrap_err()
+                .to_string()
+        };
         assert_eq!(
             error(json!({"specVersion": 9})),
             "missing field `eventType`"

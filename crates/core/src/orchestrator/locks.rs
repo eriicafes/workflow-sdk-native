@@ -554,7 +554,7 @@ impl OrchestratorDelivery {
         self.state = State::ReadRetryLocks { remaining };
         Action::Effects(vec![WorldCall::EventsList(super::EventsListInput {
             run_id: self.message.run_id.clone(),
-            pagination: super::Pagination {
+            pagination: super::PaginationOptions {
                 cursor,
                 limit: Some(remaining.min(1000) as u32),
                 sort_order: Some(crate::protocol::client::SortOrder::Asc),
@@ -661,7 +661,7 @@ impl OrchestratorDelivery {
     }
 
     /// The event that claims the slot of a waiting rate limit call.
-    pub(super) fn rate_claim(&mut self, id: &str, created_slot: u64) -> super::NewEvent {
+    pub(super) fn rate_claim(&mut self, id: &str, created_slot: u64) -> super::CreateEventRequest {
         let kind = EventKind::RateAcquired(RateAcquiredData {
             created_slot: Some(created_slot),
             ..Default::default()

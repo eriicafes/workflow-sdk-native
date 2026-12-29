@@ -12,8 +12,7 @@ pub(crate) async fn call(world: &dyn World, call: WorldCall) -> Result<WorldResu
             .await
             .map(|x| WorldResult::Run(Box::new(x))),
         WorldCall::RunsGetEncryptionKey(input) => world
-            .runs()
-            .get_encryption_key(input)
+            .get_encryption_key_for_run(input)
             .await
             .map(WorldResult::EncryptionKey),
         WorldCall::EventsCreate(input) => world
@@ -37,7 +36,7 @@ pub(crate) async fn call(world: &dyn World, call: WorldCall) -> Result<WorldResu
             .list_by_correlation_id(input)
             .await
             .map(|page| {
-                WorldResult::Events(EventsPage {
+                WorldResult::Events(EventListResponse {
                     data: page.data,
                     cursor: page.cursor,
                     has_more: page.has_more,
@@ -322,7 +321,7 @@ macro_rules! serve_namespaces {
             $(
                 fn cancel_many(
                     &self,
-                    input: crate::worlds::BulkCancelWorkflowRunsRequest,
+                    input: crate::worlds::RunsCancelManyInput,
                 ) -> crate::worlds::BoxFuture<
                     '_,
                     Result<crate::worlds::BulkCancelWorkflowRunsResult, crate::worlds::WorldError>,
@@ -350,7 +349,7 @@ macro_rules! serve_namespaces {
                 input: crate::worlds::RunsListInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::Page<crate::worlds::Run>, crate::worlds::WorldError>,
+                Result<crate::worlds::PaginatedResponse<crate::worlds::Run>, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -359,23 +358,6 @@ macro_rules! serve_namespaces {
                     {
                         crate::worlds::ClientResult::Runs(out) => Ok(out),
                         _ => Err(crate::worlds::unexpected("runs.list")),
-                    }
-                })
-            }
-            fn get_encryption_key(
-                &self,
-                input: crate::worlds::RunsGetEncryptionKeyInput,
-            ) -> crate::worlds::BoxFuture<
-                '_,
-                Result<Option<crate::worlds::Payload>, crate::worlds::WorldError>,
-            > {
-                Box::pin(async move {
-                    match self
-                        .dispatch(crate::worlds::WorldCall::RunsGetEncryptionKey(input))
-                        .await?
-                    {
-                        crate::worlds::WorldResult::EncryptionKey(out) => Ok(out),
-                        _ => Err(crate::worlds::unexpected("runs.getEncryptionKey")),
                     }
                 })
             }
@@ -401,7 +383,7 @@ macro_rules! serve_namespaces {
                 input: crate::worlds::RunsDeleteDataManyInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::DeleteDataResult, crate::worlds::WorldError>,
+                Result<crate::worlds::DeleteRunsDataResult, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -435,7 +417,7 @@ macro_rules! serve_namespaces {
                 input: crate::worlds::StepsListInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::Page<crate::worlds::Step>, crate::worlds::WorldError>,
+                Result<crate::worlds::PaginatedResponse<crate::worlds::Step>, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -516,7 +498,7 @@ macro_rules! serve_namespaces {
                 input: crate::worlds::EventsListInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::EventsPage, crate::worlds::WorldError>,
+                Result<crate::worlds::EventListResponse, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -533,7 +515,7 @@ macro_rules! serve_namespaces {
                 input: crate::worlds::EventsListByCorrelationIdInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::Page<crate::worlds::Event>, crate::worlds::WorldError>,
+                Result<crate::worlds::PaginatedResponse<crate::worlds::Event>, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -581,7 +563,7 @@ macro_rules! serve_namespaces {
                 input: crate::worlds::HooksListInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::Page<crate::worlds::Hook>, crate::worlds::WorldError>,
+                Result<crate::worlds::PaginatedResponse<crate::worlds::Hook>, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -611,7 +593,7 @@ macro_rules! serve_namespaces {
             }
             fn close(
                 &self,
-                input: crate::worlds::StreamRef,
+                input: crate::worlds::StreamsCloseInput,
             ) -> crate::worlds::BoxFuture<'_, Result<(), crate::worlds::WorldError>> {
                 Box::pin(async move {
                     match self
@@ -628,7 +610,7 @@ macro_rules! serve_namespaces {
                 input: crate::worlds::StreamsGetChunksInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::StreamChunksPage, crate::worlds::WorldError>,
+                Result<crate::worlds::StreamChunksResponse, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -642,10 +624,10 @@ macro_rules! serve_namespaces {
             }
             fn get_info(
                 &self,
-                input: crate::worlds::StreamRef,
+                input: crate::worlds::StreamsGetInfoInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::StreamInfo, crate::worlds::WorldError>,
+                Result<crate::worlds::StreamInfoResponse, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -659,7 +641,7 @@ macro_rules! serve_namespaces {
             }
             fn list(
                 &self,
-                input: crate::worlds::RunRef,
+                input: crate::worlds::StreamsListInput,
             ) -> crate::worlds::BoxFuture<'_, Result<Vec<String>, crate::worlds::WorldError>> {
                 Box::pin(async move {
                     match self
@@ -689,7 +671,7 @@ macro_rules! serve_namespaces {
         impl crate::worlds::WorldLocks for $world {
             fn tick(
                 &self,
-                input: crate::worlds::LockTickParams,
+                input: crate::worlds::LocksTickInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
                 Result<crate::worlds::LockTickResult, crate::worlds::WorldError>,
@@ -708,7 +690,7 @@ macro_rules! serve_namespaces {
         impl crate::worlds::AnalyticsRuns for $world {
             fn get(
                 &self,
-                input: crate::worlds::RunRef,
+                input: crate::worlds::AnalyticsRunsGetInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
                 Result<crate::worlds::AnalyticsRun, crate::worlds::WorldError>,
@@ -728,7 +710,7 @@ macro_rules! serve_namespaces {
                 input: crate::worlds::AnalyticsRunsListInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::Page<crate::worlds::AnalyticsRun>, crate::worlds::WorldError>,
+                Result<crate::worlds::PaginatedResponse<crate::worlds::AnalyticsRun>, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -748,7 +730,7 @@ macro_rules! serve_namespaces {
             ) -> crate::worlds::BoxFuture<
                 '_,
                 Result<
-                    crate::worlds::Page<crate::worlds::AnalyticsAttributeKey>,
+                    crate::worlds::PaginatedResponse<crate::worlds::AnalyticsAttributeKey>,
                     crate::worlds::WorldError,
                 >,
             > {
@@ -766,7 +748,7 @@ macro_rules! serve_namespaces {
         impl crate::worlds::AnalyticsSteps for $world {
             fn get(
                 &self,
-                input: crate::worlds::AnalyticsStepRef,
+                input: crate::worlds::AnalyticsStepsGetInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
                 Result<crate::worlds::AnalyticsStep, crate::worlds::WorldError>,
@@ -783,10 +765,10 @@ macro_rules! serve_namespaces {
             }
             fn list(
                 &self,
-                input: crate::worlds::AnalyticsRunScopedInput,
+                input: crate::worlds::AnalyticsStepsListInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::Page<crate::worlds::AnalyticsStep>, crate::worlds::WorldError>,
+                Result<crate::worlds::PaginatedResponse<crate::worlds::AnalyticsStep>, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -802,7 +784,7 @@ macro_rules! serve_namespaces {
         impl crate::worlds::AnalyticsEvents for $world {
             fn get(
                 &self,
-                input: crate::worlds::AnalyticsEventRef,
+                input: crate::worlds::AnalyticsEventsGetInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
                 Result<crate::worlds::AnalyticsEvent, crate::worlds::WorldError>,
@@ -839,7 +821,7 @@ macro_rules! serve_namespaces {
                 input: crate::worlds::AnalyticsEventsListInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::Page<crate::worlds::AnalyticsEvent>, crate::worlds::WorldError>,
+                Result<crate::worlds::PaginatedResponse<crate::worlds::AnalyticsEvent>, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -856,7 +838,7 @@ macro_rules! serve_namespaces {
                 input: crate::worlds::AnalyticsEventsListByCorrelationIdInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::Page<crate::worlds::AnalyticsEvent>, crate::worlds::WorldError>,
+                Result<crate::worlds::PaginatedResponse<crate::worlds::AnalyticsEvent>, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -874,7 +856,7 @@ macro_rules! serve_namespaces {
         impl crate::worlds::AnalyticsHooks for $world {
             fn get(
                 &self,
-                input: crate::worlds::AnalyticsHookRef,
+                input: crate::worlds::AnalyticsHooksGetInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
                 Result<crate::worlds::AnalyticsHook, crate::worlds::WorldError>,
@@ -891,10 +873,10 @@ macro_rules! serve_namespaces {
             }
             fn list(
                 &self,
-                input: crate::worlds::AnalyticsRunScopedInput,
+                input: crate::worlds::AnalyticsHooksListInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::Page<crate::worlds::AnalyticsHook>, crate::worlds::WorldError>,
+                Result<crate::worlds::PaginatedResponse<crate::worlds::AnalyticsHook>, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -910,7 +892,7 @@ macro_rules! serve_namespaces {
         impl crate::worlds::AnalyticsWaits for $world {
             fn get(
                 &self,
-                input: crate::worlds::AnalyticsWaitRef,
+                input: crate::worlds::AnalyticsWaitsGetInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
                 Result<crate::worlds::AnalyticsWait, crate::worlds::WorldError>,
@@ -930,7 +912,7 @@ macro_rules! serve_namespaces {
                 input: crate::worlds::AnalyticsWaitsListInput,
             ) -> crate::worlds::BoxFuture<
                 '_,
-                Result<crate::worlds::Page<crate::worlds::AnalyticsWait>, crate::worlds::WorldError>,
+                Result<crate::worlds::PaginatedResponse<crate::worlds::AnalyticsWait>, crate::worlds::WorldError>,
             > {
                 Box::pin(async move {
                     match self
@@ -1027,6 +1009,23 @@ macro_rules! namespace_accessors {
                 .analytics
                 .then_some(self as _)
         }
+        fn get_encryption_key_for_run(
+            &self,
+            input: crate::worlds::RunsGetEncryptionKeyInput,
+        ) -> crate::worlds::BoxFuture<
+            '_,
+            Result<Option<crate::worlds::Payload>, crate::worlds::WorldError>,
+        > {
+            Box::pin(async move {
+                match self
+                    .dispatch(crate::worlds::WorldCall::RunsGetEncryptionKey(input))
+                    .await?
+                {
+                    crate::worlds::WorldResult::EncryptionKey(out) => Ok(out),
+                    _ => Err(crate::worlds::unexpected("runs.getEncryptionKey")),
+                }
+            })
+        }
     };
 }
 #[cfg(any(
@@ -1070,7 +1069,7 @@ macro_rules! queue_calls {
             input: crate::worlds::QueueBatchInput,
         ) -> crate::worlds::BoxFuture<
             '_,
-            Result<crate::worlds::QueueBatchResult, crate::worlds::WorldError>,
+            Result<Vec<crate::worlds::QueueBatchResult>, crate::worlds::WorldError>,
         > {
             Box::pin(async move {
                 match self
@@ -1100,7 +1099,7 @@ pub(crate) use queue_calls;
 pub(crate) async fn queue_each<W: Queue + ?Sized>(
     world: &W,
     input: QueueBatchInput,
-) -> QueueBatchResult {
+) -> Vec<QueueBatchResult> {
     let mut results = Vec::with_capacity(input.items.len());
     for item in input.items {
         let message = QueueInput {

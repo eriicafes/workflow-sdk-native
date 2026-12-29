@@ -47,12 +47,12 @@ use crate::delivery::{
 };
 use crate::envelope::{self, Encryption, Entropy, RunKeys};
 use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
-use crate::protocol::client::{Pagination, ResolveData};
+use crate::protocol::client::{PaginationOptions, ResolveData};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
-    AttrSetData, Event, EventKind, EventType, LockCreatedData, LockReleasedData, NewEvent,
-    RateCreatedData, RunCompletedData, RunCreatedData, RunFailedData, StepCreatedData,
-    StepStartedData, WaitCompletedData, WaitCreatedData,
+    AttrSetData, CreateEventRequest, Event, EventKind, EventType, LockCreatedData,
+    LockReleasedData, RateCreatedData, RunCompletedData, RunCreatedData, RunFailedData,
+    StepCreatedData, StepStartedData, WaitCompletedData, WaitCreatedData,
 };
 use crate::protocol::ids::{EventId, RunId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
@@ -578,9 +578,11 @@ enum State {
     /// Waiting for a write of the record of an abort.
     WriteAborts(Box<HookWrites>),
     /// Waiting for the timer queued before the declarations, `chunks`.
-    ArmBeforeDeclare { chunks: Vec<Vec<NewEvent>> },
+    ArmBeforeDeclare {
+        chunks: Vec<Vec<CreateEventRequest>>,
+    },
     /// Waiting for a write of the declarations; `rest` follow it.
-    Declare { rest: Vec<Vec<NewEvent>> },
+    Declare { rest: Vec<Vec<CreateEventRequest>> },
     /// Waiting for the step messages to queue.
     QueueSteps,
     /// Waiting for an inline attempt's `step_started`.
@@ -632,8 +634,8 @@ enum State {
     /// Waiting for a write of the steps the workflow never awaited; `rest`
     /// follow it, then the run's end.
     RecordUnawaited {
-        rest: Vec<Vec<NewEvent>>,
-        end: Box<NewEvent>,
+        rest: Vec<Vec<CreateEventRequest>>,
+        end: Box<CreateEventRequest>,
     },
     /// Waiting for the message handed to the orchestrator of the run's
     /// spec version.
@@ -2668,7 +2670,7 @@ impl OrchestratorDelivery {
     /// Returns the events of a step whose arguments failed to serialize, as
     /// the SDK's `finalizeUnserializableStep` writes them: its creation, with
     /// the SDK's placeholder input, and its failure with the error.
-    fn failed_step_events(&mut self, step: &PendingStep) -> [NewEvent; 2] {
+    fn failed_step_events(&mut self, step: &PendingStep) -> [CreateEventRequest; 2] {
         let error = step
             .input_error
             .as_ref()
@@ -2696,7 +2698,7 @@ impl OrchestratorDelivery {
 
     /// Records the steps and waits the workflow never awaited, then ends the
     /// run with `end`.
-    fn record_unawaited(&mut self, pass: Pass, end: NewEvent) -> Action {
+    fn record_unawaited(&mut self, pass: Pass, end: CreateEventRequest) -> Action {
         let mut unawaited = Vec::new();
         for (id, data) in &pass.attributes {
             let kind = EventKind::AttrSet(data.clone());
@@ -3075,7 +3077,7 @@ impl OrchestratorDelivery {
             encryption,
             &mut self.entropy,
         ));
-        let event = NewEvent {
+        let event = CreateEventRequest {
             kind: EventKind::RunFailed(RunFailedData {
                 error: Some(error),
                 error_code: MAX_DELIVERIES_EXCEEDED.into(),
@@ -3407,7 +3409,7 @@ impl OrchestratorDelivery {
     /// The run's `run_started`. On the run's first message it carries the
     /// creation data, so a World that never saw `run_created` creates the
     /// run from it.
-    fn run_started(&self) -> NewEvent {
+    fn run_started(&self) -> CreateEventRequest {
         let input = self.message.run_input.as_ref();
         let mut event = self.new_event(
             EventKind::RunStarted(input.map(RunInput::creation_data)),
@@ -4359,9 +4361,9 @@ impl OrchestratorDelivery {
     fn list_events(&self, cursor: Option<String>) -> WorldCall {
         WorldCall::EventsList(EventsListInput {
             run_id: self.message.run_id.clone(),
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 cursor,
-                ..Pagination::default()
+                ..PaginationOptions::default()
             },
             // A replay computes every step's arguments itself.
             resolve_data: ResolveData::SkipStepInputs,
@@ -4370,8 +4372,8 @@ impl OrchestratorDelivery {
 
     /// An event to write. The World stamps the time of one the delivery
     /// waits on; one written ahead gets its own ([`Self::write_ahead`]).
-    fn new_event(&self, kind: EventKind, correlation_id: String) -> NewEvent {
-        NewEvent {
+    fn new_event(&self, kind: EventKind, correlation_id: String) -> CreateEventRequest {
+        CreateEventRequest {
             kind,
             correlation_id,
             occurred_at: None,
@@ -4390,7 +4392,7 @@ impl OrchestratorDelivery {
     }
 
     /// Returns the in-band write of `event`.
-    fn create_event(&mut self, event: NewEvent) -> WorldCall {
+    fn create_event(&mut self, event: CreateEventRequest) -> WorldCall {
         let mut call = self.event_call(event);
         if let WorldCall::EventsCreate(input) = &mut call
             && let Some((report, true)) = &self.divergence_report
@@ -4407,7 +4409,7 @@ impl OrchestratorDelivery {
     }
 
     /// Returns the in-band write of `events`.
-    fn create_batch(&mut self, events: Vec<NewEvent>) -> WorldCall {
+    fn create_batch(&mut self, events: Vec<CreateEventRequest>) -> WorldCall {
         self.batch_attributes = events
             .iter()
             .map(|event| matches!(event.kind, EventKind::AttrSet(_)))
@@ -4425,7 +4427,7 @@ impl OrchestratorDelivery {
         self.batch_call(events)
     }
 
-    fn event_call(&self, event: NewEvent) -> WorldCall {
+    fn event_call(&self, event: CreateEventRequest) -> WorldCall {
         WorldCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: self.message.run_id.clone(),
             event,
@@ -4438,7 +4440,7 @@ impl OrchestratorDelivery {
         }))
     }
 
-    fn batch_call(&self, events: Vec<NewEvent>) -> WorldCall {
+    fn batch_call(&self, events: Vec<CreateEventRequest>) -> WorldCall {
         WorldCall::EventsCreateBatch(EventsCreateBatchInput {
             run_id: self.message.run_id.clone(),
             in_band: true,
@@ -4622,14 +4624,14 @@ impl Log {
 /// creation and failure of a step whose arguments failed to serialize follow
 /// the others, each a write of its own, as the SDK's
 /// `finalizeUnserializableStep` makes them.
-fn batch_chunks(events: Vec<NewEvent>, limit: usize) -> Vec<Vec<NewEvent>> {
-    let (failed, events): (Vec<NewEvent>, Vec<NewEvent>) =
+fn batch_chunks(events: Vec<CreateEventRequest>, limit: usize) -> Vec<Vec<CreateEventRequest>> {
+    let (failed, events): (Vec<CreateEventRequest>, Vec<CreateEventRequest>) =
         events.into_iter().partition(|event| match &event.kind {
             EventKind::StepCreated(data) => data.inline,
             EventKind::StepFailed(_) => true,
             _ => false,
         });
-    let mut chunks: Vec<Vec<NewEvent>> = Vec::new();
+    let mut chunks: Vec<Vec<CreateEventRequest>> = Vec::new();
     let mut size = 0;
     for event in events {
         let bytes = BATCH_EVENT_ALLOWANCE + payload_size(&event.kind);
@@ -4808,7 +4810,7 @@ fn event_type_name(kind: &EventKind) -> &'static str {
 
 /// Whether `batches` create steps that run from their own messages, and
 /// nothing else.
-fn creates_background_steps(batches: &[Vec<NewEvent>]) -> bool {
+fn creates_background_steps(batches: &[Vec<CreateEventRequest>]) -> bool {
     let mut events = batches.iter().flatten();
     events.all(|event| matches!(&event.kind, EventKind::StepCreated(data) if !data.inline))
 }

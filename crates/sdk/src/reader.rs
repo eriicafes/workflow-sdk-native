@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use workflow_sdk_rs_core::envelope::{self, RunKeys};
 use workflow_sdk_rs_core::protocol::client::{
-    ResolveData, StreamChunk, StreamRef, StreamsGetChunksInput,
+    ResolveData, StreamChunk, StreamsGetChunksInput, StreamsGetInfoInput,
 };
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::time::Millis;
@@ -44,7 +44,7 @@ pub(crate) const FRAMED_V1: &str = "framed-v1";
 pub(crate) async fn get_chunks(
     world: &dyn World,
     mut input: StreamsGetChunksInput,
-) -> Result<workflow_sdk_rs_core::protocol::client::StreamChunksPage, WorldError> {
+) -> Result<workflow_sdk_rs_core::protocol::client::StreamChunksResponse, WorldError> {
     let wait = input
         .wait
         .map_or(Duration::ZERO, |wait| Duration::from_millis(wait.0))
@@ -64,16 +64,19 @@ pub(crate) async fn get_chunks(
 
 /// The `streams.getChunks` cursor of World Remote that goes on at a chunk's
 /// index.
+#[cfg(feature = "handlers")]
 pub(crate) fn index_cursor(index: i64) -> String {
     format!("{INDEX_CURSOR}{index}")
 }
 
 /// The chunk index an [`index_cursor`] goes on at, `None` for a World's own
 /// cursor.
+#[cfg(feature = "handlers")]
 pub(crate) fn index_of_cursor(cursor: &str) -> Option<i64> {
     cursor.strip_prefix(INDEX_CURSOR)?.parse().ok()
 }
 
+#[cfg(feature = "handlers")]
 const INDEX_CURSOR: &str = "index:";
 
 /// Reads a stream's chunks a page at a time, from a start index, with the
@@ -456,7 +459,7 @@ impl<T> StreamReader<T> {
         let Some((world, run_id, name)) = &self.stream else {
             return Ok(0);
         };
-        let input = StreamRef {
+        let input = StreamsGetInfoInput {
             run_id: run_id.clone(),
             name: name.clone(),
         };

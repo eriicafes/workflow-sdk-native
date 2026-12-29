@@ -8,9 +8,9 @@ use crate::worlds::{BoundExecutor, Executor, Runtime, World as _};
 
 /// Returns the handler of the flow route Vercel Queues pushes `world`'s
 /// messages to, which executes each with `executor`.
-pub fn queue(world: VercelWorld, executor: impl Executor) -> QueueHandler {
+pub fn flow(world: VercelWorld, executor: impl Executor) -> FlowHandler {
     let runtime = Runtime::new(world.clone());
-    QueueHandler {
+    FlowHandler {
         executor: BoundExecutor::new(executor, runtime),
         world,
     }
@@ -23,14 +23,14 @@ pub fn webhook(world: VercelWorld) -> WebhookHandler {
     WebhookHandler::new(world)
 }
 
-/// The flow route's handler, which [`queue()`] returns. Clones share it.
+/// The flow route's handler, which [`flow()`] returns. Clones share it.
 #[derive(Clone)]
-pub struct QueueHandler {
+pub struct FlowHandler {
     world: VercelWorld,
     executor: BoundExecutor,
 }
 
-impl QueueHandler {
+impl FlowHandler {
     /// Handles a delivery Vercel Queues pushed: executes its message, then
     /// acknowledges it, delivers it again or retries it, as the Workflow
     /// SDK's queue handler does. The answer is the push's response.

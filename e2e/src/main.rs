@@ -40,7 +40,7 @@ use workflow::rpc;
 use workflow::server::webhooks;
 use workflow::worlds::local::LocalWorld;
 use workflow::worlds::postgres::PostgresWorld;
-use workflow::worlds::remote::{self, QueueHandler, RemoteExecutor, RemoteWorld, ServeOptions};
+use workflow::worlds::remote::{self, FlowHandler, RemoteExecutor, RemoteWorld, ServeOptions};
 use workflow::worlds::{Executor, World, local, postgres};
 use workflow::{Error, Registry};
 
@@ -121,11 +121,11 @@ async fn serve(listener: TcpListener, base_url: &str, routes: Router) -> Result<
 fn app_routes(manifest: serde_json::Value, client: rpc::Client) -> Router {
     // The route's World is this process's own, which can only be connected
     // to once it is served.
-    let flow = Arc::new(OnceCell::<QueueHandler>::new());
+    let flow = Arc::new(OnceCell::<FlowHandler>::new());
     let flow_route = move |request: Request| async move {
         let connected = flow.get_or_try_init(|| async {
             let world = RemoteWorld::connect(client, remote::Config::default()).await?;
-            Ok(remote::queue(world, Registry::new()))
+            Ok(remote::flow(world, Registry::new()))
         });
         match connected.await {
             Ok(flow) => respond(flow, request).await,
@@ -143,7 +143,7 @@ fn app_routes(manifest: serde_json::Value, client: rpc::Client) -> Router {
         .route("/.well-known/workflow/v1/flow", any(flow_route))
 }
 
-async fn respond(flow: &QueueHandler, request: Request) -> Response {
+async fn respond(flow: &FlowHandler, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let body = to_bytes(body, 8 << 20).await.unwrap_or_default();
     let response = flow.handle(axum::http::Request::from_parts(parts, body));

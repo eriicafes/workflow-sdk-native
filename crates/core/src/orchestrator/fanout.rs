@@ -13,7 +13,7 @@ pub(super) struct FanOut {
     /// How many of them are on their way.
     sending: usize,
     /// The creation batches behind the one the inline steps started from.
-    chunks: VecDeque<Vec<NewEvent>>,
+    chunks: VecDeque<Vec<CreateEventRequest>>,
     /// The batch on the wire, with what taking its answer needs.
     chunk: Option<SentBatch>,
     /// How the delivery ends since one of them failed.
@@ -46,7 +46,7 @@ impl FanOut {
 impl OrchestratorDelivery {
     /// Has the batches behind a fan-out's first go out while its inline
     /// steps run.
-    pub(super) fn create_beside(&mut self, chunks: Vec<Vec<NewEvent>>) {
+    pub(super) fn create_beside(&mut self, chunks: Vec<Vec<CreateEventRequest>>) {
         self.fan_out.chunks.extend(chunks);
     }
 

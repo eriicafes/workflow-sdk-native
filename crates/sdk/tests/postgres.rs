@@ -14,10 +14,11 @@ use workflow::worlds::postgres::{
 };
 use workflow::worlds::{
     AnalyticsAttributesListInput, AnalyticsEventsGetManyInput, AnalyticsEventsListInput,
-    AnalyticsRunScopedInput, AnalyticsRunsListInput, AnalyticsStepRef, AnalyticsWaitsListInput,
-    BoxFuture, EventsSubscribeInput, Executor, HooksGetByTokenInput, Pagination, Queue,
-    QueueHandlerResult, QueueInput, QueueMeta, QueueOptions, QueuePayload, ResolveData, RunRef,
-    RunsGetManyInput, RunsWaitForTerminalStatusInput, Runtime, Storage, World,
+    AnalyticsHooksListInput, AnalyticsRunsGetInput, AnalyticsRunsListInput, AnalyticsStepsGetInput,
+    AnalyticsStepsListInput, AnalyticsWaitsListInput, BoxFuture, EventsSubscribeInput, Executor,
+    HooksGetByTokenInput, PaginationOptions, Queue, QueueHandlerResult, QueueInput, QueueMeta,
+    QueueOptions, QueuePayload, ResolveData, RunsGetManyInput, RunsWaitForTerminalStatusInput,
+    Runtime, Storage, World,
 };
 use workflow::{Registry, StartOptions, WorkflowRunStatus, step, workflow};
 use workflow_sdk_rs_core::protocol::ids::RunId;
@@ -604,8 +605,7 @@ async fn runs_are_encrypted_with_keys_from_the_key_list() {
     );
     // The World answers the run's key: HKDF of the root key.
     let answered = world
-        .runs()
-        .get_encryption_key(workflow::worlds::RunsGetEncryptionKeyInput {
+        .get_encryption_key_for_run(workflow::worlds::RunsGetEncryptionKeyInput {
             run_id: RunId(run.run_id().to_owned()),
             deployment_id: String::new(),
         })
@@ -852,7 +852,7 @@ async fn analytics_reads_runs_steps_events_and_waits() {
 
     let got = analytics
         .runs()
-        .get(RunRef {
+        .get(AnalyticsRunsGetInput {
             run_id: run_id.clone(),
         })
         .await
@@ -865,7 +865,7 @@ async fn analytics_reads_runs_steps_events_and_waits() {
     assert_eq!(got.attributes.get("team").map(String::as_str), Some("a"));
     let missing = analytics
         .runs()
-        .get(RunRef {
+        .get(AnalyticsRunsGetInput {
             run_id: RunId("wrun_missing".into()),
         })
         .await
@@ -876,9 +876,9 @@ async fn analytics_reads_runs_steps_events_and_waits() {
     let first = analytics
         .runs()
         .list(AnalyticsRunsListInput {
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 limit: Some(1),
-                ..Pagination::default()
+                ..PaginationOptions::default()
             },
             ..AnalyticsRunsListInput::default()
         })
@@ -889,10 +889,10 @@ async fn analytics_reads_runs_steps_events_and_waits() {
     let second = analytics
         .runs()
         .list(AnalyticsRunsListInput {
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 limit: Some(1),
                 cursor: first.cursor.clone(),
-                ..Pagination::default()
+                ..PaginationOptions::default()
             },
             ..AnalyticsRunsListInput::default()
         })
@@ -912,9 +912,9 @@ async fn analytics_reads_runs_steps_events_and_waits() {
     let refused = analytics
         .runs()
         .list(AnalyticsRunsListInput {
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 limit: Some(101),
-                ..Pagination::default()
+                ..PaginationOptions::default()
             },
             ..AnalyticsRunsListInput::default()
         })
@@ -933,16 +933,16 @@ async fn analytics_reads_runs_steps_events_and_waits() {
 
     let steps = analytics
         .steps()
-        .list(AnalyticsRunScopedInput {
+        .list(AnalyticsStepsListInput {
             run_id: run_id.clone(),
-            pagination: Pagination::default(),
+            pagination: PaginationOptions::default(),
         })
         .await
         .unwrap();
     assert_eq!(steps.data.len(), 1);
     let step = analytics
         .steps()
-        .get(AnalyticsStepRef {
+        .get(AnalyticsStepsGetInput {
             run_id: run_id.clone(),
             step_id: steps.data[0].step_id.clone(),
         })
@@ -956,9 +956,9 @@ async fn analytics_reads_runs_steps_events_and_waits() {
             run_id: run_id.clone(),
             event_type: None,
             correlation_id: None,
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 limit: Some(2),
-                ..Pagination::default()
+                ..PaginationOptions::default()
             },
         })
         .await
@@ -972,9 +972,9 @@ async fn analytics_reads_runs_steps_events_and_waits() {
             run_id: run_id.clone(),
             event_type: None,
             correlation_id: None,
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 cursor: events.cursor.clone(),
-                ..Pagination::default()
+                ..PaginationOptions::default()
             },
         })
         .await
@@ -1004,7 +1004,7 @@ async fn analytics_reads_runs_steps_events_and_waits() {
         .list(AnalyticsWaitsListInput {
             run_id: run_id.clone(),
             status: None,
-            pagination: Pagination::default(),
+            pagination: PaginationOptions::default(),
         })
         .await
         .unwrap();
@@ -1015,9 +1015,9 @@ async fn analytics_reads_runs_steps_events_and_waits() {
     );
     let hooks = analytics
         .hooks()
-        .list(AnalyticsRunScopedInput {
+        .list(AnalyticsHooksListInput {
             run_id: run_id.clone(),
-            pagination: Pagination::default(),
+            pagination: PaginationOptions::default(),
         })
         .await
         .unwrap();
@@ -1491,7 +1491,7 @@ fn config(name: &str) -> Option<Config> {
         max_pool_size: 10,
         schema: format!("wt_{id}"),
         graphile_schema: format!("gw_{id}"),
-        worker_concurrency: 8,
+        queue_concurrency: 8,
         poll_interval: Duration::from_millis(100),
         shutdown_grace: Duration::from_millis(500),
         ..Config::default()

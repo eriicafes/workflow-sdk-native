@@ -15,7 +15,7 @@
 use crate::protocol::ids::RunId;
 use crate::protocol::rules::{LockEntryStatus, LockKeyState, LockTickRecord, RulesRead};
 use crate::protocol::time::Timestamp;
-use crate::protocol::world::{LockTickParams, LockTickRef, LockTickResult};
+use crate::protocol::world::{LockTickRef, LockTickResult, LocksTickInput};
 
 use super::create::close_lock_calls;
 use super::errors;
@@ -23,7 +23,7 @@ use super::locks;
 use super::tx::{Result, Tx};
 
 /// Decides a tick. A tick the World did not name is refused with a 400.
-pub(crate) fn decide(tx: &mut Tx<'_>, input: &LockTickParams) -> Result<LockTickResult> {
+pub(crate) fn decide(tx: &mut Tx<'_>, input: &LocksTickInput) -> Result<LockTickResult> {
     let Some(tick) = tx.get_lock_tick(&input.id)? else {
         return Err(
             errors::world_error(400, "", format!("Lock tick \"{}\" is unknown", input.id)).into(),

@@ -16,19 +16,19 @@ use workflow::rpc;
 use workflow::worlds::local::LocalWorld;
 use workflow::worlds::remote::{self, Config, Middleware, RemoteWorld, ServeOptions};
 use workflow::worlds::{
-    BoxFuture, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsRequest,
-    BulkCancelWorkflowRunsResult, CancelManySummary, CancelOutcome, DeleteDataResult,
-    EventBatchResult, EventFeed, EventResult, EventsCreateBatchInput, EventsCreateInput,
-    EventsGetInput, EventsListByCorrelationIdInput, EventsListInput, EventsPage,
-    EventsSubscribeInput, Executor, Features, Hooks, Page, Payload, Queue, QueueBatchInput,
-    QueueBatchResult, QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult, Run,
-    Runs, RunsDeleteDataManyInput, RunsGetEncryptionKeyInput, RunsGetInput, RunsGetManyInput,
-    RunsListInput, RunsSetAttributesInput, RunsWaitForTerminalStatusInput, Runtime, Steps, Storage,
-    Streamer, Streams, StreamsCreateWriteSessionInput, World, WorldCapabilities, WorldError,
-    WorldErrorCode, create_write_session, unsupported,
+    BoxFuture, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsResult, CancelOutcome,
+    CancelSummary, DeleteRunsDataResult, EventBatchResult, EventFeed, EventListResponse,
+    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsGetInput,
+    EventsListByCorrelationIdInput, EventsListInput, EventsSubscribeInput, Executor, Features,
+    Hooks, PaginatedResponse, Payload, Queue, QueueBatchInput, QueueBatchResult,
+    QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult, Run, Runs,
+    RunsCancelManyInput, RunsDeleteDataManyInput, RunsGetEncryptionKeyInput, RunsGetInput,
+    RunsGetManyInput, RunsListInput, RunsSetAttributesInput, RunsWaitForTerminalStatusInput,
+    Runtime, Steps, Storage, Streamer, Streams, StreamsCreateWriteSessionInput, World,
+    WorldCapabilities, WorldError, WorldErrorCode, create_stream_write_session, unsupported,
 };
 use workflow_sdk_rs_core::protocol::entities::AttributeChange;
-use workflow_sdk_rs_core::protocol::event::{Event, EventKind, NewEvent};
+use workflow_sdk_rs_core::protocol::event::{CreateEventRequest, Event, EventKind};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::world::EventsCreateOptions;
 
@@ -144,7 +144,7 @@ async fn the_feed_pushes_a_runs_events_in_slot_order() {
         .unwrap()
         .expect("the server lists the feed");
     for kind in [EventKind::RunStarted(None), EventKind::RunCancelled(None)] {
-        let event = NewEvent {
+        let event = CreateEventRequest {
             kind,
             correlation_id: String::new(),
             occurred_at: None,
@@ -205,7 +205,9 @@ async fn writers_open_no_socket_for_a_while_after_one_is_declined() {
             name: "out".into(),
             writer_id: writer.into(),
         };
-        let mut session = create_write_session(world.clone(), input).await.unwrap();
+        let mut session = create_stream_write_session(world.clone(), input)
+            .await
+            .unwrap();
         // The refusal answers the socket opening in the background.
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         session
@@ -406,7 +408,7 @@ impl Server {
             .events()
             .create(EventsCreateInput {
                 run_id: RunId(String::new()),
-                event: NewEvent {
+                event: CreateEventRequest {
                     kind: created,
                     correlation_id: String::new(),
                     occurred_at: None,
@@ -549,6 +551,13 @@ struct Served {
 }
 
 impl World for Served {
+    fn get_encryption_key_for_run(
+        &self,
+        input: RunsGetEncryptionKeyInput,
+    ) -> BoxFuture<'_, Result<Option<Payload>, WorldError>> {
+        self.inner.get_encryption_key_for_run(input)
+    }
+
     fn capabilities(&self) -> WorldCapabilities {
         WorldCapabilities {
             invoke: true,
@@ -602,7 +611,7 @@ impl Queue for Served {
     fn queue_batch(
         &self,
         input: QueueBatchInput,
-    ) -> BoxFuture<'_, Result<QueueBatchResult, WorldError>> {
+    ) -> BoxFuture<'_, Result<Vec<QueueBatchResult>, WorldError>> {
         self.inner.queue_batch(input)
     }
 }
@@ -618,7 +627,10 @@ impl Runs for Served {
         self.inner.runs().get(input)
     }
 
-    fn list(&self, input: RunsListInput) -> BoxFuture<'_, Result<Page<Run>, WorldError>> {
+    fn list(
+        &self,
+        input: RunsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Run>, WorldError>> {
         self.inner.runs().list(input)
     }
 
@@ -629,7 +641,7 @@ impl Runs for Served {
         Box::pin(async move {
             match self.mode {
                 Mode::Refuses => Err(unsupported("runs.getMany")),
-                _ => workflow::worlds::get_each(self.inner.runs(), input).await,
+                _ => workflow::worlds::get_runs_each(self.inner.runs(), input).await,
             }
         })
     }
@@ -644,7 +656,7 @@ impl Runs for Served {
     /// Writes each run's `run_cancelled`, and nothing else.
     fn cancel_many(
         &self,
-        input: BulkCancelWorkflowRunsRequest,
+        input: RunsCancelManyInput,
     ) -> BoxFuture<'_, Result<BulkCancelWorkflowRunsResult, WorldError>> {
         Box::pin(async move {
             if self.mode != Mode::Batches {
@@ -652,7 +664,7 @@ impl Runs for Served {
             }
             let mut results = Vec::new();
             for run_id in input.run_ids {
-                let event = NewEvent {
+                let event = CreateEventRequest {
                     kind: EventKind::RunCancelled(None),
                     correlation_id: String::new(),
                     occurred_at: None,
@@ -671,17 +683,10 @@ impl Runs for Served {
                 results.push(BulkCancelWorkflowRunResult::new(run_id, outcome));
             }
             Ok(BulkCancelWorkflowRunsResult {
-                summary: CancelManySummary::of(&results),
+                summary: CancelSummary::of(&results),
                 results,
             })
         })
-    }
-
-    fn get_encryption_key(
-        &self,
-        input: RunsGetEncryptionKeyInput,
-    ) -> BoxFuture<'_, Result<Option<Payload>, WorldError>> {
-        self.inner.runs().get_encryption_key(input)
     }
 
     fn set_attributes(
@@ -694,7 +699,7 @@ impl Runs for Served {
     fn delete_data_many(
         &self,
         input: RunsDeleteDataManyInput,
-    ) -> BoxFuture<'_, Result<DeleteDataResult, WorldError>> {
+    ) -> BoxFuture<'_, Result<DeleteRunsDataResult, WorldError>> {
         self.inner.runs().delete_data_many(input)
     }
 }
@@ -715,14 +720,14 @@ impl workflow::worlds::Events for Served {
         self.inner.events().get(input)
     }
 
-    fn list(&self, input: EventsListInput) -> BoxFuture<'_, Result<EventsPage, WorldError>> {
+    fn list(&self, input: EventsListInput) -> BoxFuture<'_, Result<EventListResponse, WorldError>> {
         self.inner.events().list(input)
     }
 
     fn list_by_correlation_id(
         &self,
         input: EventsListByCorrelationIdInput,
-    ) -> BoxFuture<'_, Result<Page<Event>, WorldError>> {
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Event>, WorldError>> {
         self.inner.events().list_by_correlation_id(input)
     }
 

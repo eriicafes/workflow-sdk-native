@@ -18,9 +18,9 @@ use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::payload::Payload;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::world::{
-    Active, EventBatchResult, EventLogSnapshot, EventResult, EventsCreateBatchInput,
-    EventsCreateInput, EventsGetInput, EventsListInput, EventsPage, Features, LockTickParams,
-    LockTickRef, LockTickResult, RunsGetInput, StreamsWriteMultiInput,
+    Active, EventBatchResult, EventListResponse, EventLogSnapshot, EventResult,
+    EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListInput, Features,
+    LockTickRef, LockTickResult, LocksTickInput, RunsGetInput, StreamsWriteMultiInput,
     WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldResult,
 };
 
@@ -91,7 +91,7 @@ const SPEC_VERSION_LEGACY: u32 = 1;
 
 /// Where requests go and the headers every request carries.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Config {
+pub struct RequestConfig {
     /// The URL every route is under, such as
     /// `https://api.vercel.com/v1/workflow`.
     pub base_url: String,
@@ -116,7 +116,7 @@ pub struct Project {
     pub environment: String,
 }
 
-impl Config {
+impl RequestConfig {
     /// A client of the World at `base_url`, with only a user agent.
     pub fn new(base_url: impl Into<String>, spec_version: u32) -> Self {
         Self {
@@ -212,7 +212,7 @@ impl VercelWorld {
     /// Answers a World call Vercel's workflow API serves, sending its
     /// requests and retrying them as the SDK does.
     pub(super) async fn storage_call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
-        let mut operation = Operation::new(self.config(), call, now());
+        let mut operation = Operation::new(self.request_config(), call, now());
         if let Call::Unimplemented(method) = &operation.call {
             return Err(errors::unimplemented(method));
         }
@@ -266,7 +266,7 @@ impl VercelWorld {
         chunks: &[Payload],
         headers: &[(&str, String)],
     ) -> Result<Response, Box<Fault>> {
-        let mut config = self.config();
+        let mut config = self.request_config();
         for (name, value) in headers {
             config = config.header(name, value);
         }
@@ -295,7 +295,7 @@ impl VercelWorld {
     /// server answers without its `resumeContext` has an empty one, whose
     /// `workflowName` the caller reads from the hook's run.
     pub(super) async fn hook_of_token(&self, token: &str) -> Result<Hook, WorldError> {
-        let config = self.config();
+        let config = self.request_config();
         let mut headers = config.headers.clone();
         headers.push(("Accept".into(), "application/cbor".into()));
         headers.push(("X-Request-Time".into(), now().0.to_string()));
@@ -322,7 +322,7 @@ impl VercelWorld {
 
 /// One World call in progress.
 struct Operation {
-    config: Config,
+    config: RequestConfig,
     call: Call,
     /// Transient retries of a write.
     retries: u32,
@@ -350,7 +350,7 @@ enum Call {
     Get(RunId, String),
     Create(Box<EventsCreateInput>),
     Batch(EventsCreateBatchInput),
-    LockTick(LockTickParams),
+    LockTick(LocksTickInput),
     Stream {
         run_id: RunId,
         name: String,
@@ -412,7 +412,7 @@ impl Fault {
 
 impl Operation {
     /// Prepares a World call.
-    fn new(config: Config, call: WorldCall, now: Timestamp) -> Self {
+    fn new(config: RequestConfig, call: WorldCall, now: Timestamp) -> Self {
         let call = match call {
             WorldCall::RunsGet(RunsGetInput {
                 run_id,
@@ -484,7 +484,7 @@ impl Operation {
     /// The request the call sends now.
     fn request(&self, now: Timestamp) -> Request {
         let base = &self.config.base_url;
-        let read = Config::route(self.config.spec_version);
+        let read = RequestConfig::route(self.config.spec_version);
         let request = |method, url: String, body: Vec<u8>| {
             let mut headers = self.config.headers.clone();
             match (method, &self.call) {
@@ -575,7 +575,7 @@ impl Operation {
                         self.config.spec_version.min(8)
                     }
                 });
-                let route = Config::route(spec.max(executor.unwrap_or(0)));
+                let route = RequestConfig::route(spec.max(executor.unwrap_or(0)));
                 let resolve = matches!(event_type, EventType::RunCreated | EventType::RunStarted)
                     || (event_type == EventType::StepStarted
                         && spec < SPEC_VERSION_SINGLE_ORCHESTRATOR);
@@ -610,7 +610,7 @@ impl Operation {
                 request(Method::Post, url, body)
             }
             Call::Batch(input) => {
-                let route = Config::route(
+                let route = RequestConfig::route(
                     input
                         .events
                         .iter()
@@ -731,7 +731,7 @@ impl Operation {
                         (seq_in_band <= seq).then_some(EventLogSnapshot { seq, seq_in_band })
                     })
                     .or_else(|| client::snapshot_counts(response));
-                Handled::Done(Ok(WorldResult::Events(EventsPage {
+                Handled::Done(Ok(WorldResult::Events(EventListResponse {
                     data,
                     cursor: field(&end, "next")
                         .and_then(Value::as_text)

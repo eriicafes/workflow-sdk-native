@@ -13,7 +13,8 @@ use sqlx::Row;
 use workflow_sdk_rs_core::rules::errors;
 use workflow_sdk_rs_protocol::client::{
     AnalyticsAttributeKey, AnalyticsEvent, AnalyticsHook, AnalyticsHookStatus, AnalyticsRun,
-    AnalyticsStep, AnalyticsWait, ClientCall, ClientResult, Page, Pagination, SortOrder,
+    AnalyticsStep, AnalyticsWait, ClientCall, ClientResult, PaginatedResponse, PaginationOptions,
+    SortOrder,
 };
 use workflow_sdk_rs_protocol::entities::{Run, Step};
 use workflow_sdk_rs_protocol::event::{Event, EventType};
@@ -127,7 +128,7 @@ pub(super) async fn call(db: &Db, call: &ClientCall) -> Option<Result<ClientResu
                 .and_then(|()| page_limit(method, &input.pagination, PAGE_LIMIT))
             {
                 Ok(limit) => analytics.run_hooks(&input.run_id.0).await.map(|hooks| {
-                    let pagination = Pagination {
+                    let pagination = PaginationOptions {
                         sort_order: Some(input.pagination.sort_order.unwrap_or(SortOrder::Asc)),
                         ..input.pagination.clone()
                     };
@@ -358,7 +359,7 @@ impl Analytics<'_> {
     }
 
     /// `steps.list`: newest first unless asked otherwise.
-    async fn steps(&self, run_id: &str, pagination: &Pagination) -> Result<ClientResult> {
+    async fn steps(&self, run_id: &str, pagination: &PaginationOptions) -> Result<ClientResult> {
         check_run(run_id)?;
         let limit = page_limit("analytics.steps.list", pagination, RUN_SCOPED_PAGE_LIMIT)?;
         let order = pagination.sort_order.unwrap_or(SortOrder::Desc);
@@ -532,11 +533,11 @@ impl Analytics<'_> {
         run_id: &str,
         correlation_id: Option<&str>,
         event_type: Option<EventType>,
-        pagination: &Pagination,
+        pagination: &PaginationOptions,
         limit: u32,
-    ) -> Result<Page<AnalyticsEvent>> {
+    ) -> Result<PaginatedResponse<AnalyticsEvent>> {
         let Some(run) = self.run_context(run_id).await? else {
-            return Ok(Page::default());
+            return Ok(PaginatedResponse::default());
         };
         let order = pagination.sort_order.unwrap_or(SortOrder::Asc);
         let mut sql = self.db.sql();
@@ -565,7 +566,7 @@ impl Analytics<'_> {
         let has_more = events.len() > limit as usize;
         events.truncate(limit as usize);
         let data = self.events_of(&run, events).await?;
-        Ok(Page {
+        Ok(PaginatedResponse {
             cursor: data.last().map(|event| format!("key:{}", event.event_id)),
             data,
             has_more,
@@ -928,10 +929,10 @@ fn parse_event_cursor(cursor: Option<&str>) -> Option<u64> {
 }
 
 /// The page of the first `limit` of `rows`, which hold at most one more.
-fn page<T>(mut rows: Vec<T>, limit: u32, cursor_of: impl Fn(&T) -> String) -> Page<T> {
+fn page<T>(mut rows: Vec<T>, limit: u32, cursor_of: impl Fn(&T) -> String) -> PaginatedResponse<T> {
     let has_more = rows.len() > limit as usize;
     rows.truncate(limit as usize);
-    Page {
+    PaginatedResponse {
         cursor: rows.last().map(cursor_of),
         data: rows,
         has_more,
@@ -944,9 +945,9 @@ fn page<T>(mut rows: Vec<T>, limit: u32, cursor_of: impl Fn(&T) -> String) -> Pa
 fn page_in_memory<T>(
     mut rows: Vec<T>,
     key: impl Fn(&T) -> (Timestamp, &str),
-    pagination: &Pagination,
+    pagination: &PaginationOptions,
     limit: u32,
-) -> Page<T> {
+) -> PaginatedResponse<T> {
     let descending = pagination.sort_order == Some(SortOrder::Desc);
     let compare = |a: (Timestamp, &str), b: (Timestamp, &str)| {
         let ordering = a.cmp(&b);
@@ -974,7 +975,7 @@ fn page_in_memory<T>(
 }
 
 /// The call's limit, 1 to `max`, or the default.
-fn page_limit(method: &str, pagination: &Pagination, max: u32) -> Result<u32> {
+fn page_limit(method: &str, pagination: &PaginationOptions, max: u32) -> Result<u32> {
     match pagination.limit {
         None => Ok(DEFAULT_PAGE_LIMIT),
         Some(limit) if (1..=max).contains(&limit) => Ok(limit),

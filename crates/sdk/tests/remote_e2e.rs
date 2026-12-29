@@ -1,6 +1,6 @@
 //! A workflow with steps, a hook and a stream runs on a [`RemoteWorld`]
 //! whose server serves the testing World: the server's executor pushes
-//! each delivery to the app's flow route, which [`worlds::remote::queue`] serves.
+//! each delivery to the app's flow route, which [`worlds::remote::flow`] serves.
 
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
@@ -17,10 +17,10 @@ use tokio::net::TcpListener;
 use workflow::rpc;
 use workflow::worlds::local::{Config as LocalConfig, LocalWorld};
 use workflow::worlds::remote::{
-    self, Config, QueueHandler, RemoteExecutor, RemoteWorld, ServeOptions,
+    self, Config, FlowHandler, RemoteExecutor, RemoteWorld, ServeOptions,
 };
 use workflow::worlds::{
-    Payload, StreamRef, Streamer, StreamsGetChunksInput, StreamsWriteMultiInput, World,
+    Payload, Streamer, StreamsCloseInput, StreamsGetChunksInput, StreamsWriteMultiInput, World,
 };
 use workflow::{Registry, step, workflow};
 use workflow_sdk_rs_core::protocol::ids::RunId;
@@ -55,7 +55,7 @@ async fn publish(line: String) -> Result<(), workflow::Error> {
         .await
         .map_err(|error| workflow::Error::new(error.message))?;
     streams
-        .close(StreamRef {
+        .close(StreamsCloseInput {
             run_id,
             name: "receipt".into(),
         })
@@ -176,7 +176,7 @@ async fn deliveries_reach_the_deployment_a_run_is_pinned_to() {
     let app = axum::Router::new()
         .route("/{deployment}/flow", axum::routing::any(handle_deployment))
         .with_state((
-            remote::queue(world.clone(), Registry::registered()),
+            remote::flow(world.clone(), Registry::registered()),
             reached.clone(),
         ));
     tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });
@@ -220,7 +220,7 @@ async fn timeout<T>(future: impl Future<Output = T>) -> T {
 /// The flow route of a deployment, which records the deployments it
 /// served.
 async fn handle_deployment(
-    State((flow, reached)): State<(QueueHandler, Arc<Mutex<Vec<String>>>)>,
+    State((flow, reached)): State<(FlowHandler, Arc<Mutex<Vec<String>>>)>,
     Path(deployment): Path<String>,
     request: Request,
 ) -> Response {

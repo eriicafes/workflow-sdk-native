@@ -12,7 +12,9 @@ use serde::Serialize;
 use workflow_sdk_rs_core::envelope::{Compression, Encryption};
 use workflow_sdk_rs_core::orchestrator::check_attribute_changes;
 use workflow_sdk_rs_core::protocol::entities::AttributeChange;
-use workflow_sdk_rs_core::protocol::event::{EventKind, JsonValue, NewEvent, RunCreatedData};
+use workflow_sdk_rs_core::protocol::event::{
+    CreateEventRequest, EventKind, JsonValue, RunCreatedData,
+};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, RunInput, WorkflowInvokePayload, workflow_queue_name,
@@ -781,7 +783,7 @@ impl Client {
         };
         let create = EventsCreateInput {
             run_id,
-            event: NewEvent {
+            event: CreateEventRequest {
                 kind: EventKind::RunCreated(data),
                 correlation_id: String::new(),
                 occurred_at: None,

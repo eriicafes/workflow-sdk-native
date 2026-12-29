@@ -122,7 +122,7 @@ use crate::registry::{Registry, Workflow};
 use crate::runtime::{Executor, Runtime};
 use crate::worlds::local::LocalWorld;
 use crate::worlds::{
-    BoxFuture, Event, EventsListInput, Hook, HooksListInput, Pagination, QueueHandlerResult,
+    BoxFuture, Event, EventsListInput, Hook, HooksListInput, PaginationOptions, QueueHandlerResult,
     QueueMeta, QueuePayload, ResolveData, SortOrder, World,
 };
 use crate::{Error, Start, StartOptions};
@@ -498,7 +498,7 @@ async fn list_events<T>(
             .events()
             .list(EventsListInput {
                 run_id: run.id.clone(),
-                pagination: Pagination {
+                pagination: PaginationOptions {
                     cursor: cursor.take(),
                     limit: Some(1000),
                     sort_order: Some(SortOrder::Asc),
@@ -524,9 +524,9 @@ async fn list_hooks<T>(world: &dyn World, run: &Run<T>) -> Result<Vec<Hook>, Err
             .hooks()
             .list(HooksListInput {
                 run_id: Some(run.id.clone()),
-                pagination: Pagination {
+                pagination: PaginationOptions {
                     cursor: cursor.take(),
-                    ..Pagination::default()
+                    ..PaginationOptions::default()
                 },
                 resolve_data: ResolveData::None,
             })

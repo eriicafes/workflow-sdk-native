@@ -35,7 +35,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
-use workflow_sdk_rs_protocol::client::{Pagination, ResolveData};
+use workflow_sdk_rs_protocol::client::{PaginationOptions, ResolveData};
 use workflow_sdk_rs_protocol::event::Event;
 use workflow_sdk_rs_protocol::ids::{EventId, RunId};
 use workflow_sdk_rs_protocol::world::{EventsListInput, WorldError};
@@ -103,7 +103,7 @@ impl VercelWorld {
         if self.proxy().is_some() || !events_socket_possible() {
             return Box::pin(std::future::ready(Ok(None)));
         }
-        let config = self.config();
+        let config = self.request_config();
         let Some(url) = events_socket_url(&config.base_url, &input.run_id) else {
             return Box::pin(std::future::ready(Ok(None)));
         };
@@ -350,7 +350,7 @@ impl Feed {
         while self.last < through {
             let input = EventsListInput {
                 run_id: self.run_id.clone(),
-                pagination: Pagination {
+                pagination: PaginationOptions {
                     cursor: Some(format!("eid:{}", EventId::for_slot(self.last))),
                     limit: Some(GAP_FILL_PAGE_SIZE),
                     sort_order: None,
@@ -415,7 +415,7 @@ mod tests {
 
     use super::events_socket_url;
     use crate::worlds::vercel::testing::{Api, RUN, map, step_created_meta, text};
-    use crate::worlds::vercel::{Options, VercelWorld};
+    use crate::worlds::vercel::{Config, VercelWorld};
     use crate::worlds::{EventsSubscribeInput, Storage};
 
     fn frame(meta: &Value, body: &[u8]) -> Vec<u8> {
@@ -486,9 +486,9 @@ mod tests {
     }
 
     fn direct(server: &str) -> VercelWorld {
-        let world = VercelWorld::new(Options {
+        let world = VercelWorld::new(Config {
             server_url: server.to_owned(),
-            ..Options::default()
+            ..Config::default()
         });
         world.set_oidc_token("oidc");
         world

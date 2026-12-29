@@ -54,7 +54,7 @@ export namespace RPC {
 	};
 	export type Status = "pending" | "running" | "completed" | "failed" | "cancelled";
 	export type EventType = string;
-	export type Page<T> = {
+	export type PaginatedResponse<T> = {
 		data: T[];
 		cursor: string;
 		hasMore: boolean;
@@ -152,7 +152,7 @@ export namespace RPC {
 	};
 	/** A run's position counters, read before an events.list page. */
 	export type EventsSnapshot = { seq: number; seqInBand: number };
-	export type EventsPage = Page<Event> & { snapshot: EventsSnapshot };
+	export type EventListResponse = PaginatedResponse<Event> & { snapshot: EventsSnapshot };
 	export type Hook = {
 		runId: string;
 		resumeContext: { deploymentId: string; workflowName: string; encryptionPublicKey?: string; runSpecVersion: number; workflowCoreVersion?: string; nodeVersion?: string; traceCarrier?: Record<string, string> };
@@ -170,7 +170,7 @@ export namespace RPC {
 	};
 	/** One item's outcome in a queue.queueBatch answer. */
 	export type QueueBatchResult = { messageId: string; error?: string; retryable?: boolean };
-	export type StreamInfo = { tailIndex: number; done: boolean };
+	export type StreamInfoResponse = { tailIndex: number; done: boolean };
 	export type Empty = Record<string, never>;
 	/** One error of a failure's chain. */
 	export type ErrorKind = {

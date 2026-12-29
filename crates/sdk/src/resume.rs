@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use workflow_sdk_rs_core::envelope::{Encryption, RunKeys};
 use workflow_sdk_rs_core::formats::{compression_for, run_formats};
 use workflow_sdk_rs_core::protocol::entities::Hook;
-use workflow_sdk_rs_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
+use workflow_sdk_rs_core::protocol::event::{CreateEventRequest, EventKind, HookReceivedData};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{
@@ -248,7 +248,7 @@ pub(crate) async fn deliver(
     };
     let create = EventsCreateInput {
         run_id: hook.run_id.clone(),
-        event: NewEvent {
+        event: CreateEventRequest {
             kind: EventKind::HookReceived(HookReceivedData {
                 payload: Some(payload),
                 workflow_name: hook.resume_context.workflow_name.clone(),

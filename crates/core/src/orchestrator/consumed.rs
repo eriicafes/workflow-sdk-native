@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use super::{OrchestratorDelivery, State};
 use crate::delivery::{Action, retry, retry_call};
-use crate::protocol::client::{Pagination, ResolveData, SortOrder};
+use crate::protocol::client::{PaginationOptions, ResolveData, SortOrder};
 use crate::protocol::event::{Event, EventKind, EventType};
 use crate::protocol::ids::StepId;
 use crate::protocol::sandbox::WorkflowVm;
@@ -133,7 +133,7 @@ impl OrchestratorDelivery {
         Some(Action::Effects(vec![WorldCall::EventsList(
             EventsListInput {
                 run_id: self.message.run_id.clone(),
-                pagination: Pagination {
+                pagination: PaginationOptions {
                     limit: Some(1),
                     sort_order: Some(SortOrder::Desc),
                     ..Default::default()

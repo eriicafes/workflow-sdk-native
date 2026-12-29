@@ -132,12 +132,12 @@ mod local {
     use workflow::Registry;
     use workflow::worlds::local::LocalWorld;
     use workflow::worlds::{
-        Analytics, BoxFuture, Event, EventBatchResult, EventFeed, EventResult, Events,
-        EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListByCorrelationIdInput,
-        EventsListInput, EventsPage, EventsSubscribeInput, Executor, Features, Hooks, Page, Queue,
-        QueueBatchInput, QueueBatchResult, QueueHandlerResult, QueueInput, QueueMeta, QueuePayload,
-        QueueResult, Runs, Runtime, Steps, Storage, Streamer, Streams, World, WorldCapabilities,
-        WorldError, WorldErrorCode, WorldLocks, world_error,
+        Analytics, BoxFuture, Event, EventBatchResult, EventFeed, EventListResponse, EventResult,
+        Events, EventsCreateBatchInput, EventsCreateInput, EventsGetInput,
+        EventsListByCorrelationIdInput, EventsListInput, EventsSubscribeInput, Executor, Features,
+        Hooks, PaginatedResponse, Queue, QueueBatchInput, QueueBatchResult, QueueHandlerResult,
+        QueueInput, QueueMeta, QueuePayload, QueueResult, Runs, Runtime, Steps, Storage, Streamer,
+        Streams, World, WorldCapabilities, WorldError, WorldErrorCode, WorldLocks, world_error,
     };
 
     use super::*;
@@ -286,7 +286,7 @@ mod local {
         fn queue_batch(
             &self,
             input: QueueBatchInput,
-        ) -> BoxFuture<'_, Result<QueueBatchResult, WorldError>> {
+        ) -> BoxFuture<'_, Result<Vec<QueueBatchResult>, WorldError>> {
             self.inner.queue_batch(input)
         }
     }
@@ -316,14 +316,17 @@ mod local {
             self.inner.events().get(input)
         }
 
-        fn list(&self, input: EventsListInput) -> BoxFuture<'_, Result<EventsPage, WorldError>> {
+        fn list(
+            &self,
+            input: EventsListInput,
+        ) -> BoxFuture<'_, Result<EventListResponse, WorldError>> {
             self.inner.events().list(input)
         }
 
         fn list_by_correlation_id(
             &self,
             input: EventsListByCorrelationIdInput,
-        ) -> BoxFuture<'_, Result<Page<Event>, WorldError>> {
+        ) -> BoxFuture<'_, Result<PaginatedResponse<Event>, WorldError>> {
             self.inner.events().list_by_correlation_id(input)
         }
 
@@ -410,7 +413,7 @@ mod postgres {
             max_pool_size: 10,
             schema: format!("wt_{id}"),
             graphile_schema: format!("gw_{id}"),
-            worker_concurrency: 8,
+            queue_concurrency: 8,
             poll_interval: Duration::from_millis(100),
             shutdown_grace: Duration::from_millis(500),
             ..Config::default()

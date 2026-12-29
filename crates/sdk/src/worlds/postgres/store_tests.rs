@@ -189,7 +189,7 @@ async fn tick(
     workflow_sdk_rs_protocol::world::LockTickResult,
     workflow_sdk_rs_protocol::world::WorldError,
 > {
-    let call = WorldCall::LocksTick(workflow_sdk_rs_protocol::world::LockTickParams {
+    let call = WorldCall::LocksTick(workflow_sdk_rs_protocol::world::LocksTickInput {
         id: id.into(),
         deployment_id: "dpl_1".into(),
     });
@@ -404,7 +404,7 @@ async fn a_tick_past_max_run_end_records_goes_on_at_once() {
         &world,
         at,
         workflow_sdk_rs_protocol::rules::RulesCall::LocksTick(
-            workflow_sdk_rs_protocol::world::LockTickParams {
+            workflow_sdk_rs_protocol::world::LocksTickInput {
                 id: id.clone(),
                 deployment_id: "dpl_1".into(),
             },

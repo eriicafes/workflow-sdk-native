@@ -18,7 +18,7 @@ use workflow_sdk_rs_core::protocol::store::{
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::LockHandoff;
 use workflow_sdk_rs_core::protocol::world::{
-    EventLogSnapshot, EventsPage, WorldCall, WorldError, WorldResult,
+    EventListResponse, EventLogSnapshot, WorldCall, WorldError, WorldResult,
 };
 use workflow_sdk_rs_core::rules::{self, Rules, errors};
 use workflow_sdk_rs_core::session::CallSession;
@@ -145,7 +145,7 @@ impl Store {
                     .collect();
                 let has_more = rest.len() > limit;
                 let data: Vec<Event> = rest.into_iter().take(limit).collect();
-                return Ok(WorldResult::Events(EventsPage {
+                return Ok(WorldResult::Events(EventListResponse {
                     cursor: data.last().map(|event| format!("key:{}", event.event_id)),
                     data,
                     has_more,

@@ -18,7 +18,7 @@ use crate::client::{Client, Run, wrap_compressed};
 use crate::resume::{WriteKey, decode_public_key};
 use crate::telemetry::{SpanValue, stream_span};
 use crate::worlds::{
-    StreamWriteSession, StreamsCreateWriteSessionInput, World, create_write_session,
+    StreamWriteSession, StreamsCreateWriteSessionInput, World, create_stream_write_session,
 };
 use crate::{Error, executor};
 
@@ -158,7 +158,7 @@ pub(crate) async fn open_writer(
         name: name.clone(),
         writer_id: format!("wrtr_{}", crate::client::ulid()),
     };
-    let session = create_write_session(world, input)
+    let session = create_stream_write_session(world, input)
         .await
         .map_err(crate::client::world_failure)?;
     Ok(StreamWriter {

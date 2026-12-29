@@ -153,7 +153,7 @@ impl Client {
             run_id: run_id.clone(),
             deployment_id: deployment_id.to_owned(),
         };
-        match self.world.runs().get_encryption_key(input).await {
+        match self.world.get_encryption_key_for_run(input).await {
             Ok(Some(Payload(key))) => {
                 let key = <[u8; 32]>::try_from(&key[..]).map_err(|_| {
                     Error::new(format!("the run's key is {} bytes, not 32", key.len()))

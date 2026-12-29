@@ -56,19 +56,19 @@ pub enum ClientCall {
     HooksList(HooksListInput),
     /// Closes a run's stream: readers see it done once they have its chunks.
     #[serde(rename = "streams.close")]
-    StreamsClose(StreamRef),
+    StreamsClose(StreamsCloseInput),
     /// Reads a page of a stream's chunks.
     #[serde(rename = "streams.getChunks")]
     StreamsGetChunks(StreamsGetChunksInput),
     /// Reads a stream's last index and whether it is closed.
     #[serde(rename = "streams.getInfo")]
-    StreamsGetInfo(StreamRef),
+    StreamsGetInfo(StreamsGetInfoInput),
     /// Lists the names of a run's streams.
     #[serde(rename = "streams.list")]
-    StreamsList(RunRef),
+    StreamsList(StreamsListInput),
     /// Reads a run's metadata. Feature `analytics`.
     #[serde(rename = "analytics.runs.get")]
-    AnalyticsRunsGet(RunRef),
+    AnalyticsRunsGet(AnalyticsRunsGetInput),
     /// Lists runs' metadata, newest first. Feature `analytics`.
     #[serde(rename = "analytics.runs.list")]
     AnalyticsRunsList(AnalyticsRunsListInput),
@@ -77,13 +77,13 @@ pub enum ClientCall {
     AnalyticsAttributesList(AnalyticsAttributesListInput),
     /// Reads a step's metadata. Feature `analytics`.
     #[serde(rename = "analytics.steps.get")]
-    AnalyticsStepsGet(AnalyticsStepRef),
+    AnalyticsStepsGet(AnalyticsStepsGetInput),
     /// Lists a run's steps' metadata. Feature `analytics`.
     #[serde(rename = "analytics.steps.list")]
-    AnalyticsStepsList(AnalyticsRunScopedInput),
+    AnalyticsStepsList(AnalyticsStepsListInput),
     /// Reads an event's metadata. Feature `analytics`.
     #[serde(rename = "analytics.events.get")]
-    AnalyticsEventsGet(AnalyticsEventRef),
+    AnalyticsEventsGet(AnalyticsEventsGetInput),
     /// Reads the metadata of several events of a run, in the order asked.
     /// Feature `analytics`.
     #[serde(rename = "analytics.events.getMany")]
@@ -97,13 +97,13 @@ pub enum ClientCall {
     AnalyticsEventsListByCorrelationId(AnalyticsEventsListByCorrelationIdInput),
     /// Reads a hook's metadata. Feature `analytics`.
     #[serde(rename = "analytics.hooks.get")]
-    AnalyticsHooksGet(AnalyticsHookRef),
+    AnalyticsHooksGet(AnalyticsHooksGetInput),
     /// Lists a run's hooks' metadata. Feature `analytics`.
     #[serde(rename = "analytics.hooks.list")]
-    AnalyticsHooksList(AnalyticsRunScopedInput),
+    AnalyticsHooksList(AnalyticsHooksListInput),
     /// Reads a wait's metadata. Feature `analytics`.
     #[serde(rename = "analytics.waits.get")]
-    AnalyticsWaitsGet(AnalyticsWaitRef),
+    AnalyticsWaitsGet(AnalyticsWaitsGetInput),
     /// Lists a run's waits' metadata. Feature `analytics`.
     #[serde(rename = "analytics.waits.list")]
     AnalyticsWaitsList(AnalyticsWaitsListInput),
@@ -151,7 +151,7 @@ impl ClientCall {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct Pagination {
+pub struct PaginationOptions {
     /// Continues after the page that returned it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
@@ -198,15 +198,6 @@ impl ResolveData {
     }
 }
 
-/// A reference to a run.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct RunRef {
-    /// The run.
-    pub run_id: RunId,
-}
-
 /// The arguments of `runs.list`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -221,7 +212,7 @@ pub struct RunsListInput {
     pub status: Option<Vec<Status>>,
     /// The page to read.
     #[serde(default)]
-    pub pagination: Pagination,
+    pub pagination: PaginationOptions,
     /// Whether the runs carry their payloads.
     #[serde(default, skip_serializing_if = "is_all")]
     pub resolve_data: ResolveData,
@@ -273,7 +264,7 @@ pub struct StepsListInput {
     pub run_id: RunId,
     /// The page to read.
     #[serde(default)]
-    pub pagination: Pagination,
+    pub pagination: PaginationOptions,
     /// Whether the steps carry their payloads.
     #[serde(default, skip_serializing_if = "is_all")]
     pub resolve_data: ResolveData,
@@ -290,7 +281,7 @@ pub struct EventsListByCorrelationIdInput {
     pub correlation_id: CorrelationId,
     /// The page to read.
     #[serde(default)]
-    pub pagination: Pagination,
+    pub pagination: PaginationOptions,
     /// Whether the events carry their payloads.
     #[serde(default, skip_serializing_if = "is_all")]
     pub resolve_data: ResolveData,
@@ -330,17 +321,17 @@ pub struct HooksListInput {
     pub run_id: Option<RunId>,
     /// The page to read.
     #[serde(default)]
-    pub pagination: Pagination,
+    pub pagination: PaginationOptions,
     /// Whether the hooks carry their metadata.
     #[serde(default, skip_serializing_if = "is_all")]
     pub resolve_data: ResolveData,
 }
 
-/// A reference to a run's stream.
+/// The arguments of `streams.close`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct StreamRef {
+pub struct StreamsCloseInput {
     /// The run.
     pub run_id: RunId,
     /// The stream's name.
@@ -372,6 +363,35 @@ pub struct StreamsGetChunksInput {
     pub wait: Option<Millis>,
 }
 
+/// The arguments of `streams.getInfo`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StreamsGetInfoInput {
+    /// The run.
+    pub run_id: RunId,
+    /// The stream's name.
+    pub name: String,
+}
+
+/// The arguments of `streams.list`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StreamsListInput {
+    /// The run.
+    pub run_id: RunId,
+}
+
+/// The arguments of `analytics.runs.get`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AnalyticsRunsGetInput {
+    /// The run.
+    pub run_id: RunId,
+}
+
 /// The arguments of `analytics.runs.list`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -394,7 +414,7 @@ pub struct AnalyticsRunsListInput {
     pub attributes: BTreeMap<String, String>,
     /// The page to read.
     #[serde(default)]
-    pub pagination: Pagination,
+    pub pagination: PaginationOptions,
 }
 
 /// The arguments of `analytics.attributes.list`.
@@ -413,37 +433,37 @@ pub struct AnalyticsAttributesListInput {
     pub end_time: Option<Timestamp>,
     /// The page to read.
     #[serde(default)]
-    pub pagination: Pagination,
+    pub pagination: PaginationOptions,
 }
 
-/// The step `analytics.steps.get` reads.
+/// The arguments of `analytics.steps.get`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct AnalyticsStepRef {
+pub struct AnalyticsStepsGetInput {
     /// The step's run.
     pub run_id: RunId,
     /// The step.
     pub step_id: StepId,
 }
 
-/// The arguments of `analytics.steps.list` and `analytics.hooks.list`.
+/// The arguments of `analytics.steps.list`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct AnalyticsRunScopedInput {
+pub struct AnalyticsStepsListInput {
     /// The run.
     pub run_id: RunId,
     /// The page to read.
     #[serde(default)]
-    pub pagination: Pagination,
+    pub pagination: PaginationOptions,
 }
 
-/// The event `analytics.events.get` reads.
+/// The arguments of `analytics.events.get`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct AnalyticsEventRef {
+pub struct AnalyticsEventsGetInput {
     /// The event's run.
     pub run_id: RunId,
     /// The event.
@@ -476,7 +496,7 @@ pub struct AnalyticsEventsListInput {
     pub correlation_id: Option<CorrelationId>,
     /// The page to read.
     #[serde(default)]
-    pub pagination: Pagination,
+    pub pagination: PaginationOptions,
 }
 
 /// The arguments of `analytics.events.listByCorrelationId`.
@@ -490,14 +510,14 @@ pub struct AnalyticsEventsListByCorrelationIdInput {
     pub correlation_id: CorrelationId,
     /// The page to read.
     #[serde(default)]
-    pub pagination: Pagination,
+    pub pagination: PaginationOptions,
 }
 
-/// The hook `analytics.hooks.get` reads.
+/// The arguments of `analytics.hooks.get`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct AnalyticsHookRef {
+pub struct AnalyticsHooksGetInput {
     /// The hook.
     pub hook_id: HookId,
     /// The hook's run, when the caller knows it.
@@ -505,11 +525,23 @@ pub struct AnalyticsHookRef {
     pub run_id: Option<RunId>,
 }
 
-/// The wait `analytics.waits.get` reads.
+/// The arguments of `analytics.hooks.list`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct AnalyticsWaitRef {
+pub struct AnalyticsHooksListInput {
+    /// The run.
+    pub run_id: RunId,
+    /// The page to read.
+    #[serde(default)]
+    pub pagination: PaginationOptions,
+}
+
+/// The arguments of `analytics.waits.get`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AnalyticsWaitsGetInput {
     /// The wait's run.
     pub run_id: RunId,
     /// The wait's correlation ID.
@@ -528,7 +560,7 @@ pub struct AnalyticsWaitsListInput {
     pub status: Option<WaitStatus>,
     /// The page to read.
     #[serde(default)]
-    pub pagination: Pagination,
+    pub pagination: PaginationOptions,
 }
 
 /// The result of a client call, by call.
@@ -537,38 +569,38 @@ pub struct AnalyticsWaitsListInput {
 #[serde(rename_all = "camelCase")]
 pub enum ClientResult {
     /// The result of `runs.list`.
-    Runs(Page<Run>),
+    Runs(PaginatedResponse<Run>),
     /// The result of `runs.setAttributes`: the run's attributes after the
     /// changes.
     Attributes(BTreeMap<String, String>),
     /// The result of `runs.deleteDataMany`.
-    DeletedData(DeleteDataResult),
+    DeletedData(DeleteRunsDataResult),
     /// The result of `steps.get`.
     Step(Box<Step>),
     /// The result of `steps.list`.
-    Steps(Page<Step>),
+    Steps(PaginatedResponse<Step>),
     /// The result of `events.listByCorrelationId`.
-    CorrelatedEvents(Page<Event>),
+    CorrelatedEvents(PaginatedResponse<Event>),
     /// The result of `hooks.get`.
     Hook(Box<Hook>),
     /// The result of `hooks.list`.
-    Hooks(Page<Hook>),
+    Hooks(PaginatedResponse<Hook>),
     /// The result of `streams.getChunks`.
-    StreamChunks(StreamChunksPage),
+    StreamChunks(StreamChunksResponse),
     /// The result of `streams.getInfo`.
-    StreamInfo(StreamInfo),
+    StreamInfo(StreamInfoResponse),
     /// The result of `streams.list`.
     StreamNames(Vec<String>),
     /// The result of `analytics.runs.get`.
     AnalyticsRun(Box<AnalyticsRun>),
     /// The result of `analytics.runs.list`.
-    AnalyticsRuns(Page<AnalyticsRun>),
+    AnalyticsRuns(PaginatedResponse<AnalyticsRun>),
     /// The result of `analytics.attributes.list`.
-    AnalyticsAttributes(Page<AnalyticsAttributeKey>),
+    AnalyticsAttributes(PaginatedResponse<AnalyticsAttributeKey>),
     /// The result of `analytics.steps.get`.
     AnalyticsStep(Box<AnalyticsStep>),
     /// The result of `analytics.steps.list`.
-    AnalyticsSteps(Page<AnalyticsStep>),
+    AnalyticsSteps(PaginatedResponse<AnalyticsStep>),
     /// The result of `analytics.events.get`.
     AnalyticsEvent(Box<AnalyticsEvent>),
     /// The result of `analytics.events.getMany`: the events found, in the
@@ -576,15 +608,15 @@ pub enum ClientResult {
     AnalyticsEventsByIds(Vec<AnalyticsEvent>),
     /// The result of `analytics.events.list` and
     /// `analytics.events.listByCorrelationId`.
-    AnalyticsEvents(Page<AnalyticsEvent>),
+    AnalyticsEvents(PaginatedResponse<AnalyticsEvent>),
     /// The result of `analytics.hooks.get`.
     AnalyticsHook(Box<AnalyticsHook>),
     /// The result of `analytics.hooks.list`.
-    AnalyticsHooks(Page<AnalyticsHook>),
+    AnalyticsHooks(PaginatedResponse<AnalyticsHook>),
     /// The result of `analytics.waits.get`.
     AnalyticsWait(Box<AnalyticsWait>),
     /// The result of `analytics.waits.list`.
-    AnalyticsWaits(Page<AnalyticsWait>),
+    AnalyticsWaits(PaginatedResponse<AnalyticsWait>),
     /// The result of a call with no output.
     Done,
 }
@@ -594,7 +626,7 @@ pub enum ClientResult {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{T}List"))]
 #[serde(rename_all = "camelCase")]
-pub struct Page<T> {
+pub struct PaginatedResponse<T> {
     /// The items.
     pub data: Vec<T>,
     /// Continues with the next page. Some Worlds return one on the last page
@@ -608,7 +640,7 @@ pub struct Page<T> {
     pub page_info: Option<PageInfo>,
 }
 
-impl<T> Default for Page<T> {
+impl<T> Default for PaginatedResponse<T> {
     fn default() -> Self {
         Self {
             data: Vec::new(),
@@ -642,7 +674,7 @@ pub struct PageInfo {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct DeleteDataResult {
+pub struct DeleteRunsDataResult {
     /// The count of each outcome.
     pub summary: DeleteDataSummary,
     /// The outcome of each run.
@@ -753,7 +785,7 @@ pub enum DeleteDataOutcome {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct StreamChunksPage {
+pub struct StreamChunksResponse {
     /// The chunks, in index order.
     pub data: Vec<StreamChunk>,
     /// Continues with the next page.
@@ -780,7 +812,7 @@ pub struct StreamChunk {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct StreamInfo {
+pub struct StreamInfoResponse {
     /// The index of the last chunk, or -1 for a stream without chunks.
     pub tail_index: i64,
     /// Reports that the stream is closed.
@@ -1083,8 +1115,8 @@ impl Event {
     }
 }
 
-pub(crate) fn is_first_page(value: &Pagination) -> bool {
-    *value == Pagination::default()
+pub(crate) fn is_first_page(value: &PaginationOptions) -> bool {
+    *value == PaginationOptions::default()
 }
 
 pub(crate) fn is_all(value: &ResolveData) -> bool {

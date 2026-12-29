@@ -24,15 +24,17 @@ use std::time::Duration;
 use tokio::sync::{Notify, watch};
 use workflow::worlds::store::call;
 use workflow::worlds::{
-    BoundExecutor, BoxFuture, Clock, DeleteDataOutcome, DeleteDataResult, DeleteDataSummary,
-    DeleteRunDataResult, Event, EventResult, Events, EventsCreateInput, EventsGetInput,
-    EventsListByCorrelationIdInput, EventsListInput, EventsPage, Executor, Features, Hook, Hooks,
-    HooksGetByTokenInput, HooksGetInput, HooksListInput, Page, Pagination, Payload,
-    QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult, ResolveData, Run, RunRef,
-    Runs, RunsDeleteDataManyInput, RunsGetInput, RunsListInput, Runtime, SortOrder, Step, Steps,
-    StepsGetInput, StepsListInput, Storage, Store, StoreTransaction, StreamChunksPage, StreamInfo,
-    StreamRef, Streamer, Streams, StreamsGetChunksInput, StreamsWriteMultiInput, World,
-    WorldCapabilities, WorldError, WorldErrorCode, WorldResult, world_error,
+    BoundExecutor, BoxFuture, Clock, DeleteDataOutcome, DeleteDataSummary, DeleteRunDataResult,
+    DeleteRunsDataResult, Event, EventListResponse, EventResult, Events, EventsCreateInput,
+    EventsGetInput, EventsListByCorrelationIdInput, EventsListInput, Executor, Features, Hook,
+    Hooks, HooksGetByTokenInput, HooksGetInput, HooksListInput, PaginatedResponse,
+    PaginationOptions, Payload, QueueHandlerResult, QueueInput, QueueMeta, QueuePayload,
+    QueueResult, ResolveData, Run, Runs, RunsDeleteDataManyInput, RunsGetInput, RunsListInput,
+    Runtime, SortOrder, Step, Steps, StepsGetInput, StepsListInput, Storage, Store,
+    StoreTransaction, StreamChunksResponse, StreamInfoResponse, Streamer, Streams,
+    StreamsCloseInput, StreamsGetChunksInput, StreamsGetInfoInput, StreamsListInput,
+    StreamsWriteMultiInput, World, WorldCapabilities, WorldError, WorldErrorCode, WorldResult,
+    world_error,
 };
 use workflow_sdk_rs_core::protocol::client::StreamChunk;
 use workflow_sdk_rs_core::protocol::entities::Wait;
@@ -140,7 +142,7 @@ impl AppendOnlyWorld {
         }
     }
 
-    fn read_chunks(&self, input: &StreamsGetChunksInput) -> StreamChunksPage {
+    fn read_chunks(&self, input: &StreamsGetChunksInput) -> StreamChunksResponse {
         let streams = lock(&self.inner.streams);
         let (chunks, done) = streams
             .get(&input.name)
@@ -166,7 +168,7 @@ impl AppendOnlyWorld {
             .collect();
         let next = start + data.len();
         let has_more = next < chunks.len();
-        StreamChunksPage {
+        StreamChunksResponse {
             cursor: has_more.then(|| next.to_string()),
             data,
             has_more,
@@ -355,7 +357,10 @@ impl Runs for AppendOnlyWorld {
         Box::pin(std::future::ready(run))
     }
 
-    fn list(&self, input: RunsListInput) -> BoxFuture<'_, Result<Page<Run>, WorldError>> {
+    fn list(
+        &self,
+        input: RunsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Run>, WorldError>> {
         let records = self.records();
         let name = input.workflow_name.filter(|name| !name.is_empty());
         let mut runs: Vec<Run> = records
@@ -383,7 +388,7 @@ impl Runs for AppendOnlyWorld {
     fn delete_data_many(
         &self,
         input: RunsDeleteDataManyInput,
-    ) -> BoxFuture<'_, Result<DeleteDataResult, WorldError>> {
+    ) -> BoxFuture<'_, Result<DeleteRunsDataResult, WorldError>> {
         Box::pin(async move {
             let mut results = Vec::with_capacity(input.run_ids.len());
             for run_id in input.run_ids {
@@ -395,7 +400,7 @@ impl Runs for AppendOnlyWorld {
                     _ => DeleteRunDataResult::new(run_id, DeleteDataOutcome::Failed),
                 });
             }
-            Ok(DeleteDataResult {
+            Ok(DeleteRunsDataResult {
                 summary: DeleteDataSummary::of(&results),
                 results,
             })
@@ -425,7 +430,10 @@ impl Steps for AppendOnlyWorld {
         Box::pin(std::future::ready(step))
     }
 
-    fn list(&self, input: StepsListInput) -> BoxFuture<'_, Result<Page<Step>, WorldError>> {
+    fn list(
+        &self,
+        input: StepsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Step>, WorldError>> {
         let mut steps: Vec<Step> = self
             .records()
             .steps
@@ -493,7 +501,7 @@ impl Events for AppendOnlyWorld {
         Box::pin(std::future::ready(event))
     }
 
-    fn list(&self, input: EventsListInput) -> BoxFuture<'_, Result<EventsPage, WorldError>> {
+    fn list(&self, input: EventsListInput) -> BoxFuture<'_, Result<EventListResponse, WorldError>> {
         let records = self.records();
         let record = records.runs.get(&input.run_id.0);
         let snapshot = EventLogSnapshot {
@@ -511,7 +519,7 @@ impl Events for AppendOnlyWorld {
         drop(records);
         let (data, has_more) =
             events_page(events, &input.pagination, MAX_EVENTS, input.resolve_data);
-        Box::pin(std::future::ready(Ok(EventsPage {
+        Box::pin(std::future::ready(Ok(EventListResponse {
             cursor: data.last().map(|event| event_cursor(&event.event_id)),
             data,
             has_more,
@@ -523,7 +531,7 @@ impl Events for AppendOnlyWorld {
     fn list_by_correlation_id(
         &self,
         input: EventsListByCorrelationIdInput,
-    ) -> BoxFuture<'_, Result<Page<Event>, WorldError>> {
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Event>, WorldError>> {
         let events: Vec<Event> = self
             .records()
             .slots(&input.run_id.0)
@@ -534,7 +542,7 @@ impl Events for AppendOnlyWorld {
             .collect();
         let (data, has_more) =
             events_page(events, &input.pagination, PAGE_LIMIT, input.resolve_data);
-        Box::pin(std::future::ready(Ok(Page {
+        Box::pin(std::future::ready(Ok(PaginatedResponse {
             cursor: data.last().map(|event| event_cursor(&event.event_id)),
             data,
             has_more,
@@ -572,7 +580,10 @@ impl Hooks for AppendOnlyWorld {
         Box::pin(std::future::ready(hook))
     }
 
-    fn list(&self, input: HooksListInput) -> BoxFuture<'_, Result<Page<Hook>, WorldError>> {
+    fn list(
+        &self,
+        input: HooksListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Hook>, WorldError>> {
         let records = self.records();
         let now = self.now();
         let run_id = input.run_id.filter(|run_id| !run_id.0.is_empty());
@@ -599,7 +610,7 @@ impl Streams for AppendOnlyWorld {
         Box::pin(std::future::ready(Ok(())))
     }
 
-    fn close(&self, input: StreamRef) -> BoxFuture<'_, Result<(), WorldError>> {
+    fn close(&self, input: StreamsCloseInput) -> BoxFuture<'_, Result<(), WorldError>> {
         self.append_stream(&input.run_id, &input.name, Vec::new(), true);
         Box::pin(std::future::ready(Ok(())))
     }
@@ -610,7 +621,7 @@ impl Streams for AppendOnlyWorld {
     fn get_chunks(
         &self,
         input: StreamsGetChunksInput,
-    ) -> BoxFuture<'_, Result<StreamChunksPage, WorldError>> {
+    ) -> BoxFuture<'_, Result<StreamChunksResponse, WorldError>> {
         Box::pin(async move {
             let wait = input
                 .wait
@@ -628,13 +639,16 @@ impl Streams for AppendOnlyWorld {
         })
     }
 
-    fn get_info(&self, input: StreamRef) -> BoxFuture<'_, Result<StreamInfo, WorldError>> {
+    fn get_info(
+        &self,
+        input: StreamsGetInfoInput,
+    ) -> BoxFuture<'_, Result<StreamInfoResponse, WorldError>> {
         let info = lock(&self.inner.streams).get(&input.name).map_or(
-            StreamInfo {
+            StreamInfoResponse {
                 tail_index: -1,
                 done: false,
             },
-            |stream| StreamInfo {
+            |stream| StreamInfoResponse {
                 tail_index: stream.chunks.len() as i64 - 1,
                 done: stream.done,
             },
@@ -642,7 +656,7 @@ impl Streams for AppendOnlyWorld {
         Box::pin(std::future::ready(Ok(info)))
     }
 
-    fn list(&self, input: RunRef) -> BoxFuture<'_, Result<Vec<String>, WorldError>> {
+    fn list(&self, input: StreamsListInput) -> BoxFuture<'_, Result<Vec<String>, WorldError>> {
         let names = lock(&self.inner.streams)
             .iter()
             .filter(|(_, stream)| stream.run_id == input.run_id.0)
@@ -669,10 +683,10 @@ fn limits() -> RulesLimits {
 /// `<millis>|<id>` cursors.
 fn entity_page<T>(
     mut items: Vec<T>,
-    pagination: &Pagination,
+    pagination: &PaginationOptions,
     default_order: SortOrder,
     key: impl Fn(&T) -> (Timestamp, String),
-) -> Page<T> {
+) -> PaginatedResponse<T> {
     let descending = pagination.sort_order.unwrap_or(default_order) == SortOrder::Desc;
     items.sort_by_key(|item| key(item));
     if descending {
@@ -700,7 +714,7 @@ fn entity_page<T>(
         let (at, id) = key(item);
         format!("{}|{id}", at.0)
     });
-    Page {
+    PaginatedResponse {
         data: items,
         cursor,
         has_more,
@@ -712,7 +726,7 @@ fn entity_page<T>(
 /// otherwise, after the event its `key:<event ID>` cursor names.
 fn events_page(
     mut events: Vec<Event>,
-    pagination: &Pagination,
+    pagination: &PaginationOptions,
     default_limit: u32,
     resolve_data: ResolveData,
 ) -> (Vec<Event>, bool) {

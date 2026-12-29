@@ -13,7 +13,8 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use workflow_sdk_rs_protocol::client::{
     AnalyticsAttributeKey, AnalyticsEvent, AnalyticsHook, AnalyticsHookStatus, AnalyticsRun,
-    AnalyticsStep, AnalyticsWait, ClientCall, ClientResult, Page, Pagination, SortOrder,
+    AnalyticsStep, AnalyticsWait, ClientCall, ClientResult, PaginatedResponse, PaginationOptions,
+    SortOrder,
 };
 use workflow_sdk_rs_protocol::event::EventType;
 use workflow_sdk_rs_protocol::ids::{EventId, HookId, RunId, StepId};
@@ -379,13 +380,13 @@ pub(crate) fn call(db: &Connection, tag: Option<&str>, call: ClientCall) -> Resu
                     limit,
                 )
             };
-            let Page {
+            let PaginatedResponse {
                 data,
                 cursor,
                 has_more,
                 page_info,
             } = page;
-            ClientResult::AnalyticsHooks(Page {
+            ClientResult::AnalyticsHooks(PaginatedResponse {
                 data: data
                     .into_iter()
                     .map(|hook| analytics.with_latest_hook_event(hook))
@@ -641,11 +642,11 @@ impl Analytics<'_> {
         run_id: &str,
         correlation_id: Option<&str>,
         event_type: Option<EventType>,
-        pagination: &Pagination,
+        pagination: &PaginationOptions,
         limit: u32,
-    ) -> Result<Page<AnalyticsEvent>> {
+    ) -> Result<PaginatedResponse<AnalyticsEvent>> {
         let Some(run) = self.run_context(run_id)? else {
-            return Ok(Page::default());
+            return Ok(PaginatedResponse::default());
         };
         let order = pagination.sort_order.unwrap_or(SortOrder::Asc);
         let source = match correlation_id {
@@ -687,7 +688,7 @@ impl Analytics<'_> {
         let has_more = rows.len() > limit as usize;
         rows.truncate(limit as usize);
         let data = self.events_of(&run, rows)?;
-        Ok(Page {
+        Ok(PaginatedResponse {
             cursor: data.last().map(|event| event_cursor(&event.event_id)),
             data,
             has_more,
@@ -1057,10 +1058,10 @@ fn start_hook_of(run_id: &str, row: &EventRow) -> Option<String> {
 }
 
 /// The page of the first `limit` of `rows`, which hold at most one more.
-fn page<T>(mut rows: Vec<T>, limit: u32, cursor_of: impl Fn(&T) -> String) -> Page<T> {
+fn page<T>(mut rows: Vec<T>, limit: u32, cursor_of: impl Fn(&T) -> String) -> PaginatedResponse<T> {
     let has_more = rows.len() > limit as usize;
     rows.truncate(limit as usize);
-    Page {
+    PaginatedResponse {
         cursor: rows.last().map(cursor_of),
         data: rows,
         has_more,
@@ -1074,9 +1075,9 @@ fn page<T>(mut rows: Vec<T>, limit: u32, cursor_of: impl Fn(&T) -> String) -> Pa
 fn page_in_memory<T>(
     mut rows: Vec<T>,
     key: impl Fn(&T) -> (Timestamp, &str),
-    pagination: &Pagination,
+    pagination: &PaginationOptions,
     limit: u32,
-) -> Page<T> {
+) -> PaginatedResponse<T> {
     let descending = pagination.sort_order == Some(SortOrder::Desc);
     let compare = |a: (Timestamp, &str), b: (Timestamp, &str)| {
         let ordering = a.cmp(&b);
@@ -1167,7 +1168,7 @@ fn event_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<EventRow> {
 }
 
 /// `pageLimit`: the call's limit, 1 to `max`, or the default.
-fn page_limit(method: &str, pagination: &Pagination, max: u32) -> Result<u32> {
+fn page_limit(method: &str, pagination: &PaginationOptions, max: u32) -> Result<u32> {
     match pagination.limit {
         None => Ok(DEFAULT_PAGE_LIMIT),
         Some(limit) if (1..=max).contains(&limit) => Ok(limit),

@@ -8,9 +8,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 use workflow_sdk_rs_protocol::client::{
-    ClientCall, ClientResult, DeleteDataOutcome, DeleteDataResult, DeleteDataSummary,
-    DeleteRunDataResult, Page, Pagination, ResolveData, RunsListInput, SortOrder, StreamChunk,
-    StreamChunksPage, StreamInfo, StreamsGetChunksInput,
+    ClientCall, ClientResult, DeleteDataOutcome, DeleteDataSummary, DeleteRunDataResult,
+    DeleteRunsDataResult, PaginatedResponse, PaginationOptions, ResolveData, RunsListInput,
+    SortOrder, StreamChunk, StreamChunksResponse, StreamInfoResponse, StreamsGetChunksInput,
 };
 use workflow_sdk_rs_protocol::entities::{AttributeChange, Hook, Run, Step};
 use workflow_sdk_rs_protocol::event::Event;
@@ -18,7 +18,7 @@ use workflow_sdk_rs_protocol::payload::Payload;
 use workflow_sdk_rs_protocol::rules::{RulesCall, RunsDeleteDataParams};
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{
-    EventLogSnapshot, EventsListInput, EventsPage, WorldError, WorldResult,
+    EventListResponse, EventLogSnapshot, EventsListInput, WorldError, WorldResult,
 };
 
 use workflow_sdk_rs_core::rules::{self, attributes, errors};
@@ -129,7 +129,7 @@ impl Storage {
                 )
                 .map_err(fail_error)?;
                 strip_events(&mut data, input.resolve_data);
-                Ok(ClientResult::CorrelatedEvents(Page {
+                Ok(ClientResult::CorrelatedEvents(PaginatedResponse {
                     cursor: data
                         .last()
                         .map(|event| store::event_cursor(&event.event_id)),
@@ -174,7 +174,7 @@ impl Storage {
                 .map_err(store_error),
             ClientCall::StreamsGetInfo(stream) => {
                 let (count, done) = stream_info(&self.db, &stream.name).map_err(store_error)?;
-                Ok(ClientResult::StreamInfo(StreamInfo {
+                Ok(ClientResult::StreamInfo(StreamInfoResponse {
                     tail_index: count - 1,
                     done,
                 }))
@@ -319,7 +319,10 @@ impl Storage {
 
     /// `events.list`: a page of a run's events, with the log's counts as of
     /// the read.
-    pub(crate) fn list_events(&self, input: EventsListInput) -> Result<EventsPage, WorldError> {
+    pub(crate) fn list_events(
+        &self,
+        input: EventsListInput,
+    ) -> Result<EventListResponse, WorldError> {
         check_id("runId", &input.run_id.0)?;
         let store = self.store();
         // Read before the page: a load that follows its cursor to
@@ -344,7 +347,7 @@ impl Storage {
         )
         .map_err(fail_error)?;
         strip_events(&mut data, input.resolve_data);
-        Ok(EventsPage {
+        Ok(EventListResponse {
             cursor: data
                 .last()
                 .map(|event| store::event_cursor(&event.event_id)),
@@ -366,7 +369,7 @@ impl Storage {
 
     /// `streams.getChunks`: the chunks after the cursor, or from
     /// `startIndex` without one, as the streamer's `get` reads from it.
-    fn read_chunks(&self, input: &StreamsGetChunksInput) -> StoreResult<StreamChunksPage> {
+    fn read_chunks(&self, input: &StreamsGetChunksInput) -> StoreResult<StreamChunksResponse> {
         let limit = u64::from(input.limit.unwrap_or(CHUNKS_PAGE_LIMIT));
         let start = match input.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
             Some(cursor) => chunk_cursor(cursor),
@@ -408,7 +411,7 @@ impl Storage {
             let next = start + data.len() as i64;
             STANDARD.encode(format!("{{\"i\":{next}}}"))
         });
-        Ok(StreamChunksPage {
+        Ok(StreamChunksResponse {
             data,
             cursor,
             has_more,
@@ -417,7 +420,7 @@ impl Storage {
     }
 
     /// `runs.list`: runs of every tag, newest first unless asked otherwise.
-    fn list_runs(&self, input: RunsListInput) -> Result<Page<Run>, WorldError> {
+    fn list_runs(&self, input: RunsListInput) -> Result<PaginatedResponse<Run>, WorldError> {
         let mut clauses = Vec::new();
         let mut values: Vec<rusqlite::types::Value> = Vec::new();
         if let Some(name) = input.workflow_name.filter(|name| !name.is_empty()) {
@@ -426,7 +429,7 @@ impl Storage {
         }
         if let Some(statuses) = input.status {
             if statuses.is_empty() {
-                return Ok(Page::default());
+                return Ok(PaginatedResponse::default());
             }
             clauses.push(format!(
                 "status IN ({})",
@@ -499,7 +502,7 @@ impl Storage {
         &mut self,
         now: Timestamp,
         run_ids: &[String],
-    ) -> Result<DeleteDataResult, WorldError> {
+    ) -> Result<DeleteRunsDataResult, WorldError> {
         if run_ids.is_empty() || run_ids.len() > DELETE_RUNS_DATA_MAX_RUN_IDS {
             return Err(delete_data_invalid(format!(
                 "runIds must hold from 1 to {DELETE_RUNS_DATA_MAX_RUN_IDS} IDs"
@@ -531,7 +534,7 @@ impl Storage {
         }) {
             self.checkpoint();
         }
-        Ok(DeleteDataResult {
+        Ok(DeleteRunsDataResult {
             summary: DeleteDataSummary::of(&results),
             results,
         })
@@ -552,9 +555,9 @@ impl Storage {
         &self,
         now: Timestamp,
         run_id: Option<&str>,
-        pagination: &Pagination,
+        pagination: &PaginationOptions,
         resolve_data: ResolveData,
-    ) -> StoreResult<Page<Hook>> {
+    ) -> StoreResult<PaginatedResponse<Hook>> {
         let order = pagination.sort_order.unwrap_or(SortOrder::Asc);
         let limit = pagination.limit.unwrap_or(DEFAULT_PAGE_LIMIT).max(1);
         let mut clauses = Vec::new();
@@ -646,7 +649,7 @@ fn entity_rows(
     id_column: &str,
     clauses: &[&str],
     mut values: Vec<rusqlite::types::Value>,
-    pagination: &Pagination,
+    pagination: &PaginationOptions,
     default_limit: u32,
     default_order: SortOrder,
 ) -> StoreResult<(Vec<EntityRow>, bool)> {
@@ -682,8 +685,8 @@ fn entity_rows(
 }
 
 /// A page of `data` without a cursor yet.
-fn page_of<T>(data: Vec<T>, has_more: bool) -> Page<T> {
-    Page {
+fn page_of<T>(data: Vec<T>, has_more: bool) -> PaginatedResponse<T> {
+    PaginatedResponse {
         data,
         cursor: None,
         has_more,
@@ -693,7 +696,7 @@ fn page_of<T>(data: Vec<T>, has_more: bool) -> Page<T> {
 
 /// Sets a page's cursor to its last item's, as storage does on every page
 /// that has items.
-fn set_entity_cursor<T>(page: &mut Page<T>, key: impl Fn(&T) -> (Timestamp, &str)) {
+fn set_entity_cursor<T>(page: &mut PaginatedResponse<T>, key: impl Fn(&T) -> (Timestamp, &str)) {
     page.cursor = page.data.last().map(|last| {
         let (at, id) = key(last);
         entity_cursor(at, id)

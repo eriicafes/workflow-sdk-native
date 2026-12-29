@@ -294,7 +294,7 @@ export type AnalyticsAttributesListInput = {
   /**
    * The page to read.
    */
-  pagination?: Pagination;
+  pagination?: PaginationOptions;
 };
 
 /**
@@ -415,9 +415,9 @@ export type AnalyticsEventList = {
 };
 
 /**
- * The event `analytics.events.get` reads.
+ * The arguments of `analytics.events.get`.
  */
-export type AnalyticsEventRef = {
+export type AnalyticsEventsGetInput = {
   /**
    * The event's run.
    */
@@ -457,7 +457,7 @@ export type AnalyticsEventsListByCorrelationIdInput = {
   /**
    * The page to read.
    */
-  pagination?: Pagination;
+  pagination?: PaginationOptions;
 };
 
 /**
@@ -479,7 +479,7 @@ export type AnalyticsEventsListInput = {
   /**
    * The page to read.
    */
-  pagination?: Pagination;
+  pagination?: PaginationOptions;
 };
 
 /**
@@ -556,9 +556,14 @@ export type AnalyticsHookList = {
 };
 
 /**
- * The hook `analytics.hooks.get` reads.
+ * A hook's state, from its latest event.
  */
-export type AnalyticsHookRef = {
+export type AnalyticsHookStatus = "created" | "received" | "disposed" | "conflict";
+
+/**
+ * The arguments of `analytics.hooks.get`.
+ */
+export type AnalyticsHooksGetInput = {
   /**
    * The hook.
    */
@@ -570,9 +575,18 @@ export type AnalyticsHookRef = {
 };
 
 /**
- * A hook's state, from its latest event.
+ * The arguments of `analytics.hooks.list`.
  */
-export type AnalyticsHookStatus = "created" | "received" | "disposed" | "conflict";
+export type AnalyticsHooksListInput = {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The page to read.
+   */
+  pagination?: PaginationOptions;
+};
 
 /**
  * A run's metadata, without payloads.
@@ -656,17 +670,13 @@ export type AnalyticsRunList = {
 };
 
 /**
- * The arguments of `analytics.steps.list` and `analytics.hooks.list`.
+ * The arguments of `analytics.runs.get`.
  */
-export type AnalyticsRunScopedInput = {
+export type AnalyticsRunsGetInput = {
   /**
    * The run.
    */
   runId: RunId;
-  /**
-   * The page to read.
-   */
-  pagination?: Pagination;
 };
 
 /**
@@ -696,7 +706,7 @@ export type AnalyticsRunsListInput = {
   /**
    * The page to read.
    */
-  pagination?: Pagination;
+  pagination?: PaginationOptions;
 };
 
 /**
@@ -785,9 +795,9 @@ export type AnalyticsStepList = {
 };
 
 /**
- * The step `analytics.steps.get` reads.
+ * The arguments of `analytics.steps.get`.
  */
-export type AnalyticsStepRef = {
+export type AnalyticsStepsGetInput = {
   /**
    * The step's run.
    */
@@ -796,6 +806,20 @@ export type AnalyticsStepRef = {
    * The step.
    */
   stepId: StepId;
+};
+
+/**
+ * The arguments of `analytics.steps.list`.
+ */
+export type AnalyticsStepsListInput = {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The page to read.
+   */
+  pagination?: PaginationOptions;
 };
 
 /**
@@ -864,9 +888,9 @@ export type AnalyticsWaitList = {
 };
 
 /**
- * The wait `analytics.waits.get` reads.
+ * The arguments of `analytics.waits.get`.
  */
-export type AnalyticsWaitRef = {
+export type AnalyticsWaitsGetInput = {
   /**
    * The wait's run.
    */
@@ -892,7 +916,7 @@ export type AnalyticsWaitsListInput = {
   /**
    * The page to read.
    */
-  pagination?: Pagination;
+  pagination?: PaginationOptions;
 };
 
 /**
@@ -1347,19 +1371,19 @@ export type ClientCall = {
   input: HooksListInput;
 } | {
   method: "streams.close";
-  input: StreamRef;
+  input: StreamsCloseInput;
 } | {
   method: "streams.getChunks";
   input: StreamsGetChunksInput;
 } | {
   method: "streams.getInfo";
-  input: StreamRef;
+  input: StreamsGetInfoInput;
 } | {
   method: "streams.list";
-  input: RunRef;
+  input: StreamsListInput;
 } | {
   method: "analytics.runs.get";
-  input: RunRef;
+  input: AnalyticsRunsGetInput;
 } | {
   method: "analytics.runs.list";
   input: AnalyticsRunsListInput;
@@ -1368,13 +1392,13 @@ export type ClientCall = {
   input: AnalyticsAttributesListInput;
 } | {
   method: "analytics.steps.get";
-  input: AnalyticsStepRef;
+  input: AnalyticsStepsGetInput;
 } | {
   method: "analytics.steps.list";
-  input: AnalyticsRunScopedInput;
+  input: AnalyticsStepsListInput;
 } | {
   method: "analytics.events.get";
-  input: AnalyticsEventRef;
+  input: AnalyticsEventsGetInput;
 } | {
   method: "analytics.events.getMany";
   input: AnalyticsEventsGetManyInput;
@@ -1386,13 +1410,13 @@ export type ClientCall = {
   input: AnalyticsEventsListByCorrelationIdInput;
 } | {
   method: "analytics.hooks.get";
-  input: AnalyticsHookRef;
+  input: AnalyticsHooksGetInput;
 } | {
   method: "analytics.hooks.list";
-  input: AnalyticsRunScopedInput;
+  input: AnalyticsHooksListInput;
 } | {
   method: "analytics.waits.get";
-  input: AnalyticsWaitRef;
+  input: AnalyticsWaitsGetInput;
 } | {
   method: "analytics.waits.list";
   input: AnalyticsWaitsListInput;
@@ -1406,7 +1430,7 @@ export type ClientResult = {
 } | {
   attributes: { [key: string]: string };
 } | {
-  deletedData: DeleteDataResult;
+  deletedData: DeleteRunsDataResult;
 } | {
   step: Step;
 } | {
@@ -1418,9 +1442,9 @@ export type ClientResult = {
 } | {
   hooks: HookList;
 } | {
-  streamChunks: StreamChunksPage;
+  streamChunks: StreamChunksResponse;
 } | {
-  streamInfo: StreamInfo;
+  streamInfo: StreamInfoResponse;
 } | {
   streamNames: string[];
 } | {
@@ -1806,25 +1830,111 @@ export type ConsumedPosition = {
 };
 
 /**
+ * An event to append: an [`Event`] before the World gives it an ID and a
+ * time.
+ */
+export type CreateEventRequest = {
+  /**
+   * The step, hook or wait the event belongs to; empty for run events.
+   */
+  correlationId?: string;
+  /**
+   * When the writer decided the event. A World stores an in-band write's
+   * `occurredAt` as the event's `createdAt`.
+   */
+  occurredAt?: Timestamp | null;
+  /**
+   * Sent with an in-band write the workflow consumed before it was
+   * committed: the highest slot of the log the writer held when the
+   * workflow consumed it. A World that declares `consumedThrough` stores
+   * it on the event as it is.
+   */
+  consumedThrough?: number | null;
+  /**
+   * The spec version of the writer.
+   */
+  specVersion: number;
+} & ({
+  eventType: "run_created";
+  data: RunCreatedData;
+} | {
+  eventType: "run_started";
+  data: RunCreatedData | null;
+} | {
+  eventType: "run_completed";
+  data: RunCompletedData;
+} | {
+  eventType: "run_failed";
+  data: RunFailedData;
+} | {
+  eventType: "run_cancelled";
+  data: RunCancelledData | null;
+} | {
+  eventType: "attr_set";
+  data: AttrSetData;
+} | {
+  eventType: "step_created";
+  data: StepCreatedData;
+} | {
+  eventType: "step_started";
+  data: StepStartedData;
+} | {
+  eventType: "step_completed";
+  data: StepResultData;
+} | {
+  eventType: "step_failed";
+  data: StepResultData;
+} | {
+  eventType: "step_retrying";
+  data: StepResultData;
+} | {
+  eventType: "hook_created";
+  data: HookCreatedData;
+} | {
+  eventType: "hook_received";
+  data: HookReceivedData;
+} | {
+  eventType: "hook_disposed";
+  data: HookDisposedData | null;
+} | {
+  eventType: "hook_conflict";
+  data: HookConflictData;
+} | {
+  eventType: "wait_created";
+  data: WaitCreatedData;
+} | {
+  eventType: "wait_completed";
+  data: WaitCompletedData | null;
+} | {
+  eventType: "noop";
+} | {
+  eventType: "rate_created";
+  data: RateCreatedData;
+} | {
+  eventType: "rate_acquired";
+  data: RateAcquiredData;
+} | {
+  eventType: "rate_failed";
+  data: RateFailedData;
+} | {
+  eventType: "lock_created";
+  data: LockCreatedData;
+} | {
+  eventType: "lock_acquired";
+  data: LockAcquiredData;
+} | {
+  eventType: "lock_released";
+  data: LockReleasedData;
+} | {
+  eventType: "lock_failed";
+  data: LockFailedData;
+});
+
+/**
  * The outcome of deleting one run's data. Deleting data never deletes the
  * run's metadata.
  */
 export type DeleteDataOutcome = "deleted" | "already_deleted" | "skipped" | "not_created" | "not_found" | "failed";
-
-/**
- * What `runs.deleteDataMany` did: a result per run, in the order asked,
- * and their counts.
- */
-export type DeleteDataResult = {
-  /**
-   * The count of each outcome.
-   */
-  summary: DeleteDataSummary;
-  /**
-   * The outcome of each run.
-   */
-  results: DeleteRunDataResult[];
-};
 
 /**
  * The counts of `runs.deleteDataMany`'s outcomes.
@@ -1888,6 +1998,21 @@ export type DeleteRunDataResult = {
    * Reports whether retrying a failed deletion may succeed.
    */
   retryable?: boolean | null;
+};
+
+/**
+ * What `runs.deleteDataMany` did: a result per run, in the order asked,
+ * and their counts.
+ */
+export type DeleteRunsDataResult = {
+  /**
+   * The count of each outcome.
+   */
+  summary: DeleteDataSummary;
+  /**
+   * The outcome of each run.
+   */
+  results: DeleteRunDataResult[];
 };
 
 /**
@@ -2209,6 +2334,33 @@ export type EventList = {
 };
 
 /**
+ * A page of a run's events, with the log's counts as of the read.
+ */
+export type EventListResponse = {
+  /**
+   * The events.
+   */
+  data: Event[];
+  /**
+   * Continues with the next page.
+   */
+  cursor?: string | null;
+  /**
+   * Reports that more events follow.
+   */
+  hasMore: boolean;
+  /**
+   * The log's counts as of the read, from a World that fences in-band
+   * writes.
+   */
+  snapshot?: EventLogSnapshot | null;
+  /**
+   * The most events the World lets the run record, when it reports it.
+   */
+  maxEvents?: number | null;
+};
+
+/**
  * A run's log counts as of a read.
  */
 export type EventLogSnapshot = {
@@ -2322,7 +2474,7 @@ export type EventsCreateBatchInput = {
   /**
    * The events, in order.
    */
-  events: NewEvent[];
+  events: CreateEventRequest[];
 };
 
 /**
@@ -2336,7 +2488,7 @@ export type EventsCreateInput = {
   /**
    * The event to append.
    */
-  event: NewEvent;
+  event: CreateEventRequest;
   /**
    * How the write is fenced and what it returns.
    */
@@ -2438,7 +2590,7 @@ export type EventsListByCorrelationIdInput = {
   /**
    * The page to read.
    */
-  pagination?: Pagination;
+  pagination?: PaginationOptions;
   /**
    * Whether the events carry their payloads.
    */
@@ -2456,38 +2608,11 @@ export type EventsListInput = {
   /**
    * The page to read. Without a limit, the World's own.
    */
-  pagination?: Pagination;
+  pagination?: PaginationOptions;
   /**
    * Whether the events carry their payloads.
    */
   resolveData?: ResolveData;
-};
-
-/**
- * A page of a run's events, with the log's counts as of the read.
- */
-export type EventsPage = {
-  /**
-   * The events.
-   */
-  data: Event[];
-  /**
-   * Continues with the next page.
-   */
-  cursor?: string | null;
-  /**
-   * Reports that more events follow.
-   */
-  hasMore: boolean;
-  /**
-   * The log's counts as of the read, from a World that fences in-band
-   * writes.
-   */
-  snapshot?: EventLogSnapshot | null;
-  /**
-   * The most events the World lets the run record, when it reports it.
-   */
-  maxEvents?: number | null;
 };
 
 /**
@@ -3038,7 +3163,7 @@ export type HooksListInput = {
   /**
    * The page to read.
    */
-  pagination?: Pagination;
+  pagination?: PaginationOptions;
   /**
    * Whether the hooks carry their metadata.
    */
@@ -3874,20 +3999,6 @@ export type LockReleasedData = {
 };
 
 /**
- * The input of `locks.tick`.
- */
-export type LockTickParams = {
-  /**
-   * The tick, as the World named it.
-   */
-  id: string;
-  /**
-   * The deployment the tick runs on.
-   */
-  deploymentId: string;
-};
-
-/**
  * A message that runs one of the World's lock ticks, sent on the lock tick
  * queue. It belongs to no run.
  */
@@ -3965,6 +4076,20 @@ export type LockWake = {
 };
 
 /**
+ * The input of `locks.tick`.
+ */
+export type LocksTickInput = {
+  /**
+   * The tick, as the World named it.
+   */
+  id: string;
+  /**
+   * The deployment the tick runs on.
+   */
+  deploymentId: string;
+};
+
+/**
  * The level of a [`LogRecord`]. The SDK prints warnings and errors always,
  * and debug and info records only when debug logging names its logger.
  */
@@ -4012,107 +4137,6 @@ export type Marker = true;
  * A span of milliseconds.
  */
 export type Millis = number;
-
-/**
- * An event to append: an [`Event`] before the World gives it an ID and a
- * time.
- */
-export type NewEvent = {
-  /**
-   * The step, hook or wait the event belongs to; empty for run events.
-   */
-  correlationId?: string;
-  /**
-   * When the writer decided the event. A World stores an in-band write's
-   * `occurredAt` as the event's `createdAt`.
-   */
-  occurredAt?: Timestamp | null;
-  /**
-   * Sent with an in-band write the workflow consumed before it was
-   * committed: the highest slot of the log the writer held when the
-   * workflow consumed it. A World that declares `consumedThrough` stores
-   * it on the event as it is.
-   */
-  consumedThrough?: number | null;
-  /**
-   * The spec version of the writer.
-   */
-  specVersion: number;
-} & ({
-  eventType: "run_created";
-  data: RunCreatedData;
-} | {
-  eventType: "run_started";
-  data: RunCreatedData | null;
-} | {
-  eventType: "run_completed";
-  data: RunCompletedData;
-} | {
-  eventType: "run_failed";
-  data: RunFailedData;
-} | {
-  eventType: "run_cancelled";
-  data: RunCancelledData | null;
-} | {
-  eventType: "attr_set";
-  data: AttrSetData;
-} | {
-  eventType: "step_created";
-  data: StepCreatedData;
-} | {
-  eventType: "step_started";
-  data: StepStartedData;
-} | {
-  eventType: "step_completed";
-  data: StepResultData;
-} | {
-  eventType: "step_failed";
-  data: StepResultData;
-} | {
-  eventType: "step_retrying";
-  data: StepResultData;
-} | {
-  eventType: "hook_created";
-  data: HookCreatedData;
-} | {
-  eventType: "hook_received";
-  data: HookReceivedData;
-} | {
-  eventType: "hook_disposed";
-  data: HookDisposedData | null;
-} | {
-  eventType: "hook_conflict";
-  data: HookConflictData;
-} | {
-  eventType: "wait_created";
-  data: WaitCreatedData;
-} | {
-  eventType: "wait_completed";
-  data: WaitCompletedData | null;
-} | {
-  eventType: "noop";
-} | {
-  eventType: "rate_created";
-  data: RateCreatedData;
-} | {
-  eventType: "rate_acquired";
-  data: RateAcquiredData;
-} | {
-  eventType: "rate_failed";
-  data: RateFailedData;
-} | {
-  eventType: "lock_created";
-  data: LockCreatedData;
-} | {
-  eventType: "lock_acquired";
-  data: LockAcquiredData;
-} | {
-  eventType: "lock_released";
-  data: LockReleasedData;
-} | {
-  eventType: "lock_failed";
-  data: LockFailedData;
-});
 
 /**
  * A hook a workflow on a sandboxed engine holds open.
@@ -4207,7 +4231,7 @@ export type PageInfo = {
 /**
  * The page of a list to read.
  */
-export type Pagination = {
+export type PaginationOptions = {
   /**
    * Continues after the page that returned it.
    */
@@ -5027,7 +5051,7 @@ export type RulesCall = {
   input: EventsCreateBatchInput;
 } | {
   method: "locks.tick";
-  input: LockTickParams;
+  input: LocksTickInput;
 } | {
   method: "runs.reclaim";
   input: RunsReclaimParams;
@@ -6001,16 +6025,6 @@ export type RunRecord = {
 };
 
 /**
- * A reference to a run.
- */
-export type RunRef = {
-  /**
-   * The run.
-   */
-  runId: RunId;
-};
-
-/**
  * The arguments of `runs.deleteDataMany`.
  */
 export type RunsDeleteDataManyInput = {
@@ -6084,7 +6098,7 @@ export type RunsListInput = {
   /**
    * The page to read.
    */
-  pagination?: Pagination;
+  pagination?: PaginationOptions;
   /**
    * Whether the runs carry their payloads.
    */
@@ -6942,7 +6956,7 @@ export type StepsListInput = {
   /**
    * The page to read.
    */
-  pagination?: Pagination;
+  pagination?: PaginationOptions;
   /**
    * Whether the steps carry their payloads.
    */
@@ -7060,7 +7074,7 @@ export type StreamChunk = {
 /**
  * A page of a stream's chunks.
  */
-export type StreamChunksPage = {
+export type StreamChunksResponse = {
   /**
    * The chunks, in index order.
    */
@@ -7082,7 +7096,7 @@ export type StreamChunksPage = {
 /**
  * A stream's state.
  */
-export type StreamInfo = {
+export type StreamInfoResponse = {
   /**
    * The index of the last chunk, or -1 for a stream without chunks.
    */
@@ -7094,9 +7108,9 @@ export type StreamInfo = {
 };
 
 /**
- * A reference to a run's stream.
+ * The arguments of `streams.close`.
  */
-export type StreamRef = {
+export type StreamsCloseInput = {
   /**
    * The run.
    */
@@ -7137,6 +7151,30 @@ export type StreamsGetChunksInput = {
    * stream is open. A World that cannot wait answers at once.
    */
   wait?: Millis | null;
+};
+
+/**
+ * The arguments of `streams.getInfo`.
+ */
+export type StreamsGetInfoInput = {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The stream's name.
+   */
+  name: string;
+};
+
+/**
+ * The arguments of `streams.list`.
+ */
+export type StreamsListInput = {
+  /**
+   * The run.
+   */
+  runId: RunId;
 };
 
 /**
@@ -7452,7 +7490,7 @@ export type WorldCall = {
   input: QueueBatchInput;
 } | {
   method: "locks.tick";
-  input: LockTickParams;
+  input: LocksTickInput;
 } | {
   method: "runs.getEncryptionKey";
   input: RunsGetEncryptionKeyInput;
@@ -7461,7 +7499,7 @@ export type WorldCall = {
   input: StreamsWriteMultiInput;
 } | {
   method: "streams.close";
-  input: StreamRef;
+  input: StreamsCloseInput;
 } | {
   method: "hooks.getByToken";
   input: HooksGetByTokenInput;
@@ -7552,7 +7590,7 @@ export type WorldErrorCode = "not_found" | "invalid_argument" | "conflict" | "ca
 export type WorldResult = {
   run: Run;
 } | {
-  events: EventsPage;
+  events: EventListResponse;
 } | {
   event: EventResult;
 } | {

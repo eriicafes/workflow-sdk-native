@@ -39,7 +39,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use workflow_sdk_rs_core::envelope::{self, Encryption, RunKeys};
 use workflow_sdk_rs_core::protocol::SPEC_VERSION;
-use workflow_sdk_rs_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
+use workflow_sdk_rs_core::protocol::event::{CreateEventRequest, EventKind, HookReceivedData};
 use workflow_sdk_rs_core::protocol::ids::{HookId, RunId, WaitId};
 use workflow_sdk_rs_core::protocol::payload::{EncodedValue, Payload};
 use workflow_sdk_rs_core::protocol::time::Millis;
@@ -53,7 +53,9 @@ use crate::client::{Client, world_failure, wrap_with};
 use crate::devalue::node::{self, Node};
 use crate::devalue::{RAW_TOKEN, Raw};
 use crate::executor::{Replay, encoded, text, with_replay};
-use crate::worlds::{HooksGetByTokenInput, StreamRef, StreamsGetChunksInput, World};
+use crate::worlds::{
+    HooksGetByTokenInput, StreamsCloseInput, StreamsGetChunksInput, StreamsGetInfoInput, World,
+};
 
 /// Aborts work that takes its [`AbortSignal`], as the Workflow SDK's
 /// `AbortController` does.
@@ -623,10 +625,6 @@ async fn record_abort(
     let mut frame = (wrapped.0.len() as u32).to_be_bytes().to_vec();
     frame.extend_from_slice(&wrapped.0);
     let streams = world.streams();
-    let target = StreamRef {
-        run_id: run.run_id.clone(),
-        name: stream.to_owned(),
-    };
     let written = streams
         .write_multi(StreamsWriteMultiInput {
             run_id: run.run_id.clone(),
@@ -637,7 +635,10 @@ async fn record_abort(
     if let Err(error) = written {
         // A retry finds the stream closed by the attempt before it.
         let closed = streams
-            .get_info(target.clone())
+            .get_info(StreamsGetInfoInput {
+                run_id: run.run_id.clone(),
+                name: stream.to_owned(),
+            })
             .await
             .is_ok_and(|info| info.done);
         if !closed {
@@ -645,7 +646,11 @@ async fn record_abort(
         }
         return Ok(());
     }
-    streams.close(target).await.map_err(world_failure)
+    let close = StreamsCloseInput {
+        run_id: run.run_id.clone(),
+        name: stream.to_owned(),
+    };
+    streams.close(close).await.map_err(world_failure)
 }
 
 /// Appends an abort's payload to its signal's hook without waking the run.
@@ -663,7 +668,7 @@ async fn append_receipt(
         })
         .await
         .map_err(world_failure)?;
-    let event = NewEvent {
+    let event = CreateEventRequest {
         kind: EventKind::HookReceived(HookReceivedData {
             payload: Some(payload),
             workflow_name: run.workflow_name.clone(),

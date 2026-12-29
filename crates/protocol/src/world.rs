@@ -11,9 +11,9 @@
 use crate::cbor::Decode;
 use serde::{Deserialize, Serialize};
 
-use crate::client::{HooksGetByTokenInput, StreamRef};
+use crate::client::{HooksGetByTokenInput, StreamsCloseInput};
 use crate::entities::{Hook, Run, Step, Wait};
-use crate::event::{Event, NewEvent};
+use crate::event::{CreateEventRequest, Event};
 use crate::ids::{EventId, HookId, RunId, StepId};
 use crate::queue::{QueueBatchInput, QueueInput, QueueResult};
 use crate::time::Timestamp;
@@ -53,7 +53,7 @@ pub enum WorldCall {
     /// Runs a lock tick: the World hands free slots of the tick's lock queue
     /// to its waiting calls, and names the next tick while calls still wait.
     #[serde(rename = "locks.tick")]
-    LocksTick(LockTickParams),
+    LocksTick(LocksTickInput),
     /// Resolves the 32-byte key a run's payloads are encrypted with.
     #[serde(rename = "runs.getEncryptionKey")]
     RunsGetEncryptionKey(RunsGetEncryptionKeyInput),
@@ -62,7 +62,7 @@ pub enum WorldCall {
     StreamsWriteMulti(StreamsWriteMultiInput),
     /// Closes a run's stream.
     #[serde(rename = "streams.close")]
-    StreamsClose(StreamRef),
+    StreamsClose(StreamsCloseInput),
     /// Reads the hook that holds a token.
     #[serde(rename = "hooks.getByToken")]
     HooksGetByToken(HooksGetByTokenInput),
@@ -145,7 +145,7 @@ pub struct EventsListInput {
     pub run_id: RunId,
     /// The page to read. Without a limit, the World's own.
     #[serde(default, skip_serializing_if = "crate::client::is_first_page")]
-    pub pagination: crate::client::Pagination,
+    pub pagination: crate::client::PaginationOptions,
     /// Whether the events carry their payloads.
     #[serde(default, skip_serializing_if = "crate::client::is_all")]
     pub resolve_data: crate::client::ResolveData,
@@ -160,7 +160,7 @@ pub struct EventsCreateInput {
     #[serde(default)]
     pub run_id: RunId,
     /// The event to append.
-    pub event: NewEvent,
+    pub event: CreateEventRequest,
     /// How the write is fenced and what it returns.
     #[serde(default)]
     pub options: EventsCreateOptions,
@@ -244,7 +244,7 @@ pub struct EventsCreateBatchInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_count: Option<u64>,
     /// The events, in order.
-    pub events: Vec<NewEvent>,
+    pub events: Vec<CreateEventRequest>,
 }
 
 /// The result of a World call, by call.
@@ -255,7 +255,7 @@ pub enum WorldResult {
     /// The result of `runs.get`.
     Run(Box<Run>),
     /// The result of `events.list`.
-    Events(EventsPage),
+    Events(EventListResponse),
     /// The result of `events.create` and `events.get`.
     Event(Box<EventResult>),
     /// The result of `events.createBatch`: one result per event.
@@ -290,7 +290,7 @@ pub enum WorldResult {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct EventsPage {
+pub struct EventListResponse {
     /// The events.
     pub data: Vec<Event>,
     /// Continues with the next page.
@@ -814,7 +814,7 @@ type FeatureFlag = fn(&mut Features) -> &mut bool;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct LockTickParams {
+pub struct LocksTickInput {
     /// The tick, as the World named it.
     pub id: String,
     /// The deployment the tick runs on.

@@ -20,7 +20,7 @@ use crate::protocol::queue::{
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{DeliveryOutcome, LogLevel, LogRecord};
 use crate::protocol::world::{
-    LockHandoff, LockTickParams, LockTickRef, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    LockHandoff, LockTickRef, LocksTickInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 
 /// The step of the tick grid.
@@ -72,7 +72,7 @@ impl LockTickDelivery {
             delivery.logs.push(record);
             return (delivery, Action::Done(DeliveryOutcome::Ack));
         }
-        let call = WorldCall::LocksTick(LockTickParams {
+        let call = WorldCall::LocksTick(LocksTickInput {
             id: delivery.tick.id.clone(),
             deployment_id: delivery.deployment_id.clone(),
         });

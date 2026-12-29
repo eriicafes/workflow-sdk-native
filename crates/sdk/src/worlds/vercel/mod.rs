@@ -2,20 +2,20 @@
 //! by Vercel Queues, as `@workflow/world-vercel` runs them.
 //!
 //! Vercel Queues pushes each message to the function its queue trigger
-//! names, the deployment's flow route. [`queue()`] returns the route's
+//! names, the deployment's flow route. [`flow()`] returns the route's
 //! handler, which executes each message with an executor, from any HTTP
 //! framework, while the rest of the app uses the same World as its client:
 //!
 //! ```ignore
 //! let world = workflow::worlds::vercel::VercelWorld::from_env();
-//! let flow = workflow::worlds::vercel::queue(world.clone(), workflow::Registry::registered());
+//! let flow = workflow::worlds::vercel::flow(world.clone(), workflow::Registry::registered());
 //! // In the flow route's function, with the request as `http::Request<Bytes>`:
 //! let response = flow.handle(request).await;
 //! ```
 //!
-//! Inside a Vercel deployment, [`Options::from_env`] reads everything from
+//! Inside a Vercel deployment, [`Config::from_env`] reads everything from
 //! the variables Vercel sets. Outside one, a client names a Vercel token
-//! and its project in [`Options`].
+//! and its project in [`Config`].
 //!
 //! Its client calls go to the same API, analytics included. A read of a
 //! stream's chunks answers at once, without waiting for a chunk.
@@ -44,13 +44,13 @@ use std::time::Duration;
 use workflow_sdk_rs_core::protocol::client::ResolveData;
 use workflow_sdk_rs_core::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
 
-pub use self::handler::{QueueHandler, queue, webhook};
+pub use self::handler::{FlowHandler, flow, webhook};
 pub use self::storage::Project;
 
 use self::fetch::{Failure, Request, Response};
 use self::queue::{Ack, Delivery, Outgoing, Queue, Route, SendFailure};
 use self::run_id::RunIds;
-use self::storage::Config;
+use self::storage::RequestConfig;
 use crate::runtime::now;
 use crate::wire::delivery::Envelope;
 use crate::worlds::{BoundExecutor, BoxFuture, World, WorldCapabilities, world_error};
@@ -98,7 +98,7 @@ const OIDC_TOKEN_HEADER: &str = "x-vercel-oidc-token";
 /// Where a [`VercelWorld`] sends its requests and what it authorizes them
 /// with.
 #[derive(Clone, Debug, Default)]
-pub struct Options {
+pub struct Config {
     /// The workflow server, `https://vercel-workflow.com` when empty.
     /// `from_env` reads `VERCEL_WORKFLOW_SERVER_URL`.
     pub server_url: String,
@@ -155,14 +155,14 @@ pub struct Options {
     pub base_url: String,
 }
 
-impl Options {
-    /// Reads the options from the environment, as the Workflow SDK reads
+impl Config {
+    /// Reads the config from the environment, as the Workflow SDK reads
     /// them in a Vercel deployment.
     pub fn from_env() -> Self {
         let var = |name: &str| std::env::var(name).unwrap_or_default();
         let some = |name: &str| Some(var(name)).filter(|value| !value.is_empty());
         let environment = some("VERCEL_TARGET_ENV").unwrap_or_else(|| var("VERCEL_ENV"));
-        Options {
+        Config {
             server_url: var("VERCEL_WORKFLOW_SERVER_URL"),
             backend_url: var("WORKFLOW_VERCEL_BACKEND_URL"),
             api_url: String::new(),
@@ -196,7 +196,7 @@ pub struct VercelWorld {
 }
 
 struct Inner {
-    options: Options,
+    config: Config,
     http: reqwest::Client,
     run_ids: Mutex<RunIds>,
     /// The OIDC token of the latest request that brought one.
@@ -210,23 +210,23 @@ struct Inner {
 }
 
 impl VercelWorld {
-    /// Returns a World with `options`. A base URL that is not an absolute
+    /// Returns a World with `config`. A base URL that is not an absolute
     /// `http` or `https` URL is ignored with a warning.
-    pub fn new(mut options: Options) -> Self {
-        if !options.base_url.is_empty() {
-            match crate::worlds::normalize_base_url(&options.base_url) {
-                Ok(url) => options.base_url = url,
+    pub fn new(mut config: Config) -> Self {
+        if !config.base_url.is_empty() {
+            match crate::worlds::normalize_base_url(&config.base_url) {
+                Ok(url) => config.base_url = url,
                 Err(error) => {
                     tracing::warn!(%error, "ignoring the Vercel World's base URL");
-                    options.base_url.clear();
+                    config.base_url.clear();
                 }
             }
         }
-        if run_id::region_id(&options.region).is_none() {
-            options.region = run_id::DEFAULT_REGION.to_owned();
+        if run_id::region_id(&config.region).is_none() {
+            config.region = run_id::DEFAULT_REGION.to_owned();
         }
-        if options.max_delay == 0 {
-            options.max_delay = queue::MAX_DELAY_SECONDS;
+        if config.max_delay == 0 {
+            config.max_delay = queue::MAX_DELAY_SECONDS;
         }
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -236,7 +236,7 @@ impl VercelWorld {
         VercelWorld {
             inner: Arc::new(Inner {
                 oidc_token: RwLock::new(None),
-                options,
+                config,
                 http,
                 run_ids: Mutex::new(RunIds::new()),
                 keys: Mutex::default(),
@@ -246,9 +246,9 @@ impl VercelWorld {
         }
     }
 
-    /// Returns a World with the options [`Options::from_env`] reads.
+    /// Returns a World with the config [`Config::from_env`] reads.
     pub fn from_env() -> Self {
-        Self::new(Options::from_env())
+        Self::new(Config::from_env())
     }
 
     /// Handles a delivery Vercel Queues pushed to the flow route: executes
@@ -273,8 +273,7 @@ impl VercelWorld {
         if let Some((_, token)) = headers.iter().find(|(name, _)| name == OIDC_TOKEN_HEADER) {
             self.set_oidc_token(token);
         }
-        let delivery = match queue::read_push(&headers, request.body(), &self.inner.options.region)
-        {
+        let delivery = match queue::read_push(&headers, request.body(), &self.inner.config.region) {
             Ok(delivery) => delivery,
             Err(error) => return reply(400, &error),
         };
@@ -330,7 +329,7 @@ impl VercelWorld {
             .deployment_id
             .clone()
             .filter(|id| !id.is_empty())
-            .unwrap_or_else(|| self.inner.options.deployment_id.clone());
+            .unwrap_or_else(|| self.inner.config.deployment_id.clone());
         let message = envelope.payload;
         step_ids::collect_for(message.invoke().is_some_and(|run| run.step_id.is_some()));
         let single = message
@@ -523,56 +522,56 @@ impl VercelWorld {
     }
 
     /// The client of the World's storage, authorized by the latest token.
-    fn config(&self) -> Config {
-        let options = &self.inner.options;
+    fn request_config(&self) -> RequestConfig {
+        let config = &self.inner.config;
         let spec_version = workflow_sdk_rs_core::protocol::SPEC_VERSION;
         if let Some((project, token)) = self.proxy() {
-            let mut config = Config::proxy(&options.api_url, project, token, spec_version);
-            if !options.backend_url.is_empty() {
-                config.base_url = options.backend_url.trim_end_matches('/').to_owned();
+            let mut requests = RequestConfig::proxy(&config.api_url, project, token, spec_version);
+            if !config.backend_url.is_empty() {
+                requests.base_url = config.backend_url.trim_end_matches('/').to_owned();
             }
-            if !options.server_url.is_empty() {
-                config = config.header("x-vercel-workflow-api-url", &options.server_url);
+            if !config.server_url.is_empty() {
+                requests = requests.header("x-vercel-workflow-api-url", &config.server_url);
             }
-            return config;
+            return requests;
         }
         let oidc_token = self.oidc_token();
-        let config = Config::direct(
-            &options.server_url,
-            options.token.as_deref(),
+        let requests = RequestConfig::direct(
+            &config.server_url,
+            config.token.as_deref(),
             oidc_token.as_deref(),
             spec_version,
         );
-        match &options.project {
-            Some(project) => config.project(project),
-            None => config,
+        match &config.project {
+            Some(project) => requests.project(project),
+            None => requests,
         }
     }
 
     /// The project and token requests go through Vercel's API with, as the
     /// Workflow SDK's `usingProxy` sends them.
     fn proxy(&self) -> Option<(&Project, &String)> {
-        let options = &self.inner.options;
-        let project = options.project.as_ref()?;
-        let token = options.token.as_ref()?;
+        let config = &self.inner.config;
+        let project = config.project.as_ref()?;
+        let token = config.token.as_ref()?;
         (!project.project_id.is_empty() && !project.team_id.is_empty()).then_some((project, token))
     }
 
     /// The client of Vercel Queues: through Vercel's API, under the
     /// storage's URL, when requests go through it.
     fn queue(&self) -> Queue {
-        let options = &self.inner.options;
-        let config = self.config();
-        let route = if !options.queue_url.is_empty() {
-            Route::Url(options.queue_url.clone())
+        let config = &self.inner.config;
+        let requests = self.request_config();
+        let route = if !config.queue_url.is_empty() {
+            Route::Url(config.queue_url.clone())
         } else if self.proxy().is_some() {
-            Route::Proxy(config.base_url.clone())
+            Route::Proxy(requests.base_url.clone())
         } else {
             Route::Direct
         };
         let headers = match &route {
-            Route::Proxy(_) => config.headers.clone(),
-            _ => options
+            Route::Proxy(_) => requests.headers.clone(),
+            _ => config
                 .token
                 .clone()
                 .or_else(|| self.oidc_token())
@@ -582,9 +581,9 @@ impl VercelWorld {
         Queue {
             route,
             headers,
-            deployment_id: options.deployment_id.clone(),
-            region: options.region.clone(),
-            max_delay: options.max_delay,
+            deployment_id: config.deployment_id.clone(),
+            region: config.region.clone(),
+            max_delay: config.max_delay,
         }
     }
 
@@ -594,7 +593,7 @@ impl VercelWorld {
     /// calls this first; the World's own handlers do. Outside a deployment,
     /// where any client could send the header, it does nothing.
     pub fn use_request(&self, headers: &http::HeaderMap) {
-        if self.inner.options.inside_vercel
+        if self.inner.config.inside_vercel
             && let Some(token) = headers.get(OIDC_TOKEN_HEADER)
             && let Ok(token) = token.to_str()
         {
@@ -727,18 +726,18 @@ impl VercelWorld {
         run_id: &str,
         deployment_id: &str,
     ) -> Result<Option<Vec<u8>>, WorldError> {
-        let options = &self.inner.options;
-        let project_id = match &options.project {
+        let config = &self.inner.config;
+        let project_id = match &config.project {
             Some(project) if !project.project_id.is_empty() => project.project_id.clone(),
-            _ => options.project_id.clone(),
+            _ => config.project_id.clone(),
         };
         if project_id.is_empty() {
             return Ok(None);
         }
-        if options.inside_vercel
-            && (deployment_id.is_empty() || deployment_id == options.deployment_id)
+        if config.inside_vercel
+            && (deployment_id.is_empty() || deployment_id == config.deployment_id)
         {
-            return Ok(options
+            return Ok(config
                 .deployment_key
                 .map(|key| keys::derive_run_key(&key, &project_id, run_id).to_vec()));
         }
@@ -746,14 +745,14 @@ impl VercelWorld {
         if let Some(key) = lock(&self.inner.keys).get(&cache_key) {
             return Ok(key.clone());
         }
-        let token = options.token.clone().or_else(|| self.oidc_token());
-        let team_id = options
+        let token = config.token.clone().or_else(|| self.oidc_token());
+        let team_id = config
             .project
             .as_ref()
             .map(|project| project.team_id.as_str())
             .filter(|id| !id.is_empty());
         let request = keys::run_key_request(
-            &options.api_url,
+            &config.api_url,
             token.as_deref(),
             deployment_id,
             &project_id,
@@ -773,26 +772,26 @@ impl VercelWorld {
     /// token, which names the deployment's own team, is preferred to a
     /// Vercel token, which may name another.
     async fn latest_deployment_id(&self) -> Result<String, WorldError> {
-        let options = &self.inner.options;
-        let project = options.project.as_ref();
+        let config = &self.inner.config;
+        let project = config.project.as_ref();
         let project_id = project
             .map(|project| project.project_id.clone())
             .filter(|id| !id.is_empty())
-            .unwrap_or_else(|| options.project_id.clone());
+            .unwrap_or_else(|| config.project_id.clone());
         let team_id = project
             .map(|project| project.team_id.as_str())
             .filter(|id| !id.is_empty());
-        if options.deployment_id.is_empty() && project_id.is_empty() {
+        if config.deployment_id.is_empty() && project_id.is_empty() {
             return Err(world_error(
                 WorldErrorCode::InvalidArgument,
                 "resolving the latest deployment needs the current deployment \
                  (VERCEL_DEPLOYMENT_ID) or a project ID",
             ));
         }
-        let token = if options.inside_vercel {
-            self.oidc_token().or_else(|| options.token.clone())
+        let token = if config.inside_vercel {
+            self.oidc_token().or_else(|| config.token.clone())
         } else {
-            options.token.clone().or_else(|| self.oidc_token())
+            config.token.clone().or_else(|| self.oidc_token())
         };
         if token.is_none() {
             return Err(world_error(
@@ -800,25 +799,25 @@ impl VercelWorld {
                 "Cannot resolve latest deployment: no OIDC token or VERCEL_TOKEN available",
             ));
         }
-        let mut current = options.deployment_id.clone();
+        let mut current = config.deployment_id.clone();
         if current.is_empty() {
             let environment = project
                 .map(|project| project.environment.as_str())
                 .filter(|environment| !environment.is_empty())
-                .unwrap_or(&options.environment);
+                .unwrap_or(&config.environment);
             let request = deployments::source_deployment_request(
-                &options.api_url,
+                &config.api_url,
                 token.as_deref(),
                 &project_id,
                 environment,
-                Some(&options.git_branch),
+                Some(&config.git_branch),
                 team_id,
             )?;
             let response = self.respond(&request).await?;
             current = deployments::read_source_deployment(&response, &project_id)?;
         }
         let request = deployments::latest_deployment_request(
-            &options.api_url,
+            &config.api_url,
             token.as_deref(),
             &current,
             team_id,
@@ -853,7 +852,7 @@ impl VercelWorld {
         &self,
         input: crate::worlds::StreamsCreateWriteSessionInput,
     ) -> Option<Box<dyn crate::worlds::StreamWriteSession>> {
-        if self.proxy().is_some() || self.inner.options.streams_over_http {
+        if self.proxy().is_some() || self.inner.config.streams_over_http {
             return None;
         }
         use crate::stream_socket::{STREAM_SOCKET_PAUSE, escape, socket_url};
@@ -865,14 +864,14 @@ impl VercelWorld {
                     escape(&input.name),
                     escape(&input.writer_id)
                 );
-                socket_url(&self.config().base_url, &path)
+                socket_url(&self.request_config().base_url, &path)
             })
             .flatten();
         let (headers, declining) = (self.clone(), self.clone());
         Some(crate::stream_socket::open(
             crate::stream_socket::SocketOptions {
                 url,
-                headers: Box::new(move || headers.config().headers),
+                headers: Box::new(move || headers.request_config().headers),
                 fallback: Box::new(stream_writer::StreamWriter::new(self.clone(), input)),
                 reply_timeout: Some(REQUEST_TIMEOUT),
                 on_decline: Some(Arc::new(move || {
@@ -891,14 +890,14 @@ impl World for VercelWorld {
     /// The configured base URL, else `https://$VERCEL_URL`, else
     /// `http://localhost:$PORT`.
     fn base_url(&self) -> String {
-        match self.inner.options.base_url.as_str() {
+        match self.inner.config.base_url.as_str() {
             "" => crate::worlds::default_base_url(),
             url => url.to_owned(),
         }
     }
 
     fn get_environment(&self) -> String {
-        self.inner.options.environment.clone()
+        self.inner.config.environment.clone()
     }
 
     fn use_request(&self, headers: &http::HeaderMap) {
@@ -913,7 +912,7 @@ impl World for VercelWorld {
         let region = if run_id::region_id(region).is_some() {
             region
         } else {
-            &self.inner.options.region
+            &self.inner.config.region
         };
         let id = lock(&self.inner.run_ids).next(region, now().0, random_bytes());
         Box::pin(std::future::ready(Ok(id)))
@@ -925,7 +924,7 @@ impl World for VercelWorld {
         region: &'a str,
     ) -> BoxFuture<'a, Result<String, WorldError>> {
         let region = run_id::region_id(region)
-            .or_else(|| run_id::region_id(&self.inner.options.region))
+            .or_else(|| run_id::region_id(&self.inner.config.region))
             .unwrap_or(1);
         let tagged = id
             .strip_prefix("wrun_")
@@ -945,7 +944,7 @@ impl World for VercelWorld {
 
 impl crate::worlds::Queue for VercelWorld {
     fn get_deployment_id(&self) -> String {
-        self.inner.options.deployment_id.clone()
+        self.inner.config.deployment_id.clone()
     }
 
     crate::worlds::queue_calls!();
@@ -955,7 +954,7 @@ impl VercelWorld {
     /// The World's features apart from its batch members and event feed.
     fn base_features(&self) -> Features {
         Features {
-            max_queue_delay_ms: Some(self.inner.options.max_delay * 1000),
+            max_queue_delay_ms: Some(self.inner.config.max_delay * 1000),
             ..storage::features()
         }
     }
@@ -1123,11 +1122,11 @@ mod tests {
             name: "out".into(),
             writer_id: "wrtr_1".into(),
         };
-        let options = Options {
+        let config = Config {
             server_url: "http://127.0.0.1:9".into(),
-            ..Options::default()
+            ..Config::default()
         };
-        let world = VercelWorld::new(options.clone());
+        let world = VercelWorld::new(config.clone());
         world.set_oidc_token("t");
         assert!(world.write_session(input.clone()).is_some());
         world
@@ -1135,9 +1134,9 @@ mod tests {
             .declined
             .note(crate::stream_socket::STREAM_SOCKET_PAUSE);
         assert!(world.write_session(input.clone()).is_some());
-        let over_http = VercelWorld::new(Options {
+        let over_http = VercelWorld::new(Config {
             streams_over_http: true,
-            ..options
+            ..config
         });
         assert!(over_http.write_session(input).is_none());
     }
@@ -1145,9 +1144,9 @@ mod tests {
     #[test]
     fn requests_bring_the_oidc_token_inside_vercel() {
         let world = |inside_vercel| {
-            let world = VercelWorld::new(Options {
+            let world = VercelWorld::new(Config {
                 inside_vercel,
-                ..Options::default()
+                ..Config::default()
             });
             world.set_oidc_token("first");
             world
@@ -1186,10 +1185,10 @@ mod tests {
 
     #[tokio::test]
     async fn handlers_take_the_request_token() {
-        let world = VercelWorld::new(Options {
+        let world = VercelWorld::new(Config {
             server_url: "http://127.0.0.1:9".into(),
             inside_vercel: true,
-            ..Options::default()
+            ..Config::default()
         });
         let request = |token: &str| {
             http::Request::post("/.well-known/workflow/v1/webhook/t")

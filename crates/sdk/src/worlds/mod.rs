@@ -53,15 +53,17 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 pub use workflow_sdk_rs_core::protocol::client::{
-    AnalyticsAttributeKey, AnalyticsAttributesListInput, AnalyticsEvent, AnalyticsEventRef,
+    AnalyticsAttributeKey, AnalyticsAttributesListInput, AnalyticsEvent, AnalyticsEventsGetInput,
     AnalyticsEventsGetManyInput, AnalyticsEventsListByCorrelationIdInput, AnalyticsEventsListInput,
-    AnalyticsHook, AnalyticsHookRef, AnalyticsRun, AnalyticsRunScopedInput, AnalyticsRunsListInput,
-    AnalyticsStep, AnalyticsStepRef, AnalyticsWait, AnalyticsWaitRef, AnalyticsWaitsListInput,
-    ClientCall, ClientResult, DeleteDataOutcome, DeleteDataResult, DeleteDataSummary,
-    DeleteRunDataResult, EventsListByCorrelationIdInput, HooksGetByTokenInput, HooksGetInput,
-    HooksListInput, Page, Pagination, ResolveData, RunRef, RunsDeleteDataManyInput, RunsListInput,
-    RunsSetAttributesInput, SortOrder, StepsGetInput, StepsListInput, StreamChunksPage, StreamInfo,
-    StreamRef, StreamsGetChunksInput,
+    AnalyticsHook, AnalyticsHooksGetInput, AnalyticsHooksListInput, AnalyticsRun,
+    AnalyticsRunsGetInput, AnalyticsRunsListInput, AnalyticsStep, AnalyticsStepsGetInput,
+    AnalyticsStepsListInput, AnalyticsWait, AnalyticsWaitsGetInput, AnalyticsWaitsListInput,
+    ClientCall, ClientResult, DeleteDataOutcome, DeleteDataSummary, DeleteRunDataResult,
+    DeleteRunsDataResult, EventsListByCorrelationIdInput, HooksGetByTokenInput, HooksGetInput,
+    HooksListInput, PaginatedResponse, PaginationOptions, ResolveData, RunsDeleteDataManyInput,
+    RunsListInput, RunsSetAttributesInput, SortOrder, StepsGetInput, StepsListInput,
+    StreamChunksResponse, StreamInfoResponse, StreamsCloseInput, StreamsGetChunksInput,
+    StreamsGetInfoInput, StreamsListInput,
 };
 pub use workflow_sdk_rs_core::protocol::entities::{Hook, Run, Step};
 pub use workflow_sdk_rs_core::protocol::event::Event;
@@ -71,10 +73,11 @@ pub use workflow_sdk_rs_core::protocol::queue::{
     QueueInput, QueueMeta, QueueOptions, QueuePayload, QueueResult, WorkflowInvokePayload,
 };
 pub use workflow_sdk_rs_core::protocol::world::{
-    Capabilities as WorldCapabilities, EventBatchResult, EventResult, EventsCreateBatchInput,
-    EventsCreateInput, EventsGetInput, EventsListInput, EventsPage, Features, LockTickParams,
-    LockTickResult, RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
-    WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    Capabilities as WorldCapabilities, EventBatchResult, EventListResponse, EventResult,
+    EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListInput, Features,
+    LockTickResult, LocksTickInput, RunsGetEncryptionKeyInput, RunsGetInput,
+    StreamsWriteMultiInput, WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldErrorCode,
+    WorldResult,
 };
 
 pub use self::analytics::{
@@ -101,9 +104,9 @@ pub(crate) use self::dispatch::{namespace_accessors, queue_calls, serve_namespac
 pub(crate) use self::errors::unexpected;
 pub use self::errors::{unsupported, world_error};
 pub use self::inputs::{
-    BULK_CANCEL_MAX_RUN_IDS, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsRequest,
-    BulkCancelWorkflowRunsResult, CancelManySummary, CancelOutcome, EventFeed,
-    EventsSubscribeInput, RunsGetManyInput, RunsWaitForTerminalStatusInput,
+    BULK_CANCEL_MAX_RUN_IDS, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsResult,
+    CancelOutcome, CancelSummary, EventFeed, EventsSubscribeInput, RunsCancelManyInput,
+    RunsGetManyInput, RunsWaitForTerminalStatusInput,
 };
 pub use self::locks::WorldLocks;
 pub use self::store::{Store, StoreTransaction};
@@ -112,14 +115,14 @@ pub(crate) use self::streams::STREAM_UNWRITABLE;
 pub(crate) use self::streams::direct_write_session;
 pub use self::streams::{
     StreamWriteDeduper, StreamWriteSession, Streams, StreamsCreateWriteSessionInput,
-    create_write_session,
+    create_stream_write_session,
 };
-pub use self::world::{Events, Hooks, Queue, Runs, Steps, Storage, Streamer, World, get_each};
+pub use self::world::{Events, Hooks, Queue, Runs, Steps, Storage, Streamer, World, get_runs_each};
 pub use crate::clock::Clock;
 pub use crate::runtime::{BoundExecutor, Executor, Runtime};
 
 /// A boxed future a [`World`] returns.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// The results of a queued batch, one per message in order.
-pub type QueueBatchResult = Vec<Result<QueueResult, WorldError>>;
+/// The result of one message of a queued batch.
+pub type QueueBatchResult = Result<QueueResult, WorldError>;

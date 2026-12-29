@@ -164,7 +164,7 @@ impl OrchestratorDelivery {
             encryption,
             &mut self.entropy,
         ));
-        let event = NewEvent {
+        let event = CreateEventRequest {
             kind: EventKind::RunFailed(RunFailedData {
                 error: Some(error),
                 error_code: code.into(),

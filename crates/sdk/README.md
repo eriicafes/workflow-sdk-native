@@ -999,12 +999,12 @@ response to an orchestrator message names the steps it ran, at most ten, in
 `x-vercel-internal-workflow-step-ids`, as world-vercel's
 `recordStepExecution` does. Serve the
 route with the handler
-`workflow::worlds::vercel::queue` returns, which takes and returns `http` types,
+`workflow::worlds::vercel::flow` returns, which takes and returns `http` types,
 from any framework, and add its `queue/v2beta` trigger to `vercel.json`:
 
 ```rust
 let world = workflow::worlds::vercel::VercelWorld::from_env();
-let flow = workflow::worlds::vercel::queue(world.clone(), workflow::Registry::registered());
+let flow = workflow::worlds::vercel::flow(world.clone(), workflow::Registry::registered());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;
 ```
@@ -1071,7 +1071,7 @@ optional have defaults a World overrides when its backend does better:
 
 | Member | Default |
 | --- | --- |
-| `Runs::get_many` | Reads each run with `get`, `None` for a missing one (`workflow::worlds::get_each`). |
+| `Runs::get_many` | Reads each run with `get`, `None` for a missing one (`workflow::worlds::get_runs_each`). |
 | `Runs::wait_for_terminal_status` | Reads the run until it ends or the timeout passes. |
 | `Runs::cancel_many` | Unsupported: callers cancel one run at a time. |
 | `Events::subscribe` | No live feed: deliveries poll the log's tail. |
@@ -1175,11 +1175,11 @@ write fails with an error named `StreamWriteOutcomeUnknownError`, as does every
 later write of that writer, and the step is retried.
 
 An app that also executes serves its flow route with
-`workflow::worlds::remote::queue`, which requires the client's token. Without
+`workflow::worlds::remote::flow`, which requires the client's token. Without
 a token it refuses every delivery, unless `authorize` decides instead:
 
 ```rust
-let flow = workflow::worlds::remote::queue(world.clone(), workflow::Registry::registered());
+let flow = workflow::worlds::remote::flow(world.clone(), workflow::Registry::registered());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;
 ```

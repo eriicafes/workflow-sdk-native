@@ -21,8 +21,9 @@ use workflow::worlds::local::LocalWorld;
 use workflow::worlds::remote::{self, Config, Middleware, RemoteWorld, ServeOptions};
 use workflow::worlds::{
     BoxFuture, Executor, HooksGetByTokenInput, Payload, Queue, QueueHandlerResult, QueueMeta,
-    QueuePayload, Runtime, Storage, StreamRef, Streamer, StreamsCreateWriteSessionInput,
-    StreamsGetChunksInput, StreamsWriteMultiInput, World, create_write_session,
+    QueuePayload, Runtime, Storage, Streamer, StreamsCloseInput, StreamsCreateWriteSessionInput,
+    StreamsGetChunksInput, StreamsGetInfoInput, StreamsWriteMultiInput, World,
+    create_stream_write_session,
 };
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::time::Millis;
@@ -184,14 +185,14 @@ async fn the_flow_route_serves_only_the_server() {
 
     // By default, a delivery must carry the World's token. One that does
     // gets as far as reading the delivery.
-    let flow = remote::queue(world.clone(), Idle);
+    let flow = remote::flow(world.clone(), Idle);
     assert_eq!(flow.handle(post(None)).await.status(), 401);
     assert_eq!(flow.handle(post(Some("Bearer wrong"))).await.status(), 401);
     let bearer = format!("Bearer {TOKEN}");
     assert_eq!(flow.handle(post(Some(&bearer))).await.status(), 400);
 
     // authorize decides in its place.
-    let flow = remote::queue(world, Idle).authorize(|request| {
+    let flow = remote::flow(world, Idle).authorize(|request| {
         let signed = request
             .headers()
             .get("authorization")
@@ -203,7 +204,7 @@ async fn the_flow_route_serves_only_the_server() {
 
     // Without a token nothing vouches for a delivery, so none is served.
     let base = serve(LocalWorld::open_temp(Idle), None).await;
-    let flow = remote::queue(connect(&base, None).await.unwrap(), Idle);
+    let flow = remote::flow(connect(&base, None).await.unwrap(), Idle);
     assert_eq!(flow.handle(post(None)).await.status(), 401);
     assert_eq!(flow.handle(post(Some("Bearer "))).await.status(), 401);
 }
@@ -277,7 +278,7 @@ async fn streams_read_through_the_stream_route() {
     // A closed stream reads to its end.
     world
         .streams()
-        .close(StreamRef {
+        .close(StreamsCloseInput {
             run_id: RunId(run.clone()),
             name: "out".into(),
         })
@@ -331,7 +332,11 @@ async fn stream_reads_answer_on_http_types() {
             name: "out".into(),
             writer_id: writer.into(),
         };
-        sessions.push(create_write_session(shared.clone(), input).await.unwrap());
+        sessions.push(
+            create_stream_write_session(shared.clone(), input)
+                .await
+                .unwrap(),
+        );
     }
     sessions[0]
         .write(vec![Payload::from(b"a".to_vec())])
@@ -408,7 +413,7 @@ async fn remote_worlds_write_streams_over_the_socket() {
         name: "out".into(),
         writer_id: "wrtr_1".into(),
     };
-    let mut session = create_write_session(remote, input).await.unwrap();
+    let mut session = create_stream_write_session(remote, input).await.unwrap();
     // The socket opens in the background; writes before it go through the
     // RPC.
     session
@@ -428,7 +433,7 @@ async fn remote_worlds_write_streams_over_the_socket() {
     assert_eq!(stream_chunks(&world, &run, "out").await, [b"a", b"b", b"c"]);
     let info = world
         .streams()
-        .get_info(StreamRef {
+        .get_info(StreamsGetInfoInput {
             run_id: RunId(run),
             name: "out".into(),
         })
@@ -725,7 +730,7 @@ async fn a_read_that_waits_keeps_to_its_limit() {
         chunks: chunks.to_vec(),
     };
     world.streams().write_multi(write).await.unwrap();
-    let stream = StreamRef {
+    let stream = StreamsCloseInput {
         run_id: run_id.clone(),
         name: "out".into(),
     };
@@ -835,8 +840,8 @@ async fn the_client_handshakes_and_calls() {
 #[tokio::test]
 async fn the_optional_run_members_are_forwarded() {
     use workflow::worlds::{
-        BulkCancelWorkflowRunsRequest, ResolveData, RunsGetManyInput,
-        RunsWaitForTerminalStatusInput, Storage, WorldErrorCode,
+        ResolveData, RunsCancelManyInput, RunsGetManyInput, RunsWaitForTerminalStatusInput,
+        Storage, WorldErrorCode,
     };
     let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let run = RunId(create_run(&base, "wf").await);
@@ -879,7 +884,7 @@ async fn the_optional_run_members_are_forwarded() {
     // runs.cancelMany and the client has none.
     let error = world
         .runs()
-        .cancel_many(BulkCancelWorkflowRunsRequest {
+        .cancel_many(RunsCancelManyInput {
             run_ids: vec![run],
             cancel_reason: None,
         })

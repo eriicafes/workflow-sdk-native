@@ -22,10 +22,10 @@ use crate::devalue::Spliceable;
 use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::{ErrorRecord, PLAIN_ERROR};
 use crate::orchestrator::world_error;
-use crate::protocol::client::{Pagination, ResolveData, SortOrder};
+use crate::protocol::client::{PaginationOptions, ResolveData, SortOrder};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
-    Event, EventKind, NewEvent, RunFailedData, StepResultData, StepStartedData,
+    CreateEventRequest, Event, EventKind, RunFailedData, StepResultData, StepStartedData,
 };
 use crate::protocol::ids::StepId;
 use crate::protocol::payload::{EncodedValue, Payload};
@@ -1314,7 +1314,7 @@ impl StepDelivery {
     fn recovery_page(&self, cursor: Option<String>) -> WorldCall {
         WorldCall::EventsList(EventsListInput {
             run_id: self.message.run_id.clone(),
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 cursor,
                 limit: Some(1000),
                 sort_order: Some(SortOrder::Asc),
@@ -1465,7 +1465,7 @@ impl StepDelivery {
             &mut self.entropy,
             error.to_devalue().as_bytes(),
         );
-        let event = NewEvent {
+        let event = CreateEventRequest {
             kind: EventKind::RunFailed(RunFailedData {
                 error: Some(error),
                 error_code: affinity::DEPLOYMENT_MISMATCH.into(),
@@ -1496,16 +1496,16 @@ impl StepDelivery {
     fn list_events(&self, cursor: Option<String>) -> WorldCall {
         WorldCall::EventsList(EventsListInput {
             run_id: self.message.run_id.clone(),
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 cursor,
-                ..Pagination::default()
+                ..PaginationOptions::default()
             },
             ..EventsListInput::default()
         })
     }
 
-    fn new_event(&self, kind: EventKind) -> NewEvent {
-        NewEvent {
+    fn new_event(&self, kind: EventKind) -> CreateEventRequest {
+        CreateEventRequest {
             kind,
             correlation_id: self.step_id.0.clone(),
             occurred_at: None,
@@ -1514,7 +1514,7 @@ impl StepDelivery {
         }
     }
 
-    fn create_event(&self, event: NewEvent, options: EventsCreateOptions) -> WorldCall {
+    fn create_event(&self, event: CreateEventRequest, options: EventsCreateOptions) -> WorldCall {
         WorldCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: self.message.run_id.clone(),
             event,

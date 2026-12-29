@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 
 use crate::ordered::Map;
 use crate::protocol::entities::{HookResumeContext, Run};
-use crate::protocol::event::{EventKind, EventType, JsonValue, NewEvent};
+use crate::protocol::event::{CreateEventRequest, EventKind, EventType, JsonValue};
 use crate::protocol::ids::{HookId, RunId, StepId};
 use crate::protocol::rules::{
     RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesRead, RulesRecord,
@@ -42,7 +42,7 @@ use crate::protocol::rules::{
 };
 use crate::protocol::time::Timestamp;
 use crate::protocol::world::{
-    EventBatchResult, EventsCreateBatchInput, EventsCreateInput, LockTickParams, WorldError,
+    EventBatchResult, EventsCreateBatchInput, EventsCreateInput, LocksTickInput, WorldError,
     WorldResult,
 };
 
@@ -388,7 +388,7 @@ impl<'a> Seen<'a> {
     }
 
     /// Decides a lock tick: the housekeeping of the tick's key.
-    fn decide_tick(self, input: &LockTickParams) -> RulesNext {
+    fn decide_tick(self, input: &LocksTickInput) -> RulesNext {
         if !locks::valid_tick_id(&input.id) {
             return done(
                 Overlay::default(),
@@ -505,7 +505,7 @@ fn is_batch_outcome(event_type: EventType) -> bool {
 /// the tick. For a reclaim: the run, its lock calls and its hooks. For a
 /// data deletion: the run. For an expiry: the run and its hooks.
 fn prefetch(call: &RulesCall, limits: &RulesLimits) -> Vec<RulesRead> {
-    let (run_id, events): (&RunId, Vec<(&NewEvent, Option<&str>)>) = match call {
+    let (run_id, events): (&RunId, Vec<(&CreateEventRequest, Option<&str>)>) = match call {
         RulesCall::LocksTick(input) => {
             return vec![RulesRead::LockTick {
                 id: input.id.clone(),

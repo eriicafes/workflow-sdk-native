@@ -18,10 +18,10 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use workflow::worlds::local::LocalWorld;
-use workflow::worlds::vercel::{Options, QueueHandler, VercelWorld};
+use workflow::worlds::vercel::{Config, FlowHandler, VercelWorld};
 use workflow::worlds::{HooksGetByTokenInput, StepsListInput, Storage};
 use workflow::{Registry, StartOptions, step, workflow};
-use workflow_sdk_rs_core::protocol::event::{EventType, NewEvent};
+use workflow_sdk_rs_core::protocol::event::{CreateEventRequest, EventType};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::queue::HealthCheckPayload;
 use workflow_sdk_rs_core::protocol::time::Timestamp;
@@ -611,7 +611,7 @@ const SCALE_MS: u64 = 50;
 /// flow route.
 struct Fake {
     state: Arc<State>,
-    flow: QueueHandler,
+    flow: FlowHandler,
     world: VercelWorld,
 }
 
@@ -621,7 +621,7 @@ impl Fake {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(serve(listener, state.clone()));
-        let world = VercelWorld::new(Options {
+        let world = VercelWorld::new(Config {
             server_url: base.clone(),
             api_url: base.clone(),
             queue_url: format!("{base}/queue"),
@@ -631,14 +631,14 @@ impl Fake {
             region: "cdg1".into(),
             inside_vercel: true,
             deployment_key: Some([7; 32]),
-            ..Options::default()
+            ..Config::default()
         });
         let request = http::Request::get("/")
             .header("x-vercel-oidc-token", "oidc-1")
             .body(())
             .unwrap();
         world.use_request(request.headers());
-        let flow = workflow::worlds::vercel::queue(world.clone(), Registry::registered());
+        let flow = workflow::worlds::vercel::flow(world.clone(), Registry::registered());
         state
             .pusher
             .set(flow.clone())
@@ -685,7 +685,7 @@ struct State {
     queue: Mutex<Vqs>,
     problems: Mutex<Vec<String>>,
     stats: Mutex<Stats>,
-    pusher: OnceLock<QueueHandler>,
+    pusher: OnceLock<FlowHandler>,
     /// The steps each push's response named.
     step_ids: Mutex<Vec<Vec<String>>>,
 }
@@ -1122,7 +1122,7 @@ async fn create_batch(state: &State, run: &str, request: &HttpRequest) -> HttpRe
 async fn list(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
     let input = EventsListInput {
         run_id: RunId(run.to_owned()),
-        pagination: workflow_sdk_rs_core::protocol::client::Pagination {
+        pagination: workflow_sdk_rs_core::protocol::client::PaginationOptions {
             cursor: request.query.get("cursor").cloned(),
             limit: request
                 .query
@@ -1268,7 +1268,7 @@ fn read_stream(state: &State, run: &str, name: &str, request: &HttpRequest) -> H
             },
         )
         .collect();
-    let page = workflow_sdk_rs_core::protocol::client::StreamChunksPage {
+    let page = workflow_sdk_rs_core::protocol::client::StreamChunksResponse {
         data,
         cursor: Some(stream.chunks.len().to_string()),
         has_more: false,
@@ -1284,7 +1284,7 @@ fn stream_info(state: &State, run: &str, name: &str) -> HttpResponse {
         .get(&(run.to_owned(), name.to_owned()))
         .cloned()
         .unwrap_or_default();
-    let info = workflow_sdk_rs_core::protocol::client::StreamInfo {
+    let info = workflow_sdk_rs_core::protocol::client::StreamInfoResponse {
         tail_index: stream.chunks.len() as i64 - 1,
         done: stream.closed,
     };
@@ -1409,7 +1409,7 @@ fn leased(queue: &Vqs, handle: &str) -> Option<u64> {
 /// Reads an event frame back into the event and options the World wrote:
 /// the meta's event fields, its data fields under their data names, and
 /// the body as the payload field.
-fn event_of(meta: Value, body: Vec<u8>) -> (NewEvent, EventsCreateOptions) {
+fn event_of(meta: Value, body: Vec<u8>) -> (CreateEventRequest, EventsCreateOptions) {
     let mut event = Vec::new();
     let mut data = Vec::new();
     let mut options = EventsCreateOptions::default();

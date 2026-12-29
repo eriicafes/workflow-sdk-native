@@ -39,7 +39,7 @@ use workflow_sdk_rs_protocol::rules::{
 use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreCommit, StoreConfig, StoreRequest};
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{
-    LockHandoff, LockTickParams, LockTickRef, LockTickResult, WorldError, WorldResult,
+    LockHandoff, LockTickRef, LockTickResult, LocksTickInput, WorldError, WorldResult,
 };
 
 use super::codec::{self, Sql};
@@ -188,7 +188,7 @@ impl Db {
     pub(super) async fn tick(
         &self,
         now: Timestamp,
-        params: LockTickParams,
+        params: LocksTickInput,
     ) -> Result<LockTickResult, WorldError> {
         let mut handoffs = Vec::new();
         for _ in 0..MAX_TICK_ROUNDS {

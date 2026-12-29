@@ -22,12 +22,12 @@ pub const DEFAULT_GRAPHILE_SCHEMA: &str = "graphile_worker";
 /// The most events a run records, unless configured otherwise.
 pub const DEFAULT_MAX_EVENTS: u32 = 25_000;
 
-/// The longest a hook's token is kept past its run, in days, unless
+/// The longest a hook's token is kept past its run, unless
 /// configured otherwise.
-pub const DEFAULT_HOOK_RETENTION_LIMIT_DAYS: f64 = 30.0;
+pub const DEFAULT_HOOK_RETENTION_LIMIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// The jobs the worker runs at a time, unless configured otherwise.
-pub const DEFAULT_WORKER_CONCURRENCY: usize = 50;
+pub const DEFAULT_QUEUE_CONCURRENCY: usize = 50;
 
 /// The job prefix when none is configured: the start of every Graphile task
 /// name of the World, as world-postgres's `jobPrefix` defaults it.
@@ -111,7 +111,7 @@ pub struct Config {
     /// takes one posts it there too.
     pub routes: BTreeMap<String, String>,
     /// The jobs the worker runs at a time.
-    pub worker_concurrency: usize,
+    pub queue_concurrency: usize,
     /// How often an idle worker looks for jobs, besides being woken by
     /// Graphile Worker's notifications.
     pub poll_interval: Duration,
@@ -140,8 +140,8 @@ pub struct Config {
     pub spec_version: u32,
     /// The most events a run records.
     pub max_events: u32,
-    /// The longest a hook's token is kept past its run, in days.
-    pub hook_retention_limit_days: f64,
+    /// The longest a hook's token is kept past its run.
+    pub hook_retention_limit: Duration,
     /// The most calls that may wait on one lock key; a call that would wait
     /// beyond it fails with `lock_failed` reason `waitlist_full`. `None`
     /// allows the Workflow SDK's 100,000, as world-postgres does.
@@ -187,7 +187,7 @@ impl Default for Config {
             base_url: None,
             deliver_over_http: false,
             routes: BTreeMap::new(),
-            worker_concurrency: DEFAULT_WORKER_CONCURRENCY,
+            queue_concurrency: DEFAULT_QUEUE_CONCURRENCY,
             poll_interval: Duration::from_millis(500),
             skip_workers: false,
             shutdown_grace: Duration::from_millis(5000),
@@ -196,7 +196,7 @@ impl Default for Config {
             metadata_retention: None,
             spec_version: SPEC_VERSION_LOCKS,
             max_events: DEFAULT_MAX_EVENTS,
-            hook_retention_limit_days: DEFAULT_HOOK_RETENTION_LIMIT_DAYS,
+            hook_retention_limit: DEFAULT_HOOK_RETENTION_LIMIT,
             max_lock_waiters: None,
             max_lock_concurrency: None,
             max_run_end_records: None,
@@ -256,9 +256,9 @@ impl Config {
             job_prefix: var("WORKFLOW_POSTGRES_JOB_PREFIX").unwrap_or(defaults.job_prefix),
             deployment_id: var("WORKFLOW_POSTGRES_DEPLOYMENT_ID"),
             namespace: var("WORKFLOW_QUEUE_NAMESPACE"),
-            worker_concurrency: number("WORKFLOW_POSTGRES_WORKER_CONCURRENCY")
+            queue_concurrency: number("WORKFLOW_POSTGRES_WORKER_CONCURRENCY")
                 .filter(|size| *size > 0)
-                .map_or(defaults.worker_concurrency, |size| size as usize),
+                .map_or(defaults.queue_concurrency, |size| size as usize),
             poll_interval: number("WORKFLOW_POSTGRES_POLL_INTERVAL_MS")
                 .filter(|ms| *ms > 0)
                 .map_or(defaults.poll_interval, Duration::from_millis),
@@ -283,10 +283,10 @@ impl Config {
             max_events: number("WORKFLOW_MAX_EVENTS")
                 .filter(|max| *max > 0 && *max <= u64::from(u32::MAX))
                 .map_or(defaults.max_events, |max| max as u32),
-            hook_retention_limit_days: var("WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS")
-                .and_then(|value| value.parse().ok())
-                .filter(|days: &f64| days.is_finite() && *days >= 0.0)
-                .unwrap_or(defaults.hook_retention_limit_days),
+            hook_retention_limit: var("WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS")
+                .and_then(|value| value.parse::<f64>().ok())
+                .and_then(|days| Duration::try_from_secs_f64(days * 86_400.0).ok())
+                .unwrap_or(defaults.hook_retention_limit),
             ..defaults
         };
         config.effective_job_prefix()?;

@@ -18,7 +18,8 @@ use crate::builtin_steps::{self, BUILTIN_STEPS};
 use crate::client::{Client, Run, default_client, world_failure};
 use crate::registry::StepEntry;
 use crate::worlds::{
-    BulkCancelWorkflowRunsResult, DeleteDataResult, DeleteRunDataResult, Hook, HooksGetByTokenInput,
+    BulkCancelWorkflowRunsResult, DeleteRunDataResult, DeleteRunsDataResult, Hook,
+    HooksGetByTokenInput,
 };
 use crate::{Error, executor};
 
@@ -255,7 +256,7 @@ impl Client {
         builtin_steps::client_call(&CANCEL_RUNS, self, input, cancel_runs_body).await
     }
 
-    pub(crate) async fn delete_runs<I, S>(&self, run_ids: I) -> Result<DeleteDataResult, Error>
+    pub(crate) async fn delete_runs<I, S>(&self, run_ids: I) -> Result<DeleteRunsDataResult, Error>
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
@@ -320,7 +321,7 @@ where
 /// It uses the World of the code that calls it: the run's World in workflow
 /// code and in a step, and elsewhere the one of
 /// [`with_world`](crate::with_world) or [`set_world`](crate::set_world).
-pub async fn delete_runs<I, S>(run_ids: I) -> Result<DeleteDataResult, Error>
+pub async fn delete_runs<I, S>(run_ids: I) -> Result<DeleteRunsDataResult, Error>
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
@@ -474,7 +475,10 @@ async fn cancel_runs_body(
 }
 
 /// Deletes the data of several runs.
-async fn delete_runs_body(client: Client, run_ids: Vec<String>) -> Result<DeleteDataResult, Error> {
+async fn delete_runs_body(
+    client: Client,
+    run_ids: Vec<String>,
+) -> Result<DeleteRunsDataResult, Error> {
     crate::runs::delete_runs(&client.world, run_ids.into_iter().map(RunId).collect()).await
 }
 

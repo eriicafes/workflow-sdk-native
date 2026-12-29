@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use futures_util::stream::{BoxStream, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use workflow_sdk_rs_core::envelope::{Compression, RunKeys};
-use workflow_sdk_rs_core::protocol::client::StreamRef;
+use workflow_sdk_rs_core::protocol::client::StreamsGetInfoInput;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::worker::{Command, CommandReply};
 
@@ -592,7 +592,7 @@ fn pipe_into(
         if let Source::Stream(stream) = &source
             && stream.resume
         {
-            let target = StreamRef {
+            let target = StreamsGetInfoInput {
                 run_id: run_id.clone(),
                 name: name.clone(),
             };
@@ -709,6 +709,7 @@ mod tests {
     use super::*;
     use crate::runtime::{Executor, Runtime};
     use crate::worlds::local::LocalWorld;
+    use workflow_sdk_rs_core::protocol::client::StreamsCloseInput;
 
     /// Executes nothing: the test writes the streams itself.
     struct Idle;
@@ -742,7 +743,7 @@ mod tests {
         };
         world.streams().write_multi(input).await.unwrap();
         if close {
-            let stream = StreamRef {
+            let stream = StreamsCloseInput {
                 run_id: run_id.clone(),
                 name: name.to_owned(),
             };

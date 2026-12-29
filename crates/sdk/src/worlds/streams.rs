@@ -12,25 +12,28 @@ pub trait Streams: Send + Sync {
     fn write_multi(&self, input: StreamsWriteMultiInput) -> BoxFuture<'_, Result<(), WorldError>>;
 
     /// Closes a run's stream: readers see it done once they have its chunks.
-    fn close(&self, input: StreamRef) -> BoxFuture<'_, Result<(), WorldError>>;
+    fn close(&self, input: StreamsCloseInput) -> BoxFuture<'_, Result<(), WorldError>>;
 
     /// Reads a page of a stream's chunks.
     fn get_chunks(
         &self,
         input: StreamsGetChunksInput,
-    ) -> BoxFuture<'_, Result<StreamChunksPage, WorldError>>;
+    ) -> BoxFuture<'_, Result<StreamChunksResponse, WorldError>>;
 
     /// Reads a stream's last index and whether it is closed.
-    fn get_info(&self, input: StreamRef) -> BoxFuture<'_, Result<StreamInfo, WorldError>>;
+    fn get_info(
+        &self,
+        input: StreamsGetInfoInput,
+    ) -> BoxFuture<'_, Result<StreamInfoResponse, WorldError>>;
 
     /// Lists the names of a run's streams.
-    fn list(&self, input: RunRef) -> BoxFuture<'_, Result<Vec<String>, WorldError>>;
+    fn list(&self, input: StreamsListInput) -> BoxFuture<'_, Result<Vec<String>, WorldError>>;
 
     /// Returns a writer of one stream with a transport of the World's own,
     /// such as a socket held for the writer's lifetime, for a writer that
     /// writes the stream many times. It gives the writer no exclusive hold
     /// on the stream. `None`, the default, means the World has none, and
-    /// [`create_write_session`] writes through
+    /// [`create_stream_write_session`] writes through
     /// [`write_multi`](Streams::write_multi) and [`close`](Streams::close).
     fn create_write_session(
         &self,
@@ -98,7 +101,7 @@ pub trait StreamWriteDeduper: Send {
 /// Returns a writer of a stream of `world`: the World's own when its
 /// [`Streams::create_write_session`] has one, and otherwise one that writes
 /// through [`Streams::write_multi`] and [`Streams::close`].
-pub async fn create_write_session(
+pub async fn create_stream_write_session(
     world: Arc<dyn World>,
     input: StreamsCreateWriteSessionInput,
 ) -> Result<Box<dyn StreamWriteSession>, WorldError> {
@@ -116,7 +119,7 @@ pub(crate) fn direct_write_session(
 ) -> Box<dyn StreamWriteSession> {
     Box::new(DirectWriteSession {
         world,
-        stream: StreamRef {
+        stream: StreamsCloseInput {
             run_id: input.run_id,
             name: input.name,
         },
@@ -210,7 +213,7 @@ impl StreamWriteDeduper for DedupingWriteSession {
 /// A writer through a World's stateless stream calls.
 struct DirectWriteSession {
     world: Arc<dyn World>,
-    stream: StreamRef,
+    stream: StreamsCloseInput,
     done: bool,
 }
 

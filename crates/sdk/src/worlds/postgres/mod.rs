@@ -111,9 +111,10 @@ use workflow_sdk_rs_core::protocol::world::{
 use workflow_sdk_rs_core::rules::errors;
 
 pub use self::config::{
-    Config, DEFAULT_CONNECTION_STRING, DEFAULT_GRAPHILE_SCHEMA, DEFAULT_HOOK_RETENTION_LIMIT_DAYS,
-    DEFAULT_JOB_PREFIX, DEFAULT_MAX_EVENTS, DEFAULT_RUN_LEASE_LOCK_STALE_SECONDS, DEFAULT_SCHEMA,
-    DEFAULT_WORKER_CONCURRENCY, MAX_JOB_PREFIX_LENGTH, UNPINNED_DEPLOYMENT_ID, job_prefix_of,
+    Config, DEFAULT_CONNECTION_STRING, DEFAULT_GRAPHILE_SCHEMA, DEFAULT_HOOK_RETENTION_LIMIT,
+    DEFAULT_JOB_PREFIX, DEFAULT_MAX_EVENTS, DEFAULT_QUEUE_CONCURRENCY,
+    DEFAULT_RUN_LEASE_LOCK_STALE_SECONDS, DEFAULT_SCHEMA, MAX_JOB_PREFIX_LENGTH,
+    UNPINNED_DEPLOYMENT_ID, job_prefix_of,
 };
 pub use self::handler::webhook;
 use self::keys::Keys;
@@ -182,7 +183,7 @@ impl Storage {
                 job_prefix,
                 limits: RulesLimits {
                     max_events: config.max_events,
-                    hook_retention_days: config.hook_retention_limit_days,
+                    hook_retention_days: config.hook_retention_limit.as_secs_f64() / 86_400.0,
                     max_lock_waiters: config.max_lock_waiters,
                     max_lock_concurrency: config.max_lock_concurrency,
                     max_run_end_records: config.max_run_end_records,
@@ -503,7 +504,7 @@ impl PostgresWorld {
                     ..WorldCapabilities::default()
                 },
                 spec_version: config.spec_version,
-                feeds: feeds::Feeds::new(config.worker_concurrency),
+                feeds: feeds::Feeds::new(config.queue_concurrency),
                 config,
                 storage,
                 jobs,
@@ -561,7 +562,7 @@ impl PostgresWorld {
                 pool: pool.clone(),
                 graphile_schema: config.graphile_schema.clone(),
                 tasks,
-                concurrency: config.worker_concurrency.max(1),
+                concurrency: config.queue_concurrency.max(1),
                 poll_interval: config.poll_interval,
                 shutdown_grace: config.shutdown_grace,
                 lock_policy: policy,

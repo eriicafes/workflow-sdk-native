@@ -14,9 +14,9 @@ use crate::delivery::call_failed;
 use crate::envelope::{self, Encryption, Entropy, RunKeys};
 use crate::formats::{self, RunFormats};
 use crate::protocol::client::ResolveData;
-use crate::protocol::client::{HooksGetByTokenInput, StreamRef};
+use crate::protocol::client::{HooksGetByTokenInput, StreamsCloseInput};
 use crate::protocol::entities::Hook;
-use crate::protocol::event::{EventKind, HookReceivedData, NewEvent};
+use crate::protocol::event::{CreateEventRequest, EventKind, HookReceivedData};
 use crate::protocol::ids::{EventId, RunId};
 use crate::protocol::payload::Payload;
 use crate::protocol::pure::Codec;
@@ -261,7 +261,7 @@ impl Health {
             }
             (HealthStep::Write, Some(Ok(_))) => {
                 self.step = HealthStep::Close;
-                WorldCall::StreamsClose(StreamRef {
+                WorldCall::StreamsClose(StreamsCloseInput {
                     run_id: RunId::from(self.check.stream_run_id()),
                     name: self.check.stream_name(),
                 })
@@ -597,7 +597,7 @@ impl Notify {
         }
         WorldCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: hook.run_id.clone(),
-            event: NewEvent {
+            event: CreateEventRequest {
                 kind: EventKind::HookReceived(HookReceivedData {
                     payload: Some(Payload::from(payload)),
                     workflow_name: if !legacy

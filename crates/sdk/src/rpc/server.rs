@@ -25,11 +25,11 @@ use crate::wire::{
     text, to_wire,
 };
 use crate::worlds::{
-    BulkCancelWorkflowRunsRequest, EventResult, EventsCreateBatchInput, EventsCreateInput,
-    EventsGetInput, HooksGetByTokenInput, LockTickParams, ResolveData, RunsGetEncryptionKeyInput,
-    RunsGetInput, RunsGetManyInput, RunsWaitForTerminalStatusInput, StreamsCreateWriteSessionInput,
+    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsGetInput, HooksGetByTokenInput,
+    LocksTickInput, ResolveData, RunsCancelManyInput, RunsGetEncryptionKeyInput, RunsGetInput,
+    RunsGetManyInput, RunsWaitForTerminalStatusInput, StreamsCreateWriteSessionInput,
     StreamsWriteMultiInput, World, WorldCapabilities, WorldError, WorldErrorCode,
-    create_write_session, unsupported, world_error,
+    create_stream_write_session, unsupported, world_error,
 };
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
@@ -229,7 +229,7 @@ impl Server {
                 if !world.features().cancel_many {
                     return Err(unsupported(method).into());
                 }
-                let input: BulkCancelWorkflowRunsRequest = decode(incoming(input, None))?;
+                let input: RunsCancelManyInput = decode(incoming(input, None))?;
                 Ok(to_wire(&world.runs().cancel_many(input).await?))
             }
             "runs.setAttributes" => {
@@ -248,7 +248,7 @@ impl Server {
                     run_id: run_id(&input)?,
                     deployment_id: text(&input, "deploymentId").unwrap_or_default().to_owned(),
                 };
-                match world.runs().get_encryption_key(key).await {
+                match world.get_encryption_key_for_run(key).await {
                     Ok(Some(key)) => Ok(Value::Bytes(key.0.to_vec())),
                     Ok(_) => Ok(Value::Null),
                     Err(error) if error.code == WorldErrorCode::Unimplemented => Ok(Value::Null),
@@ -328,7 +328,7 @@ impl Server {
             }
             "queue.queueBatch" => self.queue_batch(decode(incoming(input, None))?).await,
             "locks.tick" => {
-                let input: LockTickParams = decode(incoming(input, None))?;
+                let input: LocksTickInput = decode(incoming(input, None))?;
                 let locks = world.locks().ok_or_else(|| unsupported("locks.tick"))?;
                 Ok(to_wire(&locks.tick(input).await?))
             }
@@ -354,7 +354,8 @@ impl Server {
                         name: name.clone(),
                         writer_id,
                     };
-                    let mut session = create_write_session(self.world.clone(), writer).await?;
+                    let mut session =
+                        create_stream_write_session(self.world.clone(), writer).await?;
                     let result = match session.deduper() {
                         Some(deduper) => {
                             Some(write_dedupe(deduper, chunk_seq(&input), chunks.clone()).await)

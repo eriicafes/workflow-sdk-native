@@ -271,7 +271,7 @@ type AnalyticsAttributesListInput struct {
 	// Counts only runs created at or before this time.
 	EndTime *Timestamp `cbor:"endTime,omitempty"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
 	// Counts only runs that were active at or after this time.
 	StartTime *Timestamp `cbor:"startTime,omitempty"`
 	// Counts only runs of this workflow.
@@ -339,8 +339,8 @@ type AnalyticsEventList struct {
 	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
 }
 
-// AnalyticsEventRef is the event `analytics.events.get` reads.
-type AnalyticsEventRef struct {
+// AnalyticsEventsGetInput is the arguments of `analytics.events.get`.
+type AnalyticsEventsGetInput struct {
 	// The event's run.
 	RunID RunID `cbor:"runId"`
 	// The event.
@@ -362,7 +362,7 @@ type AnalyticsEventsListByCorrelationIDInput struct {
 	// The step, hook or wait.
 	CorrelationID string `cbor:"correlationId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
 }
 
 // AnalyticsEventsListInput is the arguments of `analytics.events.list`.
@@ -374,7 +374,7 @@ type AnalyticsEventsListInput struct {
 	// Lists only events of this type.
 	EventType *EventType `cbor:"eventType,omitempty"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
 }
 
 // AnalyticsHook is a hook's metadata, without its metadata payload.
@@ -416,14 +416,6 @@ type AnalyticsHookList struct {
 	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
 }
 
-// AnalyticsHookRef is the hook `analytics.hooks.get` reads.
-type AnalyticsHookRef struct {
-	// The hook.
-	HookID HookID `cbor:"hookId"`
-	// The hook's run, when the caller knows it.
-	RunID *RunID `cbor:"runId,omitempty"`
-}
-
 // AnalyticsHookStatus is a hook's state, from its latest event.
 type AnalyticsHookStatus string
 
@@ -437,6 +429,22 @@ const (
 	// Another run held the hook's token.
 	AnalyticsHookStatusConflict AnalyticsHookStatus = "conflict"
 )
+
+// AnalyticsHooksGetInput is the arguments of `analytics.hooks.get`.
+type AnalyticsHooksGetInput struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+	// The hook's run, when the caller knows it.
+	RunID *RunID `cbor:"runId,omitempty"`
+}
+
+// AnalyticsHooksListInput is the arguments of `analytics.hooks.list`.
+type AnalyticsHooksListInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The page to read.
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
+}
 
 // AnalyticsRun is a run's metadata, without payloads.
 type AnalyticsRun struct {
@@ -481,12 +489,10 @@ type AnalyticsRunList struct {
 	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
 }
 
-// AnalyticsRunScopedInput is the arguments of `analytics.steps.list` and `analytics.hooks.list`.
-type AnalyticsRunScopedInput struct {
+// AnalyticsRunsGetInput is the arguments of `analytics.runs.get`.
+type AnalyticsRunsGetInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
-	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
 }
 
 // AnalyticsRunsListInput is the arguments of `analytics.runs.list`.
@@ -496,7 +502,7 @@ type AnalyticsRunsListInput struct {
 	// Lists only runs created at or before this time.
 	EndTime *Timestamp `cbor:"endTime,omitempty"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
 	// Lists only runs that were active at or after this time.
 	StartTime *Timestamp `cbor:"startTime,omitempty"`
 	// Lists only runs in this status.
@@ -550,12 +556,20 @@ type AnalyticsStepList struct {
 	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
 }
 
-// AnalyticsStepRef is the step `analytics.steps.get` reads.
-type AnalyticsStepRef struct {
+// AnalyticsStepsGetInput is the arguments of `analytics.steps.get`.
+type AnalyticsStepsGetInput struct {
 	// The step's run.
 	RunID RunID `cbor:"runId"`
 	// The step.
 	StepID StepID `cbor:"stepId"`
+}
+
+// AnalyticsStepsListInput is the arguments of `analytics.steps.list`.
+type AnalyticsStepsListInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The page to read.
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
 }
 
 // AnalyticsWait is a wait's metadata.
@@ -593,8 +607,8 @@ type AnalyticsWaitList struct {
 	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
 }
 
-// AnalyticsWaitRef is the wait `analytics.waits.get` reads.
-type AnalyticsWaitRef struct {
+// AnalyticsWaitsGetInput is the arguments of `analytics.waits.get`.
+type AnalyticsWaitsGetInput struct {
 	// The wait's run.
 	RunID RunID `cbor:"runId"`
 	// The wait's correlation ID.
@@ -606,7 +620,7 @@ type AnalyticsWaitsListInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
 	// Lists only waits in this status.
 	Status *WaitStatus `cbor:"status,omitempty"`
 }
@@ -1025,7 +1039,7 @@ type ClientCallHooksList struct {
 }
 
 type ClientCallStreamsClose struct {
-	Input StreamRef `cbor:"input"`
+	Input StreamsCloseInput `cbor:"input"`
 }
 
 type ClientCallStreamsGetChunks struct {
@@ -1033,15 +1047,15 @@ type ClientCallStreamsGetChunks struct {
 }
 
 type ClientCallStreamsGetInfo struct {
-	Input StreamRef `cbor:"input"`
+	Input StreamsGetInfoInput `cbor:"input"`
 }
 
 type ClientCallStreamsList struct {
-	Input RunRef `cbor:"input"`
+	Input StreamsListInput `cbor:"input"`
 }
 
 type ClientCallAnalyticsRunsGet struct {
-	Input RunRef `cbor:"input"`
+	Input AnalyticsRunsGetInput `cbor:"input"`
 }
 
 type ClientCallAnalyticsRunsList struct {
@@ -1053,15 +1067,15 @@ type ClientCallAnalyticsAttributesList struct {
 }
 
 type ClientCallAnalyticsStepsGet struct {
-	Input AnalyticsStepRef `cbor:"input"`
+	Input AnalyticsStepsGetInput `cbor:"input"`
 }
 
 type ClientCallAnalyticsStepsList struct {
-	Input AnalyticsRunScopedInput `cbor:"input"`
+	Input AnalyticsStepsListInput `cbor:"input"`
 }
 
 type ClientCallAnalyticsEventsGet struct {
-	Input AnalyticsEventRef `cbor:"input"`
+	Input AnalyticsEventsGetInput `cbor:"input"`
 }
 
 type ClientCallAnalyticsEventsGetMany struct {
@@ -1077,15 +1091,15 @@ type ClientCallAnalyticsEventsListByCorrelationID struct {
 }
 
 type ClientCallAnalyticsHooksGet struct {
-	Input AnalyticsHookRef `cbor:"input"`
+	Input AnalyticsHooksGetInput `cbor:"input"`
 }
 
 type ClientCallAnalyticsHooksList struct {
-	Input AnalyticsRunScopedInput `cbor:"input"`
+	Input AnalyticsHooksListInput `cbor:"input"`
 }
 
 type ClientCallAnalyticsWaitsGet struct {
-	Input AnalyticsWaitRef `cbor:"input"`
+	Input AnalyticsWaitsGetInput `cbor:"input"`
 }
 
 type ClientCallAnalyticsWaitsList struct {
@@ -1100,7 +1114,7 @@ type ClientResult struct {
 	// changes.
 	Attributes *map[string]string `cbor:"attributes,omitempty"`
 	// The result of `runs.deleteDataMany`.
-	DeletedData *DeleteDataResult `cbor:"deletedData,omitempty"`
+	DeletedData *DeleteRunsDataResult `cbor:"deletedData,omitempty"`
 	// The result of `steps.get`.
 	Step *Step `cbor:"step,omitempty"`
 	// The result of `steps.list`.
@@ -1112,9 +1126,9 @@ type ClientResult struct {
 	// The result of `hooks.list`.
 	Hooks *HookList `cbor:"hooks,omitempty"`
 	// The result of `streams.getChunks`.
-	StreamChunks *StreamChunksPage `cbor:"streamChunks,omitempty"`
+	StreamChunks *StreamChunksResponse `cbor:"streamChunks,omitempty"`
 	// The result of `streams.getInfo`.
-	StreamInfo *StreamInfo `cbor:"streamInfo,omitempty"`
+	StreamInfo *StreamInfoResponse `cbor:"streamInfo,omitempty"`
 	// The result of `streams.list`.
 	StreamNames *[]string `cbor:"streamNames,omitempty"`
 	// The result of `analytics.runs.get`.
@@ -1535,6 +1549,27 @@ type ConsumedPosition struct {
 	WaitsOnLock bool `cbor:"waitsOnLock,omitempty"`
 }
 
+// CreateEventRequest is an event to append: an Event before the World gives it an ID and a
+// time.
+type CreateEventRequest struct {
+	// EventType names the variant, and Data's type depends on it.
+	EventType string `cbor:"eventType"`
+	// Data is the variant's content in CBOR, nil when it has none.
+	Data RawValue `cbor:"data,omitempty"`
+	// The spec version of the writer.
+	SpecVersion uint32 `cbor:"specVersion"`
+	// Sent with an in-band write the workflow consumed before it was
+	// committed: the highest slot of the log the writer held when the
+	// workflow consumed it. A World that declares `consumedThrough` stores
+	// it on the event as it is.
+	ConsumedThrough *uint64 `cbor:"consumedThrough,omitempty"`
+	// The step, hook or wait the event belongs to; empty for run events.
+	CorrelationID string `cbor:"correlationId,omitempty"`
+	// When the writer decided the event. A World stores an in-band write's
+	// `occurredAt` as the event's `createdAt`.
+	OccurredAt *Timestamp `cbor:"occurredAt,omitempty"`
+}
+
 // DeleteDataOutcome is the outcome of deleting one run's data. Deleting data never deletes the
 // run's metadata.
 type DeleteDataOutcome string
@@ -1553,15 +1588,6 @@ const (
 	// The deletion did not complete.
 	DeleteDataOutcomeFailed DeleteDataOutcome = "failed"
 )
-
-// DeleteDataResult is what `runs.deleteDataMany` did: a result per run, in the order asked,
-// and their counts.
-type DeleteDataResult struct {
-	// The count of each outcome.
-	Summary DeleteDataSummary `cbor:"summary"`
-	// The outcome of each run.
-	Results []DeleteRunDataResult `cbor:"results"`
-}
 
 // DeleteDataSummary is the counts of `runs.deleteDataMany`'s outcomes.
 type DeleteDataSummary struct {
@@ -1595,6 +1621,15 @@ type DeleteRunDataResult struct {
 	Retryable *bool `cbor:"retryable,omitempty"`
 	// The status of a skipped run.
 	Status *Status `cbor:"status,omitempty"`
+}
+
+// DeleteRunsDataResult is what `runs.deleteDataMany` did: a result per run, in the order asked,
+// and their counts.
+type DeleteRunsDataResult struct {
+	// The count of each outcome.
+	Summary DeleteDataSummary `cbor:"summary"`
+	// The outcome of each run.
+	Results []DeleteRunDataResult `cbor:"results"`
 }
 
 // DeliveryOutcome is how a delivery ended, which tells the host what to do with its message.
@@ -1773,6 +1808,21 @@ type EventList struct {
 	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
 }
 
+// EventListResponse is a page of a run's events, with the log's counts as of the read.
+type EventListResponse struct {
+	// The events.
+	Data []Event `cbor:"data"`
+	// Reports that more events follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The most events the World lets the run record, when it reports it.
+	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
+	// The log's counts as of the read, from a World that fences in-band
+	// writes.
+	Snapshot *EventLogSnapshot `cbor:"snapshot,omitempty"`
+}
+
 // EventLogSnapshot is a run's log counts as of a read.
 type EventLogSnapshot struct {
 	// The highest slot allocated to any write.
@@ -1891,7 +1941,7 @@ type EventsCreateBatchInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The events, in order.
-	Events []NewEvent `cbor:"events"`
+	Events []CreateEventRequest `cbor:"events"`
 	// The number of events the writer holds.
 	EventCount *uint64 `cbor:"eventCount,omitempty"`
 	// Fences the in-band batch, as `EventsCreateOptions` does.
@@ -1903,7 +1953,7 @@ type EventsCreateBatchInput struct {
 // EventsCreateInput is the arguments of `events.create`.
 type EventsCreateInput struct {
 	// The event to append.
-	Event NewEvent `cbor:"event"`
+	Event CreateEventRequest `cbor:"event"`
 	// How the write is fenced and what it returns.
 	Options *EventsCreateOptions `cbor:"options,omitempty"`
 	// The run. Empty for a run_created creates the run under a new ID.
@@ -1967,7 +2017,7 @@ type EventsListByCorrelationIDInput struct {
 	// The step, hook or wait.
 	CorrelationID string `cbor:"correlationId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
 	// Whether the events carry their payloads.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
@@ -1977,24 +2027,9 @@ type EventsListInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The page to read. Without a limit, the World's own.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
 	// Whether the events carry their payloads.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
-}
-
-// EventsPage is a page of a run's events, with the log's counts as of the read.
-type EventsPage struct {
-	// The events.
-	Data []Event `cbor:"data"`
-	// Reports that more events follow.
-	HasMore bool `cbor:"hasMore"`
-	// Continues with the next page.
-	Cursor *string `cbor:"cursor,omitempty"`
-	// The most events the World lets the run record, when it reports it.
-	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
-	// The log's counts as of the read, from a World that fences in-band
-	// writes.
-	Snapshot *EventLogSnapshot `cbor:"snapshot,omitempty"`
 }
 
 // Features is the optional World members that are not capabilities. Each is off when
@@ -2316,7 +2351,7 @@ type HooksGetInput struct {
 // HooksListInput is the arguments of `hooks.list`.
 type HooksListInput struct {
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
 	// Whether the hooks carry their metadata.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 	// Lists only this run's hooks.
@@ -2914,14 +2949,6 @@ type LockReleasedData struct {
 	Released *bool `cbor:"released,omitempty"`
 }
 
-// LockTickParams is the input of `locks.tick`.
-type LockTickParams struct {
-	// The tick, as the World named it.
-	ID string `cbor:"id"`
-	// The deployment the tick runs on.
-	DeploymentID string `cbor:"deploymentId"`
-}
-
 // LockTickPayload is a message that runs one of the World's lock ticks, sent on the lock tick
 // queue. It belongs to no run.
 type LockTickPayload struct {
@@ -2965,6 +2992,14 @@ type LockWake struct {
 	DeploymentID *string `cbor:"deploymentId,omitempty"`
 	// The run's workflow.
 	WorkflowName *string `cbor:"workflowName,omitempty"`
+}
+
+// LocksTickInput is the input of `locks.tick`.
+type LocksTickInput struct {
+	// The tick, as the World named it.
+	ID string `cbor:"id"`
+	// The deployment the tick runs on.
+	DeploymentID string `cbor:"deploymentId"`
 }
 
 // LogLevel is the level of a LogRecord. The SDK prints warnings and errors always,
@@ -3017,27 +3052,6 @@ type Marker bool
 
 // Millis is a span of milliseconds.
 type Millis int64
-
-// NewEvent is an event to append: an Event before the World gives it an ID and a
-// time.
-type NewEvent struct {
-	// EventType names the variant, and Data's type depends on it.
-	EventType string `cbor:"eventType"`
-	// Data is the variant's content in CBOR, nil when it has none.
-	Data RawValue `cbor:"data,omitempty"`
-	// The spec version of the writer.
-	SpecVersion uint32 `cbor:"specVersion"`
-	// Sent with an in-band write the workflow consumed before it was
-	// committed: the highest slot of the log the writer held when the
-	// workflow consumed it. A World that declares `consumedThrough` stores
-	// it on the event as it is.
-	ConsumedThrough *uint64 `cbor:"consumedThrough,omitempty"`
-	// The step, hook or wait the event belongs to; empty for run events.
-	CorrelationID string `cbor:"correlationId,omitempty"`
-	// When the writer decided the event. A World stores an in-band write's
-	// `occurredAt` as the event's `createdAt`.
-	OccurredAt *Timestamp `cbor:"occurredAt,omitempty"`
-}
 
 // OpenHook is a hook a workflow on a sandboxed engine holds open.
 type OpenHook struct {
@@ -3095,8 +3109,8 @@ type PageInfo struct {
 	UpgradeAvailable bool `cbor:"upgradeAvailable"`
 }
 
-// Pagination is the page of a list to read.
-type Pagination struct {
+// PaginationOptions is the page of a list to read.
+type PaginationOptions struct {
 	// Continues after the page that returned it.
 	Cursor *string `cbor:"cursor,omitempty"`
 	// The most items to return; the call's default when unset.
@@ -3742,7 +3756,7 @@ type RulesCallEventsCreateBatch struct {
 }
 
 type RulesCallLocksTick struct {
-	Input LockTickParams `cbor:"input"`
+	Input LocksTickInput `cbor:"input"`
 }
 
 type RulesCallRunsReclaim struct {
@@ -4548,12 +4562,6 @@ type RunRecord struct {
 	DataPurged bool `cbor:"dataPurged,omitempty"`
 }
 
-// RunRef is a reference to a run.
-type RunRef struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-}
-
 // RunsDeleteDataManyInput is the arguments of `runs.deleteDataMany`.
 type RunsDeleteDataManyInput struct {
 	// The runs, from 1 to 100 distinct IDs.
@@ -4591,7 +4599,7 @@ type RunsGetInput struct {
 // RunsListInput is the arguments of `runs.list`.
 type RunsListInput struct {
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
 	// Whether the runs carry their payloads.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 	// Lists only runs in one of these statuses. An empty list matches no
@@ -5167,7 +5175,7 @@ type StepsListInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *PaginationOptions `cbor:"pagination,omitempty"`
 	// Whether the steps carry their payloads.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
@@ -5261,8 +5269,8 @@ type StreamChunk struct {
 	Data Payload `cbor:"data"`
 }
 
-// StreamChunksPage is a page of a stream's chunks.
-type StreamChunksPage struct {
+// StreamChunksResponse is a page of a stream's chunks.
+type StreamChunksResponse struct {
 	// The chunks, in index order.
 	Data []StreamChunk `cbor:"data"`
 	// Reports that more chunks are already written.
@@ -5273,16 +5281,16 @@ type StreamChunksPage struct {
 	Cursor *string `cbor:"cursor,omitempty"`
 }
 
-// StreamInfo is a stream's state.
-type StreamInfo struct {
+// StreamInfoResponse is a stream's state.
+type StreamInfoResponse struct {
 	// The index of the last chunk, or -1 for a stream without chunks.
 	TailIndex int64 `cbor:"tailIndex"`
 	// Reports that the stream is closed.
 	Done bool `cbor:"done"`
 }
 
-// StreamRef is a reference to a run's stream.
-type StreamRef struct {
+// StreamsCloseInput is the arguments of `streams.close`.
+type StreamsCloseInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The stream's name.
@@ -5305,6 +5313,20 @@ type StreamsGetChunksInput struct {
 	// How long to wait for a chunk when there is none to read yet and the
 	// stream is open. A World that cannot wait answers at once.
 	Wait *Millis `cbor:"wait,omitempty"`
+}
+
+// StreamsGetInfoInput is the arguments of `streams.getInfo`.
+type StreamsGetInfoInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The stream's name.
+	Name string `cbor:"name"`
+}
+
+// StreamsListInput is the arguments of `streams.list`.
+type StreamsListInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
 }
 
 // StreamsWriteMultiInput is the arguments of `streams.writeMulti`.
@@ -5553,7 +5575,7 @@ type WorldCallQueueQueueBatch struct {
 }
 
 type WorldCallLocksTick struct {
-	Input LockTickParams `cbor:"input"`
+	Input LocksTickInput `cbor:"input"`
 }
 
 type WorldCallRunsGetEncryptionKey struct {
@@ -5565,7 +5587,7 @@ type WorldCallStreamsWriteMulti struct {
 }
 
 type WorldCallStreamsClose struct {
-	Input StreamRef `cbor:"input"`
+	Input StreamsCloseInput `cbor:"input"`
 }
 
 type WorldCallHooksGetByToken struct {
@@ -5644,7 +5666,7 @@ type WorldResult struct {
 	// The result of `runs.get`.
 	Run *Run `cbor:"run,omitempty"`
 	// The result of `events.list`.
-	Events *EventsPage `cbor:"events,omitempty"`
+	Events *EventListResponse `cbor:"events,omitempty"`
 	// The result of `events.create` and `events.get`.
 	Event *EventResult `cbor:"event,omitempty"`
 	// The result of `events.createBatch`: one result per event.
@@ -5680,22 +5702,23 @@ var FieldKinds = map[string]map[string]string{
 	"ActionTimer":                                  {"at": "time"},
 	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
 	"AnalyticsAttributeKeyList":                    {"data": "array:object:AnalyticsAttributeKey", "pageInfo": "object:PageInfo"},
-	"AnalyticsAttributesListInput":                 {"endTime": "time", "pagination": "object:Pagination", "startTime": "time"},
+	"AnalyticsAttributesListInput":                 {"endTime": "time", "pagination": "object:PaginationOptions", "startTime": "time"},
 	"AnalyticsEvent":                               {"createdAt": "time", "resumeAt": "time", "retryAfter": "time", "runCreatedAt": "time"},
 	"AnalyticsEventList":                           {"data": "array:object:AnalyticsEvent", "pageInfo": "object:PageInfo"},
-	"AnalyticsEventsListByCorrelationIDInput":      {"pagination": "object:Pagination"},
-	"AnalyticsEventsListInput":                     {"pagination": "object:Pagination"},
+	"AnalyticsEventsListByCorrelationIDInput":      {"pagination": "object:PaginationOptions"},
+	"AnalyticsEventsListInput":                     {"pagination": "object:PaginationOptions"},
 	"AnalyticsHook":                                {"createdAt": "time", "disposedAt": "time", "receivedAt": "time", "updatedAt": "time"},
 	"AnalyticsHookList":                            {"data": "array:object:AnalyticsHook", "pageInfo": "object:PageInfo"},
+	"AnalyticsHooksListInput":                      {"pagination": "object:PaginationOptions"},
 	"AnalyticsRun":                                 {"completedAt": "time", "createdAt": "time", "startedAt": "time", "updatedAt": "time"},
 	"AnalyticsRunList":                             {"data": "array:object:AnalyticsRun", "pageInfo": "object:PageInfo"},
-	"AnalyticsRunScopedInput":                      {"pagination": "object:Pagination"},
-	"AnalyticsRunsListInput":                       {"endTime": "time", "pagination": "object:Pagination", "startTime": "time"},
+	"AnalyticsRunsListInput":                       {"endTime": "time", "pagination": "object:PaginationOptions", "startTime": "time"},
 	"AnalyticsStep":                                {"completedAt": "time", "createdAt": "time", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
 	"AnalyticsStepList":                            {"data": "array:object:AnalyticsStep", "pageInfo": "object:PageInfo"},
+	"AnalyticsStepsListInput":                      {"pagination": "object:PaginationOptions"},
 	"AnalyticsWait":                                {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"AnalyticsWaitList":                            {"data": "array:object:AnalyticsWait", "pageInfo": "object:PageInfo"},
-	"AnalyticsWaitsListInput":                      {"pagination": "object:Pagination"},
+	"AnalyticsWaitsListInput":                      {"pagination": "object:PaginationOptions"},
 	"AnswerEvents":                                 {"events": "array:object:PushedEvent"},
 	"AnswerStepDone":                               {"codeStartedAt": "time"},
 	"AttrSetData":                                  {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
@@ -5705,17 +5728,17 @@ var FieldKinds = map[string]map[string]string{
 	"Capabilities":                                 {"atomicStartHook": "object:Active", "hookRetention": "object:Active"},
 	"CheckpointDone":                               {"capture": "object:CheckpointCapture", "telemetry": "object:CheckpointTelemetry"},
 	"ClientCallAnalyticsAttributesList":            {"input": "object:AnalyticsAttributesListInput"},
-	"ClientCallAnalyticsEventsGet":                 {"input": "object:AnalyticsEventRef"},
+	"ClientCallAnalyticsEventsGet":                 {"input": "object:AnalyticsEventsGetInput"},
 	"ClientCallAnalyticsEventsGetMany":             {"input": "object:AnalyticsEventsGetManyInput"},
 	"ClientCallAnalyticsEventsList":                {"input": "object:AnalyticsEventsListInput"},
 	"ClientCallAnalyticsEventsListByCorrelationID": {"input": "object:AnalyticsEventsListByCorrelationIDInput"},
-	"ClientCallAnalyticsHooksGet":                  {"input": "object:AnalyticsHookRef"},
-	"ClientCallAnalyticsHooksList":                 {"input": "object:AnalyticsRunScopedInput"},
-	"ClientCallAnalyticsRunsGet":                   {"input": "object:RunRef"},
+	"ClientCallAnalyticsHooksGet":                  {"input": "object:AnalyticsHooksGetInput"},
+	"ClientCallAnalyticsHooksList":                 {"input": "object:AnalyticsHooksListInput"},
+	"ClientCallAnalyticsRunsGet":                   {"input": "object:AnalyticsRunsGetInput"},
 	"ClientCallAnalyticsRunsList":                  {"input": "object:AnalyticsRunsListInput"},
-	"ClientCallAnalyticsStepsGet":                  {"input": "object:AnalyticsStepRef"},
-	"ClientCallAnalyticsStepsList":                 {"input": "object:AnalyticsRunScopedInput"},
-	"ClientCallAnalyticsWaitsGet":                  {"input": "object:AnalyticsWaitRef"},
+	"ClientCallAnalyticsStepsGet":                  {"input": "object:AnalyticsStepsGetInput"},
+	"ClientCallAnalyticsStepsList":                 {"input": "object:AnalyticsStepsListInput"},
+	"ClientCallAnalyticsWaitsGet":                  {"input": "object:AnalyticsWaitsGetInput"},
 	"ClientCallAnalyticsWaitsList":                 {"input": "object:AnalyticsWaitsListInput"},
 	"ClientCallEventsListByCorrelationID":          {"input": "object:EventsListByCorrelationIDInput"},
 	"ClientCallHooksGet":                           {"input": "object:HooksGetInput"},
@@ -5725,10 +5748,10 @@ var FieldKinds = map[string]map[string]string{
 	"ClientCallRunsSetAttributes":                  {"input": "object:RunsSetAttributesInput"},
 	"ClientCallStepsGet":                           {"input": "object:StepsGetInput"},
 	"ClientCallStepsList":                          {"input": "object:StepsListInput"},
-	"ClientCallStreamsClose":                       {"input": "object:StreamRef"},
+	"ClientCallStreamsClose":                       {"input": "object:StreamsCloseInput"},
 	"ClientCallStreamsGetChunks":                   {"input": "object:StreamsGetChunksInput"},
-	"ClientCallStreamsGetInfo":                     {"input": "object:StreamRef"},
-	"ClientCallStreamsList":                        {"input": "object:RunRef"},
+	"ClientCallStreamsGetInfo":                     {"input": "object:StreamsGetInfoInput"},
+	"ClientCallStreamsList":                        {"input": "object:StreamsListInput"},
 	"CommandAbort":                                 {"reason": "bytes"},
 	"CommandCreateHook":                            {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"CommandRateLimit":                             {"expiresAt": "time"},
@@ -5738,18 +5761,19 @@ var FieldKinds = map[string]map[string]string{
 	"CommandSleep":                                 {"until": "time"},
 	"CommandStep":                                  {"input": "bytes", "inputError": "bytes"},
 	"ConsumedPosition":                             {"nextTimerAt": "time"},
-	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
+	"CreateEventRequest":                           {"occurredAt": "time"},
+	"DeleteRunsDataResult":                         {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
 	"DeliveryOutcomeRetry":                         {"error": "object:WorldError"},
 	"DeliveryStart":                                {"entropy": "bytes", "limits": "object:Limits", "memory": "object:RunMemory", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "quickjs": "object:QuickJsSettings", "runtimeDeadline": "time"},
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                             {"events": "array:object:Event"},
 	"EventList":                                    {"data": "array:object:Event", "pageInfo": "object:PageInfo"},
+	"EventListResponse":                            {"data": "array:object:Event", "snapshot": "object:EventLogSnapshot"},
 	"EventResult":                                  {"event": "object:Event", "events": "array:object:Event", "hook": "object:Hook", "lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "run": "object:Run", "step": "object:Step", "wait": "object:Wait"},
-	"EventsCreateBatchInput":                       {"events": "array:object:NewEvent"},
-	"EventsCreateInput":                            {"event": "object:NewEvent", "options": "object:EventsCreateOptions"},
-	"EventsListByCorrelationIDInput":               {"pagination": "object:Pagination"},
-	"EventsListInput":                              {"pagination": "object:Pagination"},
-	"EventsPage":                                   {"data": "array:object:Event", "snapshot": "object:EventLogSnapshot"},
+	"EventsCreateBatchInput":                       {"events": "array:object:CreateEventRequest"},
+	"EventsCreateInput":                            {"event": "object:CreateEventRequest", "options": "object:EventsCreateOptions"},
+	"EventsListByCorrelationIDInput":               {"pagination": "object:PaginationOptions"},
+	"EventsListInput":                              {"pagination": "object:PaginationOptions"},
 	"Feed":                                         {"now": "time"},
 	"HealthCheckResult":                            {"capabilities": "object:Capabilities"},
 	"Hook":                                         {"claimedFrom": "object:HookForceClaim", "createdAt": "time", "metadata": "bytes", "resumeCapabilities": "object:HookResumeCapabilities", "resumeContext": "object:HookResumeContext", "tokenRetentionUntil": "time"},
@@ -5759,7 +5783,7 @@ var FieldKinds = map[string]map[string]string{
 	"HookList":                                     {"data": "array:object:Hook", "pageInfo": "object:PageInfo"},
 	"HookReceivedData":                             {"payload": "bytes"},
 	"HookResumeInput":                              {"payload": "bytes"},
-	"HooksListInput":                               {"pagination": "object:Pagination"},
+	"HooksListInput":                               {"pagination": "object:PaginationOptions"},
 	"Host":                                         {"capabilities": "object:Capabilities", "registry": "object:Registry", "store": "object:StoreConfig"},
 	"HttpResponse":                                 {"headers": "array:object:HttpHeader"},
 	"InvocationResends":                            {"startedAt": "time"},
@@ -5785,7 +5809,6 @@ var FieldKinds = map[string]map[string]string{
 	"LockEntry":                                    {"wake": "object:LockWake"},
 	"LockKeyState":                                 {"entries": "array:object:LockEntry"},
 	"LockTickResult":                               {"lockHandoffs": "array:object:LockHandoff", "next": "object:LockTickRef"},
-	"NewEvent":                                     {"occurredAt": "time"},
 	"PageInfo":                                     {"currentWindowStart": "time", "maxWindowStart": "time"},
 	"ProtectionRun":                                {"runKey": "bytes"},
 	"ProtectionSealed":                             {"publicKey": "bytes"},
@@ -5816,7 +5839,7 @@ var FieldKinds = map[string]map[string]string{
 	"ReplayResultFailed":                           {"error": "bytes", "report": "object:ThrownError"},
 	"RulesCallEventsCreate":                        {"input": "object:EventsCreateInput"},
 	"RulesCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
-	"RulesCallLocksTick":                           {"input": "object:LockTickParams"},
+	"RulesCallLocksTick":                           {"input": "object:LocksTickInput"},
 	"RulesCallRunsDeleteData":                      {"input": "object:RunsDeleteDataParams"},
 	"RulesCallRunsExpire":                          {"input": "object:RunsExpireParams"},
 	"RulesCallRunsReclaim":                         {"input": "object:RunsReclaimParams"},
@@ -5859,7 +5882,7 @@ var FieldKinds = map[string]map[string]string{
 	"RunList":                                      {"data": "array:object:Run", "pageInfo": "object:PageInfo"},
 	"RunMemory":                                    {"consumed": "object:ConsumedPosition", "invocation": "object:InvocationResends", "repeatedSteps": "object:RepeatedSteps"},
 	"RunRecord":                                    {"run": "object:Run"},
-	"RunsListInput":                                {"pagination": "object:Pagination"},
+	"RunsListInput":                                {"pagination": "object:PaginationOptions"},
 	"RunsSetAttributesInput":                       {"changes": "array:object:AttributeChange"},
 	"SandboxOperationAttribute":                    {"changes": "array:object:AttributeChange"},
 	"SandboxOperationHook":                         {"abortPayload": "bytes", "metadata": "bytes", "tokenRetentionUntil": "time"},
@@ -5881,12 +5904,12 @@ var FieldKinds = map[string]map[string]string{
 	"StepOutcomeFailed":                            {"error": "bytes"},
 	"StepResultData":                               {"error": "bytes", "result": "bytes", "retryAfter": "time"},
 	"StepStartedData":                              {"input": "bytes"},
-	"StepsListInput":                               {"pagination": "object:Pagination"},
+	"StepsListInput":                               {"pagination": "object:PaginationOptions"},
 	"StoreAnswerFailed":                            {"error": "object:WorldError"},
 	"StoreCommit":                                  {"events": "array:object:Event", "expire": "object:RunExpiry"},
 	"StoreConfig":                                  {"limits": "object:RulesLimits"},
 	"StreamChunk":                                  {"data": "bytes"},
-	"StreamChunksPage":                             {"data": "array:object:StreamChunk"},
+	"StreamChunksResponse":                         {"data": "array:object:StreamChunk"},
 	"StreamsWriteMultiInput":                       {"chunks": "array:bytes"},
 	"TokenOwner":                                   {"retentionUntil": "time"},
 	"Wait":                                         {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
@@ -5899,12 +5922,12 @@ var FieldKinds = map[string]map[string]string{
 	"WorldCallEventsList":                          {"input": "object:EventsListInput"},
 	"WorldCallEventsListByCorrelationID":           {"input": "object:EventsListByCorrelationIDInput"},
 	"WorldCallHooksGetByToken":                     {"input": "object:HooksGetByTokenInput"},
-	"WorldCallLocksTick":                           {"input": "object:LockTickParams"},
+	"WorldCallLocksTick":                           {"input": "object:LocksTickInput"},
 	"WorldCallQueueQueue":                          {"input": "object:QueueInput"},
 	"WorldCallQueueQueueBatch":                     {"input": "object:QueueBatchInput"},
 	"WorldCallRunsGet":                             {"input": "object:RunsGetInput"},
 	"WorldCallRunsGetEncryptionKey":                {"input": "object:RunsGetEncryptionKeyInput"},
-	"WorldCallStreamsClose":                        {"input": "object:StreamRef"},
+	"WorldCallStreamsClose":                        {"input": "object:StreamsCloseInput"},
 	"WorldCallStreamsWriteMulti":                   {"input": "object:StreamsWriteMultiInput"},
 	"WorldError":                                   {"lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "retryAt": "time"},
 }
@@ -5912,7 +5935,7 @@ var FieldKinds = map[string]map[string]string{
 // ContentTypes names, per union with shared fields, the type of each
 // variant's content; empty for a variant without content.
 var ContentTypes = map[string]map[string]string{
-	"Event": {
+	"CreateEventRequest": {
 		"run_created":    "RunCreatedData",
 		"run_started":    "RunCreatedData",
 		"run_completed":  "RunCompletedData",
@@ -5939,7 +5962,7 @@ var ContentTypes = map[string]map[string]string{
 		"lock_released":  "LockReleasedData",
 		"lock_failed":    "LockFailedData",
 	},
-	"NewEvent": {
+	"Event": {
 		"run_created":    "RunCreatedData",
 		"run_started":    "RunCreatedData",
 		"run_completed":  "RunCompletedData",
@@ -7073,7 +7096,7 @@ func (v *AnalyticsAttributesListInput) encodeFields(e *encoder) {
 	if v.Pagination != nil {
 		e.text("pagination")
 		if v.Pagination == nil {
-			(&Pagination{}).encodeCBOR(e)
+			(&PaginationOptions{}).encodeCBOR(e)
 		} else {
 			v.Pagination.encodeCBOR(e)
 		}
@@ -7117,7 +7140,7 @@ func (v *AnalyticsAttributesListInput) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Pagination = nil
 			} else {
-				p0 := new(Pagination)
+				p0 := new(PaginationOptions)
 				p0.decodeCBOR(d)
 				v.Pagination = p0
 			}
@@ -7502,25 +7525,25 @@ func (v *AnalyticsEventList) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *AnalyticsEventRef) encodeCBOR(e *encoder) {
+func (v *AnalyticsEventsGetInput) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *AnalyticsEventRef) fieldCount() int {
+func (v *AnalyticsEventsGetInput) fieldCount() int {
 	n := 2
 	return n
 }
 
-func (v *AnalyticsEventRef) encodeFields(e *encoder) {
+func (v *AnalyticsEventsGetInput) encodeFields(e *encoder) {
 	e.text("runId")
 	e.text(string(v.RunID))
 	e.text("eventId")
 	e.text(string(v.EventID))
 }
 
-func (v *AnalyticsEventRef) decodeCBOR(d *decoder) {
-	*v = AnalyticsEventRef{}
+func (v *AnalyticsEventsGetInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsEventsGetInput{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -7536,7 +7559,7 @@ func (v *AnalyticsEventRef) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("AnalyticsEventRef", key)
+			d.err = d.fieldError("AnalyticsEventsGetInput", key)
 			return
 		}
 	}
@@ -7616,7 +7639,7 @@ func (v *AnalyticsEventsListByCorrelationIDInput) encodeFields(e *encoder) {
 	if v.Pagination != nil {
 		e.text("pagination")
 		if v.Pagination == nil {
-			(&Pagination{}).encodeCBOR(e)
+			(&PaginationOptions{}).encodeCBOR(e)
 		} else {
 			v.Pagination.encodeCBOR(e)
 		}
@@ -7640,7 +7663,7 @@ func (v *AnalyticsEventsListByCorrelationIDInput) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Pagination = nil
 			} else {
-				p0 := new(Pagination)
+				p0 := new(PaginationOptions)
 				p0.decodeCBOR(d)
 				v.Pagination = p0
 			}
@@ -7687,7 +7710,7 @@ func (v *AnalyticsEventsListInput) encodeFields(e *encoder) {
 	if v.Pagination != nil {
 		e.text("pagination")
 		if v.Pagination == nil {
-			(&Pagination{}).encodeCBOR(e)
+			(&PaginationOptions{}).encodeCBOR(e)
 		} else {
 			v.Pagination.encodeCBOR(e)
 		}
@@ -7725,7 +7748,7 @@ func (v *AnalyticsEventsListInput) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Pagination = nil
 			} else {
-				p0 := new(Pagination)
+				p0 := new(PaginationOptions)
 				p0.decodeCBOR(d)
 				v.Pagination = p0
 			}
@@ -7967,12 +7990,12 @@ func (v *AnalyticsHookList) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *AnalyticsHookRef) encodeCBOR(e *encoder) {
+func (v *AnalyticsHooksGetInput) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *AnalyticsHookRef) fieldCount() int {
+func (v *AnalyticsHooksGetInput) fieldCount() int {
 	n := 1
 	if v.RunID != nil {
 		n++
@@ -7980,7 +8003,7 @@ func (v *AnalyticsHookRef) fieldCount() int {
 	return n
 }
 
-func (v *AnalyticsHookRef) encodeFields(e *encoder) {
+func (v *AnalyticsHooksGetInput) encodeFields(e *encoder) {
 	e.text("hookId")
 	e.text(string(v.HookID))
 	if v.RunID != nil {
@@ -7989,8 +8012,8 @@ func (v *AnalyticsHookRef) encodeFields(e *encoder) {
 	}
 }
 
-func (v *AnalyticsHookRef) decodeCBOR(d *decoder) {
-	*v = AnalyticsHookRef{}
+func (v *AnalyticsHooksGetInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsHooksGetInput{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -8012,7 +8035,62 @@ func (v *AnalyticsHookRef) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("AnalyticsHookRef", key)
+			d.err = d.fieldError("AnalyticsHooksGetInput", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsHooksListInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsHooksListInput) fieldCount() int {
+	n := 1
+	if v.Pagination != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsHooksListInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&PaginationOptions{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *AnalyticsHooksListInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsHooksListInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(PaginationOptions)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsHooksListInput", key)
 			return
 		}
 	}
@@ -8259,34 +8337,23 @@ func (v *AnalyticsRunList) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *AnalyticsRunScopedInput) encodeCBOR(e *encoder) {
+func (v *AnalyticsRunsGetInput) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *AnalyticsRunScopedInput) fieldCount() int {
+func (v *AnalyticsRunsGetInput) fieldCount() int {
 	n := 1
-	if v.Pagination != nil {
-		n++
-	}
 	return n
 }
 
-func (v *AnalyticsRunScopedInput) encodeFields(e *encoder) {
+func (v *AnalyticsRunsGetInput) encodeFields(e *encoder) {
 	e.text("runId")
 	e.text(string(v.RunID))
-	if v.Pagination != nil {
-		e.text("pagination")
-		if v.Pagination == nil {
-			(&Pagination{}).encodeCBOR(e)
-		} else {
-			v.Pagination.encodeCBOR(e)
-		}
-	}
 }
 
-func (v *AnalyticsRunScopedInput) decodeCBOR(d *decoder) {
-	*v = AnalyticsRunScopedInput{}
+func (v *AnalyticsRunsGetInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsRunsGetInput{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -8296,19 +8363,11 @@ func (v *AnalyticsRunScopedInput) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "runId":
 			v.RunID = RunID(d.text())
-		case "pagination":
-			if d.null() {
-				v.Pagination = nil
-			} else {
-				p0 := new(Pagination)
-				p0.decodeCBOR(d)
-				v.Pagination = p0
-			}
 		default:
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("AnalyticsRunScopedInput", key)
+			d.err = d.fieldError("AnalyticsRunsGetInput", key)
 			return
 		}
 	}
@@ -8366,7 +8425,7 @@ func (v *AnalyticsRunsListInput) encodeFields(e *encoder) {
 	if v.Pagination != nil {
 		e.text("pagination")
 		if v.Pagination == nil {
-			(&Pagination{}).encodeCBOR(e)
+			(&PaginationOptions{}).encodeCBOR(e)
 		} else {
 			v.Pagination.encodeCBOR(e)
 		}
@@ -8420,7 +8479,7 @@ func (v *AnalyticsRunsListInput) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Pagination = nil
 			} else {
-				p0 := new(Pagination)
+				p0 := new(PaginationOptions)
 				p0.decodeCBOR(d)
 				v.Pagination = p0
 			}
@@ -8707,25 +8766,25 @@ func (v *AnalyticsStepList) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *AnalyticsStepRef) encodeCBOR(e *encoder) {
+func (v *AnalyticsStepsGetInput) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *AnalyticsStepRef) fieldCount() int {
+func (v *AnalyticsStepsGetInput) fieldCount() int {
 	n := 2
 	return n
 }
 
-func (v *AnalyticsStepRef) encodeFields(e *encoder) {
+func (v *AnalyticsStepsGetInput) encodeFields(e *encoder) {
 	e.text("runId")
 	e.text(string(v.RunID))
 	e.text("stepId")
 	e.text(string(v.StepID))
 }
 
-func (v *AnalyticsStepRef) decodeCBOR(d *decoder) {
-	*v = AnalyticsStepRef{}
+func (v *AnalyticsStepsGetInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsStepsGetInput{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -8741,7 +8800,62 @@ func (v *AnalyticsStepRef) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("AnalyticsStepRef", key)
+			d.err = d.fieldError("AnalyticsStepsGetInput", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsStepsListInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsStepsListInput) fieldCount() int {
+	n := 1
+	if v.Pagination != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsStepsListInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&PaginationOptions{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *AnalyticsStepsListInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsStepsListInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(PaginationOptions)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsStepsListInput", key)
 			return
 		}
 	}
@@ -8945,25 +9059,25 @@ func (v *AnalyticsWaitList) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *AnalyticsWaitRef) encodeCBOR(e *encoder) {
+func (v *AnalyticsWaitsGetInput) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *AnalyticsWaitRef) fieldCount() int {
+func (v *AnalyticsWaitsGetInput) fieldCount() int {
 	n := 2
 	return n
 }
 
-func (v *AnalyticsWaitRef) encodeFields(e *encoder) {
+func (v *AnalyticsWaitsGetInput) encodeFields(e *encoder) {
 	e.text("runId")
 	e.text(string(v.RunID))
 	e.text("waitId")
 	e.text(v.WaitID)
 }
 
-func (v *AnalyticsWaitRef) decodeCBOR(d *decoder) {
-	*v = AnalyticsWaitRef{}
+func (v *AnalyticsWaitsGetInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsWaitsGetInput{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -8979,7 +9093,7 @@ func (v *AnalyticsWaitRef) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("AnalyticsWaitRef", key)
+			d.err = d.fieldError("AnalyticsWaitsGetInput", key)
 			return
 		}
 	}
@@ -9011,7 +9125,7 @@ func (v *AnalyticsWaitsListInput) encodeFields(e *encoder) {
 	if v.Pagination != nil {
 		e.text("pagination")
 		if v.Pagination == nil {
-			(&Pagination{}).encodeCBOR(e)
+			(&PaginationOptions{}).encodeCBOR(e)
 		} else {
 			v.Pagination.encodeCBOR(e)
 		}
@@ -9041,7 +9155,7 @@ func (v *AnalyticsWaitsListInput) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Pagination = nil
 			} else {
-				p0 := new(Pagination)
+				p0 := new(PaginationOptions)
 				p0.decodeCBOR(d)
 				v.Pagination = p0
 			}
@@ -11734,7 +11848,7 @@ func (u *ClientResult) encodeCBOR(e *encoder) {
 		e.mapHeader(1)
 		e.text("deletedData")
 		if u.DeletedData == nil {
-			(&DeleteDataResult{}).encodeCBOR(e)
+			(&DeleteRunsDataResult{}).encodeCBOR(e)
 		} else {
 			u.DeletedData.encodeCBOR(e)
 		}
@@ -11782,7 +11896,7 @@ func (u *ClientResult) encodeCBOR(e *encoder) {
 		e.mapHeader(1)
 		e.text("streamChunks")
 		if u.StreamChunks == nil {
-			(&StreamChunksPage{}).encodeCBOR(e)
+			(&StreamChunksResponse{}).encodeCBOR(e)
 		} else {
 			u.StreamChunks.encodeCBOR(e)
 		}
@@ -11790,7 +11904,7 @@ func (u *ClientResult) encodeCBOR(e *encoder) {
 		e.mapHeader(1)
 		e.text("streamInfo")
 		if u.StreamInfo == nil {
-			(&StreamInfo{}).encodeCBOR(e)
+			(&StreamInfoResponse{}).encodeCBOR(e)
 		} else {
 			u.StreamInfo.encodeCBOR(e)
 		}
@@ -11954,7 +12068,7 @@ func (u *ClientResult) decodeCBOR(d *decoder) {
 			if d.null() {
 				u.DeletedData = nil
 			} else {
-				p0 := new(DeleteDataResult)
+				p0 := new(DeleteRunsDataResult)
 				p0.decodeCBOR(d)
 				u.DeletedData = p0
 			}
@@ -12002,7 +12116,7 @@ func (u *ClientResult) decodeCBOR(d *decoder) {
 			if d.null() {
 				u.StreamChunks = nil
 			} else {
-				p0 := new(StreamChunksPage)
+				p0 := new(StreamChunksResponse)
 				p0.decodeCBOR(d)
 				u.StreamChunks = p0
 			}
@@ -12010,7 +12124,7 @@ func (u *ClientResult) decodeCBOR(d *decoder) {
 			if d.null() {
 				u.StreamInfo = nil
 			} else {
-				p0 := new(StreamInfo)
+				p0 := new(StreamInfoResponse)
 				p0.decodeCBOR(d)
 				u.StreamInfo = p0
 			}
@@ -13908,28 +14022,54 @@ func (v *ConsumedPosition) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *DeleteDataResult) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
+func (v *CreateEventRequest) encodeCBOR(e *encoder) {
+	e.indefiniteMap()
 	v.encodeFields(e)
+	e.brk()
 }
 
-func (v *DeleteDataResult) fieldCount() int {
+func (v *CreateEventRequest) fieldCount() int {
 	n := 2
+	if len(v.Data) != 0 {
+		n++
+	}
+	if v.CorrelationID != "" {
+		n++
+	}
+	if v.OccurredAt != nil {
+		n++
+	}
+	if v.ConsumedThrough != nil {
+		n++
+	}
 	return n
 }
 
-func (v *DeleteDataResult) encodeFields(e *encoder) {
-	e.text("summary")
-	v.Summary.encodeCBOR(e)
-	e.text("results")
-	e.arrayHeader(len(v.Results))
-	for i0 := range v.Results {
-		v.Results[i0].encodeCBOR(e)
+func (v *CreateEventRequest) encodeFields(e *encoder) {
+	e.text("eventType")
+	e.text(v.EventType)
+	if len(v.Data) != 0 {
+		e.text("data")
+		e.raw(v.Data)
 	}
+	if v.CorrelationID != "" {
+		e.text("correlationId")
+		e.text(v.CorrelationID)
+	}
+	if v.OccurredAt != nil {
+		e.text("occurredAt")
+		e.time(int64((*v.OccurredAt)))
+	}
+	if v.ConsumedThrough != nil {
+		e.text("consumedThrough")
+		e.uint(uint64((*v.ConsumedThrough)))
+	}
+	e.text("specVersion")
+	e.uint(uint64(v.SpecVersion))
 }
 
-func (v *DeleteDataResult) decodeCBOR(d *decoder) {
-	*v = DeleteDataResult{}
+func (v *CreateEventRequest) decodeCBOR(d *decoder) {
+	*v = CreateEventRequest{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -13937,24 +14077,35 @@ func (v *DeleteDataResult) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "summary":
-			v.Summary.decodeCBOR(d)
-		case "results":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]DeleteRunDataResult, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, DeleteRunDataResult{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Results = list0
+		case "eventType":
+			v.EventType = d.text()
+		case "data":
+			v.Data = d.raw()
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "occurredAt":
+			if d.null() {
+				v.OccurredAt = nil
 			} else {
-				v.Results = nil
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.time())
+				v.OccurredAt = p0
 			}
+		case "consumedThrough":
+			if d.null() {
+				v.ConsumedThrough = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.ConsumedThrough = p0
+			}
+		case "specVersion":
+			v.SpecVersion = uint32(d.uint32())
 		default:
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("DeleteDataResult", key)
+			d.err = d.fieldError("CreateEventRequest", key)
 			return
 		}
 	}
@@ -14115,6 +14266,58 @@ func (v *DeleteRunDataResult) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("DeleteRunDataResult", key)
+			return
+		}
+	}
+}
+
+func (v *DeleteRunsDataResult) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *DeleteRunsDataResult) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *DeleteRunsDataResult) encodeFields(e *encoder) {
+	e.text("summary")
+	v.Summary.encodeCBOR(e)
+	e.text("results")
+	e.arrayHeader(len(v.Results))
+	for i0 := range v.Results {
+		v.Results[i0].encodeCBOR(e)
+	}
+}
+
+func (v *DeleteRunsDataResult) decodeCBOR(d *decoder) {
+	*v = DeleteRunsDataResult{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "summary":
+			v.Summary.decodeCBOR(d)
+		case "results":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]DeleteRunDataResult, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, DeleteRunDataResult{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Results = list0
+			} else {
+				v.Results = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("DeleteRunsDataResult", key)
 			return
 		}
 	}
@@ -14817,6 +15020,107 @@ func (v *EventList) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *EventListResponse) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventListResponse) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.Snapshot != nil {
+		n++
+	}
+	if v.MaxEvents != nil {
+		n++
+	}
+	return n
+}
+
+func (v *EventListResponse) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.Snapshot != nil {
+		e.text("snapshot")
+		if v.Snapshot == nil {
+			e.null()
+		} else {
+			v.Snapshot.encodeCBOR(e)
+		}
+	}
+	if v.MaxEvents != nil {
+		e.text("maxEvents")
+		e.uint(uint64((*v.MaxEvents)))
+	}
+}
+
+func (v *EventListResponse) decodeCBOR(d *decoder) {
+	*v = EventListResponse{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "snapshot":
+			if d.null() {
+				v.Snapshot = nil
+			} else {
+				p0 := new(EventLogSnapshot)
+				p0.decodeCBOR(d)
+				v.Snapshot = p0
+			}
+		case "maxEvents":
+			if d.null() {
+				v.MaxEvents = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.MaxEvents = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventListResponse", key)
+			return
+		}
+	}
+}
+
 func (v *EventLogSnapshot) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -15180,9 +15484,9 @@ func (v *EventsCreateBatchInput) decodeCBOR(d *decoder) {
 			}
 		case "events":
 			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]NewEvent, 0, capacity(n0))
+				list0 := make([]CreateEventRequest, 0, capacity(n0))
 				for d.more(&n0) {
-					list0 = append(list0, NewEvent{})
+					list0 = append(list0, CreateEventRequest{})
 					list0[len(list0)-1].decodeCBOR(d)
 				}
 				v.Events = list0
@@ -15508,7 +15812,7 @@ func (v *EventsListByCorrelationIDInput) encodeFields(e *encoder) {
 	if v.Pagination != nil {
 		e.text("pagination")
 		if v.Pagination == nil {
-			(&Pagination{}).encodeCBOR(e)
+			(&PaginationOptions{}).encodeCBOR(e)
 		} else {
 			v.Pagination.encodeCBOR(e)
 		}
@@ -15536,7 +15840,7 @@ func (v *EventsListByCorrelationIDInput) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Pagination = nil
 			} else {
-				p0 := new(Pagination)
+				p0 := new(PaginationOptions)
 				p0.decodeCBOR(d)
 				v.Pagination = p0
 			}
@@ -15574,7 +15878,7 @@ func (v *EventsListInput) encodeFields(e *encoder) {
 	if v.Pagination != nil {
 		e.text("pagination")
 		if v.Pagination == nil {
-			(&Pagination{}).encodeCBOR(e)
+			(&PaginationOptions{}).encodeCBOR(e)
 		} else {
 			v.Pagination.encodeCBOR(e)
 		}
@@ -15600,7 +15904,7 @@ func (v *EventsListInput) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Pagination = nil
 			} else {
-				p0 := new(Pagination)
+				p0 := new(PaginationOptions)
 				p0.decodeCBOR(d)
 				v.Pagination = p0
 			}
@@ -15611,107 +15915,6 @@ func (v *EventsListInput) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("EventsListInput", key)
-			return
-		}
-	}
-}
-
-func (v *EventsPage) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *EventsPage) fieldCount() int {
-	n := 2
-	if v.Cursor != nil {
-		n++
-	}
-	if v.Snapshot != nil {
-		n++
-	}
-	if v.MaxEvents != nil {
-		n++
-	}
-	return n
-}
-
-func (v *EventsPage) encodeFields(e *encoder) {
-	e.text("data")
-	e.arrayHeader(len(v.Data))
-	for i0 := range v.Data {
-		v.Data[i0].encodeCBOR(e)
-	}
-	if v.Cursor != nil {
-		e.text("cursor")
-		e.text((*v.Cursor))
-	}
-	e.text("hasMore")
-	e.bool(bool(v.HasMore))
-	if v.Snapshot != nil {
-		e.text("snapshot")
-		if v.Snapshot == nil {
-			e.null()
-		} else {
-			v.Snapshot.encodeCBOR(e)
-		}
-	}
-	if v.MaxEvents != nil {
-		e.text("maxEvents")
-		e.uint(uint64((*v.MaxEvents)))
-	}
-}
-
-func (v *EventsPage) decodeCBOR(d *decoder) {
-	*v = EventsPage{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "data":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]Event, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, Event{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Data = list0
-			} else {
-				v.Data = nil
-			}
-		case "cursor":
-			if d.null() {
-				v.Cursor = nil
-			} else {
-				p0 := new(string)
-				(*p0) = d.text()
-				v.Cursor = p0
-			}
-		case "hasMore":
-			v.HasMore = d.boolean()
-		case "snapshot":
-			if d.null() {
-				v.Snapshot = nil
-			} else {
-				p0 := new(EventLogSnapshot)
-				p0.decodeCBOR(d)
-				v.Snapshot = p0
-			}
-		case "maxEvents":
-			if d.null() {
-				v.MaxEvents = nil
-			} else {
-				p0 := new(uint32)
-				(*p0) = uint32(d.uint32())
-				v.MaxEvents = p0
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("EventsPage", key)
 			return
 		}
 	}
@@ -17272,7 +17475,7 @@ func (v *HooksListInput) encodeFields(e *encoder) {
 	if v.Pagination != nil {
 		e.text("pagination")
 		if v.Pagination == nil {
-			(&Pagination{}).encodeCBOR(e)
+			(&PaginationOptions{}).encodeCBOR(e)
 		} else {
 			v.Pagination.encodeCBOR(e)
 		}
@@ -17304,7 +17507,7 @@ func (v *HooksListInput) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Pagination = nil
 			} else {
-				p0 := new(Pagination)
+				p0 := new(PaginationOptions)
 				p0.decodeCBOR(d)
 				v.Pagination = p0
 			}
@@ -19845,46 +20048,6 @@ func (v *LockReleasedData) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *LockTickParams) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *LockTickParams) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *LockTickParams) encodeFields(e *encoder) {
-	e.text("id")
-	e.text(v.ID)
-	e.text("deploymentId")
-	e.text(v.DeploymentID)
-}
-
-func (v *LockTickParams) decodeCBOR(d *decoder) {
-	*v = LockTickParams{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "id":
-			v.ID = d.text()
-		case "deploymentId":
-			v.DeploymentID = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("LockTickParams", key)
-			return
-		}
-	}
-}
-
 func (v *LockTickPayload) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -20143,6 +20306,46 @@ func (v *LockWake) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *LocksTickInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LocksTickInput) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *LocksTickInput) encodeFields(e *encoder) {
+	e.text("id")
+	e.text(v.ID)
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+}
+
+func (v *LocksTickInput) decodeCBOR(d *decoder) {
+	*v = LocksTickInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = d.text()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LocksTickInput", key)
+			return
+		}
+	}
+}
+
 func (v *LogRecord) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -20211,95 +20414,6 @@ func (v *LogRecord) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("LogRecord", key)
-			return
-		}
-	}
-}
-
-func (v *NewEvent) encodeCBOR(e *encoder) {
-	e.indefiniteMap()
-	v.encodeFields(e)
-	e.brk()
-}
-
-func (v *NewEvent) fieldCount() int {
-	n := 2
-	if len(v.Data) != 0 {
-		n++
-	}
-	if v.CorrelationID != "" {
-		n++
-	}
-	if v.OccurredAt != nil {
-		n++
-	}
-	if v.ConsumedThrough != nil {
-		n++
-	}
-	return n
-}
-
-func (v *NewEvent) encodeFields(e *encoder) {
-	e.text("eventType")
-	e.text(v.EventType)
-	if len(v.Data) != 0 {
-		e.text("data")
-		e.raw(v.Data)
-	}
-	if v.CorrelationID != "" {
-		e.text("correlationId")
-		e.text(v.CorrelationID)
-	}
-	if v.OccurredAt != nil {
-		e.text("occurredAt")
-		e.time(int64((*v.OccurredAt)))
-	}
-	if v.ConsumedThrough != nil {
-		e.text("consumedThrough")
-		e.uint(uint64((*v.ConsumedThrough)))
-	}
-	e.text("specVersion")
-	e.uint(uint64(v.SpecVersion))
-}
-
-func (v *NewEvent) decodeCBOR(d *decoder) {
-	*v = NewEvent{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "eventType":
-			v.EventType = d.text()
-		case "data":
-			v.Data = d.raw()
-		case "correlationId":
-			v.CorrelationID = d.text()
-		case "occurredAt":
-			if d.null() {
-				v.OccurredAt = nil
-			} else {
-				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.time())
-				v.OccurredAt = p0
-			}
-		case "consumedThrough":
-			if d.null() {
-				v.ConsumedThrough = nil
-			} else {
-				p0 := new(uint64)
-				(*p0) = uint64(d.uint64())
-				v.ConsumedThrough = p0
-			}
-		case "specVersion":
-			v.SpecVersion = uint32(d.uint32())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("NewEvent", key)
 			return
 		}
 	}
@@ -20501,12 +20615,12 @@ func (v *PageInfo) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *Pagination) encodeCBOR(e *encoder) {
+func (v *PaginationOptions) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *Pagination) fieldCount() int {
+func (v *PaginationOptions) fieldCount() int {
 	n := 0
 	if v.Cursor != nil {
 		n++
@@ -20520,7 +20634,7 @@ func (v *Pagination) fieldCount() int {
 	return n
 }
 
-func (v *Pagination) encodeFields(e *encoder) {
+func (v *PaginationOptions) encodeFields(e *encoder) {
 	if v.Cursor != nil {
 		e.text("cursor")
 		e.text((*v.Cursor))
@@ -20535,8 +20649,8 @@ func (v *Pagination) encodeFields(e *encoder) {
 	}
 }
 
-func (v *Pagination) decodeCBOR(d *decoder) {
-	*v = Pagination{}
+func (v *PaginationOptions) decodeCBOR(d *decoder) {
+	*v = PaginationOptions{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -20572,7 +20686,7 @@ func (v *Pagination) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("Pagination", key)
+			d.err = d.fieldError("PaginationOptions", key)
 			return
 		}
 	}
@@ -28103,42 +28217,6 @@ func (v *RunRecord) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *RunRef) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RunRef) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RunRef) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-}
-
-func (v *RunRef) decodeCBOR(d *decoder) {
-	*v = RunRef{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RunRef", key)
-			return
-		}
-	}
-}
-
 func (v *RunsDeleteDataManyInput) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -28386,7 +28464,7 @@ func (v *RunsListInput) encodeFields(e *encoder) {
 	if v.Pagination != nil {
 		e.text("pagination")
 		if v.Pagination == nil {
-			(&Pagination{}).encodeCBOR(e)
+			(&PaginationOptions{}).encodeCBOR(e)
 		} else {
 			v.Pagination.encodeCBOR(e)
 		}
@@ -28430,7 +28508,7 @@ func (v *RunsListInput) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Pagination = nil
 			} else {
-				p0 := new(Pagination)
+				p0 := new(PaginationOptions)
 				p0.decodeCBOR(d)
 				v.Pagination = p0
 			}
@@ -31034,7 +31112,7 @@ func (v *StepsListInput) encodeFields(e *encoder) {
 	if v.Pagination != nil {
 		e.text("pagination")
 		if v.Pagination == nil {
-			(&Pagination{}).encodeCBOR(e)
+			(&PaginationOptions{}).encodeCBOR(e)
 		} else {
 			v.Pagination.encodeCBOR(e)
 		}
@@ -31060,7 +31138,7 @@ func (v *StepsListInput) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.Pagination = nil
 			} else {
-				p0 := new(Pagination)
+				p0 := new(PaginationOptions)
 				p0.decodeCBOR(d)
 				v.Pagination = p0
 			}
@@ -31571,12 +31649,12 @@ func (v *StreamChunk) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *StreamChunksPage) encodeCBOR(e *encoder) {
+func (v *StreamChunksResponse) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *StreamChunksPage) fieldCount() int {
+func (v *StreamChunksResponse) fieldCount() int {
 	n := 3
 	if v.Cursor != nil {
 		n++
@@ -31584,7 +31662,7 @@ func (v *StreamChunksPage) fieldCount() int {
 	return n
 }
 
-func (v *StreamChunksPage) encodeFields(e *encoder) {
+func (v *StreamChunksResponse) encodeFields(e *encoder) {
 	e.text("data")
 	e.arrayHeader(len(v.Data))
 	for i0 := range v.Data {
@@ -31600,8 +31678,8 @@ func (v *StreamChunksPage) encodeFields(e *encoder) {
 	e.bool(bool(v.Done))
 }
 
-func (v *StreamChunksPage) decodeCBOR(d *decoder) {
-	*v = StreamChunksPage{}
+func (v *StreamChunksResponse) decodeCBOR(d *decoder) {
+	*v = StreamChunksResponse{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -31636,31 +31714,31 @@ func (v *StreamChunksPage) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("StreamChunksPage", key)
+			d.err = d.fieldError("StreamChunksResponse", key)
 			return
 		}
 	}
 }
 
-func (v *StreamInfo) encodeCBOR(e *encoder) {
+func (v *StreamInfoResponse) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *StreamInfo) fieldCount() int {
+func (v *StreamInfoResponse) fieldCount() int {
 	n := 2
 	return n
 }
 
-func (v *StreamInfo) encodeFields(e *encoder) {
+func (v *StreamInfoResponse) encodeFields(e *encoder) {
 	e.text("tailIndex")
 	e.int(int64(v.TailIndex))
 	e.text("done")
 	e.bool(bool(v.Done))
 }
 
-func (v *StreamInfo) decodeCBOR(d *decoder) {
-	*v = StreamInfo{}
+func (v *StreamInfoResponse) decodeCBOR(d *decoder) {
+	*v = StreamInfoResponse{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -31676,31 +31754,31 @@ func (v *StreamInfo) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("StreamInfo", key)
+			d.err = d.fieldError("StreamInfoResponse", key)
 			return
 		}
 	}
 }
 
-func (v *StreamRef) encodeCBOR(e *encoder) {
+func (v *StreamsCloseInput) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *StreamRef) fieldCount() int {
+func (v *StreamsCloseInput) fieldCount() int {
 	n := 2
 	return n
 }
 
-func (v *StreamRef) encodeFields(e *encoder) {
+func (v *StreamsCloseInput) encodeFields(e *encoder) {
 	e.text("runId")
 	e.text(string(v.RunID))
 	e.text("name")
 	e.text(v.Name)
 }
 
-func (v *StreamRef) decodeCBOR(d *decoder) {
-	*v = StreamRef{}
+func (v *StreamsCloseInput) decodeCBOR(d *decoder) {
+	*v = StreamsCloseInput{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -31716,7 +31794,7 @@ func (v *StreamRef) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("StreamRef", key)
+			d.err = d.fieldError("StreamsCloseInput", key)
 			return
 		}
 	}
@@ -31817,6 +31895,82 @@ func (v *StreamsGetChunksInput) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("StreamsGetChunksInput", key)
+			return
+		}
+	}
+}
+
+func (v *StreamsGetInfoInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StreamsGetInfoInput) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *StreamsGetInfoInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("name")
+	e.text(v.Name)
+}
+
+func (v *StreamsGetInfoInput) decodeCBOR(d *decoder) {
+	*v = StreamsGetInfoInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "name":
+			v.Name = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StreamsGetInfoInput", key)
+			return
+		}
+	}
+}
+
+func (v *StreamsListInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StreamsListInput) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *StreamsListInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *StreamsListInput) decodeCBOR(d *decoder) {
+	*v = StreamsListInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StreamsListInput", key)
 			return
 		}
 	}
@@ -33466,7 +33620,7 @@ func (u *WorldResult) encodeCBOR(e *encoder) {
 		e.mapHeader(1)
 		e.text("events")
 		if u.Events == nil {
-			(&EventsPage{}).encodeCBOR(e)
+			(&EventListResponse{}).encodeCBOR(e)
 		} else {
 			u.Events.encodeCBOR(e)
 		}
@@ -33587,7 +33741,7 @@ func (u *WorldResult) decodeCBOR(d *decoder) {
 			if d.null() {
 				u.Events = nil
 			} else {
-				p0 := new(EventsPage)
+				p0 := new(EventListResponse)
 				p0.decodeCBOR(d)
 				u.Events = p0
 			}
@@ -33843,9 +33997,9 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case AnalyticsEventRef:
+	case AnalyticsEventsGetInput:
 		v.encodeCBOR(e)
-	case *AnalyticsEventRef:
+	case *AnalyticsEventsGetInput:
 		if v == nil {
 			e.null()
 		} else {
@@ -33891,16 +34045,24 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case AnalyticsHookRef:
+	case AnalyticsHookStatus:
+		e.text(string(v))
+	case AnalyticsHooksGetInput:
 		v.encodeCBOR(e)
-	case *AnalyticsHookRef:
+	case *AnalyticsHooksGetInput:
 		if v == nil {
 			e.null()
 		} else {
 			v.encodeCBOR(e)
 		}
-	case AnalyticsHookStatus:
-		e.text(string(v))
+	case AnalyticsHooksListInput:
+		v.encodeCBOR(e)
+	case *AnalyticsHooksListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case AnalyticsRun:
 		v.encodeCBOR(e)
 	case *AnalyticsRun:
@@ -33917,9 +34079,9 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case AnalyticsRunScopedInput:
+	case AnalyticsRunsGetInput:
 		v.encodeCBOR(e)
-	case *AnalyticsRunScopedInput:
+	case *AnalyticsRunsGetInput:
 		if v == nil {
 			e.null()
 		} else {
@@ -33949,9 +34111,17 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case AnalyticsStepRef:
+	case AnalyticsStepsGetInput:
 		v.encodeCBOR(e)
-	case *AnalyticsStepRef:
+	case *AnalyticsStepsGetInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsStepsListInput:
+		v.encodeCBOR(e)
+	case *AnalyticsStepsListInput:
 		if v == nil {
 			e.null()
 		} else {
@@ -33973,9 +34143,9 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case AnalyticsWaitRef:
+	case AnalyticsWaitsGetInput:
 		v.encodeCBOR(e)
-	case *AnalyticsWaitRef:
+	case *AnalyticsWaitsGetInput:
 		if v == nil {
 			e.null()
 		} else {
@@ -34705,16 +34875,16 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case DeleteDataOutcome:
-		e.text(string(v))
-	case DeleteDataResult:
+	case CreateEventRequest:
 		v.encodeCBOR(e)
-	case *DeleteDataResult:
+	case *CreateEventRequest:
 		if v == nil {
 			e.null()
 		} else {
 			v.encodeCBOR(e)
 		}
+	case DeleteDataOutcome:
+		e.text(string(v))
 	case DeleteDataSummary:
 		v.encodeCBOR(e)
 	case *DeleteDataSummary:
@@ -34726,6 +34896,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case DeleteRunDataResult:
 		v.encodeCBOR(e)
 	case *DeleteRunDataResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case DeleteRunsDataResult:
+		v.encodeCBOR(e)
+	case *DeleteRunsDataResult:
 		if v == nil {
 			e.null()
 		} else {
@@ -34801,6 +34979,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case EventListResponse:
+		v.encodeCBOR(e)
+	case *EventListResponse:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case EventLogSnapshot:
 		v.encodeCBOR(e)
 	case *EventLogSnapshot:
@@ -34862,14 +35048,6 @@ func encodeGenerated(e *encoder, value any) bool {
 	case EventsListInput:
 		v.encodeCBOR(e)
 	case *EventsListInput:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case EventsPage:
-		v.encodeCBOR(e)
-	case *EventsPage:
 		if v == nil {
 			e.null()
 		} else {
@@ -35309,14 +35487,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case LockTickParams:
-		v.encodeCBOR(e)
-	case *LockTickParams:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case LockTickPayload:
 		v.encodeCBOR(e)
 	case *LockTickPayload:
@@ -35357,6 +35527,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case LocksTickInput:
+		v.encodeCBOR(e)
+	case *LocksTickInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case LogLevel:
 		e.text(string(v))
 	case LogNamespace:
@@ -35373,14 +35551,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		e.bool(bool(v))
 	case Millis:
 		e.int(int64(v))
-	case NewEvent:
-		v.encodeCBOR(e)
-	case *NewEvent:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case OpenHook:
 		v.encodeCBOR(e)
 	case *OpenHook:
@@ -35405,9 +35575,9 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case Pagination:
+	case PaginationOptions:
 		v.encodeCBOR(e)
-	case *Pagination:
+	case *PaginationOptions:
 		if v == nil {
 			e.null()
 		} else {
@@ -36507,14 +36677,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case RunRef:
-		v.encodeCBOR(e)
-	case *RunRef:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case RunsDeleteDataManyInput:
 		v.encodeCBOR(e)
 	case *RunsDeleteDataManyInput:
@@ -36937,25 +37099,25 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case StreamChunksPage:
+	case StreamChunksResponse:
 		v.encodeCBOR(e)
-	case *StreamChunksPage:
+	case *StreamChunksResponse:
 		if v == nil {
 			e.null()
 		} else {
 			v.encodeCBOR(e)
 		}
-	case StreamInfo:
+	case StreamInfoResponse:
 		v.encodeCBOR(e)
-	case *StreamInfo:
+	case *StreamInfoResponse:
 		if v == nil {
 			e.null()
 		} else {
 			v.encodeCBOR(e)
 		}
-	case StreamRef:
+	case StreamsCloseInput:
 		v.encodeCBOR(e)
-	case *StreamRef:
+	case *StreamsCloseInput:
 		if v == nil {
 			e.null()
 		} else {
@@ -36964,6 +37126,22 @@ func encodeGenerated(e *encoder, value any) bool {
 	case StreamsGetChunksInput:
 		v.encodeCBOR(e)
 	case *StreamsGetChunksInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StreamsGetInfoInput:
+		v.encodeCBOR(e)
+	case *StreamsGetInfoInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StreamsListInput:
+		v.encodeCBOR(e)
+	case *StreamsListInput:
 		if v == nil {
 			e.null()
 		} else {
@@ -37231,7 +37409,7 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *AnalyticsEventList:
 		v.decodeCBOR(d)
-	case *AnalyticsEventRef:
+	case *AnalyticsEventsGetInput:
 		v.decodeCBOR(d)
 	case *AnalyticsEventsGetManyInput:
 		v.decodeCBOR(d)
@@ -37243,15 +37421,17 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *AnalyticsHookList:
 		v.decodeCBOR(d)
-	case *AnalyticsHookRef:
-		v.decodeCBOR(d)
 	case *AnalyticsHookStatus:
 		*v = AnalyticsHookStatus(d.text())
+	case *AnalyticsHooksGetInput:
+		v.decodeCBOR(d)
+	case *AnalyticsHooksListInput:
+		v.decodeCBOR(d)
 	case *AnalyticsRun:
 		v.decodeCBOR(d)
 	case *AnalyticsRunList:
 		v.decodeCBOR(d)
-	case *AnalyticsRunScopedInput:
+	case *AnalyticsRunsGetInput:
 		v.decodeCBOR(d)
 	case *AnalyticsRunsListInput:
 		v.decodeCBOR(d)
@@ -37259,13 +37439,15 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *AnalyticsStepList:
 		v.decodeCBOR(d)
-	case *AnalyticsStepRef:
+	case *AnalyticsStepsGetInput:
+		v.decodeCBOR(d)
+	case *AnalyticsStepsListInput:
 		v.decodeCBOR(d)
 	case *AnalyticsWait:
 		v.decodeCBOR(d)
 	case *AnalyticsWaitList:
 		v.decodeCBOR(d)
-	case *AnalyticsWaitRef:
+	case *AnalyticsWaitsGetInput:
 		v.decodeCBOR(d)
 	case *AnalyticsWaitsListInput:
 		v.decodeCBOR(d)
@@ -37451,13 +37633,15 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *ConsumedPosition:
 		v.decodeCBOR(d)
+	case *CreateEventRequest:
+		v.decodeCBOR(d)
 	case *DeleteDataOutcome:
 		*v = DeleteDataOutcome(d.text())
-	case *DeleteDataResult:
-		v.decodeCBOR(d)
 	case *DeleteDataSummary:
 		v.decodeCBOR(d)
 	case *DeleteRunDataResult:
+		v.decodeCBOR(d)
+	case *DeleteRunsDataResult:
 		v.decodeCBOR(d)
 	case *DeliveryOutcome:
 		v.decodeCBOR(d)
@@ -37481,6 +37665,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = EventID(d.text())
 	case *EventList:
 		v.decodeCBOR(d)
+	case *EventListResponse:
+		v.decodeCBOR(d)
 	case *EventLogSnapshot:
 		v.decodeCBOR(d)
 	case *EventResult:
@@ -37498,8 +37684,6 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *EventsListByCorrelationIDInput:
 		v.decodeCBOR(d)
 	case *EventsListInput:
-		v.decodeCBOR(d)
-	case *EventsPage:
 		v.decodeCBOR(d)
 	case *Features:
 		v.decodeCBOR(d)
@@ -37617,8 +37801,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *LockReleasedData:
 		v.decodeCBOR(d)
-	case *LockTickParams:
-		v.decodeCBOR(d)
 	case *LockTickPayload:
 		v.decodeCBOR(d)
 	case *LockTickRecord:
@@ -37628,6 +37810,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *LockTickResult:
 		v.decodeCBOR(d)
 	case *LockWake:
+		v.decodeCBOR(d)
+	case *LocksTickInput:
 		v.decodeCBOR(d)
 	case *LogLevel:
 		*v = LogLevel(d.text())
@@ -37639,15 +37823,13 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = Marker(d.boolean())
 	case *Millis:
 		*v = Millis(d.millis())
-	case *NewEvent:
-		v.decodeCBOR(d)
 	case *OpenHook:
 		v.decodeCBOR(d)
 	case *Optimizations:
 		v.decodeCBOR(d)
 	case *PageInfo:
 		v.decodeCBOR(d)
-	case *Pagination:
+	case *PaginationOptions:
 		v.decodeCBOR(d)
 	case *ParkedCheckpoint:
 		v.decodeCBOR(d)
@@ -37929,8 +38111,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *RunRecord:
 		v.decodeCBOR(d)
-	case *RunRef:
-		v.decodeCBOR(d)
 	case *RunsDeleteDataManyInput:
 		v.decodeCBOR(d)
 	case *RunsDeleteDataParams:
@@ -38041,13 +38221,17 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *StreamChunk:
 		v.decodeCBOR(d)
-	case *StreamChunksPage:
+	case *StreamChunksResponse:
 		v.decodeCBOR(d)
-	case *StreamInfo:
+	case *StreamInfoResponse:
 		v.decodeCBOR(d)
-	case *StreamRef:
+	case *StreamsCloseInput:
 		v.decodeCBOR(d)
 	case *StreamsGetChunksInput:
+		v.decodeCBOR(d)
+	case *StreamsGetInfoInput:
+		v.decodeCBOR(d)
+	case *StreamsListInput:
 		v.decodeCBOR(d)
 	case *StreamsWriteMultiInput:
 		v.decodeCBOR(d)
@@ -38356,14 +38540,14 @@ func (v *AnalyticsEventList) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v AnalyticsEventRef) MarshalCBOR() ([]byte, error) {
+func (v AnalyticsEventsGetInput) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *AnalyticsEventRef) UnmarshalCBOR(data []byte) error {
+func (v *AnalyticsEventsGetInput) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -38428,14 +38612,26 @@ func (v *AnalyticsHookList) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v AnalyticsHookRef) MarshalCBOR() ([]byte, error) {
+func (v AnalyticsHooksGetInput) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *AnalyticsHookRef) UnmarshalCBOR(data []byte) error {
+func (v *AnalyticsHooksGetInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsHooksListInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsHooksListInput) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -38464,14 +38660,14 @@ func (v *AnalyticsRunList) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v AnalyticsRunScopedInput) MarshalCBOR() ([]byte, error) {
+func (v AnalyticsRunsGetInput) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *AnalyticsRunScopedInput) UnmarshalCBOR(data []byte) error {
+func (v *AnalyticsRunsGetInput) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -38512,14 +38708,26 @@ func (v *AnalyticsStepList) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v AnalyticsStepRef) MarshalCBOR() ([]byte, error) {
+func (v AnalyticsStepsGetInput) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *AnalyticsStepRef) UnmarshalCBOR(data []byte) error {
+func (v *AnalyticsStepsGetInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsStepsListInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsStepsListInput) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -38548,14 +38756,14 @@ func (v *AnalyticsWaitList) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v AnalyticsWaitRef) MarshalCBOR() ([]byte, error) {
+func (v AnalyticsWaitsGetInput) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *AnalyticsWaitRef) UnmarshalCBOR(data []byte) error {
+func (v *AnalyticsWaitsGetInput) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -39640,14 +39848,14 @@ func (v *ConsumedPosition) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v DeleteDataResult) MarshalCBOR() ([]byte, error) {
+func (v CreateEventRequest) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *DeleteDataResult) UnmarshalCBOR(data []byte) error {
+func (v *CreateEventRequest) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -39672,6 +39880,18 @@ func (v DeleteRunDataResult) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *DeleteRunDataResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v DeleteRunsDataResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *DeleteRunsDataResult) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -39772,6 +39992,18 @@ func (v *EventList) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventListResponse) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventListResponse) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v EventLogSnapshot) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -39864,18 +40096,6 @@ func (v EventsListInput) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *EventsListInput) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v EventsPage) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *EventsPage) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -40516,18 +40736,6 @@ func (v *LockReleasedData) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v LockTickParams) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *LockTickParams) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v LockTickPayload) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -40588,6 +40796,18 @@ func (v *LockWake) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LocksTickInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LocksTickInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v LogRecord) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -40596,18 +40816,6 @@ func (v LogRecord) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *LogRecord) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v NewEvent) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *NewEvent) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -40648,14 +40856,14 @@ func (v *PageInfo) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v Pagination) MarshalCBOR() ([]byte, error) {
+func (v PaginationOptions) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *Pagination) UnmarshalCBOR(data []byte) error {
+func (v *PaginationOptions) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -42292,18 +42500,6 @@ func (v *RunRecord) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RunRef) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RunRef) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v RunsDeleteDataManyInput) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -42928,38 +43124,38 @@ func (v *StreamChunk) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StreamChunksPage) MarshalCBOR() ([]byte, error) {
+func (v StreamChunksResponse) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StreamChunksPage) UnmarshalCBOR(data []byte) error {
+func (v *StreamChunksResponse) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StreamInfo) MarshalCBOR() ([]byte, error) {
+func (v StreamInfoResponse) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StreamInfo) UnmarshalCBOR(data []byte) error {
+func (v *StreamInfoResponse) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StreamRef) MarshalCBOR() ([]byte, error) {
+func (v StreamsCloseInput) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StreamRef) UnmarshalCBOR(data []byte) error {
+func (v *StreamsCloseInput) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -42972,6 +43168,30 @@ func (v StreamsGetChunksInput) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *StreamsGetChunksInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StreamsGetInfoInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StreamsGetInfoInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StreamsListInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StreamsListInput) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

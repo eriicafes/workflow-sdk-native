@@ -11,7 +11,7 @@ use axum::routing::{get, put};
 use ciborium::value::Value;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 
-use super::super::Options;
+use super::super::Config;
 use super::*;
 use crate::wire::{self, Frame, FrameReader, int, map};
 
@@ -180,9 +180,9 @@ async fn open(backend: Backend) -> (Box<dyn StreamWriteSession>, Shared) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router).await });
-    let world = VercelWorld::new(Options {
+    let world = VercelWorld::new(Config {
         server_url: format!("http://{address}"),
-        ..Options::default()
+        ..Config::default()
     });
     world.set_oidc_token("t");
     let input = StreamsCreateWriteSessionInput {

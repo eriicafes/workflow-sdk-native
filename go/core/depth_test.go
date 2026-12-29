@@ -69,7 +69,7 @@ func decideRunCreated(ctx context.Context, instance *core.Instance, value any) (
 	}
 	start, err := protocol.Marshal(protocol.CallStart{
 		Call: protocol.RulesCall{EventsCreate: &protocol.RulesCallEventsCreate{
-			Input: protocol.EventsCreateInput{RunID: benchRunID, Event: protocol.NewEvent{
+			Input: protocol.EventsCreateInput{RunID: benchRunID, Event: protocol.CreateEventRequest{
 				EventType:   "run_created",
 				SpecVersion: 9,
 				Data:        data,
@@ -172,7 +172,7 @@ func stepFailure(ctx context.Context, instance *core.Instance, inputDepth, error
 // stepDelivery runs a step delivery whose step input is the payload input,
 // ends the step's only attempt with outcome, and returns the input the core
 // handed the step and the event it then writes.
-func stepDelivery(ctx context.Context, instance *core.Instance, input []byte, outcome map[string]any) ([]byte, protocol.NewEvent, error) {
+func stepDelivery(ctx context.Context, instance *core.Instance, input []byte, outcome map[string]any) ([]byte, protocol.CreateEventRequest, error) {
 	const (
 		stepID = "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE"
 		now    = 1742984115076
@@ -197,17 +197,17 @@ func stepDelivery(ctx context.Context, instance *core.Instance, input []byte, ou
 		"entropy": bytes.Repeat([]byte{7}, 32),
 	})
 	if err != nil {
-		return nil, protocol.NewEvent{}, err
+		return nil, protocol.CreateEventRequest{}, err
 	}
 	host, err := protocol.Marshal(map[string]any{
 		"registry": map[string]any{"workflows": []string{"order"}, "steps": []any{map[string]any{"name": "charge", "maxRetries": 0}}},
 	})
 	if err != nil {
-		return nil, protocol.NewEvent{}, err
+		return nil, protocol.CreateEventRequest{}, err
 	}
 	session, output, err := instance.Start(ctx, core.NewHost(host), start)
 	if err != nil {
-		return nil, protocol.NewEvent{}, err
+		return nil, protocol.CreateEventRequest{}, err
 	}
 	defer session.Free(ctx)
 	var stepInput []byte
@@ -224,14 +224,14 @@ func stepDelivery(ctx context.Context, instance *core.Instance, input []byte, ou
 	for _, answer := range answers {
 		feed, err := protocol.Marshal(map[string]any{"now": now, "answers": []any{answer}})
 		if err != nil {
-			return nil, protocol.NewEvent{}, err
+			return nil, protocol.CreateEventRequest{}, err
 		}
 		if output, err = session.Feed(ctx, feed); err != nil {
-			return nil, protocol.NewEvent{}, err
+			return nil, protocol.CreateEventRequest{}, err
 		}
 		turn = protocol.Turn{}
 		if err := protocol.Unmarshal(output, &turn); err != nil {
-			return nil, protocol.NewEvent{}, err
+			return nil, protocol.CreateEventRequest{}, err
 		}
 		for _, action := range turn.Actions {
 			if action.StartStep != nil {
@@ -240,7 +240,7 @@ func stepDelivery(ctx context.Context, instance *core.Instance, input []byte, ou
 		}
 	}
 	if len(turn.Actions) != 1 || turn.Actions[0].WorldCall == nil || turn.Actions[0].WorldCall.Call.EventsCreate == nil {
-		return nil, protocol.NewEvent{}, errors.New("the step's end did not write its event")
+		return nil, protocol.CreateEventRequest{}, errors.New("the step's end did not write its event")
 	}
 	return stepInput, turn.Actions[0].WorldCall.Call.EventsCreate.Input.Event, nil
 }

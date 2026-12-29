@@ -396,8 +396,8 @@ export class RemoteWorld implements World {
 			list: async (input) => {
 				// The caller's signal aborts the request and is not part of it.
 				const { signal, ...request } = input;
-				const result = await client.call<RPC.EventsPage>("events.list", request, { signal });
-				const { snapshot, maxEvents, ...rest } = result as RPC.EventsPage & { maxEvents?: number };
+				const result = await client.call<RPC.EventListResponse>("events.list", request, { signal });
+				const { snapshot, maxEvents, ...rest } = result as RPC.EventListResponse & { maxEvents?: number };
 				// The server reports no limit as 0, which the SDK would read as
 				// a ceiling of zero events.
 				return { ...withEventDataPage(rest), snapshot, ...(maxEvents ? { maxEvents } : {}) };
@@ -474,7 +474,7 @@ export class RemoteWorld implements World {
 				};
 			},
 			getInfo: async (runId, name) => {
-				const result = await client.call<RPC.StreamInfo>("streams.getInfo", { runId, name });
+				const result = await client.call<RPC.StreamInfoResponse>("streams.getInfo", { runId, name });
 				return { tailIndex: result.tailIndex, done: result.done };
 			},
 		};

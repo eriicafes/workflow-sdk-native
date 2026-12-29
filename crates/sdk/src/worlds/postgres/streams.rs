@@ -20,7 +20,7 @@ use sqlx::Row;
 use sqlx::postgres::PgListener;
 use tokio::sync::broadcast;
 use workflow_sdk_rs_protocol::client::{
-    StreamChunk, StreamChunksPage, StreamInfo, StreamsGetChunksInput,
+    StreamChunk, StreamChunksResponse, StreamInfoResponse, StreamsGetChunksInput,
 };
 use workflow_sdk_rs_protocol::payload::Payload;
 
@@ -359,7 +359,7 @@ fn first_eof(name: &str, db: &Db) -> String {
 
 /// `streams.getInfo`: the index of the stream's last chunk and whether it
 /// ended.
-pub(super) async fn info(db: &Db, name: &str) -> Result<StreamInfo, Fail> {
+pub(super) async fn info(db: &Db, name: &str) -> Result<StreamInfoResponse, Fail> {
     let end = first_eof(name, db);
     let mut sql = db.sql();
     sql.push("SELECT (SELECT count(*) FROM workflow.workflow_stream_chunks WHERE NOT eof AND stream_id = ")
@@ -369,7 +369,7 @@ pub(super) async fn info(db: &Db, name: &str) -> Result<StreamInfo, Fail> {
         .fetch_one(&db.pool)
         .await?;
     let count: i64 = row.try_get("count")?;
-    Ok(StreamInfo {
+    Ok(StreamInfoResponse {
         tail_index: count - 1,
         done: row.try_get("done")?,
     })
@@ -377,7 +377,10 @@ pub(super) async fn info(db: &Db, name: &str) -> Result<StreamInfo, Fail> {
 
 /// `streams.getChunks`: the chunks after the cursor, or from `startIndex`
 /// without one, a negative index counting from the stream's end.
-pub(super) async fn read(db: &Db, input: &StreamsGetChunksInput) -> Result<StreamChunksPage, Fail> {
+pub(super) async fn read(
+    db: &Db,
+    input: &StreamsGetChunksInput,
+) -> Result<StreamChunksResponse, Fail> {
     let limit = i64::from(input.limit.unwrap_or(CHUNKS_PAGE_LIMIT).max(1));
     let cursor = input
         .cursor
@@ -448,7 +451,7 @@ pub(super) async fn read(db: &Db, input: &StreamsGetChunksInput) -> Result<Strea
         ),
         _ => None,
     };
-    Ok(StreamChunksPage {
+    Ok(StreamChunksResponse {
         data,
         cursor,
         has_more,
@@ -463,7 +466,7 @@ pub(super) async fn read_waiting(
     db: &Db,
     notifications: &Notifications,
     input: &StreamsGetChunksInput,
-) -> Result<StreamChunksPage, Fail> {
+) -> Result<StreamChunksResponse, Fail> {
     let wait = input
         .wait
         .map_or(Duration::ZERO, |wait| Duration::from_millis(wait.0))

@@ -583,7 +583,7 @@ async fn rate_limits_refuse_calls_past_their_longest_wait() {
 async fn optional_world_members_are_served() {
     use futures_util::StreamExt;
     use workflow::worlds::{
-        BulkCancelWorkflowRunsRequest, EventsSubscribeInput, ResolveData, RunsGetManyInput,
+        EventsSubscribeInput, ResolveData, RunsCancelManyInput, RunsGetManyInput,
         RunsWaitForTerminalStatusInput, Storage, World, WorldErrorCode,
     };
     use workflow_sdk_rs_core::protocol::ids::RunId;
@@ -630,7 +630,7 @@ async fn optional_world_members_are_served() {
 
     let error = world
         .runs()
-        .cancel_many(BulkCancelWorkflowRunsRequest {
+        .cancel_many(RunsCancelManyInput {
             run_ids: vec![id.clone()],
             cancel_reason: None,
         })

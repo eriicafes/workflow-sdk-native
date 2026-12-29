@@ -29,7 +29,7 @@ use crate::hash::HashSet;
 use crate::ordered::Map;
 
 use crate::orchestrator::warnings::read_timed_out;
-use crate::protocol::client::{Pagination, ResolveData};
+use crate::protocol::client::{PaginationOptions, ResolveData};
 use crate::protocol::event::Event;
 use crate::protocol::ids::{EventId, RunId};
 use crate::protocol::rules::RulesRecord;
@@ -492,9 +492,9 @@ fn list(id: ActionId, run_id: &RunId, cursor: Option<String>) -> Action {
         once: None,
         call: WorldCall::EventsList(EventsListInput {
             run_id: run_id.clone(),
-            pagination: Pagination {
+            pagination: PaginationOptions {
                 cursor,
-                ..Pagination::default()
+                ..PaginationOptions::default()
             },
             resolve_data: ResolveData::SkipStepInputs,
         }),

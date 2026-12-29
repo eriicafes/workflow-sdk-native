@@ -21,8 +21,8 @@ use super::storage::{body_value, entity};
 use crate::runtime::now;
 use crate::wire::cbor_x::{self, field, normalize, take_field};
 use crate::worlds::{
-    BULK_CANCEL_MAX_RUN_IDS, BoxFuture, BulkCancelWorkflowRunsRequest,
-    BulkCancelWorkflowRunsResult, RunsGetManyInput, RunsWaitForTerminalStatusInput,
+    BULK_CANCEL_MAX_RUN_IDS, BoxFuture, BulkCancelWorkflowRunsResult, RunsCancelManyInput,
+    RunsGetManyInput, RunsWaitForTerminalStatusInput,
 };
 
 /// The headroom kept between the wait the server is asked to hold and the
@@ -127,7 +127,7 @@ impl VercelWorld {
         Box::pin(async move {
             let budget = super::REQUEST_TIMEOUT.as_millis() as u64 - WAIT_TIMEOUT_HEADROOM_MS;
             let wait_ms = (input.timeout.as_millis() as u64).min(budget);
-            let base_url = self.config().base_url;
+            let base_url = self.request_config().base_url;
             let suppressed = LONG_POLL_UNSUPPORTED
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
@@ -174,7 +174,7 @@ impl VercelWorld {
         resolve_data: ResolveData,
         wait_ms: u64,
     ) -> Result<Run, PollError> {
-        let config = self.config();
+        let config = self.request_config();
         let lazy = resolve_data.is_none();
         let mut headers = config.headers.clone();
         headers.push(("Accept".into(), "application/cbor".into()));
@@ -227,7 +227,7 @@ impl VercelWorld {
     /// ID fails.
     pub(super) fn cancel_runs(
         &self,
-        input: BulkCancelWorkflowRunsRequest,
+        input: RunsCancelManyInput,
     ) -> BoxFuture<'_, Result<BulkCancelWorkflowRunsResult, WorldError>> {
         Box::pin(async move {
             let ids = input.run_ids;
@@ -256,7 +256,7 @@ impl VercelWorld {
             }
             let mut bytes = Vec::new();
             cbor_x::encode(&Value::Map(body), &mut bytes);
-            let config = self.config();
+            let config = self.request_config();
             let mut headers = config.headers.clone();
             headers.push(("Accept".into(), "application/cbor".into()));
             headers.push(("Content-Type".into(), "application/cbor".into()));
@@ -333,8 +333,8 @@ mod tests {
         Api, RUN, Reply, cbor_response, date, json_response, map, text,
     };
     use crate::worlds::{
-        BulkCancelWorkflowRunsRequest, CancelOutcome, RunsGetManyInput,
-        RunsWaitForTerminalStatusInput, Storage,
+        CancelOutcome, RunsCancelManyInput, RunsGetManyInput, RunsWaitForTerminalStatusInput,
+        Storage,
     };
 
     fn run(id: &str, status: &str) -> Value {
@@ -482,7 +482,7 @@ mod tests {
         let result = api
             .world
             .runs()
-            .cancel_many(BulkCancelWorkflowRunsRequest {
+            .cancel_many(RunsCancelManyInput {
                 run_ids: vec![RunId(RUN.into()), RunId(OTHER.into())],
                 cancel_reason: Some("cleanup".into()),
             })
@@ -510,7 +510,7 @@ mod tests {
         let api = Api::start().await;
         let runs = api.world.runs();
         for ids in [vec![], vec![RunId(RUN.into()), RunId(RUN.into())]] {
-            let input = BulkCancelWorkflowRunsRequest {
+            let input = RunsCancelManyInput {
                 run_ids: ids,
                 cancel_reason: None,
             };
@@ -526,7 +526,7 @@ mod tests {
             }),
         ));
         let error = runs
-            .cancel_many(BulkCancelWorkflowRunsRequest {
+            .cancel_many(RunsCancelManyInput {
                 run_ids: vec![RunId(RUN.into()), RunId(OTHER.into())],
                 cancel_reason: None,
             })

@@ -8,7 +8,7 @@ use workflow_sdk_rs_protocol::world::EventsGetInput;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use workflow_sdk_rs_protocol::client::StreamRef;
+use workflow_sdk_rs_protocol::client::StreamsCloseInput;
 use workflow_sdk_rs_protocol::entities::{AttributeChange, StartHook};
 use workflow_sdk_rs_protocol::event::{
     Event, EventKind, HookCreatedData, LockAcquiredData, LockCreatedData, LockFailedData,
@@ -32,8 +32,8 @@ use workflow_sdk_rs_protocol::worker::{
     Registry, ReplayResult, RunEnded, RunInfo, StepCommand, StepOutcome, ThrownError, Turn,
 };
 use workflow_sdk_rs_protocol::world::{
-    EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions, EventsListInput,
-    EventsPage, Features, LockHandoff, LockTickRef, WorldCall, WorldError, WorldErrorCode,
+    EventListResponse, EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions,
+    EventsListInput, Features, LockHandoff, LockTickRef, WorldCall, WorldError, WorldErrorCode,
     WorldResult,
 };
 use workflow_sdk_rs_protocol::{PROTOCOL_VERSION, SPEC_VERSION};
@@ -223,7 +223,7 @@ fn events_round_trip() {
     });
     created.correlation_id.clear();
     round_trip(&created);
-    round_trip(&WorldResult::Events(EventsPage {
+    round_trip(&WorldResult::Events(EventListResponse {
         data: vec![created],
         cursor: Some("key:evnt_1".into()),
         has_more: true,
@@ -235,7 +235,7 @@ fn events_round_trip() {
     }));
     round_trip(&WorldCall::EventsList(EventsListInput {
         run_id: RunId::from("wrun_01J"),
-        pagination: workflow_sdk_rs_protocol::client::Pagination {
+        pagination: workflow_sdk_rs_protocol::client::PaginationOptions {
             cursor: Some("key:evnt_1".into()),
             limit: Some(2),
             sort_order: Some(workflow_sdk_rs_protocol::client::SortOrder::Desc),
@@ -248,7 +248,7 @@ fn events_round_trip() {
 fn world_calls_name_their_rpc_method() {
     let call = WorldCall::EventsCreate(Box::new(EventsCreateInput {
         run_id: RunId::from("wrun_01J"),
-        event: workflow_sdk_rs_protocol::event::NewEvent {
+        event: workflow_sdk_rs_protocol::event::CreateEventRequest {
             kind: EventKind::WaitCompleted(None),
             correlation_id: "wait_01J".into(),
             occurred_at: Some(Timestamp(5)),
@@ -720,7 +720,7 @@ fn worker_messages_round_trip() {
     });
     round_trip(&Action::WorldCall {
         id: ActionId(5),
-        call: WorldCall::StreamsClose(StreamRef {
+        call: WorldCall::StreamsClose(StreamsCloseInput {
             run_id: RunId::from("wrun_hc_c1"),
             name: "__health_check__c1".into(),
         }),
@@ -985,7 +985,7 @@ fn rate_limits_and_locks_round_trip() {
 
 #[test]
 fn lock_ticks_round_trip() {
-    use workflow_sdk_rs_protocol::world::{LockTickParams, LockTickResult};
+    use workflow_sdk_rs_protocol::world::{LockTickResult, LocksTickInput};
     let tick = LockTickPayload {
         id: "q:db".into(),
         deployment_id: "dpl_a".into(),
@@ -1006,7 +1006,7 @@ fn lock_ticks_round_trip() {
         json!({"__lockTick": true, "id": "q:db", "deploymentId": "dpl_a"})
     );
     round_trip(&arm);
-    round_trip(&WorldCall::LocksTick(LockTickParams {
+    round_trip(&WorldCall::LocksTick(LocksTickInput {
         id: "q:db".into(),
         deployment_id: "dpl_a".into(),
     }));
@@ -1056,14 +1056,14 @@ fn waits_round_trip() {
 #[test]
 fn client_calls_name_their_rpc_method() {
     use workflow_sdk_rs_protocol::client::{
-        ClientCall, Pagination, ResolveData, RunsListInput, SortOrder,
+        ClientCall, PaginationOptions, ResolveData, RunsListInput, SortOrder,
     };
     use workflow_sdk_rs_protocol::status::Status;
 
     let call = ClientCall::RunsList(RunsListInput {
         workflow_name: Some("order".into()),
         status: Some(vec![Status::Running]),
-        pagination: Pagination {
+        pagination: PaginationOptions {
             cursor: None,
             limit: Some(5),
             sort_order: Some(SortOrder::Asc),
@@ -1101,7 +1101,7 @@ fn client_messages_round_trip() {
     use workflow_sdk_rs_protocol::status::{Status, WaitStatus};
 
     let run = RunId::from("wrun_01JAAAAAAAAAAAAAAAAAAAAAAA");
-    let pagination = Pagination {
+    let pagination = PaginationOptions {
         cursor: Some("2026-01-01T00:00:00.000Z|wrun_1".into()),
         limit: Some(10),
         sort_order: Some(SortOrder::Desc),
@@ -1144,7 +1144,7 @@ fn client_messages_round_trip() {
         ClientCall::EventsListByCorrelationId(EventsListByCorrelationIdInput {
             run_id: run.clone(),
             correlation_id: "step_1".into(),
-            pagination: Pagination::default(),
+            pagination: PaginationOptions::default(),
             resolve_data: ResolveData::All,
         }),
         ClientCall::HooksGet(HooksGetInput {
@@ -1156,7 +1156,7 @@ fn client_messages_round_trip() {
             pagination: pagination.clone(),
             resolve_data: ResolveData::All,
         }),
-        ClientCall::StreamsClose(StreamRef {
+        ClientCall::StreamsClose(StreamsCloseInput {
             run_id: run.clone(),
             name: "out".into(),
         }),
@@ -1168,14 +1168,14 @@ fn client_messages_round_trip() {
             limit: Some(50),
             wait: Some(Millis(1000)),
         }),
-        ClientCall::StreamsGetInfo(StreamRef {
+        ClientCall::StreamsGetInfo(StreamsGetInfoInput {
             run_id: run.clone(),
             name: "out".into(),
         }),
-        ClientCall::StreamsList(RunRef {
+        ClientCall::StreamsList(StreamsListInput {
             run_id: run.clone(),
         }),
-        ClientCall::AnalyticsRunsGet(RunRef {
+        ClientCall::AnalyticsRunsGet(AnalyticsRunsGetInput {
             run_id: run.clone(),
         }),
         ClientCall::AnalyticsRunsList(AnalyticsRunsListInput {
@@ -1190,17 +1190,17 @@ fn client_messages_round_trip() {
             workflow_name: None,
             start_time: Some(Timestamp(1)),
             end_time: None,
-            pagination: Pagination::default(),
+            pagination: PaginationOptions::default(),
         }),
-        ClientCall::AnalyticsStepsGet(AnalyticsStepRef {
+        ClientCall::AnalyticsStepsGet(AnalyticsStepsGetInput {
             run_id: run.clone(),
             step_id: StepId::from("step_1"),
         }),
-        ClientCall::AnalyticsStepsList(AnalyticsRunScopedInput {
+        ClientCall::AnalyticsStepsList(AnalyticsStepsListInput {
             run_id: run.clone(),
             pagination: pagination.clone(),
         }),
-        ClientCall::AnalyticsEventsGet(AnalyticsEventRef {
+        ClientCall::AnalyticsEventsGet(AnalyticsEventsGetInput {
             run_id: run.clone(),
             event_id: EventId::for_slot(1),
         }),
@@ -1212,29 +1212,29 @@ fn client_messages_round_trip() {
             run_id: run.clone(),
             event_type: Some(EventType::StepCreated),
             correlation_id: Some("step_1".into()),
-            pagination: Pagination::default(),
+            pagination: PaginationOptions::default(),
         }),
         ClientCall::AnalyticsEventsListByCorrelationId(AnalyticsEventsListByCorrelationIdInput {
             run_id: run.clone(),
             correlation_id: "hook_1".into(),
-            pagination: Pagination::default(),
+            pagination: PaginationOptions::default(),
         }),
-        ClientCall::AnalyticsHooksGet(AnalyticsHookRef {
+        ClientCall::AnalyticsHooksGet(AnalyticsHooksGetInput {
             hook_id: HookId::from("hook_1"),
             run_id: Some(run.clone()),
         }),
-        ClientCall::AnalyticsHooksList(AnalyticsRunScopedInput {
+        ClientCall::AnalyticsHooksList(AnalyticsHooksListInput {
             run_id: run.clone(),
-            pagination: Pagination::default(),
+            pagination: PaginationOptions::default(),
         }),
-        ClientCall::AnalyticsWaitsGet(AnalyticsWaitRef {
+        ClientCall::AnalyticsWaitsGet(AnalyticsWaitsGetInput {
             run_id: run.clone(),
             wait_id: "wait_1".into(),
         }),
         ClientCall::AnalyticsWaitsList(AnalyticsWaitsListInput {
             run_id: run.clone(),
             status: Some(WaitStatus::Waiting),
-            pagination: Pagination::default(),
+            pagination: PaginationOptions::default(),
         }),
     ];
     for call in &calls {
@@ -1252,9 +1252,9 @@ fn client_messages_round_trip() {
     let mut stripped = step_created_event();
     stripped.strip_data();
     let results = vec![
-        ClientResult::Runs(Page::default()),
+        ClientResult::Runs(PaginatedResponse::default()),
         ClientResult::Attributes(BTreeMap::from([("tier".into(), "gold".into())])),
-        ClientResult::DeletedData(DeleteDataResult {
+        ClientResult::DeletedData(DeleteRunsDataResult {
             summary: DeleteDataSummary::of(&[
                 DeleteRunDataResult::new(run.clone(), DeleteDataOutcome::Deleted),
                 DeleteRunDataResult {
@@ -1269,7 +1269,7 @@ fn client_messages_round_trip() {
                 ..DeleteRunDataResult::new(run.clone(), DeleteDataOutcome::Failed)
             }],
         }),
-        ClientResult::CorrelatedEvents(Page {
+        ClientResult::CorrelatedEvents(PaginatedResponse {
             data: vec![step_created_event()],
             cursor: None,
             has_more: false,
@@ -1282,13 +1282,13 @@ fn client_messages_round_trip() {
             }),
         }),
         ClientResult::Hook(Box::new(hook.clone())),
-        ClientResult::Hooks(Page {
+        ClientResult::Hooks(PaginatedResponse {
             data: vec![hook],
             cursor: Some("c".into()),
             has_more: true,
             page_info: None,
         }),
-        ClientResult::StreamChunks(StreamChunksPage {
+        ClientResult::StreamChunks(StreamChunksResponse {
             data: vec![StreamChunk {
                 index: 0,
                 data: Payload::from(b"hi".to_vec()),
@@ -1297,7 +1297,7 @@ fn client_messages_round_trip() {
             has_more: false,
             done: true,
         }),
-        ClientResult::StreamInfo(StreamInfo {
+        ClientResult::StreamInfo(StreamInfoResponse {
             tail_index: -1,
             done: false,
         }),
@@ -1317,7 +1317,7 @@ fn client_messages_round_trip() {
             workflow_core_version: Some("1.0.0".into()),
             workflow_encryption_enabled: Some(false),
         })),
-        ClientResult::AnalyticsAttributes(Page {
+        ClientResult::AnalyticsAttributes(PaginatedResponse {
             data: vec![AnalyticsAttributeKey {
                 key: "tier".into(),
                 run_count: 2,
@@ -1352,7 +1352,7 @@ fn client_messages_round_trip() {
             is_system: Some(false),
             workflow_encryption_enabled: None,
         }]),
-        ClientResult::AnalyticsHooks(Page {
+        ClientResult::AnalyticsHooks(PaginatedResponse {
             data: vec![AnalyticsHook {
                 run_id: run.clone(),
                 hook_id: HookId::from("hook_1"),
@@ -1366,7 +1366,7 @@ fn client_messages_round_trip() {
                 workflow_core_version: None,
                 workflow_encryption_enabled: None,
             }],
-            ..Page::default()
+            ..PaginatedResponse::default()
         }),
         ClientResult::AnalyticsWait(Box::new(AnalyticsWait {
             run_id: run.clone(),

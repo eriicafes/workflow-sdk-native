@@ -14,7 +14,7 @@ use workflow_sdk_rs_core::protocol::rules::{
 use workflow_sdk_rs_core::protocol::status::Status;
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::{
-    EventResult, LockTickParams, WorldCall, WorldErrorCode, WorldResult,
+    EventResult, LocksTickInput, WorldCall, WorldErrorCode, WorldResult,
 };
 
 use rules_store::Store;
@@ -102,7 +102,7 @@ fn a_tick_the_world_did_not_name_is_refused() {
     );
     let malformed = store.decide_only(
         Timestamp(T0),
-        RulesCall::LocksTick(LockTickParams {
+        RulesCall::LocksTick(LocksTickInput {
             id: "lk db".into(),
             deployment_id: "dpl_1".into(),
         }),
@@ -524,7 +524,7 @@ fn name_tick(store: &mut Store) {
 }
 
 fn tick(deployment_id: &str) -> RulesCall {
-    RulesCall::LocksTick(LockTickParams {
+    RulesCall::LocksTick(LocksTickInput {
         id: TICK.into(),
         deployment_id: deployment_id.into(),
     })

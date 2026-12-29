@@ -13,7 +13,7 @@ use workflow::devalue::Uint8Array;
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::worlds::{StreamRef, Streamer, StreamsWriteMultiInput};
+use workflow::worlds::{Streamer, StreamsCloseInput, StreamsGetInfoInput, StreamsWriteMultiInput};
 use workflow::{
     ReadOptions, ReadableStream, Registry, StartOptions, WritableStream, step, workflow,
 };
@@ -272,7 +272,7 @@ async fn byte_streams_and_bodies_read_as_bytes() {
             name: name.to_owned(),
             chunks: chunks.into_iter().map(Payload::from).collect(),
         };
-        let close = StreamRef {
+        let close = StreamsCloseInput {
             run_id: run_id.clone(),
             name: name.to_owned(),
         };
@@ -544,7 +544,7 @@ async fn a_failing_source_aborts_its_stream() {
     // open, as the Workflow SDK aborts it.
     let info = world
         .streams()
-        .get_info(StreamRef {
+        .get_info(StreamsGetInfoInput {
             run_id: RunId(run.run_id().to_owned()),
             name: numbers.name().unwrap().to_owned(),
         })
@@ -615,7 +615,7 @@ async fn a_child_reads_a_copy_of_its_parents_stream() {
         assert_eq!(read, values);
         let streams = world
             .streams()
-            .list(workflow::worlds::RunRef {
+            .list(workflow::worlds::StreamsListInput {
                 run_id: RunId(run.run_id().to_owned()),
             })
             .await
@@ -660,7 +660,7 @@ async fn a_runs_stream_is_copied_into_the_run_a_client_starts() {
     bounded(late.piped()).await.unwrap();
     bounded(ticking_run.return_value()).await.unwrap();
     // The source run's stream is read, not changed.
-    let source = StreamRef {
+    let source = StreamsGetInfoInput {
         run_id: RunId(ticking_run.run_id().to_owned()),
         name: ticks.name().unwrap().to_owned(),
     };
@@ -669,7 +669,7 @@ async fn a_runs_stream_is_copied_into_the_run_a_client_starts() {
     // The copy is a new stream of the run started, closed with the source.
     let copies = world
         .streams()
-        .list(workflow::worlds::RunRef {
+        .list(workflow::worlds::StreamsListInput {
             run_id: RunId(all.run_id().to_owned()),
         })
         .await
@@ -677,7 +677,7 @@ async fn a_runs_stream_is_copied_into_the_run_a_client_starts() {
     assert_eq!(copies.len(), 1);
     assert!(copies[0].starts_with("strm_"), "{copies:?}");
     assert_ne!(copies[0], ticks.name().unwrap());
-    let copy = StreamRef {
+    let copy = StreamsGetInfoInput {
         run_id: RunId(all.run_id().to_owned()),
         name: copies[0].clone(),
     };
@@ -785,7 +785,7 @@ async fn a_refused_hooked_start_copies_nothing() {
     // The holder's copy is the only stream written.
     let copies = world
         .streams()
-        .list(workflow::worlds::RunRef {
+        .list(workflow::worlds::StreamsListInput {
             run_id: RunId(holder.run_id().to_owned()),
         })
         .await
@@ -856,7 +856,7 @@ async fn a_step_returns_a_copy_of_another_runs_stream() {
     // and reads it from the run whose result held it.
     let copies = world
         .streams()
-        .list(workflow::worlds::RunRef {
+        .list(workflow::worlds::StreamsListInput {
             run_id: RunId(run.run_id().to_owned()),
         })
         .await
@@ -935,7 +935,7 @@ async fn a_handle_passed_within_its_run_keeps_its_name() {
     assert!(bounded(run.return_value()).await.unwrap());
     let streams = world
         .streams()
-        .list(workflow::worlds::RunRef {
+        .list(workflow::worlds::StreamsListInput {
             run_id: RunId(run.run_id().to_owned()),
         })
         .await
@@ -1023,7 +1023,7 @@ async fn inline_queued_and_retried_steps_return_copies() {
         for id in [run.run_id(), retried.run_id()] {
             let copies = world
                 .streams()
-                .list(workflow::worlds::RunRef {
+                .list(workflow::worlds::StreamsListInput {
                     run_id: RunId(id.to_owned()),
                 })
                 .await
@@ -1077,7 +1077,7 @@ async fn a_hooks_payload_keeps_the_name_of_its_runs_stream() {
     assert_eq!(bounded(run.return_value()).await.unwrap(), 9);
     let streams = world
         .streams()
-        .list(workflow::worlds::RunRef {
+        .list(workflow::worlds::StreamsListInput {
             run_id: RunId(run.run_id().to_owned()),
         })
         .await

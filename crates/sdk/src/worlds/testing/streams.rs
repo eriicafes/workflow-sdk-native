@@ -13,8 +13,8 @@ use workflow_sdk_rs_core::protocol::world::{StreamsWriteMultiInput, WorldErrorCo
 use super::Failures;
 use crate::client::ulid;
 use crate::worlds::{
-    RunRef, StreamInfo, StreamRef, StreamWriteSession, StreamsCreateWriteSessionInput,
-    StreamsGetChunksInput, World,
+    StreamInfoResponse, StreamWriteSession, StreamsCloseInput, StreamsCreateWriteSessionInput,
+    StreamsGetChunksInput, StreamsGetInfoInput, StreamsListInput, World,
 };
 
 /// How long a case may take.
@@ -83,7 +83,7 @@ fn texts(range: std::ops::Range<usize>) -> Vec<String> {
 /// A stream of a run of its own.
 struct Stream<'a> {
     world: &'a dyn World,
-    stream: StreamRef,
+    stream: StreamsCloseInput,
 }
 
 impl<'a> Stream<'a> {
@@ -91,7 +91,7 @@ impl<'a> Stream<'a> {
         let id = ulid();
         Stream {
             world,
-            stream: StreamRef {
+            stream: StreamsCloseInput {
                 run_id: RunId(format!("wrun_{id}")),
                 name: format!("strm_{id}_user"),
             },
@@ -102,7 +102,7 @@ impl<'a> Stream<'a> {
     fn sibling(&self, suffix: &str) -> Self {
         Stream {
             world: self.world,
-            stream: StreamRef {
+            stream: StreamsCloseInput {
                 run_id: self.stream.run_id.clone(),
                 name: format!("{}_{suffix}", self.stream.name),
             },
@@ -137,10 +137,17 @@ impl<'a> Stream<'a> {
         let info = self
             .world
             .streams()
-            .get_info(self.stream.clone())
+            .get_info(StreamsGetInfoInput {
+                run_id: self.stream.run_id.clone(),
+                name: self.stream.name.clone(),
+            })
             .await
             .map_err(|error| format!("get_info: {}", error.message))?;
-        expect("the stream's info", info, StreamInfo { tail_index, done })
+        expect(
+            "the stream's info",
+            info,
+            StreamInfoResponse { tail_index, done },
+        )
     }
 
     /// Reads from `start_index` until the stream is done, `limit` chunks at
@@ -372,7 +379,7 @@ async fn lists(stream: Stream<'_>) -> Checked {
     stream.write(&texts(0..2)).await?;
     closed.close().await?;
     other.write(&texts(0..1)).await?;
-    let run = RunRef {
+    let run = StreamsListInput {
         run_id: stream.stream.run_id.clone(),
     };
     let mut names = stream
@@ -480,5 +487,5 @@ async fn open_session(
         .streams()
         .create_write_session(input)
         .await
-        .map_err(|error| format!("create_write_session: {}", error.message))
+        .map_err(|error| format!("create_stream_write_session: {}", error.message))
 }

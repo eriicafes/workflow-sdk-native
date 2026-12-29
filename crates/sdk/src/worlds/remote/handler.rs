@@ -25,12 +25,12 @@ pub type Authorize =
 /// server pushes through `executor`, and answers as the Workflow SDK's
 /// queue handler does. Only requests that carry the token of the World's
 /// client are served, and none when it has no token, unless
-/// [`QueueHandler::authorize`] decides instead.
+/// [`FlowHandler::authorize`] decides instead.
 /// A request with a `__health` query parameter is answered as the Workflow
 /// SDK's `withHealthCheck` answers, with the server World's spec version,
 /// whoever sends it.
-pub fn queue(world: RemoteWorld, executor: impl Executor) -> QueueHandler {
-    QueueHandler {
+pub fn flow(world: RemoteWorld, executor: impl Executor) -> FlowHandler {
+    FlowHandler {
         token: world.token().map(str::to_owned),
         spec_version: world.spec_version(),
         authorize: None,
@@ -45,7 +45,7 @@ pub fn webhook(world: RemoteWorld) -> WebhookHandler {
     WebhookHandler::new(world)
 }
 
-/// Returns the app's workflow routes: [`queue()`] at [`FLOW_PATH`] and
+/// Returns the app's workflow routes: [`flow()`] at [`FLOW_PATH`] and
 /// [`webhook()`] at [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`.
 /// Merge them at the root of the app's base URL.
 #[cfg(feature = "server")]
@@ -53,7 +53,7 @@ pub fn handler(world: RemoteWorld, executor: impl Executor) -> axum::Router {
     use axum::body::Body;
     use axum::extract::{Request, State};
 
-    async fn flow(State(flow): State<QueueHandler>, request: Request) -> http::Response<Body> {
+    async fn flow(State(flow): State<FlowHandler>, request: Request) -> http::Response<Body> {
         match crate::server::buffer(request, MAX_DELIVERY_BODY).await {
             Ok(request) => flow.handle(request).await.map(Body::from),
             Err(response) => response,
@@ -61,20 +61,20 @@ pub fn handler(world: RemoteWorld, executor: impl Executor) -> axum::Router {
     }
     axum::Router::new()
         .route(FLOW_PATH, axum::routing::any(flow))
-        .with_state(queue(world.clone(), executor))
+        .with_state(self::flow(world.clone(), executor))
         .merge(crate::server::webhooks(world))
 }
 
-/// The app's flow route, which [`queue()`] returns.
+/// The app's flow route, which [`flow()`] returns.
 #[derive(Clone)]
-pub struct QueueHandler {
+pub struct FlowHandler {
     token: Option<String>,
     spec_version: u32,
     authorize: Option<Authorize>,
     executor: BoundExecutor,
 }
 
-impl QueueHandler {
+impl FlowHandler {
     /// Returns the handler with `authorize` deciding which requests are
     /// served, in place of the World's token. A request it refuses is
     /// answered with 401.

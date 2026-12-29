@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use tokio::sync::{broadcast, mpsc};
-use workflow_sdk_rs_protocol::client::{Pagination, SortOrder};
+use workflow_sdk_rs_protocol::client::{PaginationOptions, SortOrder};
 use workflow_sdk_rs_protocol::entities::Run;
 use workflow_sdk_rs_protocol::event::{Event, EventType};
 use workflow_sdk_rs_protocol::ids::EventId;
@@ -190,7 +190,7 @@ async fn catch_up(
     sender: &mpsc::Sender<Result<Event, WorldError>>,
 ) -> Result<bool, WorldError> {
     loop {
-        let pagination = Pagination {
+        let pagination = PaginationOptions {
             cursor: (*last >= 1).then(|| EventId::for_slot(*last).to_string()),
             limit: Some(READ_PAGE_SIZE),
             sort_order: Some(SortOrder::Asc),

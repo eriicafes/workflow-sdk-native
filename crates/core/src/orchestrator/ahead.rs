@@ -53,7 +53,7 @@ use super::{
     SPECULATIVE_BATCH_EVENTS, State, Then, event_type_name, payload_size, stamped_spec,
 };
 use crate::delivery::{Action, Appended, devalue_text};
-use crate::protocol::event::{Event, EventKind, EventType, NewEvent, StepResultData};
+use crate::protocol::event::{CreateEventRequest, Event, EventKind, EventType, StepResultData};
 use crate::protocol::ids::EventId;
 use crate::protocol::status::Status;
 use crate::protocol::time::Timestamp;
@@ -93,7 +93,7 @@ const MIN_WAIT_ALLOWANCE: i64 = 1_000;
 /// One run-ahead write: an outcome, or the creation of the steps of a
 /// boundary.
 struct Write {
-    events: Vec<NewEvent>,
+    events: Vec<CreateEventRequest>,
     creation: bool,
     /// The `run_started` of a turbo delivery.
     start: bool,
@@ -121,7 +121,7 @@ pub(super) struct Channel {
     answered: Option<Result<WorldResult, WorldError>>,
     /// The rate limit calls' writes that go out behind the last group in its
     /// batch, whose answer the delivery waits for.
-    joined: Vec<NewEvent>,
+    joined: Vec<CreateEventRequest>,
     /// How many of them the write on the wire holds.
     joined_sending: usize,
     /// What the World answered them.
@@ -660,7 +660,7 @@ impl OrchestratorDelivery {
     pub(super) fn write_ahead(
         &mut self,
         now: Timestamp,
-        mut events: Vec<NewEvent>,
+        mut events: Vec<CreateEventRequest>,
         creation: bool,
         seen: Observation,
         decided: Option<u64>,
@@ -773,7 +773,7 @@ impl OrchestratorDelivery {
 
     /// Puts `events` in the log at the slots their write will take, and
     /// returns the slots.
-    fn place(&mut self, now: Timestamp, events: &[NewEvent]) -> Vec<u64> {
+    fn place(&mut self, now: Timestamp, events: &[CreateEventRequest]) -> Vec<u64> {
         let mut slots = Vec::with_capacity(events.len());
         for (event, slot) in events.iter().zip(self.next_slot()..) {
             let event_id = EventId::for_slot(slot);
@@ -796,7 +796,7 @@ impl OrchestratorDelivery {
 
     /// Writes the `run_started` of a turbo delivery while its workflow and
     /// its first steps run.
-    pub(super) fn write_start_beside(&mut self, now: Timestamp, event: NewEvent) {
+    pub(super) fn write_start_beside(&mut self, now: Timestamp, event: CreateEventRequest) {
         let events = vec![event];
         let slots = self.place(now, &events);
         self.starts_beside = true;
@@ -962,7 +962,7 @@ impl OrchestratorDelivery {
         let group = self.channel.queued.pop_front()?;
         let start = group[0].start;
         let creation = group[0].creation;
-        let mut events: Vec<NewEvent> = group
+        let mut events: Vec<CreateEventRequest> = group
             .iter()
             .flat_map(|write| write.events.iter().cloned())
             .collect();
@@ -1629,7 +1629,7 @@ impl OrchestratorDelivery {
     /// than the slot of the start of the step whose outcome it is, unless
     /// the delivery created the step ahead. `None` without speculative
     /// decisions, when no write carries one.
-    fn consumed_through_now(&self, events: &[NewEvent], creation: bool) -> Option<u64> {
+    fn consumed_through_now(&self, events: &[CreateEventRequest], creation: bool) -> Option<u64> {
         let outcome = events.first().filter(|_| !creation);
         self.consumed_through_of(outcome.map_or("", |event| &event.correlation_id))
     }
@@ -1845,7 +1845,7 @@ impl OrchestratorDelivery {
 }
 
 /// The reason a creation written ahead was refused, as the SDK words it.
-fn refusal(event: &NewEvent, error: &WorldError) -> String {
+fn refusal(event: &CreateEventRequest, error: &WorldError) -> String {
     format!(
         "a speculative {} was refused ({}: {})",
         event_type_name(&event.kind),

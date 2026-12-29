@@ -603,7 +603,7 @@
           "description": "Counts only runs created at or before this time."
         },
         "pagination": {
-          "$ref": "#/$defs/Pagination",
+          "$ref": "#/$defs/PaginationOptions",
           "description": "The page to read.",
           "default": {}
         }
@@ -807,7 +807,7 @@
       ],
       "description": "A page of a list of items."
     },
-    "AnalyticsEventRef": {
+    "AnalyticsEventsGetInput": {
       "type": "object",
       "properties": {
         "runId": {
@@ -823,7 +823,7 @@
         "runId",
         "eventId"
       ],
-      "description": "The event `analytics.events.get` reads."
+      "description": "The arguments of `analytics.events.get`."
     },
     "AnalyticsEventsGetManyInput": {
       "type": "object",
@@ -858,7 +858,7 @@
           "description": "The step, hook or wait."
         },
         "pagination": {
-          "$ref": "#/$defs/Pagination",
+          "$ref": "#/$defs/PaginationOptions",
           "description": "The page to read.",
           "default": {}
         }
@@ -895,7 +895,7 @@
           "description": "Lists only events of this step, hook or wait."
         },
         "pagination": {
-          "$ref": "#/$defs/Pagination",
+          "$ref": "#/$defs/PaginationOptions",
           "description": "The page to read.",
           "default": {}
         }
@@ -1027,30 +1027,6 @@
       ],
       "description": "A page of a list of items."
     },
-    "AnalyticsHookRef": {
-      "type": "object",
-      "properties": {
-        "hookId": {
-          "$ref": "#/$defs/HookId",
-          "description": "The hook."
-        },
-        "runId": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RunId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The hook's run, when the caller knows it."
-        }
-      },
-      "required": [
-        "hookId"
-      ],
-      "description": "The hook `analytics.hooks.get` reads."
-    },
     "AnalyticsHookStatus": {
       "oneOf": [
         {
@@ -1075,6 +1051,48 @@
         }
       ],
       "description": "A hook's state, from its latest event."
+    },
+    "AnalyticsHooksGetInput": {
+      "type": "object",
+      "properties": {
+        "hookId": {
+          "$ref": "#/$defs/HookId",
+          "description": "The hook."
+        },
+        "runId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hook's run, when the caller knows it."
+        }
+      },
+      "required": [
+        "hookId"
+      ],
+      "description": "The arguments of `analytics.hooks.get`."
+    },
+    "AnalyticsHooksListInput": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        },
+        "pagination": {
+          "$ref": "#/$defs/PaginationOptions",
+          "description": "The page to read.",
+          "default": {}
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "description": "The arguments of `analytics.hooks.list`."
     },
     "AnalyticsRun": {
       "type": "object",
@@ -1212,23 +1230,18 @@
       ],
       "description": "A page of a list of items."
     },
-    "AnalyticsRunScopedInput": {
+    "AnalyticsRunsGetInput": {
       "type": "object",
       "properties": {
         "runId": {
           "$ref": "#/$defs/RunId",
           "description": "The run."
-        },
-        "pagination": {
-          "$ref": "#/$defs/Pagination",
-          "description": "The page to read.",
-          "default": {}
         }
       },
       "required": [
         "runId"
       ],
-      "description": "The arguments of `analytics.steps.list` and `analytics.hooks.list`."
+      "description": "The arguments of `analytics.runs.get`."
     },
     "AnalyticsRunsListInput": {
       "type": "object",
@@ -1281,7 +1294,7 @@
           "description": "Lists only runs that carry every one of these attributes, at most 8."
         },
         "pagination": {
-          "$ref": "#/$defs/Pagination",
+          "$ref": "#/$defs/PaginationOptions",
           "description": "The page to read.",
           "default": {}
         }
@@ -1437,7 +1450,7 @@
       ],
       "description": "A page of a list of items."
     },
-    "AnalyticsStepRef": {
+    "AnalyticsStepsGetInput": {
       "type": "object",
       "properties": {
         "runId": {
@@ -1453,7 +1466,25 @@
         "runId",
         "stepId"
       ],
-      "description": "The step `analytics.steps.get` reads."
+      "description": "The arguments of `analytics.steps.get`."
+    },
+    "AnalyticsStepsListInput": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        },
+        "pagination": {
+          "$ref": "#/$defs/PaginationOptions",
+          "description": "The page to read.",
+          "default": {}
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "description": "The arguments of `analytics.steps.list`."
     },
     "AnalyticsWait": {
       "type": "object",
@@ -1563,7 +1594,7 @@
       ],
       "description": "A page of a list of items."
     },
-    "AnalyticsWaitRef": {
+    "AnalyticsWaitsGetInput": {
       "type": "object",
       "properties": {
         "runId": {
@@ -1579,7 +1610,7 @@
         "runId",
         "waitId"
       ],
-      "description": "The wait `analytics.waits.get` reads."
+      "description": "The arguments of `analytics.waits.get`."
     },
     "AnalyticsWaitsListInput": {
       "type": "object",
@@ -1600,7 +1631,7 @@
           "description": "Lists only waits in this status."
         },
         "pagination": {
-          "$ref": "#/$defs/Pagination",
+          "$ref": "#/$defs/PaginationOptions",
           "description": "The page to read.",
           "default": {}
         }
@@ -2444,7 +2475,7 @@
               "const": "streams.close"
             },
             "input": {
-              "$ref": "#/$defs/StreamRef"
+              "$ref": "#/$defs/StreamsCloseInput"
             }
           },
           "required": [
@@ -2478,7 +2509,7 @@
               "const": "streams.getInfo"
             },
             "input": {
-              "$ref": "#/$defs/StreamRef"
+              "$ref": "#/$defs/StreamsGetInfoInput"
             }
           },
           "required": [
@@ -2495,7 +2526,7 @@
               "const": "streams.list"
             },
             "input": {
-              "$ref": "#/$defs/RunRef"
+              "$ref": "#/$defs/StreamsListInput"
             }
           },
           "required": [
@@ -2512,7 +2543,7 @@
               "const": "analytics.runs.get"
             },
             "input": {
-              "$ref": "#/$defs/RunRef"
+              "$ref": "#/$defs/AnalyticsRunsGetInput"
             }
           },
           "required": [
@@ -2563,7 +2594,7 @@
               "const": "analytics.steps.get"
             },
             "input": {
-              "$ref": "#/$defs/AnalyticsStepRef"
+              "$ref": "#/$defs/AnalyticsStepsGetInput"
             }
           },
           "required": [
@@ -2580,7 +2611,7 @@
               "const": "analytics.steps.list"
             },
             "input": {
-              "$ref": "#/$defs/AnalyticsRunScopedInput"
+              "$ref": "#/$defs/AnalyticsStepsListInput"
             }
           },
           "required": [
@@ -2597,7 +2628,7 @@
               "const": "analytics.events.get"
             },
             "input": {
-              "$ref": "#/$defs/AnalyticsEventRef"
+              "$ref": "#/$defs/AnalyticsEventsGetInput"
             }
           },
           "required": [
@@ -2665,7 +2696,7 @@
               "const": "analytics.hooks.get"
             },
             "input": {
-              "$ref": "#/$defs/AnalyticsHookRef"
+              "$ref": "#/$defs/AnalyticsHooksGetInput"
             }
           },
           "required": [
@@ -2682,7 +2713,7 @@
               "const": "analytics.hooks.list"
             },
             "input": {
-              "$ref": "#/$defs/AnalyticsRunScopedInput"
+              "$ref": "#/$defs/AnalyticsHooksListInput"
             }
           },
           "required": [
@@ -2699,7 +2730,7 @@
               "const": "analytics.waits.get"
             },
             "input": {
-              "$ref": "#/$defs/AnalyticsWaitRef"
+              "$ref": "#/$defs/AnalyticsWaitsGetInput"
             }
           },
           "required": [
@@ -2763,7 +2794,7 @@
           "type": "object",
           "properties": {
             "deletedData": {
-              "$ref": "#/$defs/DeleteDataResult"
+              "$ref": "#/$defs/DeleteRunsDataResult"
             }
           },
           "required": [
@@ -2841,7 +2872,7 @@
           "type": "object",
           "properties": {
             "streamChunks": {
-              "$ref": "#/$defs/StreamChunksPage"
+              "$ref": "#/$defs/StreamChunksResponse"
             }
           },
           "required": [
@@ -2854,7 +2885,7 @@
           "type": "object",
           "properties": {
             "streamInfo": {
-              "$ref": "#/$defs/StreamInfo"
+              "$ref": "#/$defs/StreamInfoResponse"
             }
           },
           "required": [
@@ -3881,6 +3912,497 @@
       ],
       "description": "The position in a run's log its orchestrator had consumed when it last\nsuspended with nothing left to do, as the Workflow SDK's\n`ConsumedPosition`: a wake that finds the log's tail there, with no\nrecorded timer due, is acknowledged without a replay."
     },
+    "CreateEventRequest": {
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "run_created"
+            },
+            "data": {
+              "$ref": "#/$defs/RunCreatedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::RunCreated`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "run_started"
+            },
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunCreatedData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::RunStarted`]. A run's first delivery may carry the\nrun's creation, so its run_started creates a run whose run_created\nnever landed."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "run_completed"
+            },
+            "data": {
+              "$ref": "#/$defs/RunCompletedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::RunCompleted`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "run_failed"
+            },
+            "data": {
+              "$ref": "#/$defs/RunFailedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::RunFailed`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "run_cancelled"
+            },
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunCancelledData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::RunCancelled`]. A cancellation without a reason has\nno data."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "attr_set"
+            },
+            "data": {
+              "$ref": "#/$defs/AttrSetData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::AttrSet`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "step_created"
+            },
+            "data": {
+              "$ref": "#/$defs/StepCreatedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::StepCreated`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "step_started"
+            },
+            "data": {
+              "$ref": "#/$defs/StepStartedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::StepStarted`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "step_completed"
+            },
+            "data": {
+              "$ref": "#/$defs/StepResultData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::StepCompleted`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "step_failed"
+            },
+            "data": {
+              "$ref": "#/$defs/StepResultData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::StepFailed`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "step_retrying"
+            },
+            "data": {
+              "$ref": "#/$defs/StepResultData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::StepRetrying`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "hook_created"
+            },
+            "data": {
+              "$ref": "#/$defs/HookCreatedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::HookCreated`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "hook_received"
+            },
+            "data": {
+              "$ref": "#/$defs/HookReceivedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::HookReceived`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "hook_disposed"
+            },
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HookDisposedData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::HookDisposed`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "hook_conflict"
+            },
+            "data": {
+              "$ref": "#/$defs/HookConflictData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::HookConflict`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "wait_created"
+            },
+            "data": {
+              "$ref": "#/$defs/WaitCreatedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::WaitCreated`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "wait_completed"
+            },
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WaitCompletedData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::WaitCompleted`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "noop"
+            }
+          },
+          "required": [
+            "eventType"
+          ],
+          "description": "See [`EventType::Noop`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "rate_created"
+            },
+            "data": {
+              "$ref": "#/$defs/RateCreatedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::RateCreated`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "rate_acquired"
+            },
+            "data": {
+              "$ref": "#/$defs/RateAcquiredData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::RateAcquired`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "rate_failed"
+            },
+            "data": {
+              "$ref": "#/$defs/RateFailedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::RateFailed`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "lock_created"
+            },
+            "data": {
+              "$ref": "#/$defs/LockCreatedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::LockCreated`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "lock_acquired"
+            },
+            "data": {
+              "$ref": "#/$defs/LockAcquiredData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::LockAcquired`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "lock_released"
+            },
+            "data": {
+              "$ref": "#/$defs/LockReleasedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::LockReleased`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "eventType": {
+              "type": "string",
+              "const": "lock_failed"
+            },
+            "data": {
+              "$ref": "#/$defs/LockFailedData"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "description": "See [`EventType::LockFailed`]."
+        }
+      ],
+      "description": "An event to append: an [`Event`] before the World gives it an ID and a\ntime.",
+      "properties": {
+        "correlationId": {
+          "type": "string",
+          "description": "The step, hook or wait the event belongs to; empty for run events."
+        },
+        "occurredAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the writer decided the event. A World stores an in-band write's\n`occurredAt` as the event's `createdAt`."
+        },
+        "consumedThrough": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Sent with an in-band write the workflow consumed before it was\ncommitted: the highest slot of the log the writer held when the\nworkflow consumed it. A World that declares `consumedThrough` stores\nit on the event as it is."
+        },
+        "specVersion": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The spec version of the writer."
+        }
+      },
+      "required": [
+        "specVersion"
+      ],
+      "x-flatten": ""
+    },
     "DeleteDataOutcome": {
       "oneOf": [
         {
@@ -3915,27 +4437,6 @@
         }
       ],
       "description": "The outcome of deleting one run's data. Deleting data never deletes the\nrun's metadata."
-    },
-    "DeleteDataResult": {
-      "type": "object",
-      "properties": {
-        "summary": {
-          "$ref": "#/$defs/DeleteDataSummary",
-          "description": "The count of each outcome."
-        },
-        "results": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/DeleteRunDataResult"
-          },
-          "description": "The outcome of each run."
-        }
-      },
-      "required": [
-        "summary",
-        "results"
-      ],
-      "description": "What `runs.deleteDataMany` did: a result per run, in the order asked,\nand their counts."
     },
     "DeleteDataSummary": {
       "type": "object",
@@ -4043,6 +4544,27 @@
         "outcome"
       ],
       "description": "The outcome of deleting one run's data."
+    },
+    "DeleteRunsDataResult": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/DeleteDataSummary",
+          "description": "The count of each outcome."
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeleteRunDataResult"
+          },
+          "description": "The outcome of each run."
+        }
+      },
+      "required": [
+        "summary",
+        "results"
+      ],
+      "description": "What `runs.deleteDataMany` did: a result per run, in the order asked,\nand their counts."
     },
     "DeliveryOutcome": {
       "oneOf": [
@@ -4839,6 +5361,54 @@
       ],
       "description": "A page of a list of items."
     },
+    "EventListResponse": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "description": "The events."
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Continues with the next page."
+        },
+        "hasMore": {
+          "type": "boolean",
+          "description": "Reports that more events follow."
+        },
+        "snapshot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventLogSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The log's counts as of the read, from a World that fences in-band\nwrites."
+        },
+        "maxEvents": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The most events the World lets the run record, when it reports it."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
+      ],
+      "description": "A page of a run's events, with the log's counts as of the read."
+    },
     "EventLogSnapshot": {
       "type": "object",
       "properties": {
@@ -5142,7 +5712,7 @@
         "events": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/NewEvent"
+            "$ref": "#/$defs/CreateEventRequest"
           },
           "description": "The events, in order."
         }
@@ -5162,7 +5732,7 @@
           "default": ""
         },
         "event": {
-          "$ref": "#/$defs/NewEvent",
+          "$ref": "#/$defs/CreateEventRequest",
           "description": "The event to append."
         },
         "options": {
@@ -5290,7 +5860,7 @@
           "description": "The step, hook or wait."
         },
         "pagination": {
-          "$ref": "#/$defs/Pagination",
+          "$ref": "#/$defs/PaginationOptions",
           "description": "The page to read.",
           "default": {}
         },
@@ -5313,7 +5883,7 @@
           "description": "The run."
         },
         "pagination": {
-          "$ref": "#/$defs/Pagination",
+          "$ref": "#/$defs/PaginationOptions",
           "description": "The page to read. Without a limit, the World's own."
         },
         "resolveData": {
@@ -5325,54 +5895,6 @@
         "runId"
       ],
       "description": "The arguments of `events.list`."
-    },
-    "EventsPage": {
-      "type": "object",
-      "properties": {
-        "data": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Event"
-          },
-          "description": "The events."
-        },
-        "cursor": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Continues with the next page."
-        },
-        "hasMore": {
-          "type": "boolean",
-          "description": "Reports that more events follow."
-        },
-        "snapshot": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/EventLogSnapshot"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The log's counts as of the read, from a World that fences in-band\nwrites."
-        },
-        "maxEvents": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0,
-          "description": "The most events the World lets the run record, when it reports it."
-        }
-      },
-      "required": [
-        "data",
-        "hasMore"
-      ],
-      "description": "A page of a run's events, with the log's counts as of the read."
     },
     "Features": {
       "type": "object",
@@ -6162,7 +6684,7 @@
           "description": "Lists only this run's hooks."
         },
         "pagination": {
-          "$ref": "#/$defs/Pagination",
+          "$ref": "#/$defs/PaginationOptions",
           "description": "The page to read.",
           "default": {}
         },
@@ -7602,24 +8124,6 @@
       ],
       "description": "The data of a lock_released event."
     },
-    "LockTickParams": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "The tick, as the World named it."
-        },
-        "deploymentId": {
-          "type": "string",
-          "description": "The deployment the tick runs on."
-        }
-      },
-      "required": [
-        "id",
-        "deploymentId"
-      ],
-      "description": "The input of `locks.tick`."
-    },
     "LockTickPayload": {
       "type": "object",
       "properties": {
@@ -7723,6 +8227,24 @@
       },
       "description": "Where to wake a run handed a lock slot."
     },
+    "LocksTickInput": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The tick, as the World named it."
+        },
+        "deploymentId": {
+          "type": "string",
+          "description": "The deployment the tick runs on."
+        }
+      },
+      "required": [
+        "id",
+        "deploymentId"
+      ],
+      "description": "The input of `locks.tick`."
+    },
     "LogLevel": {
       "oneOf": [
         {
@@ -7807,497 +8329,6 @@
       "type": "integer",
       "format": "uint64",
       "minimum": 0
-    },
-    "NewEvent": {
-      "type": "object",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "run_created"
-            },
-            "data": {
-              "$ref": "#/$defs/RunCreatedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::RunCreated`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "run_started"
-            },
-            "data": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/RunCreatedData"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::RunStarted`]. A run's first delivery may carry the\nrun's creation, so its run_started creates a run whose run_created\nnever landed."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "run_completed"
-            },
-            "data": {
-              "$ref": "#/$defs/RunCompletedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::RunCompleted`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "run_failed"
-            },
-            "data": {
-              "$ref": "#/$defs/RunFailedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::RunFailed`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "run_cancelled"
-            },
-            "data": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/RunCancelledData"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::RunCancelled`]. A cancellation without a reason has\nno data."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "attr_set"
-            },
-            "data": {
-              "$ref": "#/$defs/AttrSetData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::AttrSet`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "step_created"
-            },
-            "data": {
-              "$ref": "#/$defs/StepCreatedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::StepCreated`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "step_started"
-            },
-            "data": {
-              "$ref": "#/$defs/StepStartedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::StepStarted`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "step_completed"
-            },
-            "data": {
-              "$ref": "#/$defs/StepResultData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::StepCompleted`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "step_failed"
-            },
-            "data": {
-              "$ref": "#/$defs/StepResultData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::StepFailed`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "step_retrying"
-            },
-            "data": {
-              "$ref": "#/$defs/StepResultData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::StepRetrying`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "hook_created"
-            },
-            "data": {
-              "$ref": "#/$defs/HookCreatedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::HookCreated`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "hook_received"
-            },
-            "data": {
-              "$ref": "#/$defs/HookReceivedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::HookReceived`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "hook_disposed"
-            },
-            "data": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/HookDisposedData"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::HookDisposed`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "hook_conflict"
-            },
-            "data": {
-              "$ref": "#/$defs/HookConflictData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::HookConflict`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "wait_created"
-            },
-            "data": {
-              "$ref": "#/$defs/WaitCreatedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::WaitCreated`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "wait_completed"
-            },
-            "data": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/WaitCompletedData"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::WaitCompleted`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "noop"
-            }
-          },
-          "required": [
-            "eventType"
-          ],
-          "description": "See [`EventType::Noop`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "rate_created"
-            },
-            "data": {
-              "$ref": "#/$defs/RateCreatedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::RateCreated`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "rate_acquired"
-            },
-            "data": {
-              "$ref": "#/$defs/RateAcquiredData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::RateAcquired`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "rate_failed"
-            },
-            "data": {
-              "$ref": "#/$defs/RateFailedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::RateFailed`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "lock_created"
-            },
-            "data": {
-              "$ref": "#/$defs/LockCreatedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::LockCreated`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "lock_acquired"
-            },
-            "data": {
-              "$ref": "#/$defs/LockAcquiredData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::LockAcquired`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "lock_released"
-            },
-            "data": {
-              "$ref": "#/$defs/LockReleasedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::LockReleased`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "eventType": {
-              "type": "string",
-              "const": "lock_failed"
-            },
-            "data": {
-              "$ref": "#/$defs/LockFailedData"
-            }
-          },
-          "required": [
-            "eventType",
-            "data"
-          ],
-          "description": "See [`EventType::LockFailed`]."
-        }
-      ],
-      "description": "An event to append: an [`Event`] before the World gives it an ID and a\ntime.",
-      "properties": {
-        "correlationId": {
-          "type": "string",
-          "description": "The step, hook or wait the event belongs to; empty for run events."
-        },
-        "occurredAt": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Timestamp"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "When the writer decided the event. A World stores an in-band write's\n`occurredAt` as the event's `createdAt`."
-        },
-        "consumedThrough": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0,
-          "description": "Sent with an in-band write the workflow consumed before it was\ncommitted: the highest slot of the log the writer held when the\nworkflow consumed it. A World that declares `consumedThrough` stores\nit on the event as it is."
-        },
-        "specVersion": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "description": "The spec version of the writer."
-        }
-      },
-      "required": [
-        "specVersion"
-      ],
-      "x-flatten": ""
     },
     "OpenHook": {
       "type": "object",
@@ -8401,7 +8432,7 @@
       ],
       "description": "The time window a list searched, from a World that limits how far back\nit reads."
     },
-    "Pagination": {
+    "PaginationOptions": {
       "type": "object",
       "properties": {
         "cursor": {
@@ -9937,7 +9968,7 @@
               "const": "locks.tick"
             },
             "input": {
-              "$ref": "#/$defs/LockTickParams"
+              "$ref": "#/$defs/LocksTickInput"
             }
           },
           "required": [
@@ -11927,19 +11958,6 @@
       ],
       "description": "A run with its log counts."
     },
-    "RunRef": {
-      "type": "object",
-      "properties": {
-        "runId": {
-          "$ref": "#/$defs/RunId",
-          "description": "The run."
-        }
-      },
-      "required": [
-        "runId"
-      ],
-      "description": "A reference to a run."
-    },
     "RunsDeleteDataManyInput": {
       "type": "object",
       "properties": {
@@ -12038,7 +12056,7 @@
           "description": "Lists only runs in one of these statuses. An empty list matches no\nrun; `None` leaves the filter unset."
         },
         "pagination": {
-          "$ref": "#/$defs/Pagination",
+          "$ref": "#/$defs/PaginationOptions",
           "description": "The page to read.",
           "default": {}
         },
@@ -13491,7 +13509,7 @@
           "description": "The run."
         },
         "pagination": {
-          "$ref": "#/$defs/Pagination",
+          "$ref": "#/$defs/PaginationOptions",
           "description": "The page to read.",
           "default": {}
         },
@@ -13705,7 +13723,7 @@
       ],
       "description": "A chunk of a stream."
     },
-    "StreamChunksPage": {
+    "StreamChunksResponse": {
       "type": "object",
       "properties": {
         "data": {
@@ -13738,7 +13756,7 @@
       ],
       "description": "A page of a stream's chunks."
     },
-    "StreamInfo": {
+    "StreamInfoResponse": {
       "type": "object",
       "properties": {
         "tailIndex": {
@@ -13757,7 +13775,7 @@
       ],
       "description": "A stream's state."
     },
-    "StreamRef": {
+    "StreamsCloseInput": {
       "type": "object",
       "properties": {
         "runId": {
@@ -13773,7 +13791,7 @@
         "runId",
         "name"
       ],
-      "description": "A reference to a run's stream."
+      "description": "The arguments of `streams.close`."
     },
     "StreamsGetChunksInput": {
       "type": "object",
@@ -13827,6 +13845,37 @@
         "name"
       ],
       "description": "The arguments of `streams.getChunks`."
+    },
+    "StreamsGetInfoInput": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        },
+        "name": {
+          "type": "string",
+          "description": "The stream's name."
+        }
+      },
+      "required": [
+        "runId",
+        "name"
+      ],
+      "description": "The arguments of `streams.getInfo`."
+    },
+    "StreamsListInput": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "description": "The arguments of `streams.list`."
     },
     "StreamsWriteMultiInput": {
       "type": "object",
@@ -14484,7 +14533,7 @@
               "const": "locks.tick"
             },
             "input": {
-              "$ref": "#/$defs/LockTickParams"
+              "$ref": "#/$defs/LocksTickInput"
             }
           },
           "required": [
@@ -14535,7 +14584,7 @@
               "const": "streams.close"
             },
             "input": {
-              "$ref": "#/$defs/StreamRef"
+              "$ref": "#/$defs/StreamsCloseInput"
             }
           },
           "required": [
@@ -14769,7 +14818,7 @@
           "type": "object",
           "properties": {
             "events": {
-              "$ref": "#/$defs/EventsPage"
+              "$ref": "#/$defs/EventListResponse"
             }
           },
           "required": [

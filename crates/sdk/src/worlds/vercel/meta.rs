@@ -2,7 +2,7 @@
 //! `buildPostFrameMeta` of `@workflow/world-vercel`.
 
 use ciborium::value::Value;
-use workflow_sdk_rs_protocol::event::{EventType, NewEvent};
+use workflow_sdk_rs_protocol::event::{CreateEventRequest, EventType};
 use workflow_sdk_rs_protocol::time::Timestamp;
 
 use crate::wire::cbor_x::{Map, date, field};
@@ -109,7 +109,7 @@ pub(crate) struct Params {
 
 /// Splits an event into its frame's meta, in the SDK's key order, and its
 /// body, the raw payload.
-pub(crate) fn split(event: &NewEvent, params: &Params) -> (Map, Vec<u8>) {
+pub(crate) fn split(event: &CreateEventRequest, params: &Params) -> (Map, Vec<u8>) {
     let event_type = event.kind.event_type();
     let serialized = Value::serialized(&event.kind).unwrap_or(Value::Null);
     let empty = Value::Map(Vec::new());

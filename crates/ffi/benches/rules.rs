@@ -17,7 +17,7 @@ use workflow_sdk_rs_ffi::session::{CallSession, Format, Status};
 use workflow_sdk_rs_protocol::cbor;
 use workflow_sdk_rs_protocol::entities::Step;
 use workflow_sdk_rs_protocol::event::{
-    EventKind, NewEvent, RunCreatedData, StepCreatedData, StepResultData, StepStartedData,
+    CreateEventRequest, EventKind, RunCreatedData, StepCreatedData, StepResultData, StepStartedData,
 };
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::payload::Payload;
@@ -175,7 +175,7 @@ impl World {
         self.create(new_event(completed, id), Some(seq), drive);
     }
 
-    fn create(&mut self, event: NewEvent, expected: Option<u64>, drive: Drive) {
+    fn create(&mut self, event: CreateEventRequest, expected: Option<u64>, drive: Drive) {
         let start = self.start(RulesCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: RunId(RUN.into()),
             event,
@@ -321,7 +321,7 @@ impl World {
     }
 }
 
-fn run_created() -> NewEvent {
+fn run_created() -> CreateEventRequest {
     new_event(
         EventKind::RunCreated(RunCreatedData {
             workflow_name: "order".into(),
@@ -333,8 +333,8 @@ fn run_created() -> NewEvent {
     )
 }
 
-fn new_event(kind: EventKind, correlation_id: &str) -> NewEvent {
-    NewEvent {
+fn new_event(kind: EventKind, correlation_id: &str) -> CreateEventRequest {
+    CreateEventRequest {
         kind,
         correlation_id: correlation_id.into(),
         occurred_at: Some(NOW),

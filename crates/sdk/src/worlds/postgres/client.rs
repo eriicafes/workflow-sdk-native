@@ -8,8 +8,8 @@ use serde_json::Value as Json;
 use sqlx::Row;
 use workflow_sdk_rs_core::rules::{self, attributes, errors};
 use workflow_sdk_rs_protocol::client::{
-    ClientCall, ClientResult, DeleteDataOutcome, DeleteDataResult, DeleteDataSummary,
-    DeleteRunDataResult, Page, Pagination, RunsListInput, SortOrder,
+    ClientCall, ClientResult, DeleteDataOutcome, DeleteDataSummary, DeleteRunDataResult,
+    DeleteRunsDataResult, PaginatedResponse, PaginationOptions, RunsListInput, SortOrder,
 };
 use workflow_sdk_rs_protocol::entities::{AttributeChange, Hook, Run, Step};
 use workflow_sdk_rs_protocol::event::Event;
@@ -17,7 +17,7 @@ use workflow_sdk_rs_protocol::ids::{EventId, RunId};
 use workflow_sdk_rs_protocol::rules::{RulesCall, RunRecord, RunsDeleteDataParams};
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{
-    EventLogSnapshot, EventResult, EventsGetInput, EventsListInput, EventsPage, WorldError,
+    EventListResponse, EventLogSnapshot, EventResult, EventsGetInput, EventsListInput, WorldError,
     WorldResult,
 };
 
@@ -144,7 +144,7 @@ impl Db {
     pub(super) async fn list_events(
         &self,
         input: EventsListInput,
-    ) -> Result<EventsPage, WorldError> {
+    ) -> Result<EventListResponse, WorldError> {
         errors::check_id("runId", &input.run_id.0)?;
         // Read before the page: a load that follows its cursor to the end
         // sees every in-band write this count stands for.
@@ -179,7 +179,7 @@ impl Db {
         if input.resolve_data.is_none() {
             data.iter_mut().for_each(Event::strip_data);
         }
-        Ok(EventsPage {
+        Ok(EventListResponse {
             cursor: data.last().map(|event| event_cursor(&event.event_id)),
             data,
             has_more,
@@ -195,7 +195,7 @@ impl Db {
         &self,
         run_id: &str,
         correlation_id: Option<&str>,
-        pagination: &Pagination,
+        pagination: &PaginationOptions,
         limit: u32,
     ) -> Result<(Vec<Event>, bool), Fail> {
         let limit = i64::from(limit.max(1));
@@ -330,7 +330,7 @@ impl Db {
                 if input.resolve_data.is_none() {
                     data.iter_mut().for_each(Event::strip_data);
                 }
-                Ok(ClientResult::CorrelatedEvents(Page {
+                Ok(ClientResult::CorrelatedEvents(PaginatedResponse {
                     cursor: data.last().map(|event| event_cursor(&event.event_id)),
                     data,
                     has_more,
@@ -418,7 +418,7 @@ impl Db {
     }
 
     /// `runs.list`: runs newest first unless asked otherwise.
-    async fn list_runs(&self, input: RunsListInput) -> Result<Page<Run>, WorldError> {
+    async fn list_runs(&self, input: RunsListInput) -> Result<PaginatedResponse<Run>, WorldError> {
         let mut filter = self.sql();
         filter.push("true");
         if let Some(name) = input.workflow_name.filter(|name| !name.is_empty()) {
@@ -426,7 +426,7 @@ impl Db {
         }
         if let Some(statuses) = input.status {
             if statuses.is_empty() {
-                return Ok(Page::default());
+                return Ok(PaginatedResponse::default());
             }
             let names: Vec<&str> = statuses.iter().map(|s| errors::status_name(*s)).collect();
             filter
@@ -465,7 +465,7 @@ impl Db {
         select: &str,
         (time, id): (&str, &str),
         filter: Option<Sql>,
-        pagination: &Pagination,
+        pagination: &PaginationOptions,
         default_limit: u32,
     ) -> Result<(Vec<Json>, bool), Fail> {
         let order = pagination.sort_order.unwrap_or(SortOrder::Desc);
@@ -567,7 +567,7 @@ impl Db {
         &self,
         now: Timestamp,
         run_ids: &[String],
-    ) -> Result<DeleteDataResult, WorldError> {
+    ) -> Result<DeleteRunsDataResult, WorldError> {
         if run_ids.is_empty() || run_ids.len() > DELETE_RUNS_DATA_MAX_RUN_IDS {
             return Err(delete_data_invalid(format!(
                 "runIds must hold from 1 to {DELETE_RUNS_DATA_MAX_RUN_IDS} IDs"
@@ -591,7 +591,7 @@ impl Db {
                 },
             });
         }
-        Ok(DeleteDataResult {
+        Ok(DeleteRunsDataResult {
             summary: DeleteDataSummary::of(&results),
             results,
         })
@@ -607,8 +607,8 @@ fn available(sql: &mut Sql, now: Timestamp) {
 }
 
 /// A page of `data` without a cursor yet.
-fn page_of<T>(data: Vec<T>, has_more: bool) -> Page<T> {
-    Page {
+fn page_of<T>(data: Vec<T>, has_more: bool) -> PaginatedResponse<T> {
+    PaginatedResponse {
         data,
         cursor: None,
         has_more,
@@ -617,7 +617,7 @@ fn page_of<T>(data: Vec<T>, has_more: bool) -> Page<T> {
 }
 
 /// Sets a page's cursor to its last item's.
-fn set_entity_cursor<T>(page: &mut Page<T>, key: impl Fn(&T) -> (Timestamp, &str)) {
+fn set_entity_cursor<T>(page: &mut PaginatedResponse<T>, key: impl Fn(&T) -> (Timestamp, &str)) {
     page.cursor = page.data.last().map(|last| {
         let (at, id) = key(last);
         format!("{}|{id}", crate::wire::format_iso(at.0))
