@@ -1053,7 +1053,9 @@ async fn frozen_values_are_known_by_identity() {
             ..StepsListInput::default()
         };
         let mut steps = world.steps().list(input).await.unwrap().data;
-        steps.sort_by_key(|step| step.created_at);
+        // Step IDs increase in the order the run creates its steps, which
+        // several may do in one millisecond.
+        steps.sort_by(|a, b| a.step_id.cmp(&b.step_id));
         for step in &steps[1..] {
             let input = step.input.as_ref().map_or(&[][..], |p| p.as_bytes());
             let input = String::from_utf8_lossy(input);
