@@ -43,7 +43,7 @@ CREATE TABLE workflow.workflow_events (
 	resume_id varchar,
 	resume_payload_digest varchar,
 	consumed_through integer,
-	PRIMARY KEY (run_id, id)
+	CONSTRAINT workflow_events_run_id_id_pk PRIMARY KEY (run_id, id)
 );
 CREATE INDEX workflow_events_correlation_id_index ON workflow.workflow_events (correlation_id);
 CREATE INDEX workflow_events_run_correlation_index ON workflow.workflow_events (run_id, correlation_id, id);
@@ -61,14 +61,14 @@ CREATE TABLE workflow.workflow_rate_limits (
 	scope varchar NOT NULL,
 	key varchar NOT NULL,
 	tat_us bigint,
-	PRIMARY KEY (scope, key)
+	CONSTRAINT workflow_rate_limits_scope_key_pk PRIMARY KEY (scope, key)
 );
 
 CREATE TABLE workflow.workflow_lock_keys (
 	scope varchar NOT NULL,
 	key varchar NOT NULL,
 	state jsonb NOT NULL,
-	PRIMARY KEY (scope, key)
+	CONSTRAINT workflow_lock_keys_scope_key_pk PRIMARY KEY (scope, key)
 );
 
 CREATE TABLE workflow.workflow_lock_calls (
@@ -81,7 +81,7 @@ CREATE TABLE workflow.workflow_lock_calls (
 	closed_reason varchar,
 	fencing_token bigint,
 	closed_at_ms bigint,
-	PRIMARY KEY (run_id, correlation_id)
+	CONSTRAINT workflow_lock_calls_run_id_correlation_id_pk PRIMARY KEY (run_id, correlation_id)
 );
 
 CREATE TABLE workflow.workflow_start_hook_admissions (
@@ -154,7 +154,7 @@ CREATE TABLE workflow.workflow_stream_chunks (
 	data bytea NOT NULL,
 	created_at timestamptz NOT NULL DEFAULT now(),
 	eof boolean NOT NULL,
-	PRIMARY KEY (stream_id, id)
+	CONSTRAINT workflow_stream_chunks_stream_id_id_pk PRIMARY KEY (stream_id, id)
 );
 CREATE INDEX workflow_stream_chunks_run_id_index ON workflow.workflow_stream_chunks (run_id);
 

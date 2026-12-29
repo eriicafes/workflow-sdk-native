@@ -72,6 +72,8 @@ mod queue;
 mod retention;
 mod runner;
 mod schema;
+#[cfg(test)]
+mod sdk_schema_tests;
 mod sql;
 mod storage;
 mod store;

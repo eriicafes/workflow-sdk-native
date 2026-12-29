@@ -10,6 +10,8 @@
 //!   the reads of a run's events by correlation ID.
 //! - `workflow_stream_writers` counts the chunks each writer of a stream has
 //!   stored, so a write sent again stores nothing twice.
+//! - There is no `workflow_job_lock_holders`: every worker renews its jobs'
+//!   locks, so a sweep doesn't tell apart those that do.
 //! - `workflow_schema_migrations` records which of [`MIGRATIONS`] are
 //!   applied, where world-postgres's Drizzle migrator keeps its own journal.
 //!

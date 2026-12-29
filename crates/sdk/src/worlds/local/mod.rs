@@ -42,6 +42,8 @@ mod records;
 mod recovery;
 mod retention;
 mod schema;
+#[cfg(test)]
+mod sdk_schema_tests;
 mod storage;
 mod store;
 mod streamer;
