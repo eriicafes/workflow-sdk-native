@@ -183,7 +183,8 @@ async fn open(backend: Backend) -> (Box<dyn StreamWriteSession>, Shared) {
     let world = VercelWorld::new(Config {
         server_url: format!("http://{address}"),
         ..Config::default()
-    });
+    })
+    .unwrap();
     world.set_oidc_token("t");
     let input = StreamsCreateWriteSessionInput {
         run_id: RunId("wrun_1".into()),

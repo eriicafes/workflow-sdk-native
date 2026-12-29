@@ -12,8 +12,10 @@ use super::queue::{Ack, Delivery, Outgoing, Queue, Route, SendFailure};
 use super::run_id::RunIds;
 use super::storage::RequestConfig;
 use super::{Project, backend, deployments, keys, queue, run_id, step_ids, storage, stream_writer};
+use crate::Error;
 use crate::runtime::now;
 use crate::wire::delivery::Envelope;
+use crate::worlds::urls::configured_public_url;
 use crate::worlds::{BoundExecutor, BoxFuture, World, WorldCapabilities, world_error};
 use bytes::Bytes;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
@@ -126,7 +128,6 @@ impl Config {
             (&mut self.project_id, "VERCEL_PROJECT_ID"),
             (&mut self.deployment_id, "VERCEL_DEPLOYMENT_ID"),
             (&mut self.region, "VERCEL_REGION"),
-            (&mut self.public_url, "WORKFLOW_PUBLIC_URL"),
         ] {
             if field.is_empty() {
                 *field = var(name);
@@ -176,18 +177,10 @@ pub(super) struct Inner {
 
 impl VercelWorld {
     /// Returns a World with `config`. A public URL that is not an absolute
-    /// `http` or `https` URL is ignored with a warning.
-    pub fn new(config: Config) -> Self {
+    /// `http` or `https` URL is refused.
+    pub fn new(config: Config) -> Result<Self, Error> {
         let mut config = config.or_env();
-        if !config.public_url.is_empty() {
-            match crate::worlds::normalize_base_url(&config.public_url) {
-                Ok(url) => config.public_url = url,
-                Err(error) => {
-                    tracing::warn!(%error, "ignoring the Vercel World's public URL");
-                    config.public_url.clear();
-                }
-            }
-        }
+        config.public_url = configured_public_url(Some(&config.public_url))?.unwrap_or_default();
         if run_id::region_id(&config.region).is_none() {
             config.region = run_id::DEFAULT_REGION.to_owned();
         }
@@ -199,7 +192,7 @@ impl VercelWorld {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .expect("the HTTP client builds");
-        VercelWorld {
+        Ok(VercelWorld {
             inner: Arc::new(Inner {
                 oidc_token: RwLock::new(None),
                 config,
@@ -209,7 +202,7 @@ impl VercelWorld {
                 declined: Default::default(),
                 keeps_step_inputs: Default::default(),
             }),
-        }
+        })
     }
 
     /// Handles a delivery Vercel Queues pushed to the flow route: executes
@@ -1077,6 +1070,24 @@ mod tests {
     use super::*;
     use crate::worlds::vercel::webhook;
 
+    #[test]
+    fn an_invalid_public_url_is_refused() {
+        let open = |url: &str| {
+            VercelWorld::new(Config {
+                public_url: url.into(),
+                ..Config::default()
+            })
+        };
+        assert_eq!(
+            open("https://app.example.com/").unwrap().public_url(),
+            "https://app.example.com"
+        );
+        // A Vercel function's main returns the error as this type.
+        let error: Box<dyn std::error::Error + Send + Sync> =
+            open("app.example.com").err().unwrap().into();
+        assert!(error.to_string().contains("app.example.com"));
+    }
+
     #[tokio::test]
     async fn stream_writes_use_the_socket_unless_told_otherwise() {
         let input = crate::worlds::StreamsCreateWriteSessionInput {
@@ -1088,7 +1099,7 @@ mod tests {
             server_url: "http://127.0.0.1:9".into(),
             ..Config::default()
         };
-        let world = VercelWorld::new(config.clone());
+        let world = VercelWorld::new(config.clone()).unwrap();
         world.set_oidc_token("t");
         assert!(world.write_session(input.clone()).is_some());
         world
@@ -1099,7 +1110,8 @@ mod tests {
         let over_http = VercelWorld::new(Config {
             streams_over_http: true,
             ..config
-        });
+        })
+        .unwrap();
         assert!(over_http.write_session(input).is_none());
     }
 
@@ -1109,7 +1121,8 @@ mod tests {
             let world = VercelWorld::new(Config {
                 inside_vercel,
                 ..Config::default()
-            });
+            })
+            .unwrap();
             world.set_oidc_token("first");
             world
         };
@@ -1151,7 +1164,8 @@ mod tests {
             server_url: "http://127.0.0.1:9".into(),
             inside_vercel: true,
             ..Config::default()
-        });
+        })
+        .unwrap();
         let request = |token: &str| {
             http::Request::post("/.well-known/workflow/v1/webhook/t")
                 .header(OIDC_TOKEN_HEADER, token)

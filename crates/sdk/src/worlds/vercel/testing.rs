@@ -56,7 +56,8 @@ impl Api {
                 environment: String::new(),
             }),
             ..Config::default()
-        });
+        })
+        .unwrap();
         Api {
             world,
             replies,

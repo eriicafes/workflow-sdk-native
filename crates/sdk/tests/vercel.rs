@@ -632,7 +632,8 @@ impl Fake {
             inside_vercel: true,
             deployment_key: Some([7; 32]),
             ..Config::default()
-        });
+        })
+        .unwrap();
         let request = http::Request::get("/")
             .header("x-vercel-oidc-token", "oidc-1")
             .body(())

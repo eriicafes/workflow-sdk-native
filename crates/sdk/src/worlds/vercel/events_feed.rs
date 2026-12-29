@@ -489,7 +489,8 @@ mod tests {
         let world = VercelWorld::new(Config {
             server_url: server.to_owned(),
             ..Config::default()
-        });
+        })
+        .unwrap();
         world.set_oidc_token("oidc");
         world
     }

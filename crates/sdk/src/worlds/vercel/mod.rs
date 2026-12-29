@@ -7,7 +7,7 @@
 //! framework, while the rest of the app uses the same World as its client:
 //!
 //! ```ignore
-//! let world = vercel::VercelWorld::new(vercel::Config::default());
+//! let world = vercel::VercelWorld::new(vercel::Config::default())?;
 //! let flow = vercel::flow(world.clone(), workflow::Registry::registered());
 //! // In the flow route's function, with the request as `http::Request<Bytes>`:
 //! let response = flow.handle(request).await;

@@ -32,7 +32,12 @@ fn env_url(name: &str) -> Result<Option<String>, Error> {
 }
 
 /// The base URL a World's configuration names, or the variable `name`.
-#[cfg(any(feature = "local", feature = "postgres", feature = "remote"))]
+#[cfg(any(
+    feature = "local",
+    feature = "postgres",
+    feature = "remote",
+    feature = "vercel"
+))]
 fn configured_url(configured: Option<&str>, name: &str) -> Result<Option<String>, Error> {
     match configured.filter(|url| !url.is_empty()) {
         Some(url) => normalize_base_url(url).map(Some),
@@ -56,7 +61,12 @@ pub(crate) fn public_url(configured: Option<&str>) -> Result<String, Error> {
 }
 
 /// The public URL a World's configuration names, or `WORKFLOW_PUBLIC_URL`.
-#[cfg(any(feature = "local", feature = "postgres", feature = "remote"))]
+#[cfg(any(
+    feature = "local",
+    feature = "postgres",
+    feature = "remote",
+    feature = "vercel"
+))]
 pub(crate) fn configured_public_url(configured: Option<&str>) -> Result<Option<String>, Error> {
     configured_url(configured, PUBLIC_URL_ENV)
 }

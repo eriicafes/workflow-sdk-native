@@ -1058,7 +1058,7 @@ route with the handler
 from any framework, and add its `queue/v2beta` trigger to `vercel.json`:
 
 ```rust
-let world = workflow::worlds::vercel::VercelWorld::new(Default::default());
+let world = workflow::worlds::vercel::VercelWorld::new(Default::default())?;
 let flow = workflow::worlds::vercel::flow(world.clone(), workflow::Registry::registered());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;
