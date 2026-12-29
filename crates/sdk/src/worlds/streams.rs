@@ -124,6 +124,89 @@ pub(crate) fn direct_write_session(
     })
 }
 
+/// A writer's position in a stream: a [`StreamWriteDeduper`] stores only
+/// the chunks past those the writer has stored.
+#[cfg(any(feature = "local", feature = "postgres"))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WriterPosition<'a> {
+    /// The writer's ID.
+    pub(crate) writer_id: &'a str,
+    /// How many chunks the writer wrote before the ones it writes now.
+    pub(crate) chunk_seq: usize,
+}
+
+#[cfg(any(feature = "local", feature = "postgres"))]
+impl WriterPosition<'_> {
+    /// How many of `chunks` the writer stored before, of the `stored` it
+    /// has in all.
+    pub(crate) fn duplicates(&self, stored: i64, chunks: usize) -> usize {
+        usize::try_from(stored)
+            .unwrap_or(0)
+            .saturating_sub(self.chunk_seq)
+            .min(chunks)
+    }
+}
+
+/// Writes chunks from a position of one writer, as
+/// [`StreamWriteDeduper::write_dedupe`] does.
+#[cfg(any(feature = "local", feature = "postgres"))]
+type WriteDedupe =
+    Box<dyn Fn(usize, Vec<Payload>) -> BoxFuture<'static, Result<bool, WorldError>> + Send>;
+
+/// Returns `world`'s direct writer as a [`StreamWriteDeduper`] that writes
+/// with `write_dedupe`.
+#[cfg(any(feature = "local", feature = "postgres"))]
+pub(crate) fn deduping_write_session(
+    world: Arc<dyn World>,
+    input: StreamsCreateWriteSessionInput,
+    write_dedupe: WriteDedupe,
+) -> Box<dyn StreamWriteSession> {
+    Box::new(DedupingWriteSession {
+        direct: direct_write_session(world, input),
+        write_dedupe,
+    })
+}
+
+#[cfg(any(feature = "local", feature = "postgres"))]
+struct DedupingWriteSession {
+    direct: Box<dyn StreamWriteSession>,
+    write_dedupe: WriteDedupe,
+}
+
+#[cfg(any(feature = "local", feature = "postgres"))]
+impl StreamWriteSession for DedupingWriteSession {
+    fn write(&mut self, chunks: Vec<Payload>) -> BoxFuture<'_, Result<(), WorldError>> {
+        self.direct.write(chunks)
+    }
+
+    fn release(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+        self.direct.release()
+    }
+
+    fn dispose(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+        self.direct.dispose()
+    }
+
+    fn close(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+        self.direct.close()
+    }
+
+    fn deduper(&mut self) -> Option<&mut dyn StreamWriteDeduper> {
+        Some(self)
+    }
+}
+
+#[cfg(any(feature = "local", feature = "postgres"))]
+impl StreamWriteDeduper for DedupingWriteSession {
+    fn write_dedupe(
+        &mut self,
+        chunk_seq: usize,
+        chunks: Vec<Payload>,
+    ) -> BoxFuture<'_, Result<bool, WorldError>> {
+        (self.write_dedupe)(chunk_seq, chunks)
+    }
+}
+
 /// A writer through a World's stateless stream calls.
 struct DirectWriteSession {
     world: Arc<dyn World>,

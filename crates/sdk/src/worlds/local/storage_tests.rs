@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use super::{Config, DATABASE_FILE_NAME, Storage};
+use crate::worlds::StreamsCreateWriteSessionInput;
 use serde_json::{Value, json};
+use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 
@@ -384,6 +386,19 @@ fn delete_data_many_deletes_each_finished_runs_data() {
             Some(2),
         ),
     ));
+    let writer = StreamsCreateWriteSessionInput {
+        run_id: RunId(ended.clone()),
+        name: "out".into(),
+        writer_id: "wrtr_1".into(),
+    };
+    let chunks = [b"a".to_vec().into()];
+    let write = |world: &mut Storage| {
+        world
+            .write_dedupe(Timestamp(T0), &writer, 0, &chunks)
+            .unwrap()
+    };
+    assert!(!write(&mut world));
+    assert!(write(&mut world));
     let delete = |world: &mut Storage, at: i64| {
         let call = serde_json::from_value(json!({"method": "runs.deleteDataMany", "input": {
             "runIds": [running, ended, "wrun_a/b"]}}))
@@ -419,6 +434,14 @@ fn delete_data_many_deletes_each_finished_runs_data() {
         )
         .unwrap();
     assert_eq!(saved, 20);
+    let writers: i64 = db
+        .query_row("SELECT count(*) FROM stream_writers", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(writers, 0);
+    assert!(
+        !write(&mut world),
+        "a deleted run's stream drops its writes"
+    );
 
     let again = delete(&mut world, T0 + 40);
     assert_eq!(

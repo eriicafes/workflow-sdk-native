@@ -25,7 +25,9 @@ use workflow_sdk_rs_core::rules::{self, attributes, errors};
 
 use super::records::{self, Store, StoreResult};
 use super::storage::{Storage, fail_error, store_error};
-use super::{analytics, codec, store};
+use super::{analytics, codec, retention, store};
+use crate::worlds::StreamsCreateWriteSessionInput;
+use crate::worlds::streams::WriterPosition;
 
 /// The page size of `runs.list` when the call names none.
 const RUNS_PAGE_LIMIT: u32 = 200;
@@ -198,22 +200,25 @@ impl Storage {
     /// Appends chunks to a stream, and its end when `eof`, as the streamer's
     /// `append` does: indexes continue from the stream's last row, from 1,
     /// nothing is appended after its end, and the first write to a stream of
-    /// a run whose data was deleted ends it instead.
+    /// a run whose data was deleted ends it instead. Of a writer's chunks,
+    /// only those it has not stored are appended. Reports whether it had
+    /// stored them all.
     pub(crate) fn append_stream(
         &mut self,
         now: Timestamp,
         run_id: &str,
         name: &str,
-        chunks: &[Payload],
+        mut chunks: &[Payload],
         eof: bool,
-    ) -> StoreResult<()> {
+        writer: Option<WriterPosition<'_>>,
+    ) -> StoreResult<bool> {
         let tag = self.config.tag.as_deref();
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let last = last_row(&tx, name)?;
         if last.is_some_and(|(_, eof)| eof) {
-            return Ok(());
+            return Ok(false);
         }
         let mut insert = tx.prepare_cached(
             "INSERT INTO stream_chunks (name, idx, run_id, tag, data, eof) VALUES (?, ?, ?, ?, ?, ?)",
@@ -225,6 +230,16 @@ impl Storage {
         if purged {
             insert.execute(params![name, 0, run_id, tag, None::<Vec<u8>>, true])?;
         } else {
+            if let Some(writer) = writer {
+                let stored = retention::stored_by(&tx, name, writer.writer_id)?;
+                let duplicates = writer.duplicates(stored, chunks.len());
+                if duplicates == chunks.len() {
+                    return Ok(true);
+                }
+                let stored = writer.chunk_seq + chunks.len();
+                retention::save_stored(&tx, run_id, name, writer.writer_id, tag, stored as i64)?;
+                chunks = &chunks[duplicates..];
+            }
             let mut idx = last.map_or(0, |(idx, _)| idx);
             for chunk in chunks {
                 idx += 1;
@@ -237,7 +252,34 @@ impl Storage {
         }
         drop(insert);
         tx.commit()?;
-        Ok(())
+        Ok(false)
+    }
+
+    /// Appends the chunks of a writer that it has not stored, and reports
+    /// whether it had stored them all.
+    pub(crate) fn write_dedupe(
+        &mut self,
+        now: Timestamp,
+        input: &StreamsCreateWriteSessionInput,
+        chunk_seq: usize,
+        chunks: &[Payload],
+    ) -> Result<bool, WorldError> {
+        if chunks.is_empty() {
+            return Ok(false);
+        }
+        let writer = WriterPosition {
+            writer_id: &input.writer_id,
+            chunk_seq,
+        };
+        self.append_stream(
+            now,
+            &input.run_id.0,
+            &input.name,
+            chunks,
+            false,
+            Some(writer),
+        )
+        .map_err(store_error)
     }
 
     /// `events.list`: a page of a run's events, with the log's counts as of
@@ -283,7 +325,8 @@ impl Storage {
         if stream_info(&self.db, name)?.1 {
             return Ok(());
         }
-        self.append_stream(now, run_id, name, &[], true)
+        self.append_stream(now, run_id, name, &[], true, None)?;
+        Ok(())
     }
 
     /// `streams.getChunks`: the chunks after the cursor, or from

@@ -79,6 +79,9 @@ pub(super) fn scrub_event_data(event_type: &str, data: &[u8]) -> Option<Option<V
 /// and hooks', and its streams' chunks, each stream left empty and closed.
 /// Its events are scrubbed by the decision's commit.
 pub(super) fn purge_run_sql(sql: &mut Sql, run_id: &str) {
+    sql.push("DELETE FROM workflow.workflow_stream_writers WHERE run_id = ")
+        .text(run_id)
+        .push(";\n");
     sql.push("UPDATE workflow.workflow_runs SET input_cbor = NULL, output_cbor = NULL, error_cbor = NULL WHERE id = ")
         .text(run_id)
         .push(";\nUPDATE workflow.workflow_steps SET input_cbor = NULL, output_cbor = NULL, error_cbor = NULL WHERE run_id = ")
@@ -109,6 +112,7 @@ pub(super) fn delete_run_sql(sql: &mut Sql, run_id: &str) {
         ("workflow_start_hook_admissions", "run_id"),
         ("workflow_lock_calls", "run_id"),
         ("workflow_stream_chunks", "run_id"),
+        ("workflow_stream_writers", "run_id"),
         ("workflow_event_slots", "run_id"),
         ("workflow_runs", "id"),
     ] {

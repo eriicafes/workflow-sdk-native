@@ -61,6 +61,32 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
         )
         .await
         .unwrap();
+    let writers = async || {
+        let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM {}.workflow_stream_writers",
+            crate::worlds::postgres::schema::ident(&world.db.schema)
+        )))
+        .fetch_one(&world.db.pool)
+        .await
+        .unwrap();
+        sqlx::Row::get::<i64, _>(&rows, 0)
+    };
+    let position = crate::worlds::streams::WriterPosition {
+        writer_id: "wrtr_1",
+        chunk_seq: 0,
+    };
+    let duplicate = crate::worlds::postgres::streams::append(
+        &world.db,
+        "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA",
+        "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA-out",
+        &[b"y".to_vec().into()],
+        false,
+        Some(position),
+    )
+    .await
+    .ok();
+    assert_eq!(duplicate, Some(false));
+    assert_eq!(writers().await, 1);
     let run = |id: &'static str| {
         let world = world.clone();
         async move {
@@ -118,6 +144,7 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
         panic!()
     };
     assert!(page.data.is_empty() && page.done);
+    assert_eq!(writers().await, 0);
     let events = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM {}.workflow_events WHERE run_id = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA' AND type = 'run_completed' AND payload_cbor IS NOT NULL",
         crate::worlds::postgres::schema::ident(&world.db.schema)

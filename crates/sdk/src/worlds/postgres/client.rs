@@ -392,7 +392,7 @@ impl Db {
                 Ok(ClientResult::Hooks(page))
             }
             ClientCall::StreamsClose(stream) => {
-                streams::append(self, &stream.run_id.0, &stream.name, &[], true)
+                streams::append(self, &stream.run_id.0, &stream.name, &[], true, None)
                     .await
                     .map_err(fail)?;
                 Ok(ClientResult::Done)

@@ -131,9 +131,11 @@ use self::retention::Retention;
 use self::runner::{Runner, RunnerOptions};
 use self::store::Db;
 use crate::Error;
+use crate::worlds::streams::{WriterPosition, deduping_write_session};
 use crate::worlds::{
     BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, Executor, RunsGetManyInput,
-    RunsWaitForTerminalStatusInput, Runtime, World, WorldCapabilities,
+    RunsWaitForTerminalStatusInput, Runtime, StreamWriteSession, StreamsCreateWriteSessionInput,
+    World, WorldCapabilities,
 };
 
 /// The World's storage: its database, and the listening connection its
@@ -245,7 +247,7 @@ impl Storage {
                 name,
                 chunks,
             }) => {
-                streams::append(&self.db, &run_id.0, &name, &chunks, false)
+                streams::append(&self.db, &run_id.0, &name, &chunks, false, None)
                     .await
                     .map_err(store::Fail::into_world)?;
                 Ok(WorldResult::Done)
@@ -811,6 +813,39 @@ impl PostgresWorld {
         })
     }
 
+    /// `streams.createWriteSession`: a writer whose writes sent again store
+    /// nothing twice.
+    fn write_session(
+        &self,
+        input: StreamsCreateWriteSessionInput,
+    ) -> Option<Box<dyn StreamWriteSession>> {
+        let (world, stream) = (self.clone(), input.clone());
+        let write = move |chunk_seq, chunks: Vec<Payload>| -> BoxFuture<'static, _> {
+            let (world, stream) = (world.clone(), stream.clone());
+            Box::pin(async move {
+                let writer = WriterPosition {
+                    writer_id: &stream.writer_id,
+                    chunk_seq,
+                };
+                streams::append(
+                    &world.inner.storage.db,
+                    &stream.run_id.0,
+                    &stream.name,
+                    &chunks,
+                    false,
+                    Some(writer),
+                )
+                .await
+                .map_err(store::Fail::into_world)
+            })
+        };
+        Some(deduping_write_session(
+            Arc::new(self.clone()),
+            input,
+            Box::new(write),
+        ))
+    }
+
     /// `runs.getMany`: the runs in one query, in the order asked, `None`
     /// for each that doesn't exist.
     fn get_many_runs(
@@ -848,6 +883,7 @@ impl PostgresWorld {
 
 crate::worlds::serve_namespaces!(
     PostgresWorld,
+    write_session = write_session,
     get_many = get_many_runs,
     wait_for_terminal_status = wait_for_run,
     subscribe = subscribe_events

@@ -331,7 +331,7 @@ impl Storage {
                 chunks,
             }) => {
                 if !chunks.is_empty() {
-                    self.append_stream(now, &run_id.0, &name, &chunks, false)
+                    self.append_stream(now, &run_id.0, &name, &chunks, false, None)
                         .map_err(store_error)?;
                 }
                 Ok(WorldResult::Done)

@@ -12,7 +12,10 @@ use workflow_sdk_rs_core::protocol::world::{StreamsWriteMultiInput, WorldErrorCo
 
 use super::Failures;
 use crate::client::ulid;
-use crate::worlds::{RunRef, StreamInfo, StreamRef, StreamsGetChunksInput, World};
+use crate::worlds::{
+    RunRef, StreamInfo, StreamRef, StreamWriteSession, StreamsCreateWriteSessionInput,
+    StreamsGetChunksInput, World,
+};
 
 /// How long a case may take.
 const CASE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -52,6 +55,7 @@ pub async fn world_streams(world: &dyn World) -> Result<(), Failures> {
         "a second close and a late write change nothing" => after_close,
         "a run's streams are listed" => lists,
         "dropping a live read leaves the stream alone" => dropped_read,
+        "a write sent again stores nothing twice" => deduplicated,
     }
     if messages.is_empty() {
         Ok(())
@@ -397,4 +401,84 @@ async fn dropped_read(stream: Stream<'_>) -> Checked {
         .await?;
     expect("another reader's chunks", read, texts(0..2))?;
     expect("the chunks", stream.read(0).await?, texts(0..2))
+}
+
+/// Skipped on a World whose write sessions are no
+/// [`StreamWriteDeduper`](crate::worlds::StreamWriteDeduper).
+async fn deduplicated(stream: Stream<'_>) -> Checked {
+    let other = stream.sibling("other");
+    let (first, second) = (format!("wrtr_{}", ulid()), format!("wrtr_{}", ulid()));
+    if !dedupes(&stream, &first).await? {
+        return Ok(());
+    }
+    let write = async |stream: &Stream<'_>, writer: &str, chunk_seq, chunks: &[&str], duplicate| {
+        let got = write_dedupe(stream, writer, chunk_seq, chunks).await?;
+        expect(&format!("a duplicate of {chunks:?}"), got, duplicate)
+    };
+    write(&stream, &first, 0, &["a", "b"], false).await?;
+    write(&stream, &first, 0, &["a", "b"], true).await?;
+    // Each writer has its own positions, in each stream.
+    write(&stream, &second, 0, &["c"], false).await?;
+    write(&other, &first, 0, &["x"], false).await?;
+    // Only the chunks past those stored are appended.
+    write(&stream, &first, 1, &["b", "d"], false).await?;
+    write(&stream, &first, 0, &["a", "b"], true).await?;
+    write(&stream, &first, 3, &["e"], false).await?;
+    write(&stream, &first, 4, &[], false).await?;
+    // The same write sent many times at once is stored once.
+    let sends = (0..8).map(|_| write_dedupe(&stream, &second, 1, &["f"]));
+    let sent: Vec<bool> = futures_util::future::try_join_all(sends).await?;
+    let stored = sent.iter().filter(|duplicate| !**duplicate).count();
+    expect("the writes that were stored", stored, 1)?;
+    stream.close().await?;
+    other.close().await?;
+    write(&stream, &first, 4, &["late"], false).await?;
+    let want = ["a", "b", "c", "d", "e", "f"].map(str::to_owned).to_vec();
+    expect("the chunks", stream.read(0).await?, want)?;
+    expect(
+        "the other stream's chunks",
+        other.read(0).await?,
+        vec!["x".to_owned()],
+    )
+}
+
+async fn dedupes(stream: &Stream<'_>, writer_id: &str) -> Checked<bool> {
+    let session = open_session(stream, writer_id).await?;
+    Ok(session.is_some_and(|mut session| session.deduper().is_some()))
+}
+
+/// Writes in a session of its own, as a server does for a write sent again.
+async fn write_dedupe(
+    stream: &Stream<'_>,
+    writer_id: &str,
+    chunk_seq: usize,
+    chunks: &[&str],
+) -> Checked<bool> {
+    let mut session = open_session(stream, writer_id).await?.ok_or("no session")?;
+    let chunks = chunks
+        .iter()
+        .map(|chunk| Payload::from(chunk.as_bytes().to_vec()));
+    session
+        .deduper()
+        .ok_or("the session is no deduper")?
+        .write_dedupe(chunk_seq, chunks.collect())
+        .await
+        .map_err(|error| format!("write_dedupe: {}", error.message))
+}
+
+async fn open_session(
+    stream: &Stream<'_>,
+    writer_id: &str,
+) -> Checked<Option<Box<dyn StreamWriteSession>>> {
+    let input = StreamsCreateWriteSessionInput {
+        run_id: stream.stream.run_id.clone(),
+        name: stream.stream.name.clone(),
+        writer_id: writer_id.to_owned(),
+    };
+    stream
+        .world
+        .streams()
+        .create_write_session(input)
+        .await
+        .map_err(|error| format!("create_write_session: {}", error.message))
 }

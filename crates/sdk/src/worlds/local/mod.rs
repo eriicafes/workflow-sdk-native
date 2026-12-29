@@ -60,6 +60,7 @@ use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult, StreamsGe
 use workflow_sdk_rs_core::protocol::entities::{Hook, Run};
 use workflow_sdk_rs_core::protocol::event::Event;
 use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::{
     Features, RunsGetEncryptionKeyInput, RunsGetInput, WorldCall, WorldError, WorldErrorCode,
@@ -70,10 +71,11 @@ pub use self::handler::webhook;
 use self::storage::Storage;
 use crate::Error;
 use crate::queue::{MemoryQueue, QueueConfig};
+use crate::worlds::streams::deduping_write_session;
 use crate::worlds::{
     BoundExecutor, BoxFuture, Clock, EventFeed, EventsSubscribeInput, Executor, QueueInput,
-    RunsWaitForTerminalStatusInput, Runtime, World, WorldCapabilities, default_base_url,
-    normalize_base_url, world_error,
+    RunsWaitForTerminalStatusInput, Runtime, StreamWriteSession, StreamsCreateWriteSessionInput,
+    World, WorldCapabilities, default_base_url, normalize_base_url, world_error,
 };
 
 /// The environment variable that sets the app's base URL when the
@@ -545,6 +547,27 @@ impl LocalWorld {
         }
     }
 
+    /// `streams.createWriteSession`: a writer whose writes sent again store
+    /// nothing twice.
+    fn write_session(
+        &self,
+        input: StreamsCreateWriteSessionInput,
+    ) -> Option<Box<dyn StreamWriteSession>> {
+        let (world, stream) = (self.clone(), input.clone());
+        let write = move |chunk_seq, chunks: Vec<Payload>| -> BoxFuture<'static, _> {
+            let written = world
+                .storage()
+                .write_dedupe(world.now(), &stream, chunk_seq, &chunks);
+            world.signal();
+            Box::pin(std::future::ready(written))
+        };
+        Some(deduping_write_session(
+            Arc::new(self.clone()),
+            input,
+            Box::new(write),
+        ))
+    }
+
     pub(crate) fn hook_by_token(
         &self,
         input: crate::worlds::HooksGetByTokenInput,
@@ -561,6 +584,7 @@ impl LocalWorld {
 
 crate::worlds::serve_namespaces!(
     LocalWorld,
+    write_session = write_session,
     wait_for_terminal_status = wait_run,
     subscribe = subscribe_events
 );

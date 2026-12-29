@@ -16,6 +16,8 @@
 //! - `workflow_lock_ticks` names the lock key and deployment each lock
 //!   tick the World named serves, which world-postgres, running no lock
 //!   ticks, lacks.
+//! - `workflow_stream_writers` counts the chunks each writer of a stream has
+//!   stored, so a write sent again stores nothing twice.
 //! - `workflow_schema_migrations` records which of [`MIGRATIONS`] are
 //!   applied, where world-postgres's Drizzle migrator keeps its own journal.
 //!
@@ -29,7 +31,8 @@ use sqlx::{Executor, PgPool};
 
 /// The migrations, in order, with `workflow.` standing for the World's
 /// schema. The index of a migration plus one is its version.
-pub const MIGRATIONS: &[&str] = &[r#"
+pub const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TYPE workflow.status AS ENUM ('pending', 'running', 'completed', 'failed', 'cancelled');
 CREATE TYPE workflow.step_status AS ENUM ('pending', 'running', 'completed', 'failed', 'cancelled');
 CREATE TYPE workflow.wait_status AS ENUM ('waiting', 'completed');
@@ -214,7 +217,18 @@ CREATE TABLE workflow.workflow_job_lock_holders (
 	worker_id text PRIMARY KEY,
 	renewed_at timestamptz NOT NULL DEFAULT now()
 );
-"#];
+"#,
+    r#"
+CREATE TABLE workflow.workflow_stream_writers (
+	stream_id varchar NOT NULL,
+	writer_id varchar NOT NULL,
+	run_id varchar NOT NULL,
+	stored bigint NOT NULL,
+	PRIMARY KEY (stream_id, writer_id)
+);
+CREATE INDEX workflow_stream_writers_run_id_index ON workflow.workflow_stream_writers (run_id);
+"#,
+];
 
 /// The schema version [`MIGRATIONS`] bring a database to.
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();

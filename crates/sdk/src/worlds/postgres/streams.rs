@@ -7,7 +7,9 @@
 //! append in order, and reads its run's row `FOR SHARE`, so it waits for a
 //! purge of the run's data. Writes to a run whose data was deleted, or that
 //! the retention sweep deleted, are dropped, as world-postgres drops them.
-//! Nothing is appended after a stream's end.
+//! Nothing is appended after a stream's end. What each writer has stored is
+//! kept in `workflow_stream_writers`, so a write sent again stores nothing
+//! twice.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,6 +26,7 @@ use workflow_sdk_rs_protocol::payload::Payload;
 
 use super::retention::STREAM_TOPIC;
 use super::store::{Db, Fail, Session};
+use crate::worlds::streams::WriterPosition;
 
 /// The page size of `streams.getChunks` when the call names none.
 const CHUNKS_PAGE_LIMIT: u32 = 100;
@@ -167,24 +170,30 @@ async fn listen(
     }
 }
 
-/// Appends chunks to a stream, and its end when `eof`.
+/// Appends chunks to a stream, and its end when `eof`. Of a writer's
+/// chunks, only those it has not stored are appended. Reports whether it had
+/// stored them all.
 pub(super) async fn append(
     db: &Db,
     run_id: &str,
     name: &str,
     chunks: &[Payload],
     eof: bool,
-) -> Result<(), Fail> {
+    writer: Option<WriterPosition<'_>>,
+) -> Result<bool, Fail> {
     if chunks.is_empty() && !eof {
-        return Ok(());
+        return Ok(false);
     }
     let mut session = Session::new(&db.pool).await?;
-    let result = append_in(db, &mut session, run_id, name, chunks, eof).await;
+    let result = append_in(db, &mut session, run_id, name, chunks, eof, writer).await;
     match result {
-        Ok(Some(sql)) => session.commit(&sql).await.map_err(Fail::from),
-        Ok(None) => {
+        Ok(Append::Commit(sql)) => {
+            session.commit(&sql).await?;
+            Ok(false)
+        }
+        Ok(append) => {
             session.abort().await;
-            Ok(())
+            Ok(matches!(append, Append::Duplicate))
         }
         Err(fail) => {
             session.abort().await;
@@ -193,14 +202,25 @@ pub(super) async fn append(
     }
 }
 
+/// What an append does once the stream is locked and read.
+enum Append {
+    /// Commits with these statements.
+    Commit(String),
+    /// Writes nothing: the stream takes no more chunks.
+    Dropped,
+    /// Writes nothing: the writer has stored every chunk.
+    Duplicate,
+}
+
 async fn append_in(
     db: &Db,
     session: &mut Session,
     run_id: &str,
     name: &str,
-    chunks: &[Payload],
+    mut chunks: &[Payload],
     eof: bool,
-) -> Result<Option<String>, Fail> {
+    writer: Option<WriterPosition<'_>>,
+) -> Result<Append, Fail> {
     let mut sql = db.sql();
     sql.push("SELECT pg_advisory_xact_lock(hashtextextended(")
         .text(&format!("{}:s:{name}", db.schema))
@@ -212,9 +232,13 @@ async fn append_in(
         .text(run_id)
         .push(" FOR SHARE), false) AS purged, EXISTS (SELECT 1 FROM workflow.workflow_swept_runs WHERE run_id = ")
         .text(run_id)
-        .push(") AS swept");
+        .push(") AS swept, COALESCE((SELECT stored FROM workflow.workflow_stream_writers WHERE stream_id = ")
+        .text(name)
+        .push(" AND writer_id = ")
+        .text(writer.map_or("", |writer| writer.writer_id))
+        .push("), 0) AS stored");
     let rows = session.run(sql.as_str()).await?;
-    let Some(row) = rows.iter().find(|row| row.len() == 4) else {
+    let Some(row) = rows.iter().find(|row| row.len() == 5) else {
         return Err(Fail::Store("the stream's head was not read".into()));
     };
     let head: Option<String> = row.try_get("head")?;
@@ -228,11 +252,28 @@ async fn append_in(
                 "[world-postgres] dropped stream chunks written after the run's data was deleted"
             );
         }
-        return Ok(None);
+        return Ok(Append::Dropped);
+    }
+    let mut sql = db.sql();
+    if let Some(writer) = writer {
+        let duplicates = writer.duplicates(row.try_get("stored")?, chunks.len());
+        if duplicates == chunks.len() {
+            return Ok(Append::Duplicate);
+        }
+        sql.push("INSERT INTO workflow.workflow_stream_writers (stream_id, writer_id, run_id, stored) VALUES (")
+            .text(name)
+            .push(", ")
+            .text(writer.writer_id)
+            .push(", ")
+            .text(run_id)
+            .push(&format!(
+                ", {}) ON CONFLICT (stream_id, writer_id) DO UPDATE SET stored = excluded.stored;\n",
+                writer.chunk_seq + chunks.len()
+            ));
+        chunks = &chunks[duplicates..];
     }
     let count = chunks.len() + usize::from(eof);
     let ids = chunk_ids(head.as_deref(), count);
-    let mut sql = db.sql();
     sql.push(
         "INSERT INTO workflow.workflow_stream_chunks (id, stream_id, run_id, data, eof) VALUES ",
     );
@@ -268,7 +309,7 @@ async fn append_in(
             .to_string(),
         )
         .push(")");
-    Ok(Some(sql.into_string()))
+    Ok(Append::Commit(sql.into_string()))
 }
 
 /// `count` increasing chunk IDs above `head`: fresh ones when the clock is
