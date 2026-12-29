@@ -620,7 +620,7 @@ impl RemoteWorld {
                     response.status()
                 )));
             }
-            Ok(Some(super::feed::event_feed(response)))
+            Ok(Some(super::events_feed::event_feed(response)))
         })
     }
 }

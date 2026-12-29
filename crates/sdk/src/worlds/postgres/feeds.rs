@@ -21,7 +21,7 @@ use workflow_sdk_rs_protocol::event::{Event, EventType};
 use workflow_sdk_rs_protocol::ids::EventId;
 use workflow_sdk_rs_protocol::world::{WorldError, WorldErrorCode};
 
-use super::rules::{Db, Fail};
+use super::store::{Db, Fail};
 use super::streams::{Note, Notifications};
 use crate::worlds::{EventFeed, EventsSubscribeInput, RunsWaitForTerminalStatusInput, world_error};
 

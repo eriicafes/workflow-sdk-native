@@ -21,9 +21,11 @@ use workflow_sdk_rs_protocol::world::{
     EventLogSnapshot, EventsListInput, EventsPage, WorldError, WorldResult,
 };
 
-use super::events;
-use super::store::{self, Store, StoreResult};
-use super::{Storage, analytics, attributes, codec, errors, fail_error, rules, store_error};
+use workflow_sdk_rs_core::rules::{self, attributes, errors};
+
+use super::records::{self, Store, StoreResult};
+use super::storage::{Storage, fail_error, store_error};
+use super::{analytics, codec, store};
 
 /// The page size of `runs.list` when the call names none.
 const RUNS_PAGE_LIMIT: u32 = 200;
@@ -101,7 +103,7 @@ impl Storage {
                 .map_err(store_error)?;
                 let data = rows
                     .iter()
-                    .map(|(doc, _, _)| store::decode_entity(doc))
+                    .map(|(doc, _, _)| records::decode_entity(doc))
                     .collect::<StoreResult<Vec<Step>>>()
                     .map_err(store_error)?;
                 let mut page = page_of(data, has_more);
@@ -115,7 +117,7 @@ impl Storage {
                 check_id("runId", &input.run_id.0)?;
                 check_id("correlationId", &input.correlation_id)?;
                 let pagination = &input.pagination;
-                let (mut data, has_more) = events::page(
+                let (mut data, has_more) = store::page(
                     &self.store(),
                     &input.run_id.0,
                     Some(&input.correlation_id),
@@ -128,7 +130,7 @@ impl Storage {
                 Ok(ClientResult::CorrelatedEvents(Page {
                     cursor: data
                         .last()
-                        .map(|event| events::event_cursor(&event.event_id)),
+                        .map(|event| store::event_cursor(&event.event_id)),
                     data,
                     has_more,
                     page_info: None,
@@ -142,7 +144,7 @@ impl Storage {
                     Some(hook) if is_available(&store, now, &hook).map_err(store_error)? => hook,
                     _ => return Err(errors::hook_not_found()),
                 };
-                let mut hook = events::with_context(&store, hook).map_err(store_error)?;
+                let mut hook = store::with_context(&store, hook).map_err(store_error)?;
                 if input.resolve_data.is_none() {
                     hook.strip_data();
                 }
@@ -255,7 +257,7 @@ impl Storage {
                 .map_or(rules::IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band),
         };
         let pagination = &input.pagination;
-        let (mut data, has_more) = events::page(
+        let (mut data, has_more) = store::page(
             &store,
             &input.run_id.0,
             None,
@@ -268,11 +270,11 @@ impl Storage {
         Ok(EventsPage {
             cursor: data
                 .last()
-                .map(|event| events::event_cursor(&event.event_id)),
+                .map(|event| store::event_cursor(&event.event_id)),
             data,
             has_more,
             snapshot: Some(snapshot),
-            max_events: row.map(|row| events::max_events_for(&row.run, &self.limits)),
+            max_events: row.map(|row| store::max_events_for(&row.run, &self.limits)),
         })
     }
 
@@ -372,7 +374,7 @@ impl Storage {
         .map_err(store_error)?;
         let data = rows
             .into_iter()
-            .map(|row| Ok(store::run_row(row)?.run))
+            .map(|row| Ok(records::run_row(row)?.run))
             .collect::<StoreResult<Vec<Run>>>()
             .map_err(store_error)?;
         let mut page = page_of(data, has_more);
@@ -462,7 +464,7 @@ impl Storage {
     fn checkpoint(&self) {
         let _ = self.db.execute_batch(&format!(
             "PRAGMA busy_timeout = 0; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA busy_timeout = {};",
-            super::BUSY_TIMEOUT_MS
+            super::storage::BUSY_TIMEOUT_MS
         ));
     }
 
@@ -510,7 +512,7 @@ impl Storage {
                 .collect::<Result<_, _>>()?;
             offset += docs.len() as i64;
             for doc in &docs {
-                let hook = store::decode_hook(doc)?;
+                let hook = records::decode_hook(doc)?;
                 if !is_available(&store, now, &hook)? {
                     continue;
                 }
@@ -526,7 +528,7 @@ impl Storage {
         }
         let mut data = data
             .into_iter()
-            .map(|hook| events::with_context(&store, hook))
+            .map(|hook| store::with_context(&store, hook))
             .collect::<StoreResult<Vec<_>>>()?;
         if resolve_data.is_none() {
             data.iter_mut().for_each(Hook::strip_data);
@@ -673,7 +675,7 @@ pub(crate) fn where_clause(clauses: &[String]) -> String {
 
 /// `assertSafeEntityId`, as an error.
 fn check_id(kind: &str, value: &str) -> Result<(), WorldError> {
-    events::check_id(kind, value).map_err(fail_error)
+    store::check_id(kind, value).map_err(fail_error)
 }
 
 fn strip_events(events: &mut [Event], resolve_data: ResolveData) {

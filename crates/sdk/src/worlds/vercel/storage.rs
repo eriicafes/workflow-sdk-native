@@ -1393,4 +1393,5 @@ fn method_name(call: &WorldCall) -> String {
 }
 
 #[cfg(test)]
+#[path = "storage_tests.rs"]
 mod tests;

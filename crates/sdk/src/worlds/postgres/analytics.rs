@@ -23,8 +23,8 @@ use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::WorldError;
 
 use super::codec::Sql;
-use super::rules::{Db, Fail};
 use super::sql;
+use super::store::{Db, Fail};
 
 /// `pagination.limit` when the call gives none.
 const DEFAULT_PAGE_LIMIT: u32 = 40;

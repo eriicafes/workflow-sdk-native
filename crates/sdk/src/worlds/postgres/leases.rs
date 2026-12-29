@@ -538,3 +538,7 @@ impl JobLocks {
         .map(|_| ())
     }
 }
+
+#[cfg(test)]
+#[path = "leases_tests.rs"]
+mod tests;

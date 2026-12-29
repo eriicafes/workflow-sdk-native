@@ -74,19 +74,20 @@ mod client;
 mod codec;
 mod config;
 mod feeds;
+mod handler;
 mod keys;
-#[cfg(test)]
-mod lease_tests;
 mod leases;
 mod queue;
 mod retention;
-mod rules;
 mod runner;
 mod schema;
 mod sql;
+mod store;
 mod streams;
 #[cfg(test)]
-mod tests;
+mod testing;
+#[cfg(test)]
+mod world_vectors_tests;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -114,6 +115,7 @@ pub use self::config::{
     DEFAULT_JOB_PREFIX, DEFAULT_MAX_EVENTS, DEFAULT_RUN_LEASE_LOCK_STALE_SECONDS, DEFAULT_SCHEMA,
     DEFAULT_WORKER_CONCURRENCY, MAX_JOB_PREFIX_LENGTH, UNPINNED_DEPLOYMENT_ID, job_prefix_of,
 };
+pub use self::handler::webhook;
 use self::keys::Keys;
 pub use self::keys::{
     ENCRYPTION_KEYS_ENV, EncryptionKeyEntry, EncryptionKeyFn, KeyFrom, KeyList, RootKey,
@@ -126,8 +128,8 @@ pub use self::queue::{
 };
 use self::queue::{Dedup, Delivery, Jobs, Target};
 use self::retention::Retention;
-use self::rules::Db;
 use self::runner::{Runner, RunnerOptions};
+use self::store::Db;
 use crate::Error;
 use crate::worlds::{
     BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, Executor, RunsGetManyInput,
@@ -245,7 +247,7 @@ impl Storage {
             }) => {
                 streams::append(&self.db, &run_id.0, &name, &chunks, false)
                     .await
-                    .map_err(rules::Fail::into_world)?;
+                    .map_err(store::Fail::into_world)?;
                 Ok(WorldResult::Done)
             }
             other => Err(errors::unimplemented(other.method())),
@@ -849,10 +851,3 @@ crate::worlds::serve_namespaces!(
     wait_for_terminal_status = wait_for_run,
     subscribe = subscribe_events
 );
-
-/// Returns the handler of `world`'s webhooks, which answers on `http`
-/// types. Mount it at [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`;
-/// the hook token in the URL authorizes a request.
-pub fn webhook(world: PostgresWorld) -> crate::handlers::WebhookHandler {
-    crate::handlers::WebhookHandler::new(world)
-}

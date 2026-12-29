@@ -22,7 +22,7 @@ use workflow_sdk_rs_protocol::world::{
 };
 
 use super::codec::Sql;
-use super::rules::{Db, Fail, Session};
+use super::store::{Db, Fail, Session};
 use super::{sql, streams};
 
 /// The page size of `runs.list` when the call names none.

@@ -23,9 +23,10 @@ use workflow_sdk_rs_protocol::time::Timestamp;
 use super::client::{
     direction, entity_cursor, entity_cursor_clause, parse_entity_cursor, where_clause,
 };
-use super::events::{Fail, check_id, event_cursor, parse_event_cursor};
-use super::store::StoreError;
-use super::{codec, errors};
+use super::codec;
+use super::records::StoreError;
+use super::store::{Fail, check_id, event_cursor, parse_event_cursor};
+use workflow_sdk_rs_core::rules::errors;
 
 /// `pagination.limit` when the call gives none.
 const DEFAULT_PAGE_LIMIT: u32 = 40;

@@ -7,7 +7,7 @@
 //! wrote: deleting the data saves on Data Retained, not on Data Written, and
 //! world-local's usage reads the saved sizes of a purged run.
 
-use super::store::{StoreResult, decode_entity, decode_hook, encode_entity, encode_hook};
+use super::records::{StoreResult, decode_entity, decode_hook, encode_entity, encode_hook};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 

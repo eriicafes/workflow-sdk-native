@@ -188,4 +188,5 @@ impl StreamWriteSession for StreamWriter {
 }
 
 #[cfg(test)]
+#[path = "stream_writer_tests.rs"]
 mod tests;

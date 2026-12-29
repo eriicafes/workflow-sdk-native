@@ -201,6 +201,9 @@ consume these, never build the core.
 - Don't list the packages, SDKs or Worlds that use something, in comments, docs
   or changesets. Name the thing they share, such as World Remote.
 - Put a file's main content first and helpers at the bottom.
+- Keep each World's folder in `crates/sdk/src/worlds` flat, and name files that
+  do the same job alike: `store.rs` holds its Store. Tests too long to sit in a
+  file go beside it, as `store_tests.rs`, through `#[path]`.
 - Tests of a module's internals sit in its `#[cfg(test)] mod tests`; tests of
   the public wire format and behavior go in the crate's `tests/`, named after
   what they cover.

@@ -8,9 +8,11 @@ use std::time::Duration;
 use serde_json::json;
 use sqlx::Row;
 
-use super::leases::{Claim, Continuation, JobLocks, LeftJob, LeftKind, LockPolicy, RunLeases};
-use super::queue::{COMPLETED_IDEMPOTENCY_CACHE_LIMIT, Dedup};
-use super::{Config, PostgresWorld};
+use crate::worlds::postgres::leases::{
+    Claim, Continuation, JobLocks, LeftJob, LeftKind, LockPolicy, RunLeases,
+};
+use crate::worlds::postgres::queue::{COMPLETED_IDEMPOTENCY_CACHE_LIMIT, Dedup};
+use crate::worlds::postgres::{Config, PostgresWorld};
 
 const TASK: &str = "workflow_flows";
 

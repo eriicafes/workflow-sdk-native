@@ -860,4 +860,5 @@ fn position(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 type Headers = Vec<(String, String)>;
 
 #[cfg(test)]
+#[path = "queue_tests.rs"]
 mod tests;

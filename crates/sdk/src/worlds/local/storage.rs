@@ -16,17 +16,6 @@
 //! does: listings, attribute writes, data deletion, stream reads and
 //! analytics.
 
-mod analytics;
-mod client;
-pub mod codec;
-mod events;
-mod retention;
-mod schema;
-mod store;
-
-#[cfg(test)]
-mod tests;
-
 use std::path::PathBuf;
 use workflow_sdk_rs_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
@@ -46,12 +35,12 @@ use workflow_sdk_rs_protocol::world::{
 };
 use workflow_sdk_rs_protocol::{SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
 
-pub use schema::{MIGRATIONS, SCHEMA_VERSION};
+use workflow_sdk_rs_core::rules::{self, errors};
 
-use workflow_sdk_rs_core::rules::{self, attributes, errors};
-
-use self::events::{Fail, Limits};
-use self::store::{Store, StoreError, StoreResult};
+use super::records::{Store, StoreError, StoreResult};
+use super::schema::{MIGRATIONS, SCHEMA_VERSION};
+use super::store::{Fail, Limits};
+use super::{codec, records, store};
 use crate::clock::Clock;
 use crate::worlds::{StoreTransaction, WorldCapabilities};
 
@@ -77,7 +66,7 @@ pub const DEFAULT_HOOK_RETENTION_LIMIT_DAYS: f64 = 30.0;
 pub const DEFAULT_SPEC_VERSION: u32 = SPEC_VERSION_LOCKS;
 
 /// How long a write waits for another connection's lock, in milliseconds.
-const BUSY_TIMEOUT_MS: u32 = 30_000;
+pub(super) const BUSY_TIMEOUT_MS: u32 = 30_000;
 
 /// The queue's longest timer: a backstop wake of a wait due later is not
 /// sent.
@@ -233,9 +222,9 @@ impl From<StoreError> for Error {
 
 /// The Local World: one connection to a data directory's database.
 pub struct Storage {
-    db: Connection,
-    config: Config,
-    limits: Limits,
+    pub(super) db: Connection,
+    pub(super) config: Config,
+    pub(super) limits: Limits,
     /// When this World opened: a step started inline before it belongs to a
     /// process that is gone.
     booted_at: Timestamp,
@@ -375,7 +364,7 @@ impl Storage {
         let Some(hook) = store.hook_by_token(token)? else {
             return Ok(None);
         };
-        Ok(Some(events::with_context(&store, hook)?))
+        Ok(Some(store::with_context(&store, hook)?))
     }
 
     /// Prepares the runs a restart left behind, as world-local's `start`
@@ -454,7 +443,11 @@ impl Storage {
     /// Decides a write in a call session on the World's database, a
     /// transaction per write it commits: a write refused after recording
     /// its refusal commits the record.
-    fn decide(&mut self, now: Timestamp, call: RulesCall) -> Result<WorldResult, WorldError> {
+    pub(super) fn decide(
+        &mut self,
+        now: Timestamp,
+        call: RulesCall,
+    ) -> Result<WorldResult, WorldError> {
         crate::worlds::store::call_now(&StorageStore(std::sync::Mutex::new(self)), now, call).0
     }
 
@@ -489,7 +482,7 @@ impl Storage {
                 db: &sqlite,
                 tag: self.config.tag.as_deref(),
             };
-            let commit = events::serve(&store, tx)?;
+            let commit = store::serve(&store, tx)?;
             if commit {
                 sqlite.commit()?;
             }
@@ -517,7 +510,7 @@ impl Storage {
             })?
             .collect::<rusqlite::Result<_>>()?;
         rows.into_iter()
-            .map(|row| Ok(store::run_row(row)?.run))
+            .map(|row| Ok(records::run_row(row)?.run))
             .collect()
     }
 
@@ -569,7 +562,7 @@ impl Storage {
         Ok(())
     }
 
-    fn store(&self) -> Store<'_> {
+    pub(super) fn store(&self) -> Store<'_> {
         Store {
             db: &self.db,
             tag: self.config.tag.as_deref(),
@@ -695,11 +688,11 @@ fn event_result(event: Event) -> EventResult {
     }
 }
 
-fn store_error(error: StoreError) -> WorldError {
+pub(super) fn store_error(error: StoreError) -> WorldError {
     errors::internal(format!("world-local: {error}"))
 }
 
-fn fail_error(fail: Fail) -> WorldError {
+pub(super) fn fail_error(fail: Fail) -> WorldError {
     match fail {
         Fail::Refuse(error) => error,
         Fail::Store(error) => store_error(error),
@@ -729,3 +722,7 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+
+#[cfg(test)]
+#[path = "storage_tests.rs"]
+mod tests;

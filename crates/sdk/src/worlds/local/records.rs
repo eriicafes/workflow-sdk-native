@@ -458,7 +458,7 @@ impl Store<'_> {
     // --------------------------------------------------------------- hooks
 
     /// A hook as stored. Its resume context is the default: callers fill it
-    /// from its run with [`super::resume_context`].
+    /// from its run with [`workflow_sdk_rs_core::rules::resume_context`].
     pub(crate) fn get_hook(&self, hook_id: &str) -> StoreResult<Option<Hook>> {
         self.db
             .prepare_cached("SELECT doc FROM hooks WHERE hook_id = ?")?

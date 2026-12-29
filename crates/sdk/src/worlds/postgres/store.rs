@@ -1341,3 +1341,7 @@ fn insert_event(sql: &mut Sql, event: &Event, data: Option<&[u8]>, digest: Optio
         .opt_time(event.occurred_at.map(|at| at.0))
         .push(");\n");
 }
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

@@ -23,10 +23,11 @@
 mod client;
 mod deployments;
 mod errors;
+mod events_feed;
 mod fetch;
 mod frames;
+mod handler;
 mod keys;
-mod live_feed;
 mod meta;
 mod queue;
 mod run_id;
@@ -43,6 +44,7 @@ use std::time::Duration;
 use workflow_sdk_rs_core::protocol::client::ResolveData;
 use workflow_sdk_rs_core::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
 
+pub use self::handler::{QueueHandler, queue, webhook};
 pub use self::storage::Project;
 
 use self::fetch::{Failure, Request, Response};
@@ -51,9 +53,7 @@ use self::run_id::RunIds;
 use self::storage::Config;
 use crate::runtime::now;
 use crate::wire::delivery::Envelope;
-use crate::worlds::{
-    BoundExecutor, BoxFuture, Executor, Runtime, World, WorldCapabilities, world_error,
-};
+use crate::worlds::{BoundExecutor, BoxFuture, World, WorldCapabilities, world_error};
 use bytes::Bytes;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
 use workflow_sdk_rs_core::protocol::entities::Hook;
@@ -94,47 +94,6 @@ fn read_token_file(file: &str) -> Option<String> {
 
 /// The header Vercel sends a function its OIDC token in.
 const OIDC_TOKEN_HEADER: &str = "x-vercel-oidc-token";
-
-/// Returns the handler of the flow route Vercel Queues pushes `world`'s
-/// messages to, which executes each with `executor`.
-pub fn queue(world: VercelWorld, executor: impl Executor) -> QueueHandler {
-    let runtime = Runtime::new(world.clone());
-    QueueHandler {
-        executor: BoundExecutor::new(executor, runtime),
-        world,
-    }
-}
-
-/// Returns the handler of `world`'s webhooks, which answers on `http`
-/// types. Mount it at [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`;
-/// the hook token in the URL authorizes a request.
-pub fn webhook(world: VercelWorld) -> crate::handlers::WebhookHandler {
-    crate::handlers::WebhookHandler::new(world)
-}
-
-/// The flow route's handler, which [`queue()`] returns. Clones share it.
-#[derive(Clone)]
-pub struct QueueHandler {
-    world: VercelWorld,
-    executor: BoundExecutor,
-}
-
-impl QueueHandler {
-    /// Handles a delivery Vercel Queues pushed: executes its message, then
-    /// acknowledges it, delivers it again or retries it, as the Workflow
-    /// SDK's queue handler does. The answer is the push's response.
-    /// The response names the steps an orchestrator message ran, at most
-    /// ten, in `x-vercel-internal-workflow-step-ids`, as world-vercel's
-    /// handler does. A request with a `__health` query parameter is
-    /// answered as the Workflow SDK's `withHealthCheck` answers, with the
-    /// World's spec version.
-    pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Bytes> {
-        if let Some(response) = crate::health::answer(&request, self.world.spec_version()) {
-            return response;
-        }
-        step_ids::collect(self.world.handle(&self.executor, request)).await
-    }
-}
 
 /// Where a [`VercelWorld`] sends its requests and what it authorizes them
 /// with.

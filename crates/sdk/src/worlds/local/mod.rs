@@ -36,7 +36,17 @@
 //! workflow::set_world(world.clone());
 //! ```
 
+mod analytics;
+mod client;
+mod codec;
+mod handler;
+mod records;
+mod retention;
+mod schema;
 mod storage;
+mod store;
+#[cfg(test)]
+mod world_vectors_tests;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -56,6 +66,7 @@ use workflow_sdk_rs_core::protocol::world::{
     WorldResult,
 };
 
+pub use self::handler::webhook;
 use self::storage::Storage;
 use crate::Error;
 use crate::queue::{MemoryQueue, QueueConfig};
@@ -77,13 +88,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The most events a live feed reads at once.
 const FEED_PAGE: u64 = 100;
-
-/// Returns the handler of `world`'s webhooks, which answers on `http`
-/// types. Mount it at [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`;
-/// the hook token in the URL authorizes a request.
-pub fn webhook(world: LocalWorld) -> crate::handlers::WebhookHandler {
-    crate::handlers::WebhookHandler::new(world)
-}
 
 /// A World stored in a data directory. Clones share it.
 #[derive(Clone)]

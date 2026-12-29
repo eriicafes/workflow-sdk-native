@@ -31,10 +31,10 @@
 //! With the `server` feature too, `handler` is an axum `Router` of the app's
 //! flow route and webhooks.
 
+#[cfg(feature = "remote")]
+mod events_feed;
 #[cfg(feature = "server")]
 mod executor;
-#[cfg(feature = "remote")]
-mod feed;
 #[cfg(feature = "remote")]
 mod handler;
 #[cfg(feature = "server")]
@@ -44,10 +44,10 @@ mod stream_writer;
 #[cfg(feature = "remote")]
 mod world;
 
+#[cfg(all(test, feature = "remote", feature = "server"))]
+pub(crate) use events_feed::FeedRead;
 #[cfg(feature = "server")]
 pub use executor::{FlowUrl, RemoteExecutor};
-#[cfg(all(test, feature = "remote", feature = "server"))]
-pub(crate) use feed::FeedRead;
 #[cfg(all(feature = "remote", feature = "server"))]
 pub use handler::handler;
 #[cfg(feature = "remote")]

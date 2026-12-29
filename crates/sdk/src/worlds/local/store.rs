@@ -13,8 +13,8 @@ use workflow_sdk_rs_protocol::ids::EventId;
 use workflow_sdk_rs_protocol::rules::{RulesRead, RulesRecord, RulesWrite};
 use workflow_sdk_rs_protocol::world::WorldError;
 
+use super::records::{Store, StoreError, StoreResult};
 use super::retention;
-use super::store::{Store, StoreError, StoreResult};
 use crate::worlds::StoreTransaction;
 
 /// The most bytes of stored events an events page holds, unless one event

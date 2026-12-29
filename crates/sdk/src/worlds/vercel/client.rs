@@ -1263,4 +1263,5 @@ fn schema(message: &str) -> WorldError {
 }
 
 #[cfg(test)]
+#[path = "client_tests.rs"]
 mod tests;

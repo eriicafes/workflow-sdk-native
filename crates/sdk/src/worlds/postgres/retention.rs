@@ -17,7 +17,7 @@ use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::LockHandoff;
 
 use super::codec::{self, Sql};
-use super::rules::Db;
+use super::store::Db;
 use crate::wire::cbor_x;
 
 /// The runs one pass of the sweep handles at a time.
@@ -213,3 +213,7 @@ async fn ids(db: &Db, sql: Sql) -> Result<Vec<String>, String> {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "retention_tests.rs"]
+mod tests;

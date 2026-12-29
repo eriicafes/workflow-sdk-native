@@ -8,8 +8,6 @@ use serde_json::{Value, json};
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 
-mod world_vectors;
-
 const T0: i64 = 1_742_984_105_076;
 
 #[test]

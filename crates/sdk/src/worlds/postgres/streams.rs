@@ -23,7 +23,7 @@ use workflow_sdk_rs_protocol::client::{
 use workflow_sdk_rs_protocol::payload::Payload;
 
 use super::retention::STREAM_TOPIC;
-use super::rules::{Db, Fail, Session};
+use super::store::{Db, Fail, Session};
 
 /// The page size of `streams.getChunks` when the call names none.
 const CHUNKS_PAGE_LIMIT: u32 = 100;
@@ -464,3 +464,7 @@ pub(super) async fn list(db: &Db, run_id: &str) -> Result<Vec<String>, Fail> {
         .map(|row| row.try_get::<String, _>(0).map_err(Fail::from))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "streams_tests.rs"]
+mod tests;
