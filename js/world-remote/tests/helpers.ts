@@ -72,11 +72,10 @@ export function text(value: string): Uint8Array {
 	return new TextEncoder().encode(value);
 }
 
-// eventData returns the event data an events.create call sent, decoded from
-// its JSON text.
+// eventData returns the event data an events.create call sent, decoded.
 export function eventData(call: Call | undefined): Record<string, unknown> {
 	const event = call?.input.event as { data: Uint8Array };
-	return JSON.parse(new TextDecoder().decode(event.data)) as Record<string, unknown>;
+	return decode(event.data) as Record<string, unknown>;
 }
 
 function cborResponse(value: unknown): Response {

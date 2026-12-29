@@ -11,7 +11,7 @@
           "event": {
             "eventType": "run_created",
             "data": {
-              "$json": {
+              "$data": {
                 "workflowName": "review"
               }
             }
@@ -56,7 +56,7 @@
             "eventType": "hook_created",
             "correlationId": "hook_a",
             "data": {
-              "$json": {
+              "$data": {
                 "token": "tok_review"
               }
             }
@@ -96,9 +96,11 @@
             "eventType": "hook_received",
             "correlationId": "hook_a",
             "data": {
-              "$json": {
+              "$data": {
                 "token": "tok_review",
-                "payload": "ZGV2bFt0cnVlXQ=="
+                "payload": {
+                  "$bytes": "ZGV2bFt0cnVlXQ=="
+                }
               }
             }
           },

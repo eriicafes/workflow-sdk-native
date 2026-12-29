@@ -333,8 +333,8 @@ are.
 ### World Remote vectors
 
 Values are JSON with markers for what JSON has no form of: `{"$bytes":
-base64}`, `{"$json": value}` for bytes holding JSON text and `{"$time": RFC
-3339}` for a CBOR tag 0 time. A vector is one of:
+base64}`, `{"$data": value}` for bytes holding an event's data in CBOR and `{"$time":
+RFC 3339}` for a time, CBOR tag 0 or, in event data, tag 1. A vector is one of:
 
 - `remoteWire`: a `value` and its `cbor` in hex. A reader decodes the CBOR to
   the value. A writer's encoding of the value decodes to it too, though its

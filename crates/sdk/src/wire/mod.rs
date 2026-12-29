@@ -1,5 +1,5 @@
 //! The RPC's encoding: CBOR values with lower camel case keys, tagged times,
-//! durations in nanoseconds, and event data as JSON text.
+//! durations in nanoseconds, and event data as bytes holding its own CBOR.
 //!
 //! Rust values are serialized with serde to CBOR values, then converted at
 //! the keys the protocol holds times, durations and event data in. Reading
@@ -63,7 +63,7 @@ pub(crate) fn from_wire<T: DeserializeOwned>(value: Value) -> Result<T, String> 
 
 /// Returns a value with the protocol's times, durations and event data
 /// converted to Rust's: times and durations to milliseconds, and event data
-/// from JSON text.
+/// decoded.
 pub(crate) fn incoming(value: Value, key: Option<&str>) -> Value {
     match value {
         Value::Tag(TAG_TIME, inner) => match *inner {
@@ -133,7 +133,7 @@ fn outgoing(value: Value, key: Option<&str>) -> Value {
                         let item = match (text.as_deref(), item) {
                             (Some("data"), Value::Null) if event => return None,
                             (Some("data"), item) if event => {
-                                Value::Bytes(json_text(&to_json(item, None)))
+                                Value::Bytes(encode(&data_out(item, None)))
                             }
                             (Some(key), item) if DATA_KEYS.contains(&key) => item,
                             (key, item) => outgoing(item, key),
@@ -147,53 +147,82 @@ fn outgoing(value: Value, key: Option<&str>) -> Value {
     }
 }
 
-/// Reads an event's JSON data, or `None` for data that is empty.
+/// Reads an event's data from its CBOR, or `None` for data that is empty.
+/// Data that is not CBOR stays bytes, which no event's data reads from.
 fn event_data_in(bytes: &[u8]) -> Option<Value> {
-    let json: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    match json_in(json, None) {
+    if bytes.is_empty() {
+        return None;
+    }
+    let Ok(value) = decode(bytes) else {
+        return Some(Value::Bytes(bytes.to_vec()));
+    };
+    match data_in(value, None) {
         Value::Null => None,
         Value::Map(entries) if entries.is_empty() => None,
         value => Some(value),
     }
 }
 
-/// Converts event data's JSON to a value: times from RFC 3339 text, nulls
-/// dropped. Payloads stay base64 text, which payloads read.
-fn json_in(json: serde_json::Value, key: Option<&str>) -> Value {
-    match json {
-        serde_json::Value::Null => Value::Null,
-        serde_json::Value::Bool(b) => Value::Bool(b),
-        serde_json::Value::Number(n) => match (n.as_i64(), n.as_u64()) {
-            (Some(i), _) => int(i),
-            (_, Some(u)) => Value::Integer(u.into()),
-            _ => Value::Float(n.as_f64().unwrap_or_default()),
-        },
-        serde_json::Value::String(text) if key.is_some_and(is_time_key) => {
+/// Converts event data to Rust's form: times to milliseconds, nulls dropped.
+fn data_in(value: Value, key: Option<&str>) -> Value {
+    match value {
+        Value::Tag(TAG_TIME | TAG_EPOCH, _) => incoming(value, None),
+        Value::Tag(_, inner) => data_in(*inner, key),
+        Value::Text(text) if key.is_some_and(is_time_key) => {
             parse_iso(&text).map_or(Value::Text(text), int)
         }
-        serde_json::Value::String(text) => Value::Text(text),
-        serde_json::Value::Array(items) => {
-            Value::Array(items.into_iter().map(|v| json_in(v, None)).collect())
-        }
-        serde_json::Value::Object(entries) => Value::Map(
+        Value::Array(items) => Value::Array(items.into_iter().map(|v| data_in(v, None)).collect()),
+        Value::Map(entries) => Value::Map(
             entries
                 .into_iter()
                 .filter(|(_, item)| !item.is_null())
                 .map(|(name, item)| {
-                    let item = if DATA_KEYS.contains(&name.as_str()) {
-                        json_in(item, None)
-                    } else {
-                        json_in(item, Some(&name))
+                    let item = match name.as_text() {
+                        Some(key) if DATA_KEYS.contains(&key) => plain(item),
+                        key => data_in(item, key),
                     };
-                    (Value::Text(name), item)
+                    (name, item)
                 })
                 .collect(),
         ),
+        other => other,
     }
 }
 
-/// Converts a value to the JSON event data holds: bytes as base64 text and
-/// times as RFC 3339 text.
+/// Converts event data from Rust's form: times to tag 1 times.
+fn data_out(value: Value, key: Option<&str>) -> Value {
+    match value {
+        Value::Integer(millis) if key.is_some_and(is_time_key) => epoch(i128::from(millis) as i64),
+        Value::Array(items) => Value::Array(items.into_iter().map(|v| data_out(v, None)).collect()),
+        Value::Map(entries) => Value::Map(
+            entries
+                .into_iter()
+                .map(|(name, item)| {
+                    let item = match name.as_text() {
+                        Some(key) if DATA_KEYS.contains(&key) => item,
+                        key => data_out(item, key),
+                    };
+                    (name, item)
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// Returns a time as event data holds it: a tag 1 time of epoch seconds, an
+/// integer on a whole second and a float otherwise.
+fn epoch(millis: i64) -> Value {
+    let seconds = if millis % 1000 == 0 {
+        int(millis / 1000)
+    } else {
+        Value::Float(millis as f64 / 1000.0)
+    };
+    Value::Tag(TAG_EPOCH, Box::new(seconds))
+}
+
+/// Converts a value to JSON: bytes as base64 text and times as RFC 3339
+/// text.
 pub(crate) fn to_json(value: Value, key: Option<&str>) -> serde_json::Value {
     match value {
         Value::Null => serde_json::Value::Null,

@@ -9,7 +9,7 @@ use bytes::Bytes;
 use ciborium::value::Value;
 use serde_json::Value as Json;
 use workflow_sdk_rs_core::protocol::entities::Run;
-use workflow_sdk_rs_core::protocol::event::{Event, EventKind};
+use workflow_sdk_rs_core::protocol::event::{CreateEventRequest, Event, EventKind};
 use workflow_sdk_rs_core::protocol::queue::{QueueHandlerResult, QueueOptions};
 use workflow_sdk_rs_core::protocol::status::Status;
 use workflow_sdk_rs_core::protocol::world::WorldErrorCode;
@@ -48,7 +48,7 @@ fn wire_vectors() {
         );
         count += 1;
     }
-    assert_eq!(count, 9);
+    assert_eq!(count, 10);
 }
 
 #[test]
@@ -84,6 +84,30 @@ fn wire_records_read_as_rust_values() {
     assert_eq!(
         event.created_at.0,
         super::parse_iso("2025-03-26T10:15:05.076Z").unwrap()
+    );
+}
+
+#[test]
+fn event_data_keeps_its_times() {
+    let bytes = hex::decode(vector("wire-event-time.json")["cbor"].as_str().unwrap()).unwrap();
+    let mut decoded = super::decode(&bytes).unwrap();
+    let output = super::take(&mut decoded, "output").unwrap();
+    let event: Event = from_wire(output.clone()).unwrap();
+    let EventKind::WaitCreated(data) = &event.kind else {
+        panic!("read {:?}", event.kind);
+    };
+    let resume_at = super::parse_iso("2025-03-26T10:20:05.076Z").unwrap();
+    assert_eq!(data.resume_at.0, resume_at);
+
+    let data = |event: &Value| {
+        let Some(Value::Bytes(data)) = super::get(event, "data") else {
+            panic!("no data in {event:?}");
+        };
+        super::decode(data).unwrap()
+    };
+    assert_eq!(
+        super::get(&data(&super::to_wire(&event)), "resumeAt"),
+        super::get(&data(&output), "resumeAt")
     );
 }
 
@@ -489,7 +513,7 @@ fn hook_refusals_name_the_token_and_its_holder_in_details() {
 }
 
 /// Reports whether an actual value matches a vector's value: every key of
-/// the expected maps, no others, and the markers for bytes, JSON text and
+/// the expected maps, no others, and the markers for bytes, event data and
 /// times.
 fn same(expected: &Json, actual: &Value) -> bool {
     match expected {
@@ -499,10 +523,10 @@ fn same(expected: &Json, actual: &Value) -> bool {
                 .unwrap();
             actual == &Value::Bytes(bytes)
         }
-        Json::Object(entries) if entries.len() == 1 && entries.contains_key("$json") => {
+        Json::Object(entries) if entries.len() == 1 && entries.contains_key("$data") => {
             match actual {
                 Value::Bytes(bytes) => {
-                    serde_json::from_slice::<Json>(bytes).is_ok_and(|json| json == entries["$json"])
+                    super::decode(bytes).is_ok_and(|data| same(&entries["$data"], &data))
                 }
                 _ => false,
             }
@@ -512,6 +536,15 @@ fn same(expected: &Json, actual: &Value) -> bool {
                 Value::Tag(0, inner) => {
                     inner.as_text().and_then(super::parse_iso)
                         == entries["$time"].as_str().and_then(super::parse_iso)
+                }
+                Value::Tag(1, _) => {
+                    super::incoming(actual.clone(), None)
+                        .as_integer()
+                        .map(i128::from)
+                        == entries["$time"]
+                            .as_str()
+                            .and_then(super::parse_iso)
+                            .map(i128::from)
                 }
                 _ => false,
             }
@@ -554,8 +587,8 @@ fn value(json: &Json) -> Value {
                     .unwrap(),
             )
         }
-        Json::Object(entries) if entries.len() == 1 && entries.contains_key("$json") => {
-            Value::Bytes(serde_json::to_vec(&entries["$json"]).unwrap())
+        Json::Object(entries) if entries.len() == 1 && entries.contains_key("$data") => {
+            Value::Bytes(super::encode(&value(&entries["$data"])))
         }
         Json::Object(entries) if entries.len() == 1 && entries.contains_key("$time") => Value::Tag(
             0,
@@ -661,4 +694,20 @@ fn queue_messages_round_trip() {
     assert_eq!(json, vector("queue-message.json")["message"], "{json}");
     let decoded = super::delivery::decode_message(queue, json).unwrap();
     assert_eq!(decoded, message);
+}
+
+/// Event data that is not a CBOR map is refused rather than read as none.
+#[test]
+fn undecodable_event_data_is_refused() {
+    for data in [&br#"{"output":"aGk="}"#[..], &[0xff, 0x00], &[0x01]] {
+        let event = Value::Map(vec![
+            (
+                Value::Text("eventType".into()),
+                Value::Text("run_completed".into()),
+            ),
+            (Value::Text("data".into()), Value::Bytes(data.to_vec())),
+        ]);
+        let read: Result<CreateEventRequest, String> = from_wire(event);
+        assert!(read.is_err(), "{data:?}: {read:?}");
+    }
 }

@@ -113,10 +113,11 @@ client reports as such. A request with another content type is refused with
 - **Integers** of 2^32 or more are allowed wherever an integer is. A
   JavaScript client decodes them as `bigint` and reads a safe one as a
   `number`.
-- **Event data** is the JSON text of the event's `eventData`, as bytes,
-  with each payload field (`input`, `output`, `result`, `error`,
-  `payload`, `metadata` and a start hook's `metadata`) a base64 string of
-  the payload's bytes.
+- **Event data** is a byte string holding the event's `eventData` in its own
+  CBOR, as the core writes it (`data-model.md`): payloads are byte strings
+  and times are tag 1 times. A server passes on the bytes its World holds. A
+  `run_created` or `step_created` whose input was left out may hold it as an
+  empty byte string, which a client reads as none.
 
 ### Errors
 
@@ -339,7 +340,7 @@ of its `results` is `{runId, outcome, reason?, status?, code?, retryable?}`.
 
 `events.create` with a `run_created` creates its run, as the Workflow SDK's
 `events.create` does: the event's `data` is the run's creation, a
-`RunCreation` without its `runId`, as JSON text. An empty `runId` creates the
+`RunCreation` without its `runId`. An empty `runId` creates the
 run under a new ID, and a `specVersion` of 0 creates it at the World's. A
 `run_started` whose `data` holds the run's creation creates the run when its
 `run_created` never landed.

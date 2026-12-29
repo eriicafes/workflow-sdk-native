@@ -344,8 +344,7 @@ The core sees events, runs, steps and hooks in the protocol's form. A host
 converts them from and to its World's own form, field by field, using the
 schema's marks for bytes and times:
 
-- **Worlds that keep the SDK's JSON** (go-workflow's Worlds and its World
-  RPC) store bytes as standard base64 strings and times as ISO 8601
+- **Worlds that keep the SDK's JSON** store bytes as standard base64 strings and times as ISO 8601
   strings. A host writes a time as JavaScript's `Date.toISOString` does
   (UTC, three fractional digits, `Z`, e.g. `2025-03-26T10:15:05.176Z`), and
   reads any RFC 3339 time, truncated to the millisecond. Numbers, strings

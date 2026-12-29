@@ -4,6 +4,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { decode, encode } from "cbor-x";
 import { describe, expect, test } from "vitest";
+import { encodeEventData } from "../src/events.js";
 import { createWorld } from "../src/index.js";
 import { fromWire, toWire } from "../src/rpc.js";
 import { base64Decode } from "../src/utils.js";
@@ -184,7 +185,7 @@ describe("remoteDeliveryRefused", () => {
 });
 
 // expectMarked checks actual against a vector's value, whose markers stand
-// for bytes, JSON text as bytes and times.
+// for bytes, event data and times.
 function expectMarked(actual: unknown, expected: unknown, options: { untaggedTimes?: boolean } = {}, path = "value"): void {
 	if (Array.isArray(expected)) {
 		expect(Array.isArray(actual), path).toBe(true);
@@ -199,9 +200,9 @@ function expectMarked(actual: unknown, expected: unknown, options: { untaggedTim
 			expect(Array.from(actual as Uint8Array), path).toEqual(Array.from(base64Decode(marked.$bytes as string)));
 			return;
 		}
-		if ("$json" in marked) {
+		if ("$data" in marked) {
 			expect(actual, path).toBeInstanceOf(Uint8Array);
-			expect(JSON.parse(new TextDecoder().decode(actual as Uint8Array)), path).toEqual(marked.$json);
+			expectMarked(decode(actual as Uint8Array), marked.$data, options, path);
 			return;
 		}
 		if ("$time" in marked) {
@@ -226,7 +227,7 @@ function unmark(value: unknown): unknown {
 	if (value && typeof value === "object") {
 		const marked = value as Record<string, unknown>;
 		if ("$bytes" in marked) return base64Decode(marked.$bytes as string);
-		if ("$json" in marked) return new TextEncoder().encode(JSON.stringify(marked.$json));
+		if ("$data" in marked) return encodeEventData(unmark(marked.$data));
 		if ("$time" in marked) return new Date(marked.$time as string);
 		return Object.fromEntries(Object.entries(marked).map(([key, item]) => [key, unmark(item)]));
 	}

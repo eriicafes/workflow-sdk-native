@@ -2,8 +2,8 @@
 // encodings and a script of RPC calls a server answers, as
 // spec/world-remote.md describes them. Values are written as JSON with
 // markers for what JSON has no form of: {"$bytes": base64},
-// {"$json": value} for bytes holding JSON text, {"$time": RFC 3339} for a
-// CBOR tag 0 time.
+// {"$data": value} for bytes holding an event's data in CBOR, and
+// {"$time": RFC 3339} for a time: CBOR tag 0, or tag 1 in event data.
 import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { Encoder, Tag } from 'cbor-x';
 import { VECTORS } from './paths.mjs';
@@ -16,17 +16,18 @@ const vectors = [];
 const vector = (file, body) => vectors.push({ file, body: { ...body, source: body.source ?? SOURCE } });
 
 const bytes = (text) => ({ $bytes: Buffer.from(text, 'utf8').toString('base64') });
-const json = (value) => ({ $json: value });
+const data = (value) => ({ $data: value });
 const time = (iso) => ({ $time: iso });
 
-// toCBOR returns the CBOR value a marked JSON value stands for.
-function toCBOR(value) {
-  if (Array.isArray(value)) return value.map(toCBOR);
+// toCBOR returns the CBOR value a marked JSON value stands for, in event data
+// or outside it.
+function toCBOR(value, inData = false) {
+  if (Array.isArray(value)) return value.map((item) => toCBOR(item, inData));
   if (value && typeof value === 'object') {
     if ('$bytes' in value) return new Uint8Array(Buffer.from(value.$bytes, 'base64'));
-    if ('$json' in value) return new Uint8Array(Buffer.from(JSON.stringify(value.$json), 'utf8'));
-    if ('$time' in value) return new Tag(value.$time, 0);
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toCBOR(item)]));
+    if ('$data' in value) return new Uint8Array(encoder.encode(toCBOR(value.$data, true)));
+    if ('$time' in value) return inData ? new Date(value.$time) : new Tag(value.$time, 0);
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toCBOR(item, inData)]));
   }
   return value;
 }
@@ -74,14 +75,29 @@ const WIRE = [
   },
   {
     file: 'wire-event',
-    name: 'an event whose data is JSON with base64 payloads',
+    name: 'an event whose data is CBOR with a payload',
     value: {
       output: {
         runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX',
         eventId: 'evnt_00000000000000000000000003',
         eventType: 'step_completed',
         correlationId: 'step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE',
-        data: json({ stepName: 'step//./src/order//charge', result: Buffer.from('devl[1]').toString('base64') }),
+        data: data({ stepName: 'step//./src/order//charge', result: bytes('devl[1]') }),
+        createdAt: time('2025-03-26T10:15:05.076Z'),
+        specVersion: 9,
+      },
+    },
+  },
+  {
+    file: 'wire-event-time',
+    name: 'an event whose data holds a time',
+    value: {
+      output: {
+        runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX',
+        eventId: 'evnt_00000000000000000000000004',
+        eventType: 'wait_created',
+        correlationId: 'wait_01JQ8Z5K3MFYCPCM3H3DPQJ2AE',
+        data: data({ resumeAt: time('2025-03-26T10:20:05.076Z') }),
         createdAt: time('2025-03-26T10:15:05.076Z'),
         specVersion: 9,
       },
@@ -307,10 +323,10 @@ const feedEvent = (n, eventType, fields = {}) => ({
   specVersion: 9,
 });
 const eventsFrame = (events) => frame({ type: 'events' }, Buffer.from(encoder.encode(toCBOR(events))));
-const STEP_STARTED = feedEvent(3, 'step_started', { correlationId: FEED_STEP, data: json({ attempt: 1 }) });
+const STEP_STARTED = feedEvent(3, 'step_started', { correlationId: FEED_STEP, data: data({ attempt: 1 }) });
 const STEP_COMPLETED = feedEvent(4, 'step_completed', {
   correlationId: FEED_STEP,
-  data: json({ stepName: 'step//./src/order//charge', result: 'ZGV2bFsxXQ==' }),
+  data: data({ stepName: 'step//./src/order//charge', result: bytes('devl[1]') }),
 });
 const RUN_CANCELLED = feedEvent(5, 'run_cancelled');
 const feedExpect = (...events) => events.map(({ eventId, eventType }) => ({ eventId, eventType }));
@@ -440,7 +456,6 @@ vector('delivery-refused', {
 // {"$var": name} stands for a captured value in later calls.
 
 const RUN_INPUT = bytes('devl[[1]]');
-const RUN_INPUT_BASE64 = RUN_INPUT.$bytes;
 const any = { $any: true };
 
 vector('script-handshake', {
@@ -483,7 +498,7 @@ vector('script-run', {
   kind: 'remoteScript',
   script: [
     {
-      call: { method: 'events.create', input: { runId: '', event: { eventType: 'run_created', data: json({ workflowName: 'order', input: RUN_INPUT_BASE64 }) } } },
+      call: { method: 'events.create', input: { runId: '', event: { eventType: 'run_created', data: data({ workflowName: 'order', input: RUN_INPUT }) } } },
       output: { run: { runId: { $capture: 'run' }, workflowName: 'order', status: 'pending', input: RUN_INPUT, createdAt: any }, event: { eventType: 'run_created' } },
     },
     { call: { method: 'runs.get', input: { runId: { $var: 'run' }, resolveData: 'none' } }, output: { runId: { $var: 'run' }, status: 'pending' } },
@@ -496,11 +511,11 @@ vector('script-run', {
         method: 'events.create',
         input: {
           runId: { $var: 'run' },
-          event: { eventType: 'step_created', correlationId: 'step_a', data: json({ stepName: 'charge', input: 'AQID' }) },
+          event: { eventType: 'step_created', correlationId: 'step_a', data: data({ stepName: 'charge', input: { $bytes: 'AQID' } }) },
           options: {},
         },
       },
-      output: { event: { eventType: 'step_created', correlationId: 'step_a', data: json({ stepName: 'charge', input: 'AQID' }) }, step: { stepId: 'step_a', stepName: 'charge', status: 'pending' } },
+      output: { event: { eventType: 'step_created', correlationId: 'step_a', data: data({ stepName: 'charge', input: { $bytes: 'AQID' } }) }, step: { stepId: 'step_a', stepName: 'charge', status: 'pending' } },
     },
     { call: { method: 'steps.get', input: { runId: { $var: 'run' }, stepId: 'step_a' } }, output: { stepName: 'charge', status: 'pending' } },
     { call: { method: 'streams.writeMulti', input: { runId: { $var: 'run' }, name: 'out', chunks: [bytes('ab'), bytes('c')] } }, output: {} },
@@ -512,7 +527,7 @@ vector('script-run', {
     { call: { method: 'streams.getInfo', input: { runId: { $var: 'run' }, name: 'out' } }, output: { tailIndex: 1, done: true } },
     { call: { method: 'streams.list', input: { runId: { $var: 'run' } } }, output: ['out'] },
     {
-      call: { method: 'events.create', input: { runId: { $var: 'run' }, event: { eventType: 'run_completed', data: json({ output: 'Bw==' }) }, options: {} } },
+      call: { method: 'events.create', input: { runId: { $var: 'run' }, event: { eventType: 'run_completed', data: data({ output: { $bytes: 'Bw==' } }) }, options: {} } },
       output: { run: { status: 'completed' } },
     },
     {
@@ -540,10 +555,10 @@ vector('script-hook', {
   name: 'a hook is created, found by its token and received',
   kind: 'remoteScript',
   script: [
-    { call: { method: 'events.create', input: { runId: '', event: { eventType: 'run_created', data: json({ workflowName: 'review' }) } } }, output: { run: { runId: { $capture: 'run' } } } },
+    { call: { method: 'events.create', input: { runId: '', event: { eventType: 'run_created', data: data({ workflowName: 'review' }) } } }, output: { run: { runId: { $capture: 'run' } } } },
     { call: { method: 'events.create', input: { runId: { $var: 'run' }, event: { eventType: 'run_started' }, options: {} } }, output: { run: { status: 'running' } } },
     {
-      call: { method: 'events.create', input: { runId: { $var: 'run' }, event: { eventType: 'hook_created', correlationId: 'hook_a', data: json({ token: 'tok_review' }) }, options: {} } },
+      call: { method: 'events.create', input: { runId: { $var: 'run' }, event: { eventType: 'hook_created', correlationId: 'hook_a', data: data({ token: 'tok_review' }) }, options: {} } },
       output: { hook: { hookId: 'hook_a', token: 'tok_review' } },
     },
     { call: { method: 'hooks.getByToken', input: { token: 'tok_review' } }, output: { runId: { $var: 'run' }, hookId: 'hook_a' } },
@@ -552,7 +567,7 @@ vector('script-hook', {
         method: 'events.create',
         input: {
           runId: { $var: 'run' },
-          event: { eventType: 'hook_received', correlationId: 'hook_a', data: json({ token: 'tok_review', payload: bytes('devl[true]').$bytes }) },
+          event: { eventType: 'hook_received', correlationId: 'hook_a', data: data({ token: 'tok_review', payload: bytes('devl[true]') }) },
           options: {},
         },
       },

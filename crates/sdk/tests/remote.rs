@@ -613,7 +613,7 @@ async fn webhooks_resume_their_hook_without_the_token() {
                         text("correlationId", "hook_w"),
                         (
                             Value::Text("data".into()),
-                            Value::Bytes(br#"{"token":"tok_web","isWebhook":true}"#.to_vec()),
+                            event_data(r#"{"token":"tok_web","isWebhook":true}"#),
                         ),
                     ]),
                 ),
@@ -680,7 +680,7 @@ async fn refusals_are_named() {
     let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let run = create_run(&base, "w").await;
     let event = |event_type: &str, id: &str, data: &str| {
-        let data = Value::Bytes(data.as_bytes().to_vec());
+        let data = event_data(data);
         let event = Value::Map(vec![
             text("eventType", event_type),
             text("correlationId", id),
@@ -709,7 +709,11 @@ async fn refusals_are_named() {
         sentinel(call("events.get", missing)).await,
         ["event_not_found"]
     );
-    let done = event("step_completed", "step_none", r#"{"result":"MQ=="}"#);
+    let done = event(
+        "step_completed",
+        "step_none",
+        r#"{"result":{"$bytes":"MQ=="}}"#,
+    );
     assert_eq!(sentinel(done).await, ["step_not_found"]);
     rpc(&base, Some(TOKEN), &event("run_cancelled", "", "{}")).await;
     let late = event("step_created", "step_a", r#"{"stepName":"a"}"#);
@@ -764,10 +768,7 @@ async fn an_in_band_batch_takes_a_slot_for_each_event() {
         Value::Map(vec![
             text("eventType", event_type),
             text("correlationId", id),
-            (
-                Value::Text("data".into()),
-                Value::Bytes(data.as_bytes().to_vec()),
-            ),
+            (Value::Text("data".into()), event_data(data)),
         ])
     };
     let batch = |run: &str, expected: i64, events: Vec<Value>| {
@@ -928,6 +929,14 @@ async fn connect(
     RemoteWorld::connect(client, Config::default()).await
 }
 
+/// Returns event data as the RPC carries it, from marked JSON.
+fn event_data(json: &str) -> Value {
+    let mut data = Vec::new();
+    let json = serde_json::from_str(json).unwrap();
+    ciborium::into_writer(&value(&json, &HashMap::new()), &mut data).unwrap();
+    Value::Bytes(data)
+}
+
 /// Creates a run and returns its ID.
 async fn create_run(base: &str, workflow: &str) -> String {
     let answer = rpc(
@@ -943,9 +952,7 @@ async fn create_run(base: &str, workflow: &str) -> String {
                         text("eventType", "run_created"),
                         (
                             Value::Text("data".into()),
-                            Value::Bytes(
-                                format!(r#"{{"workflowName":"{workflow}"}}"#).into_bytes(),
-                            ),
+                            event_data(&format!(r#"{{"workflowName":"{workflow}"}}"#)),
                         ),
                     ]),
                 ),
@@ -1007,9 +1014,9 @@ fn matches(expected: &Json, actual: &Value, vars: &mut HashMap<String, Value>) -
                         .unwrap(),
                 )
         }
-        Json::Object(entries) if entries.contains_key("$json") => match actual {
-            Value::Bytes(bytes) => serde_json::from_slice::<Json>(bytes)
-                .is_ok_and(|json| matches(&entries["$json"], &plain(&json), vars)),
+        Json::Object(entries) if entries.contains_key("$data") => match actual {
+            Value::Bytes(bytes) => ciborium::from_reader::<Value, _>(&bytes[..])
+                .is_ok_and(|data| matches(&entries["$data"], &data, vars)),
             _ => false,
         },
         Json::Object(entries) if entries.contains_key("$time") => {
@@ -1051,8 +1058,10 @@ fn value(json: &Json, vars: &HashMap<String, Value>) -> Value {
                 .decode(entries["$bytes"].as_str().unwrap())
                 .unwrap(),
         ),
-        Json::Object(entries) if entries.contains_key("$json") => {
-            Value::Bytes(serde_json::to_vec(&entries["$json"]).unwrap())
+        Json::Object(entries) if entries.contains_key("$data") => {
+            let mut data = Vec::new();
+            ciborium::into_writer(&value(&entries["$data"], vars), &mut data).unwrap();
+            Value::Bytes(data)
         }
         Json::Object(entries) if entries.contains_key("$time") => Value::Tag(
             0,

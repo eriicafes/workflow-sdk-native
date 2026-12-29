@@ -1,14 +1,16 @@
 import { EventSchema, HOOK_RESUME_DEDUP_VERSION, HookSchema } from "@workflow/world";
+import { decode } from "cbor-x";
 import { expect, test } from "vitest";
+import { encodeEventData } from "../src/events.js";
 import { RemoteWorldError } from "../src/index.js";
 import { eventData, fakeWorld, rpcFailure, text } from "./helpers.js";
 
 test("exposes stored event data as eventData", async () => {
-	const data = text(JSON.stringify({ stepName: "step//example.com/app/flows//writeDraft", input: "ZGV2bA==" }));
+	const data = encodeEventData({ stepName: "step//example.com/app/flows//writeDraft", input: text("devl") });
 	const { world, calls } = await fakeWorld(() => ({
 		data: [
 			{ eventId: "evnt_01", eventType: "step_created", correlationId: "step_01", data },
-			{ eventId: "evnt_02", eventType: "hook_received", correlationId: "hook_01", data: text('{"payload":"AQI="}') },
+			{ eventId: "evnt_02", eventType: "hook_received", correlationId: "hook_01", data: encodeEventData({ payload: new Uint8Array([1, 2]) }) },
 			{ eventId: "evnt_03", eventType: "run_started", correlationId: "", data: null },
 		],
 		hasMore: false,
@@ -26,7 +28,7 @@ test("exposes stored event data as eventData", async () => {
 	expect(events.snapshot).toEqual({ seq: 3, seqInBand: 2 });
 });
 
-test("writes event data as JSON and shapes event results like the Workflow SDK", async () => {
+test("writes event data as CBOR and shapes event results like the Workflow SDK", async () => {
 	const { world, calls } = await fakeWorld(({ method, input }) => {
 		switch (method) {
 			case "events.create":
@@ -54,7 +56,7 @@ test("writes event data as JSON and shapes event results like the Workflow SDK",
 		{ inBand: true, expectedSeqInBand: 4, replayEventObserver: () => {} } as never,
 	);
 	const sent = calls.find((call) => call.method === "events.create")?.input;
-	expect(new TextDecoder().decode((sent?.event as Record<string, unknown>).data as Uint8Array)).toBe('{"stepName":"write","input":"AQI="}');
+	expect(decode((sent?.event as Record<string, unknown>).data as Uint8Array)).toEqual({ stepName: "write", input: new Uint8Array([1, 2]) });
 	expect(sent?.options).toEqual({ inBand: true, expectedSeqInBand: 4 });
 	expect(result).toMatchObject({
 		event: { eventId: "evnt_02", eventData: { stepName: "write", input: new Uint8Array([1, 2]) } },
@@ -131,9 +133,9 @@ test("reports a hook's resume deduplication and event times as Dates, and stores
 				default:
 					return {
 						data: [
-							{ runId: "wrun_01", eventId: "evnt_01", eventType: "run_created", correlationId: "", data: text('{"workflowName":"app.Report","input":"","deploymentId":"","startHook":{"token":"tok","tokenRetentionUntil":"2026-01-02T03:04:05Z"}}'), createdAt: now, specVersion: 9 },
-							{ runId: "wrun_01", eventId: "evnt_02", eventType: "wait_created", correlationId: "wait_01", data: text('{"resumeAt":"2026-01-02T03:04:05.5Z"}'), createdAt: now, specVersion: 9 },
-							{ runId: "wrun_01", eventId: "evnt_03", eventType: "step_retrying", correlationId: "step_01", data: text('{"error":"","retryAfter":"2026-01-02T03:04:05Z"}'), createdAt: now, specVersion: 9 },
+							{ runId: "wrun_01", eventId: "evnt_01", eventType: "run_created", correlationId: "", data: encodeEventData({ workflowName: "app.Report", input: text("devl"), deploymentId: "", startHook: { token: "tok", tokenRetentionUntil: new Date("2026-01-02T03:04:05Z") } }), createdAt: now, specVersion: 9 },
+							{ runId: "wrun_01", eventId: "evnt_02", eventType: "wait_created", correlationId: "wait_01", data: encodeEventData({ resumeAt: new Date("2026-01-02T03:04:05.5Z") }), createdAt: now, specVersion: 9 },
+							{ runId: "wrun_01", eventId: "evnt_03", eventType: "step_retrying", correlationId: "step_01", data: encodeEventData({ error: new Uint8Array(), retryAfter: new Date("2026-01-02T03:04:05Z") }), createdAt: now, specVersion: 9 },
 						],
 						hasMore: false,
 						snapshot: { seq: 3, seqInBand: 3 },
@@ -163,7 +165,7 @@ test("reports a hook's resume deduplication and event times as Dates, and stores
 
 	// A resume names its run's workflow, which is stored as written.
 	await world.events.create("wrun_01", { eventType: "hook_received", correlationId: "hook_01", eventData: { token: "tok", workflowName: "workflow//example.com/app//Report", payload: new Uint8Array([1]) } } as never);
-	expect(JSON.parse(new TextDecoder().decode(stored[0]))).toEqual({ token: "tok", workflowName: "workflow//example.com/app//Report", payload: "AQ==" });
+	expect(decode(stored[0])).toEqual({ token: "tok", workflowName: "workflow//example.com/app//Report", payload: new Uint8Array([1]) });
 
 	await expect(world.resolveLatestDeploymentId?.()).resolves.toBe("dpl_latest");
 	expect(world.isDeploymentUnavailableError(new RemoteWorldError("internal", "gone", 500, "deployment_unavailable"))).toBe(true);
@@ -179,7 +181,7 @@ test("lists events by correlation ID with the method's camel case name", async (
 test("reads the times of lock and rate limit events as Dates", async () => {
 	const time = "2026-01-02T03:04:05.000Z";
 	const names = ["acquireAt", "expiresAt", "retryAt", "heldAt", "leaseExpiresAt"];
-	const data = text(JSON.stringify({ key: "k", ...Object.fromEntries(names.map((name) => [name, time])) }));
+	const data = encodeEventData({ key: "k", ...Object.fromEntries(names.map((name) => [name, new Date(time)])) });
 	const { world } = await fakeWorld(() => ({ runId: "wrun_01", eventId: "evnt_01", eventType: "lock_acquired", correlationId: "lock_01", data }));
 	const event = await world.events.get("wrun_01", "evnt_01");
 	expect((event as { eventData: unknown }).eventData).toEqual({ key: "k", ...Object.fromEntries(names.map((name) => [name, new Date(time)])) });

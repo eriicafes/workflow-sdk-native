@@ -11,9 +11,11 @@
           "event": {
             "eventType": "run_created",
             "data": {
-              "$json": {
+              "$data": {
                 "workflowName": "order",
-                "input": "ZGV2bFtbMV1d"
+                "input": {
+                  "$bytes": "ZGV2bFtbMV1d"
+                }
               }
             }
           }
@@ -89,9 +91,11 @@
             "eventType": "step_created",
             "correlationId": "step_a",
             "data": {
-              "$json": {
+              "$data": {
                 "stepName": "charge",
-                "input": "AQID"
+                "input": {
+                  "$bytes": "AQID"
+                }
               }
             }
           },
@@ -103,9 +107,11 @@
           "eventType": "step_created",
           "correlationId": "step_a",
           "data": {
-            "$json": {
+            "$data": {
               "stepName": "charge",
-              "input": "AQID"
+              "input": {
+                "$bytes": "AQID"
+              }
             }
           }
         },
@@ -225,8 +231,10 @@
           "event": {
             "eventType": "run_completed",
             "data": {
-              "$json": {
-                "output": "Bw=="
+              "$data": {
+                "output": {
+                  "$bytes": "Bw=="
+                }
               }
             }
           },

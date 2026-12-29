@@ -1,7 +1,8 @@
 import type { CreateEventParams, Event, EventResult, PaginatedResponse } from "@workflow/world";
+import { decode, Encoder } from "cbor-x";
 import { toHook, toRun, toStep, toWait } from "./entities.js";
-import { RemoteWorldError, type RPC } from "./rpc.js";
-import { base64Decode, base64Encode, page } from "./utils.js";
+import { fromWire, RemoteWorldError, type RPC, toWire } from "./rpc.js";
+import { page } from "./utils.js";
 
 // RunCreation is what creates a run: the data of a run_created event, and the
 // runInput of the run's first queue message.
@@ -73,92 +74,65 @@ export function toEventResult(result: RPC.EventResult): EventResult {
 	} as EventResult;
 }
 
-// jsonEncoded encodes event data as the JSON the World stores, with bytes as
-// base64 strings.
-export function jsonEncoded(value: unknown): Uint8Array {
-	if (value === undefined) {
-		return new Uint8Array();
+// encodeEventData encodes event data in its own CBOR, as the World stores it:
+// payloads as byte strings and times as tag 1 times.
+export function encodeEventData(value: unknown): Uint8Array {
+	return value === undefined ? new Uint8Array() : new Uint8Array(encoder.encode(dataToWire(value)));
+}
+
+const encoder = new Encoder({ useRecords: false, tagUint8Array: false });
+
+// dataToWire converts event data as toWire does, except that it keeps Dates,
+// which cbor-x writes as tag 1 times, and leaves undefined members out.
+function dataToWire(value: unknown): unknown {
+	if (value instanceof Date) {
+		return value;
 	}
-	// The replacer reads the holder's original value, because a Buffer's
-	// toJSON has already run on item.
-	const text = JSON.stringify(value, function (this: Record<string, unknown>, key, item) {
-		const original = this[key];
-		return original instanceof Uint8Array ? base64Encode(original) : item;
-	});
-	return new TextEncoder().encode(text);
+	if (value === null || typeof value !== "object" || value instanceof Uint8Array) {
+		return toWire(value);
+	}
+	if (Array.isArray(value)) {
+		return value.map(dataToWire);
+	}
+	return Object.fromEntries(
+		Object.entries(value)
+			.filter(([, item]) => item !== undefined)
+			.map(([key, item]) => [key, dataToWire(item)]),
+	);
 }
 
 export function withEventDataPage(events: PaginatedResponse<RPC.Event>): PaginatedResponse<Event> {
 	return { ...events, data: page(events).data.map(withEventData) };
 }
 
-// payloadFields are the eventData fields that hold payloads, in the Workflow
-// SDK's serialized form. The World stores event data as JSON, with
-// payload bytes as base64 strings.
-const payloadFields = ["input", "output", "result", "error", "payload", "metadata"];
-
 // withEventData exposes an event's stored data as the eventData object the
-// Workflow SDK reads: its payloads as bytes and its times as Dates. An event
-// about the run itself has no correlation ID.
+// Workflow SDK reads. An event about the run itself has no correlation ID.
 export function withEventData(event: RPC.Event): Event {
 	const { data, occurredAt, resumeId, correlationId, ...fields } = event;
 	const rest = { ...fields, ...(correlationId ? { correlationId } : {}), ...(occurredAt ? { occurredAt } : {}), ...(resumeId ? { resumeId } : {}) };
-	const eventData = decodeData(data);
-	if (eventData === undefined) {
-		return rest as Event;
-	}
-	if (eventData && typeof eventData === "object" && !Array.isArray(eventData)) {
-		const fields = eventData as Record<string, unknown>;
-		for (const field of payloadFields) {
-			if (typeof fields[field] === "string") {
-				fields[field] = decodePayload(fields[field] as string);
-			}
-		}
-		reviveDates(fields);
-		// A run's start hook is recorded in its creation.
-		const startHook = fields.startHook;
-		if (startHook && typeof startHook === "object") {
-			reviveDates(startHook as Record<string, unknown>);
-		}
-	}
-	return { ...rest, eventData } as Event;
+	const eventData = decodeEventData(data);
+	return (eventData === undefined ? rest : { ...rest, eventData }) as Event;
 }
 
-// decodeData decodes stored event data, the JSON the World writes.
-// Empty or undecodable bytes are undefined.
-function decodeData(data: Uint8Array | null | undefined): unknown {
+// decodeEventData decodes stored event data. Empty or undecodable bytes are
+// undefined, and the empty input of a run or step whose input was left out is
+// dropped.
+function decodeEventData(data: Uint8Array | null | undefined): unknown {
 	if (!data || data.byteLength === 0) {
 		return undefined;
 	}
+	let value: unknown;
 	try {
-		return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data));
+		value = fromWire(decode(data));
 	} catch {
 		return undefined;
 	}
-}
-
-// decodePayload returns a payload's base64 text as bytes, or the text as it
-// is when it is not base64.
-function decodePayload(text: string): Uint8Array | string {
-	try {
-		return base64Decode(text);
-	} catch {
-		return text;
+	const input = (value as { input?: unknown } | null)?.input;
+	if (input instanceof Uint8Array && input.byteLength === 0) {
+		const { input: _, ...rest } = value as Record<string, unknown>;
+		return rest;
 	}
-}
-
-// dateFields are the eventData fields that hold times, which the World
-// stores as RFC 3339 strings.
-const dateFields = ["resumeAt", "retryAfter", "tokenRetentionUntil", "acquireAt", "expiresAt", "retryAt", "heldAt", "leaseExpiresAt"];
-
-// reviveDates replaces the times among fields with Dates.
-function reviveDates(fields: Record<string, unknown>): void {
-	for (const field of dateFields) {
-		const value = fields[field];
-		if (typeof value === "string" && !Number.isNaN(Date.parse(value))) {
-			fields[field] = new Date(value);
-		}
-	}
+	return value;
 }
 
 // The code of the Workflow SDK's WorkflowWorldError for a start hook
