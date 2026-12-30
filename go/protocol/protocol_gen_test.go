@@ -4,437 +4,1303 @@ package protocol
 
 // protocolTypes makes a new value of each struct type, by name.
 var protocolTypes = map[string]func() any{
-	"Action":                       func() any { return new(Action) },
-	"ActionCancelCall":             func() any { return new(ActionCancelCall) },
-	"ActionCommit":                 func() any { return new(ActionCommit) },
-	"ActionDone":                   func() any { return new(ActionDone) },
-	"ActionLoadCheckpoint":         func() any { return new(ActionLoadCheckpoint) },
-	"ActionLog":                    func() any { return new(ActionLog) },
-	"ActionRead":                   func() any { return new(ActionRead) },
-	"ActionReplay":                 func() any { return new(ActionReplay) },
-	"ActionRunStarted":             func() any { return new(ActionRunStarted) },
-	"ActionSandboxReplay":          func() any { return new(ActionSandboxReplay) },
-	"ActionStepAttributes":         func() any { return new(ActionStepAttributes) },
-	"ActionTimer":                  func() any { return new(ActionTimer) },
-	"ActionWatch":                  func() any { return new(ActionWatch) },
-	"ActionWorldCall":              func() any { return new(ActionWorldCall) },
-	"Active":                       func() any { return new(Active) },
-	"AnalyticsAttributeKey":        func() any { return new(AnalyticsAttributeKey) },
-	"AnalyticsAttributeKeyList":    func() any { return new(AnalyticsAttributeKeyList) },
-	"AnalyticsAttributesListInput": func() any { return new(AnalyticsAttributesListInput) },
-	"AnalyticsEvent":               func() any { return new(AnalyticsEvent) },
-	"AnalyticsEventList":           func() any { return new(AnalyticsEventList) },
-	"AnalyticsEventsGetInput":      func() any { return new(AnalyticsEventsGetInput) },
-	"AnalyticsEventsGetManyInput":  func() any { return new(AnalyticsEventsGetManyInput) },
-	"AnalyticsEventsListByCorrelationIDInput":      func() any { return new(AnalyticsEventsListByCorrelationIDInput) },
-	"AnalyticsEventsListInput":                     func() any { return new(AnalyticsEventsListInput) },
-	"AnalyticsHook":                                func() any { return new(AnalyticsHook) },
-	"AnalyticsHookList":                            func() any { return new(AnalyticsHookList) },
-	"AnalyticsHooksGetInput":                       func() any { return new(AnalyticsHooksGetInput) },
-	"AnalyticsHooksListInput":                      func() any { return new(AnalyticsHooksListInput) },
-	"AnalyticsRun":                                 func() any { return new(AnalyticsRun) },
-	"AnalyticsRunList":                             func() any { return new(AnalyticsRunList) },
-	"AnalyticsRunsGetInput":                        func() any { return new(AnalyticsRunsGetInput) },
-	"AnalyticsRunsListInput":                       func() any { return new(AnalyticsRunsListInput) },
-	"AnalyticsStep":                                func() any { return new(AnalyticsStep) },
-	"AnalyticsStepList":                            func() any { return new(AnalyticsStepList) },
-	"AnalyticsStepsGetInput":                       func() any { return new(AnalyticsStepsGetInput) },
-	"AnalyticsStepsListInput":                      func() any { return new(AnalyticsStepsListInput) },
-	"AnalyticsWait":                                func() any { return new(AnalyticsWait) },
-	"AnalyticsWaitList":                            func() any { return new(AnalyticsWaitList) },
-	"AnalyticsWaitsGetInput":                       func() any { return new(AnalyticsWaitsGetInput) },
-	"AnalyticsWaitsListInput":                      func() any { return new(AnalyticsWaitsListInput) },
-	"Answer":                                       func() any { return new(Answer) },
-	"AnswerCheckpointLoaded":                       func() any { return new(AnswerCheckpointLoaded) },
-	"AnswerEvents":                                 func() any { return new(AnswerEvents) },
-	"AnswerFired":                                  func() any { return new(AnswerFired) },
-	"AnswerReplayed":                               func() any { return new(AnswerReplayed) },
-	"AnswerSandboxReplayed":                        func() any { return new(AnswerSandboxReplayed) },
-	"AnswerStepDone":                               func() any { return new(AnswerStepDone) },
-	"AnswerStore":                                  func() any { return new(AnswerStore) },
-	"AnswerWatched":                                func() any { return new(AnswerWatched) },
-	"AnswerWorldResult":                            func() any { return new(AnswerWorldResult) },
-	"AttrSetData":                                  func() any { return new(AttrSetData) },
-	"AttributeChange":                              func() any { return new(AttributeChange) },
-	"AttributeWriter":                              func() any { return new(AttributeWriter) },
-	"CallNext":                                     func() any { return new(CallNext) },
-	"CallNextCommit":                               func() any { return new(CallNextCommit) },
-	"CallNextDone":                                 func() any { return new(CallNextDone) },
-	"CallNextRead":                                 func() any { return new(CallNextRead) },
-	"CallStart":                                    func() any { return new(CallStart) },
-	"Capabilities":                                 func() any { return new(Capabilities) },
-	"CheckpointCapture":                            func() any { return new(CheckpointCapture) },
-	"CheckpointDone":                               func() any { return new(CheckpointDone) },
-	"CheckpointLoad":                               func() any { return new(CheckpointLoad) },
-	"CheckpointLoadLoaded":                         func() any { return new(CheckpointLoadLoaded) },
-	"CheckpointLoadMissing":                        func() any { return new(CheckpointLoadMissing) },
-	"CheckpointLoadUnusable":                       func() any { return new(CheckpointLoadUnusable) },
-	"CheckpointTelemetry":                          func() any { return new(CheckpointTelemetry) },
-	"ClientCall":                                   func() any { return new(ClientCall) },
-	"ClientCallAnalyticsAttributesList":            func() any { return new(ClientCallAnalyticsAttributesList) },
-	"ClientCallAnalyticsEventsGet":                 func() any { return new(ClientCallAnalyticsEventsGet) },
-	"ClientCallAnalyticsEventsGetMany":             func() any { return new(ClientCallAnalyticsEventsGetMany) },
-	"ClientCallAnalyticsEventsList":                func() any { return new(ClientCallAnalyticsEventsList) },
-	"ClientCallAnalyticsEventsListByCorrelationID": func() any { return new(ClientCallAnalyticsEventsListByCorrelationID) },
-	"ClientCallAnalyticsHooksGet":                  func() any { return new(ClientCallAnalyticsHooksGet) },
-	"ClientCallAnalyticsHooksList":                 func() any { return new(ClientCallAnalyticsHooksList) },
-	"ClientCallAnalyticsRunsGet":                   func() any { return new(ClientCallAnalyticsRunsGet) },
-	"ClientCallAnalyticsRunsList":                  func() any { return new(ClientCallAnalyticsRunsList) },
-	"ClientCallAnalyticsStepsGet":                  func() any { return new(ClientCallAnalyticsStepsGet) },
-	"ClientCallAnalyticsStepsList":                 func() any { return new(ClientCallAnalyticsStepsList) },
-	"ClientCallAnalyticsWaitsGet":                  func() any { return new(ClientCallAnalyticsWaitsGet) },
-	"ClientCallAnalyticsWaitsList":                 func() any { return new(ClientCallAnalyticsWaitsList) },
-	"ClientCallEventsListByCorrelationID":          func() any { return new(ClientCallEventsListByCorrelationID) },
-	"ClientCallHooksGet":                           func() any { return new(ClientCallHooksGet) },
-	"ClientCallHooksList":                          func() any { return new(ClientCallHooksList) },
-	"ClientCallRunsDeleteDataMany":                 func() any { return new(ClientCallRunsDeleteDataMany) },
-	"ClientCallRunsList":                           func() any { return new(ClientCallRunsList) },
-	"ClientCallRunsSetAttributes":                  func() any { return new(ClientCallRunsSetAttributes) },
-	"ClientCallStepsGet":                           func() any { return new(ClientCallStepsGet) },
-	"ClientCallStepsList":                          func() any { return new(ClientCallStepsList) },
-	"ClientCallStreamsClose":                       func() any { return new(ClientCallStreamsClose) },
-	"ClientCallStreamsGetChunks":                   func() any { return new(ClientCallStreamsGetChunks) },
-	"ClientCallStreamsGetInfo":                     func() any { return new(ClientCallStreamsGetInfo) },
-	"ClientCallStreamsList":                        func() any { return new(ClientCallStreamsList) },
-	"ClientResult":                                 func() any { return new(ClientResult) },
-	"Command":                                      func() any { return new(Command) },
-	"CommandAbort":                                 func() any { return new(CommandAbort) },
-	"CommandAwaitChildRun":                         func() any { return new(CommandAwaitChildRun) },
-	"CommandAwaitHookCreation":                     func() any { return new(CommandAwaitHookCreation) },
-	"CommandCreateAbortController":                 func() any { return new(CommandCreateAbortController) },
-	"CommandCreateHook":                            func() any { return new(CommandCreateHook) },
-	"CommandDisposeHook":                           func() any { return new(CommandDisposeHook) },
-	"CommandLock":                                  func() any { return new(CommandLock) },
-	"CommandRandom":                                func() any { return new(CommandRandom) },
-	"CommandRandomBytes":                           func() any { return new(CommandRandomBytes) },
-	"CommandRateLimit":                             func() any { return new(CommandRateLimit) },
-	"CommandReleaseLock":                           func() any { return new(CommandReleaseLock) },
-	"CommandReply":                                 func() any { return new(CommandReply) },
-	"CommandReplyAbortControllerCreated":           func() any { return new(CommandReplyAbortControllerCreated) },
-	"CommandReplyAbortRecord":                      func() any { return new(CommandReplyAbortRecord) },
-	"CommandReplyAttributesScheduled":              func() any { return new(CommandReplyAttributesScheduled) },
-	"CommandReplyBytes":                            func() any { return new(CommandReplyBytes) },
-	"CommandReplyCall":                             func() any { return new(CommandReplyCall) },
-	"CommandReplyChildRunAwaited":                  func() any { return new(CommandReplyChildRunAwaited) },
-	"CommandReplyDiverged":                         func() any { return new(CommandReplyDiverged) },
-	"CommandReplyHookCreated":                      func() any { return new(CommandReplyHookCreated) },
-	"CommandReplyLockScheduled":                    func() any { return new(CommandReplyLockScheduled) },
-	"CommandReplyOk":                               func() any { return new(CommandReplyOk) },
-	"CommandReplyRandom":                           func() any { return new(CommandReplyRandom) },
-	"CommandReplyRateScheduled":                    func() any { return new(CommandReplyRateScheduled) },
-	"CommandReplyRejected":                         func() any { return new(CommandReplyRejected) },
-	"CommandReplyStepScheduled":                    func() any { return new(CommandReplyStepScheduled) },
-	"CommandReplyULID":                             func() any { return new(CommandReplyULID) },
-	"CommandReplyUUID":                             func() any { return new(CommandReplyUUID) },
-	"CommandReplyWaitScheduled":                    func() any { return new(CommandReplyWaitScheduled) },
-	"CommandSetAttributes":                         func() any { return new(CommandSetAttributes) },
-	"CommandSleep":                                 func() any { return new(CommandSleep) },
-	"CommandStep":                                  func() any { return new(CommandStep) },
-	"CommandULID":                                  func() any { return new(CommandULID) },
-	"CommandUUID":                                  func() any { return new(CommandUUID) },
-	"ConsumedPosition":                             func() any { return new(ConsumedPosition) },
-	"CreateEventRequest":                           func() any { return new(CreateEventRequest) },
-	"DeleteDataSummary":                            func() any { return new(DeleteDataSummary) },
-	"DeleteRunDataResult":                          func() any { return new(DeleteRunDataResult) },
-	"DeleteRunsDataResult":                         func() any { return new(DeleteRunsDataResult) },
-	"DeliveryOutcome":                              func() any { return new(DeliveryOutcome) },
-	"DeliveryOutcomeAck":                           func() any { return new(DeliveryOutcomeAck) },
-	"DeliveryOutcomeRedeliver":                     func() any { return new(DeliveryOutcomeRedeliver) },
-	"DeliveryOutcomeRetry":                         func() any { return new(DeliveryOutcomeRetry) },
-	"DeliveryStart":                                func() any { return new(DeliveryStart) },
-	"Event":                                        func() any { return new(Event) },
-	"EventBatchResult":                             func() any { return new(EventBatchResult) },
-	"EventList":                                    func() any { return new(EventList) },
-	"EventListResponse":                            func() any { return new(EventListResponse) },
-	"EventLogSnapshot":                             func() any { return new(EventLogSnapshot) },
-	"EventResult":                                  func() any { return new(EventResult) },
-	"EventsCreateBatchInput":                       func() any { return new(EventsCreateBatchInput) },
-	"EventsCreateInput":                            func() any { return new(EventsCreateInput) },
-	"EventsCreateOptions":                          func() any { return new(EventsCreateOptions) },
-	"EventsGetInput":                               func() any { return new(EventsGetInput) },
-	"EventsListByCorrelationIDInput":               func() any { return new(EventsListByCorrelationIDInput) },
-	"EventsListInput":                              func() any { return new(EventsListInput) },
-	"Features":                                     func() any { return new(Features) },
-	"Feed":                                         func() any { return new(Feed) },
-	"HealthCheckPayload":                           func() any { return new(HealthCheckPayload) },
-	"HealthCheckResult":                            func() any { return new(HealthCheckResult) },
-	"Hook":                                         func() any { return new(Hook) },
-	"HookConflictData":                             func() any { return new(HookConflictData) },
-	"HookCreatedData":                              func() any { return new(HookCreatedData) },
-	"HookDisposal":                                 func() any { return new(HookDisposal) },
-	"HookDisposedData":                             func() any { return new(HookDisposedData) },
-	"HookForceClaim":                               func() any { return new(HookForceClaim) },
-	"HookList":                                     func() any { return new(HookList) },
-	"HookReceivedData":                             func() any { return new(HookReceivedData) },
-	"HookResume":                                   func() any { return new(HookResume) },
-	"HookResumeCapabilities":                       func() any { return new(HookResumeCapabilities) },
-	"HookResumeContext":                            func() any { return new(HookResumeContext) },
-	"HookResumeInput":                              func() any { return new(HookResumeInput) },
-	"HookResumeTiming":                             func() any { return new(HookResumeTiming) },
-	"HooksGetByTokenInput":                         func() any { return new(HooksGetByTokenInput) },
-	"HooksGetInput":                                func() any { return new(HooksGetInput) },
-	"HooksListInput":                               func() any { return new(HooksListInput) },
-	"Host":                                         func() any { return new(Host) },
-	"HttpHeader":                                   func() any { return new(HttpHeader) },
-	"HttpResponse":                                 func() any { return new(HttpResponse) },
-	"InvocationResends":                            func() any { return new(InvocationResends) },
-	"Job":                                          func() any { return new(Job) },
-	"JobAborted":                                   func() any { return new(JobAborted) },
-	"JobAttributesSet":                             func() any { return new(JobAttributesSet) },
-	"JobChildRunCompleted":                         func() any { return new(JobChildRunCompleted) },
-	"JobChildRunFailed":                            func() any { return new(JobChildRunFailed) },
-	"JobHookClaimed":                               func() any { return new(JobHookClaimed) },
-	"JobHookConflict":                              func() any { return new(JobHookConflict) },
-	"JobHookCreated":                               func() any { return new(JobHookCreated) },
-	"JobHookReceived":                              func() any { return new(JobHookReceived) },
-	"JobLockAcquired":                              func() any { return new(JobLockAcquired) },
-	"JobLockFailed":                                func() any { return new(JobLockFailed) },
-	"JobLockReleased":                              func() any { return new(JobLockReleased) },
-	"JobRateAcquired":                              func() any { return new(JobRateAcquired) },
-	"JobRateFailed":                                func() any { return new(JobRateFailed) },
-	"JobStartWorkflow":                             func() any { return new(JobStartWorkflow) },
-	"JobStepCompleted":                             func() any { return new(JobStepCompleted) },
-	"JobStepFailed":                                func() any { return new(JobStepFailed) },
-	"JobWaitCompleted":                             func() any { return new(JobWaitCompleted) },
-	"Limits":                                       func() any { return new(Limits) },
-	"LingerTimes":                                  func() any { return new(LingerTimes) },
-	"LockAcquiredData":                             func() any { return new(LockAcquiredData) },
-	"LockCallClosed":                               func() any { return new(LockCallClosed) },
-	"LockCallRecord":                               func() any { return new(LockCallRecord) },
-	"LockCreatedData":                              func() any { return new(LockCreatedData) },
-	"LockEntry":                                    func() any { return new(LockEntry) },
-	"LockFailedData":                               func() any { return new(LockFailedData) },
-	"LockHandoff":                                  func() any { return new(LockHandoff) },
-	"LockKeyState":                                 func() any { return new(LockKeyState) },
-	"LockReleasedData":                             func() any { return new(LockReleasedData) },
-	"LockTickPayload":                              func() any { return new(LockTickPayload) },
-	"LockTickRecord":                               func() any { return new(LockTickRecord) },
-	"LockTickRef":                                  func() any { return new(LockTickRef) },
-	"LockTickResult":                               func() any { return new(LockTickResult) },
-	"LockWake":                                     func() any { return new(LockWake) },
-	"LocksTickInput":                               func() any { return new(LocksTickInput) },
-	"LogRecord":                                    func() any { return new(LogRecord) },
-	"OpenHook":                                     func() any { return new(OpenHook) },
-	"Optimizations":                                func() any { return new(Optimizations) },
-	"PageInfo":                                     func() any { return new(PageInfo) },
-	"PaginationOptions":                            func() any { return new(PaginationOptions) },
-	"ParkedCheckpoint":                             func() any { return new(ParkedCheckpoint) },
-	"PayloadReader":                                func() any { return new(PayloadReader) },
-	"Protection":                                   func() any { return new(Protection) },
-	"ProtectionNone":                               func() any { return new(ProtectionNone) },
-	"ProtectionRun":                                func() any { return new(ProtectionRun) },
-	"ProtectionSealed":                             func() any { return new(ProtectionSealed) },
-	"PureCall":                                     func() any { return new(PureCall) },
-	"PureCallDeriveRunKey":                         func() any { return new(PureCallDeriveRunKey) },
-	"PureCallHealthCheck":                          func() any { return new(PureCallHealthCheck) },
-	"PureCallOpen":                                 func() any { return new(PureCallOpen) },
-	"PureCallParseHealthCheckResponse":             func() any { return new(PureCallParseHealthCheckResponse) },
-	"PureCallPublicKey":                            func() any { return new(PureCallPublicKey) },
-	"PureCallReadFrames":                           func() any { return new(PureCallReadFrames) },
-	"PureCallRoute":                                func() any { return new(PureCallRoute) },
-	"PureCallStreamName":                           func() any { return new(PureCallStreamName) },
-	"PureCallWithHealthCheck":                      func() any { return new(PureCallWithHealthCheck) },
-	"PureCallWrap":                                 func() any { return new(PureCallWrap) },
-	"PureCallWriteFrame":                           func() any { return new(PureCallWriteFrame) },
-	"PureReply":                                    func() any { return new(PureReply) },
-	"PureReplyBytes":                               func() any { return new(PureReplyBytes) },
-	"PureReplyFrames":                              func() any { return new(PureReplyFrames) },
-	"PureReplyHealthCheckResult":                   func() any { return new(PureReplyHealthCheckResult) },
-	"PureReplyName":                                func() any { return new(PureReplyName) },
-	"PureReplyProbe":                               func() any { return new(PureReplyProbe) },
-	"PureReplyResponse":                            func() any { return new(PureReplyResponse) },
-	"PureReplyRoute":                               func() any { return new(PureReplyRoute) },
-	"PureReplyValue":                               func() any { return new(PureReplyValue) },
-	"PushedEvent":                                  func() any { return new(PushedEvent) },
-	"QueueBatchInput":                              func() any { return new(QueueBatchInput) },
-	"QueueBatchItem":                               func() any { return new(QueueBatchItem) },
-	"QueueInput":                                   func() any { return new(QueueInput) },
-	"QueueMeta":                                    func() any { return new(QueueMeta) },
-	"QueueOptions":                                 func() any { return new(QueueOptions) },
-	"QueueResult":                                  func() any { return new(QueueResult) },
-	"QuickJsSettings":                              func() any { return new(QuickJsSettings) },
-	"RateAcquiredData":                             func() any { return new(RateAcquiredData) },
-	"RateCreatedData":                              func() any { return new(RateCreatedData) },
-	"RateFailedData":                               func() any { return new(RateFailedData) },
-	"RateKeyState":                                 func() any { return new(RateKeyState) },
-	"RegisteredStep":                               func() any { return new(RegisteredStep) },
-	"Registry":                                     func() any { return new(Registry) },
-	"RepeatedSteps":                                func() any { return new(RepeatedSteps) },
-	"ReplayDivergence":                             func() any { return new(ReplayDivergence) },
-	"ReplayResult":                                 func() any { return new(ReplayResult) },
-	"ReplayResultCompleted":                        func() any { return new(ReplayResultCompleted) },
-	"ReplayResultFailed":                           func() any { return new(ReplayResultFailed) },
-	"ReplayResultStopped":                          func() any { return new(ReplayResultStopped) },
-	"ReplayResultSuspended":                        func() any { return new(ReplayResultSuspended) },
-	"ResultEventResultOrWorldError":                func() any { return new(ResultEventResultOrWorldError) },
-	"ResultQueueResultOrWorldError":                func() any { return new(ResultQueueResultOrWorldError) },
-	"ResultWorldResultOrWorldError":                func() any { return new(ResultWorldResultOrWorldError) },
-	"RulesCall":                                    func() any { return new(RulesCall) },
-	"RulesCallEventsCreate":                        func() any { return new(RulesCallEventsCreate) },
-	"RulesCallEventsCreateBatch":                   func() any { return new(RulesCallEventsCreateBatch) },
-	"RulesCallLocksTick":                           func() any { return new(RulesCallLocksTick) },
-	"RulesCallRunsDeleteData":                      func() any { return new(RulesCallRunsDeleteData) },
-	"RulesCallRunsExpire":                          func() any { return new(RulesCallRunsExpire) },
-	"RulesCallRunsReclaim":                         func() any { return new(RulesCallRunsReclaim) },
-	"RulesLimits":                                  func() any { return new(RulesLimits) },
-	"RulesRead":                                    func() any { return new(RulesRead) },
-	"RulesReadCorrelationAfter":                    func() any { return new(RulesReadCorrelationAfter) },
-	"RulesReadDisposal":                            func() any { return new(RulesReadDisposal) },
-	"RulesReadEventAt":                             func() any { return new(RulesReadEventAt) },
-	"RulesReadEvents":                              func() any { return new(RulesReadEvents) },
-	"RulesReadFindEvent":                           func() any { return new(RulesReadFindEvent) },
-	"RulesReadHook":                                func() any { return new(RulesReadHook) },
-	"RulesReadHookPayloads":                        func() any { return new(RulesReadHookPayloads) },
-	"RulesReadLastSlot":                            func() any { return new(RulesReadLastSlot) },
-	"RulesReadLockCall":                            func() any { return new(RulesReadLockCall) },
-	"RulesReadLockKey":                             func() any { return new(RulesReadLockKey) },
-	"RulesReadLockTick":                            func() any { return new(RulesReadLockTick) },
-	"RulesReadRateKey":                             func() any { return new(RulesReadRateKey) },
-	"RulesReadResume":                              func() any { return new(RulesReadResume) },
-	"RulesReadRun":                                 func() any { return new(RulesReadRun) },
-	"RulesReadRunAnyTag":                           func() any { return new(RulesReadRunAnyTag) },
-	"RulesReadRunHooks":                            func() any { return new(RulesReadRunHooks) },
-	"RulesReadRunLockCalls":                        func() any { return new(RulesReadRunLockCalls) },
-	"RulesReadRunPayloads":                         func() any { return new(RulesReadRunPayloads) },
-	"RulesReadStartHookRejection":                  func() any { return new(RulesReadStartHookRejection) },
-	"RulesReadStep":                                func() any { return new(RulesReadStep) },
-	"RulesReadStepPayloads":                        func() any { return new(RulesReadStepPayloads) },
-	"RulesReadToken":                               func() any { return new(RulesReadToken) },
-	"RulesReadWait":                                func() any { return new(RulesReadWait) },
-	"RulesRecord":                                  func() any { return new(RulesRecord) },
-	"RulesRecordDisposal":                          func() any { return new(RulesRecordDisposal) },
-	"RulesRecordEvent":                             func() any { return new(RulesRecordEvent) },
-	"RulesRecordEvents":                            func() any { return new(RulesRecordEvents) },
-	"RulesRecordHook":                              func() any { return new(RulesRecordHook) },
-	"RulesRecordHooks":                             func() any { return new(RulesRecordHooks) },
-	"RulesRecordLockCall":                          func() any { return new(RulesRecordLockCall) },
-	"RulesRecordLockCalls":                         func() any { return new(RulesRecordLockCalls) },
-	"RulesRecordLockKey":                           func() any { return new(RulesRecordLockKey) },
-	"RulesRecordLockTick":                          func() any { return new(RulesRecordLockTick) },
-	"RulesRecordNone":                              func() any { return new(RulesRecordNone) },
-	"RulesRecordRateKey":                           func() any { return new(RulesRecordRateKey) },
-	"RulesRecordResume":                            func() any { return new(RulesRecordResume) },
-	"RulesRecordRun":                               func() any { return new(RulesRecordRun) },
-	"RulesRecordSlot":                              func() any { return new(RulesRecordSlot) },
-	"RulesRecordStartHookRejection":                func() any { return new(RulesRecordStartHookRejection) },
-	"RulesRecordStep":                              func() any { return new(RulesRecordStep) },
-	"RulesRecordSwept":                             func() any { return new(RulesRecordSwept) },
-	"RulesRecordToken":                             func() any { return new(RulesRecordToken) },
-	"RulesRecordWait":                              func() any { return new(RulesRecordWait) },
-	"RulesWrite":                                   func() any { return new(RulesWrite) },
-	"RulesWriteDeleteHook":                         func() any { return new(RulesWriteDeleteHook) },
-	"RulesWriteDeleteRun":                          func() any { return new(RulesWriteDeleteRun) },
-	"RulesWriteDeleteRunWaits":                     func() any { return new(RulesWriteDeleteRunWaits) },
-	"RulesWriteDeleteToken":                        func() any { return new(RulesWriteDeleteToken) },
-	"RulesWritePurgeRun":                           func() any { return new(RulesWritePurgeRun) },
-	"RulesWritePurgeStepWrite":                     func() any { return new(RulesWritePurgeStepWrite) },
-	"RulesWritePutDisposal":                        func() any { return new(RulesWritePutDisposal) },
-	"RulesWritePutHook":                            func() any { return new(RulesWritePutHook) },
-	"RulesWritePutLockCall":                        func() any { return new(RulesWritePutLockCall) },
-	"RulesWritePutLockKey":                         func() any { return new(RulesWritePutLockKey) },
-	"RulesWritePutLockTick":                        func() any { return new(RulesWritePutLockTick) },
-	"RulesWritePutRateKey":                         func() any { return new(RulesWritePutRateKey) },
-	"RulesWritePutResume":                          func() any { return new(RulesWritePutResume) },
-	"RulesWritePutRun":                             func() any { return new(RulesWritePutRun) },
-	"RulesWritePutStartHookRejection":              func() any { return new(RulesWritePutStartHookRejection) },
-	"RulesWritePutStep":                            func() any { return new(RulesWritePutStep) },
-	"RulesWritePutToken":                           func() any { return new(RulesWritePutToken) },
-	"RulesWritePutWait":                            func() any { return new(RulesWritePutWait) },
-	"Run":                                          func() any { return new(Run) },
-	"RunCancelledData":                             func() any { return new(RunCancelledData) },
-	"RunCompletedData":                             func() any { return new(RunCompletedData) },
-	"RunCreatedData":                               func() any { return new(RunCreatedData) },
-	"RunDispatchContext":                           func() any { return new(RunDispatchContext) },
-	"RunEnded":                                     func() any { return new(RunEnded) },
-	"RunExpireResult":                              func() any { return new(RunExpireResult) },
-	"RunExpiry":                                    func() any { return new(RunExpiry) },
-	"RunFailedData":                                func() any { return new(RunFailedData) },
-	"RunInfo":                                      func() any { return new(RunInfo) },
-	"RunInput":                                     func() any { return new(RunInput) },
-	"RunList":                                      func() any { return new(RunList) },
-	"RunMemory":                                    func() any { return new(RunMemory) },
-	"RunRecord":                                    func() any { return new(RunRecord) },
-	"RunsDeleteDataManyInput":                      func() any { return new(RunsDeleteDataManyInput) },
-	"RunsDeleteDataParams":                         func() any { return new(RunsDeleteDataParams) },
-	"RunsExpireParams":                             func() any { return new(RunsExpireParams) },
-	"RunsGetEncryptionKeyInput":                    func() any { return new(RunsGetEncryptionKeyInput) },
-	"RunsGetInput":                                 func() any { return new(RunsGetInput) },
-	"RunsListInput":                                func() any { return new(RunsListInput) },
-	"RunsReclaimParams":                            func() any { return new(RunsReclaimParams) },
-	"RunsSetAttributesInput":                       func() any { return new(RunsSetAttributesInput) },
-	"SandboxOperation":                             func() any { return new(SandboxOperation) },
-	"SandboxOperationAttribute":                    func() any { return new(SandboxOperationAttribute) },
-	"SandboxOperationHook":                         func() any { return new(SandboxOperationHook) },
-	"SandboxOperationHookDispose":                  func() any { return new(SandboxOperationHookDispose) },
-	"SandboxOperationLock":                         func() any { return new(SandboxOperationLock) },
-	"SandboxOperationLockRelease":                  func() any { return new(SandboxOperationLockRelease) },
-	"SandboxOperationRate":                         func() any { return new(SandboxOperationRate) },
-	"SandboxOperationStep":                         func() any { return new(SandboxOperationStep) },
-	"SandboxOperationWait":                         func() any { return new(SandboxOperationWait) },
-	"SandboxResult":                                func() any { return new(SandboxResult) },
-	"SandboxResultCompleted":                       func() any { return new(SandboxResultCompleted) },
-	"SandboxResultDiverged":                        func() any { return new(SandboxResultDiverged) },
-	"SandboxResultFailed":                          func() any { return new(SandboxResultFailed) },
-	"SandboxResultSuspended":                       func() any { return new(SandboxResultSuspended) },
-	"SandboxResultUnrestored":                      func() any { return new(SandboxResultUnrestored) },
-	"Spec":                                         func() any { return new(Spec) },
-	"StartHook":                                    func() any { return new(StartHook) },
-	"StartHookRejection":                           func() any { return new(StartHookRejection) },
-	"Step":                                         func() any { return new(Step) },
-	"StepCommand":                                  func() any { return new(StepCommand) },
-	"StepCreatedData":                              func() any { return new(StepCreatedData) },
-	"StepDispatchInput":                            func() any { return new(StepDispatchInput) },
-	"StepInvocation":                               func() any { return new(StepInvocation) },
-	"StepList":                                     func() any { return new(StepList) },
-	"StepNameCount":                                func() any { return new(StepNameCount) },
-	"StepOutcome":                                  func() any { return new(StepOutcome) },
-	"StepOutcomeCompleted":                         func() any { return new(StepOutcomeCompleted) },
-	"StepOutcomeFailed":                            func() any { return new(StepOutcomeFailed) },
-	"StepOutcomeNotRun":                            func() any { return new(StepOutcomeNotRun) },
-	"StepResultData":                               func() any { return new(StepResultData) },
-	"StepStartedData":                              func() any { return new(StepStartedData) },
-	"StepTelemetry":                                func() any { return new(StepTelemetry) },
-	"StepsGetInput":                                func() any { return new(StepsGetInput) },
-	"StepsListInput":                               func() any { return new(StepsListInput) },
-	"StoreAnswer":                                  func() any { return new(StoreAnswer) },
-	"StoreAnswerCommitted":                         func() any { return new(StoreAnswerCommitted) },
-	"StoreAnswerConflict":                          func() any { return new(StoreAnswerConflict) },
-	"StoreAnswerFailed":                            func() any { return new(StoreAnswerFailed) },
-	"StoreAnswerRecords":                           func() any { return new(StoreAnswerRecords) },
-	"StoreCommit":                                  func() any { return new(StoreCommit) },
-	"StoreCondition":                               func() any { return new(StoreCondition) },
-	"StoreConditionRun":                            func() any { return new(StoreConditionRun) },
-	"StoreConfig":                                  func() any { return new(StoreConfig) },
-	"StreamChunk":                                  func() any { return new(StreamChunk) },
-	"StreamChunksResponse":                         func() any { return new(StreamChunksResponse) },
-	"StreamInfoResponse":                           func() any { return new(StreamInfoResponse) },
-	"StreamsCloseInput":                            func() any { return new(StreamsCloseInput) },
-	"StreamsGetChunksInput":                        func() any { return new(StreamsGetChunksInput) },
-	"StreamsGetInfoInput":                          func() any { return new(StreamsGetInfoInput) },
-	"StreamsListInput":                             func() any { return new(StreamsListInput) },
-	"StreamsWriteMultiInput":                       func() any { return new(StreamsWriteMultiInput) },
-	"ThrownError":                                  func() any { return new(ThrownError) },
-	"TokenOwner":                                   func() any { return new(TokenOwner) },
-	"Turn":                                         func() any { return new(Turn) },
-	"Wait":                                         func() any { return new(Wait) },
-	"WaitCompletedData":                            func() any { return new(WaitCompletedData) },
-	"WaitContinuation":                             func() any { return new(WaitContinuation) },
-	"WaitCreatedData":                              func() any { return new(WaitCreatedData) },
-	"WorkflowInvokePayload":                        func() any { return new(WorkflowInvokePayload) },
-	"WorldCall":                                    func() any { return new(WorldCall) },
-	"WorldCallEventsCreate":                        func() any { return new(WorldCallEventsCreate) },
-	"WorldCallEventsCreateBatch":                   func() any { return new(WorldCallEventsCreateBatch) },
-	"WorldCallEventsGet":                           func() any { return new(WorldCallEventsGet) },
-	"WorldCallEventsList":                          func() any { return new(WorldCallEventsList) },
-	"WorldCallEventsListByCorrelationID":           func() any { return new(WorldCallEventsListByCorrelationID) },
-	"WorldCallHooksGetByToken":                     func() any { return new(WorldCallHooksGetByToken) },
-	"WorldCallLocksTick":                           func() any { return new(WorldCallLocksTick) },
-	"WorldCallQueueQueue":                          func() any { return new(WorldCallQueueQueue) },
-	"WorldCallQueueQueueBatch":                     func() any { return new(WorldCallQueueQueueBatch) },
-	"WorldCallRunsGet":                             func() any { return new(WorldCallRunsGet) },
-	"WorldCallRunsGetEncryptionKey":                func() any { return new(WorldCallRunsGetEncryptionKey) },
-	"WorldCallStreamsClose":                        func() any { return new(WorldCallStreamsClose) },
-	"WorldCallStreamsWriteMulti":                   func() any { return new(WorldCallStreamsWriteMulti) },
-	"WorldError":                                   func() any { return new(WorldError) },
-	"WorldResult":                                  func() any { return new(WorldResult) },
+	"Action": func() any {
+		return new(Action)
+	},
+	"ActionCancelCall": func() any {
+		return new(ActionCancelCall)
+	},
+	"ActionCommit": func() any {
+		return new(ActionCommit)
+	},
+	"ActionDone": func() any {
+		return new(ActionDone)
+	},
+	"ActionLoadCheckpoint": func() any {
+		return new(ActionLoadCheckpoint)
+	},
+	"ActionLog": func() any {
+		return new(ActionLog)
+	},
+	"ActionRead": func() any {
+		return new(ActionRead)
+	},
+	"ActionReplay": func() any {
+		return new(ActionReplay)
+	},
+	"ActionRunStarted": func() any {
+		return new(ActionRunStarted)
+	},
+	"ActionSandboxReplay": func() any {
+		return new(ActionSandboxReplay)
+	},
+	"ActionStepAttributes": func() any {
+		return new(ActionStepAttributes)
+	},
+	"ActionTimer": func() any {
+		return new(ActionTimer)
+	},
+	"ActionWatch": func() any {
+		return new(ActionWatch)
+	},
+	"ActionWorldCall": func() any {
+		return new(ActionWorldCall)
+	},
+	"Active": func() any {
+		return new(Active)
+	},
+	"AnalyticsAttributeKey": func() any {
+		return new(AnalyticsAttributeKey)
+	},
+	"AnalyticsAttributeKeyList": func() any {
+		return new(AnalyticsAttributeKeyList)
+	},
+	"AnalyticsAttributesListInput": func() any {
+		return new(AnalyticsAttributesListInput)
+	},
+	"AnalyticsEvent": func() any {
+		return new(AnalyticsEvent)
+	},
+	"AnalyticsEventList": func() any {
+		return new(AnalyticsEventList)
+	},
+	"AnalyticsEventsGetInput": func() any {
+		return new(AnalyticsEventsGetInput)
+	},
+	"AnalyticsEventsGetManyInput": func() any {
+		return new(AnalyticsEventsGetManyInput)
+	},
+	"AnalyticsEventsListByCorrelationIDInput": func() any {
+		return new(AnalyticsEventsListByCorrelationIDInput)
+	},
+	"AnalyticsEventsListInput": func() any {
+		return new(AnalyticsEventsListInput)
+	},
+	"AnalyticsHook": func() any {
+		return new(AnalyticsHook)
+	},
+	"AnalyticsHookList": func() any {
+		return new(AnalyticsHookList)
+	},
+	"AnalyticsHooksGetInput": func() any {
+		return new(AnalyticsHooksGetInput)
+	},
+	"AnalyticsHooksListInput": func() any {
+		return new(AnalyticsHooksListInput)
+	},
+	"AnalyticsRun": func() any {
+		return new(AnalyticsRun)
+	},
+	"AnalyticsRunList": func() any {
+		return new(AnalyticsRunList)
+	},
+	"AnalyticsRunsGetInput": func() any {
+		return new(AnalyticsRunsGetInput)
+	},
+	"AnalyticsRunsListInput": func() any {
+		return new(AnalyticsRunsListInput)
+	},
+	"AnalyticsStep": func() any {
+		return new(AnalyticsStep)
+	},
+	"AnalyticsStepList": func() any {
+		return new(AnalyticsStepList)
+	},
+	"AnalyticsStepsGetInput": func() any {
+		return new(AnalyticsStepsGetInput)
+	},
+	"AnalyticsStepsListInput": func() any {
+		return new(AnalyticsStepsListInput)
+	},
+	"AnalyticsWait": func() any {
+		return new(AnalyticsWait)
+	},
+	"AnalyticsWaitList": func() any {
+		return new(AnalyticsWaitList)
+	},
+	"AnalyticsWaitsGetInput": func() any {
+		return new(AnalyticsWaitsGetInput)
+	},
+	"AnalyticsWaitsListInput": func() any {
+		return new(AnalyticsWaitsListInput)
+	},
+	"Answer": func() any {
+		return new(Answer)
+	},
+	"AnswerCheckpointLoaded": func() any {
+		return new(AnswerCheckpointLoaded)
+	},
+	"AnswerEvents": func() any {
+		return new(AnswerEvents)
+	},
+	"AnswerFired": func() any {
+		return new(AnswerFired)
+	},
+	"AnswerReplayed": func() any {
+		return new(AnswerReplayed)
+	},
+	"AnswerSandboxReplayed": func() any {
+		return new(AnswerSandboxReplayed)
+	},
+	"AnswerStepDone": func() any {
+		return new(AnswerStepDone)
+	},
+	"AnswerStore": func() any {
+		return new(AnswerStore)
+	},
+	"AnswerWatched": func() any {
+		return new(AnswerWatched)
+	},
+	"AnswerWorldResult": func() any {
+		return new(AnswerWorldResult)
+	},
+	"AttrSetData": func() any {
+		return new(AttrSetData)
+	},
+	"AttributeChange": func() any {
+		return new(AttributeChange)
+	},
+	"AttributeWriter": func() any {
+		return new(AttributeWriter)
+	},
+	"CallNext": func() any {
+		return new(CallNext)
+	},
+	"CallNextCommit": func() any {
+		return new(CallNextCommit)
+	},
+	"CallNextDone": func() any {
+		return new(CallNextDone)
+	},
+	"CallNextRead": func() any {
+		return new(CallNextRead)
+	},
+	"CallStart": func() any {
+		return new(CallStart)
+	},
+	"Capabilities": func() any {
+		return new(Capabilities)
+	},
+	"CheckpointCapture": func() any {
+		return new(CheckpointCapture)
+	},
+	"CheckpointDone": func() any {
+		return new(CheckpointDone)
+	},
+	"CheckpointLoad": func() any {
+		return new(CheckpointLoad)
+	},
+	"CheckpointLoadLoaded": func() any {
+		return new(CheckpointLoadLoaded)
+	},
+	"CheckpointLoadMissing": func() any {
+		return new(CheckpointLoadMissing)
+	},
+	"CheckpointLoadUnusable": func() any {
+		return new(CheckpointLoadUnusable)
+	},
+	"CheckpointTelemetry": func() any {
+		return new(CheckpointTelemetry)
+	},
+	"ClientCall": func() any {
+		return new(ClientCall)
+	},
+	"ClientCallAnalyticsAttributesList": func() any {
+		return new(ClientCallAnalyticsAttributesList)
+	},
+	"ClientCallAnalyticsEventsGet": func() any {
+		return new(ClientCallAnalyticsEventsGet)
+	},
+	"ClientCallAnalyticsEventsGetMany": func() any {
+		return new(ClientCallAnalyticsEventsGetMany)
+	},
+	"ClientCallAnalyticsEventsList": func() any {
+		return new(ClientCallAnalyticsEventsList)
+	},
+	"ClientCallAnalyticsEventsListByCorrelationID": func() any {
+		return new(ClientCallAnalyticsEventsListByCorrelationID)
+	},
+	"ClientCallAnalyticsHooksGet": func() any {
+		return new(ClientCallAnalyticsHooksGet)
+	},
+	"ClientCallAnalyticsHooksList": func() any {
+		return new(ClientCallAnalyticsHooksList)
+	},
+	"ClientCallAnalyticsRunsGet": func() any {
+		return new(ClientCallAnalyticsRunsGet)
+	},
+	"ClientCallAnalyticsRunsList": func() any {
+		return new(ClientCallAnalyticsRunsList)
+	},
+	"ClientCallAnalyticsStepsGet": func() any {
+		return new(ClientCallAnalyticsStepsGet)
+	},
+	"ClientCallAnalyticsStepsList": func() any {
+		return new(ClientCallAnalyticsStepsList)
+	},
+	"ClientCallAnalyticsWaitsGet": func() any {
+		return new(ClientCallAnalyticsWaitsGet)
+	},
+	"ClientCallAnalyticsWaitsList": func() any {
+		return new(ClientCallAnalyticsWaitsList)
+	},
+	"ClientCallEventsListByCorrelationID": func() any {
+		return new(ClientCallEventsListByCorrelationID)
+	},
+	"ClientCallHooksGet": func() any {
+		return new(ClientCallHooksGet)
+	},
+	"ClientCallHooksList": func() any {
+		return new(ClientCallHooksList)
+	},
+	"ClientCallRunsDeleteDataMany": func() any {
+		return new(ClientCallRunsDeleteDataMany)
+	},
+	"ClientCallRunsList": func() any {
+		return new(ClientCallRunsList)
+	},
+	"ClientCallRunsSetAttributes": func() any {
+		return new(ClientCallRunsSetAttributes)
+	},
+	"ClientCallStepsGet": func() any {
+		return new(ClientCallStepsGet)
+	},
+	"ClientCallStepsList": func() any {
+		return new(ClientCallStepsList)
+	},
+	"ClientCallStreamsClose": func() any {
+		return new(ClientCallStreamsClose)
+	},
+	"ClientCallStreamsGetChunks": func() any {
+		return new(ClientCallStreamsGetChunks)
+	},
+	"ClientCallStreamsGetInfo": func() any {
+		return new(ClientCallStreamsGetInfo)
+	},
+	"ClientCallStreamsList": func() any {
+		return new(ClientCallStreamsList)
+	},
+	"ClientResult": func() any {
+		return new(ClientResult)
+	},
+	"Command": func() any {
+		return new(Command)
+	},
+	"CommandAbort": func() any {
+		return new(CommandAbort)
+	},
+	"CommandAwaitChildRun": func() any {
+		return new(CommandAwaitChildRun)
+	},
+	"CommandAwaitHookCreation": func() any {
+		return new(CommandAwaitHookCreation)
+	},
+	"CommandCreateAbortController": func() any {
+		return new(CommandCreateAbortController)
+	},
+	"CommandCreateHook": func() any {
+		return new(CommandCreateHook)
+	},
+	"CommandDisposeHook": func() any {
+		return new(CommandDisposeHook)
+	},
+	"CommandLock": func() any {
+		return new(CommandLock)
+	},
+	"CommandRandom": func() any {
+		return new(CommandRandom)
+	},
+	"CommandRandomBytes": func() any {
+		return new(CommandRandomBytes)
+	},
+	"CommandRateLimit": func() any {
+		return new(CommandRateLimit)
+	},
+	"CommandReleaseLock": func() any {
+		return new(CommandReleaseLock)
+	},
+	"CommandReply": func() any {
+		return new(CommandReply)
+	},
+	"CommandReplyAbortControllerCreated": func() any {
+		return new(CommandReplyAbortControllerCreated)
+	},
+	"CommandReplyAbortRecord": func() any {
+		return new(CommandReplyAbortRecord)
+	},
+	"CommandReplyAttributesScheduled": func() any {
+		return new(CommandReplyAttributesScheduled)
+	},
+	"CommandReplyBytes": func() any {
+		return new(CommandReplyBytes)
+	},
+	"CommandReplyCall": func() any {
+		return new(CommandReplyCall)
+	},
+	"CommandReplyChildRunAwaited": func() any {
+		return new(CommandReplyChildRunAwaited)
+	},
+	"CommandReplyDiverged": func() any {
+		return new(CommandReplyDiverged)
+	},
+	"CommandReplyHookCreated": func() any {
+		return new(CommandReplyHookCreated)
+	},
+	"CommandReplyLockScheduled": func() any {
+		return new(CommandReplyLockScheduled)
+	},
+	"CommandReplyOk": func() any {
+		return new(CommandReplyOk)
+	},
+	"CommandReplyRandom": func() any {
+		return new(CommandReplyRandom)
+	},
+	"CommandReplyRateScheduled": func() any {
+		return new(CommandReplyRateScheduled)
+	},
+	"CommandReplyRejected": func() any {
+		return new(CommandReplyRejected)
+	},
+	"CommandReplyStepScheduled": func() any {
+		return new(CommandReplyStepScheduled)
+	},
+	"CommandReplyULID": func() any {
+		return new(CommandReplyULID)
+	},
+	"CommandReplyUUID": func() any {
+		return new(CommandReplyUUID)
+	},
+	"CommandReplyWaitScheduled": func() any {
+		return new(CommandReplyWaitScheduled)
+	},
+	"CommandSetAttributes": func() any {
+		return new(CommandSetAttributes)
+	},
+	"CommandSleep": func() any {
+		return new(CommandSleep)
+	},
+	"CommandStep": func() any {
+		return new(CommandStep)
+	},
+	"CommandULID": func() any {
+		return new(CommandULID)
+	},
+	"CommandUUID": func() any {
+		return new(CommandUUID)
+	},
+	"ConsumedPosition": func() any {
+		return new(ConsumedPosition)
+	},
+	"CreateEventRequest": func() any {
+		return new(CreateEventRequest)
+	},
+	"DeleteDataSummary": func() any {
+		return new(DeleteDataSummary)
+	},
+	"DeleteRunDataResult": func() any {
+		return new(DeleteRunDataResult)
+	},
+	"DeleteRunsDataResult": func() any {
+		return new(DeleteRunsDataResult)
+	},
+	"DeliveryOutcome": func() any {
+		return new(DeliveryOutcome)
+	},
+	"DeliveryOutcomeAck": func() any {
+		return new(DeliveryOutcomeAck)
+	},
+	"DeliveryOutcomeRedeliver": func() any {
+		return new(DeliveryOutcomeRedeliver)
+	},
+	"DeliveryOutcomeRetry": func() any {
+		return new(DeliveryOutcomeRetry)
+	},
+	"DeliveryStart": func() any {
+		return new(DeliveryStart)
+	},
+	"Event": func() any {
+		return new(Event)
+	},
+	"EventBatchResult": func() any {
+		return new(EventBatchResult)
+	},
+	"EventList": func() any {
+		return new(EventList)
+	},
+	"EventListResponse": func() any {
+		return new(EventListResponse)
+	},
+	"EventLogSnapshot": func() any {
+		return new(EventLogSnapshot)
+	},
+	"EventResult": func() any {
+		return new(EventResult)
+	},
+	"EventsCreateBatchInput": func() any {
+		return new(EventsCreateBatchInput)
+	},
+	"EventsCreateInput": func() any {
+		return new(EventsCreateInput)
+	},
+	"EventsCreateOptions": func() any {
+		return new(EventsCreateOptions)
+	},
+	"EventsGetInput": func() any {
+		return new(EventsGetInput)
+	},
+	"EventsListByCorrelationIDInput": func() any {
+		return new(EventsListByCorrelationIDInput)
+	},
+	"EventsListInput": func() any {
+		return new(EventsListInput)
+	},
+	"Features": func() any {
+		return new(Features)
+	},
+	"Feed": func() any {
+		return new(Feed)
+	},
+	"HealthCheckPayload": func() any {
+		return new(HealthCheckPayload)
+	},
+	"HealthCheckResult": func() any {
+		return new(HealthCheckResult)
+	},
+	"Hook": func() any {
+		return new(Hook)
+	},
+	"HookConflictData": func() any {
+		return new(HookConflictData)
+	},
+	"HookCreatedData": func() any {
+		return new(HookCreatedData)
+	},
+	"HookDisposal": func() any {
+		return new(HookDisposal)
+	},
+	"HookDisposedData": func() any {
+		return new(HookDisposedData)
+	},
+	"HookForceClaim": func() any {
+		return new(HookForceClaim)
+	},
+	"HookList": func() any {
+		return new(HookList)
+	},
+	"HookReceivedData": func() any {
+		return new(HookReceivedData)
+	},
+	"HookResume": func() any {
+		return new(HookResume)
+	},
+	"HookResumeCapabilities": func() any {
+		return new(HookResumeCapabilities)
+	},
+	"HookResumeContext": func() any {
+		return new(HookResumeContext)
+	},
+	"HookResumeInput": func() any {
+		return new(HookResumeInput)
+	},
+	"HookResumeTiming": func() any {
+		return new(HookResumeTiming)
+	},
+	"HooksGetByTokenInput": func() any {
+		return new(HooksGetByTokenInput)
+	},
+	"HooksGetInput": func() any {
+		return new(HooksGetInput)
+	},
+	"HooksListInput": func() any {
+		return new(HooksListInput)
+	},
+	"Host": func() any {
+		return new(Host)
+	},
+	"HttpHeader": func() any {
+		return new(HttpHeader)
+	},
+	"HttpResponse": func() any {
+		return new(HttpResponse)
+	},
+	"InvocationResends": func() any {
+		return new(InvocationResends)
+	},
+	"Job": func() any {
+		return new(Job)
+	},
+	"JobAborted": func() any {
+		return new(JobAborted)
+	},
+	"JobAttributesSet": func() any {
+		return new(JobAttributesSet)
+	},
+	"JobChildRunCompleted": func() any {
+		return new(JobChildRunCompleted)
+	},
+	"JobChildRunFailed": func() any {
+		return new(JobChildRunFailed)
+	},
+	"JobHookClaimed": func() any {
+		return new(JobHookClaimed)
+	},
+	"JobHookConflict": func() any {
+		return new(JobHookConflict)
+	},
+	"JobHookCreated": func() any {
+		return new(JobHookCreated)
+	},
+	"JobHookReceived": func() any {
+		return new(JobHookReceived)
+	},
+	"JobLockAcquired": func() any {
+		return new(JobLockAcquired)
+	},
+	"JobLockFailed": func() any {
+		return new(JobLockFailed)
+	},
+	"JobLockReleased": func() any {
+		return new(JobLockReleased)
+	},
+	"JobRateAcquired": func() any {
+		return new(JobRateAcquired)
+	},
+	"JobRateFailed": func() any {
+		return new(JobRateFailed)
+	},
+	"JobStartWorkflow": func() any {
+		return new(JobStartWorkflow)
+	},
+	"JobStepCompleted": func() any {
+		return new(JobStepCompleted)
+	},
+	"JobStepFailed": func() any {
+		return new(JobStepFailed)
+	},
+	"JobWaitCompleted": func() any {
+		return new(JobWaitCompleted)
+	},
+	"Limits": func() any {
+		return new(Limits)
+	},
+	"LingerTimes": func() any {
+		return new(LingerTimes)
+	},
+	"LockAcquiredData": func() any {
+		return new(LockAcquiredData)
+	},
+	"LockCallClosed": func() any {
+		return new(LockCallClosed)
+	},
+	"LockCallRecord": func() any {
+		return new(LockCallRecord)
+	},
+	"LockCreatedData": func() any {
+		return new(LockCreatedData)
+	},
+	"LockEntry": func() any {
+		return new(LockEntry)
+	},
+	"LockFailedData": func() any {
+		return new(LockFailedData)
+	},
+	"LockHandoff": func() any {
+		return new(LockHandoff)
+	},
+	"LockKeyState": func() any {
+		return new(LockKeyState)
+	},
+	"LockReleasedData": func() any {
+		return new(LockReleasedData)
+	},
+	"LockTickPayload": func() any {
+		return new(LockTickPayload)
+	},
+	"LockTickRecord": func() any {
+		return new(LockTickRecord)
+	},
+	"LockTickRef": func() any {
+		return new(LockTickRef)
+	},
+	"LockTickResult": func() any {
+		return new(LockTickResult)
+	},
+	"LockWake": func() any {
+		return new(LockWake)
+	},
+	"LocksTickInput": func() any {
+		return new(LocksTickInput)
+	},
+	"LogRecord": func() any {
+		return new(LogRecord)
+	},
+	"OpenHook": func() any {
+		return new(OpenHook)
+	},
+	"Optimizations": func() any {
+		return new(Optimizations)
+	},
+	"PageInfo": func() any {
+		return new(PageInfo)
+	},
+	"PaginationOptions": func() any {
+		return new(PaginationOptions)
+	},
+	"ParkedCheckpoint": func() any {
+		return new(ParkedCheckpoint)
+	},
+	"PayloadReader": func() any {
+		return new(PayloadReader)
+	},
+	"Protection": func() any {
+		return new(Protection)
+	},
+	"ProtectionNone": func() any {
+		return new(ProtectionNone)
+	},
+	"ProtectionRun": func() any {
+		return new(ProtectionRun)
+	},
+	"ProtectionSealed": func() any {
+		return new(ProtectionSealed)
+	},
+	"PureCall": func() any {
+		return new(PureCall)
+	},
+	"PureCallDeriveRunKey": func() any {
+		return new(PureCallDeriveRunKey)
+	},
+	"PureCallHealthCheck": func() any {
+		return new(PureCallHealthCheck)
+	},
+	"PureCallOpen": func() any {
+		return new(PureCallOpen)
+	},
+	"PureCallParseHealthCheckResponse": func() any {
+		return new(PureCallParseHealthCheckResponse)
+	},
+	"PureCallPublicKey": func() any {
+		return new(PureCallPublicKey)
+	},
+	"PureCallReadFrames": func() any {
+		return new(PureCallReadFrames)
+	},
+	"PureCallRoute": func() any {
+		return new(PureCallRoute)
+	},
+	"PureCallStreamName": func() any {
+		return new(PureCallStreamName)
+	},
+	"PureCallWithHealthCheck": func() any {
+		return new(PureCallWithHealthCheck)
+	},
+	"PureCallWrap": func() any {
+		return new(PureCallWrap)
+	},
+	"PureCallWriteFrame": func() any {
+		return new(PureCallWriteFrame)
+	},
+	"PureReply": func() any {
+		return new(PureReply)
+	},
+	"PureReplyBytes": func() any {
+		return new(PureReplyBytes)
+	},
+	"PureReplyFrames": func() any {
+		return new(PureReplyFrames)
+	},
+	"PureReplyHealthCheckResult": func() any {
+		return new(PureReplyHealthCheckResult)
+	},
+	"PureReplyName": func() any {
+		return new(PureReplyName)
+	},
+	"PureReplyProbe": func() any {
+		return new(PureReplyProbe)
+	},
+	"PureReplyResponse": func() any {
+		return new(PureReplyResponse)
+	},
+	"PureReplyRoute": func() any {
+		return new(PureReplyRoute)
+	},
+	"PureReplyValue": func() any {
+		return new(PureReplyValue)
+	},
+	"PushedEvent": func() any {
+		return new(PushedEvent)
+	},
+	"QueueBatchInput": func() any {
+		return new(QueueBatchInput)
+	},
+	"QueueBatchItem": func() any {
+		return new(QueueBatchItem)
+	},
+	"QueueInput": func() any {
+		return new(QueueInput)
+	},
+	"QueueMeta": func() any {
+		return new(QueueMeta)
+	},
+	"QueueOptions": func() any {
+		return new(QueueOptions)
+	},
+	"QueueResult": func() any {
+		return new(QueueResult)
+	},
+	"QuickJsSettings": func() any {
+		return new(QuickJsSettings)
+	},
+	"RateAcquiredData": func() any {
+		return new(RateAcquiredData)
+	},
+	"RateCreatedData": func() any {
+		return new(RateCreatedData)
+	},
+	"RateFailedData": func() any {
+		return new(RateFailedData)
+	},
+	"RateKeyState": func() any {
+		return new(RateKeyState)
+	},
+	"RegisteredStep": func() any {
+		return new(RegisteredStep)
+	},
+	"Registry": func() any {
+		return new(Registry)
+	},
+	"RepeatedSteps": func() any {
+		return new(RepeatedSteps)
+	},
+	"ReplayDivergence": func() any {
+		return new(ReplayDivergence)
+	},
+	"ReplayResult": func() any {
+		return new(ReplayResult)
+	},
+	"ReplayResultCompleted": func() any {
+		return new(ReplayResultCompleted)
+	},
+	"ReplayResultFailed": func() any {
+		return new(ReplayResultFailed)
+	},
+	"ReplayResultStopped": func() any {
+		return new(ReplayResultStopped)
+	},
+	"ReplayResultSuspended": func() any {
+		return new(ReplayResultSuspended)
+	},
+	"ResultEventResultOrWorldError": func() any {
+		return new(ResultEventResultOrWorldError)
+	},
+	"ResultQueueResultOrWorldError": func() any {
+		return new(ResultQueueResultOrWorldError)
+	},
+	"ResultWorldResultOrWorldError": func() any {
+		return new(ResultWorldResultOrWorldError)
+	},
+	"RulesCall": func() any {
+		return new(RulesCall)
+	},
+	"RulesCallEventsCreate": func() any {
+		return new(RulesCallEventsCreate)
+	},
+	"RulesCallEventsCreateBatch": func() any {
+		return new(RulesCallEventsCreateBatch)
+	},
+	"RulesCallLocksTick": func() any {
+		return new(RulesCallLocksTick)
+	},
+	"RulesCallRunsDeleteData": func() any {
+		return new(RulesCallRunsDeleteData)
+	},
+	"RulesCallRunsExpire": func() any {
+		return new(RulesCallRunsExpire)
+	},
+	"RulesCallRunsReclaim": func() any {
+		return new(RulesCallRunsReclaim)
+	},
+	"RulesLimits": func() any {
+		return new(RulesLimits)
+	},
+	"RulesRead": func() any {
+		return new(RulesRead)
+	},
+	"RulesReadCorrelationAfter": func() any {
+		return new(RulesReadCorrelationAfter)
+	},
+	"RulesReadDisposal": func() any {
+		return new(RulesReadDisposal)
+	},
+	"RulesReadEventAt": func() any {
+		return new(RulesReadEventAt)
+	},
+	"RulesReadEvents": func() any {
+		return new(RulesReadEvents)
+	},
+	"RulesReadFindEvent": func() any {
+		return new(RulesReadFindEvent)
+	},
+	"RulesReadHook": func() any {
+		return new(RulesReadHook)
+	},
+	"RulesReadHookPayloads": func() any {
+		return new(RulesReadHookPayloads)
+	},
+	"RulesReadLastSlot": func() any {
+		return new(RulesReadLastSlot)
+	},
+	"RulesReadLockCall": func() any {
+		return new(RulesReadLockCall)
+	},
+	"RulesReadLockKey": func() any {
+		return new(RulesReadLockKey)
+	},
+	"RulesReadLockTick": func() any {
+		return new(RulesReadLockTick)
+	},
+	"RulesReadRateKey": func() any {
+		return new(RulesReadRateKey)
+	},
+	"RulesReadResume": func() any {
+		return new(RulesReadResume)
+	},
+	"RulesReadRun": func() any {
+		return new(RulesReadRun)
+	},
+	"RulesReadRunAnyTag": func() any {
+		return new(RulesReadRunAnyTag)
+	},
+	"RulesReadRunHooks": func() any {
+		return new(RulesReadRunHooks)
+	},
+	"RulesReadRunLockCalls": func() any {
+		return new(RulesReadRunLockCalls)
+	},
+	"RulesReadRunPayloads": func() any {
+		return new(RulesReadRunPayloads)
+	},
+	"RulesReadStartHookRejection": func() any {
+		return new(RulesReadStartHookRejection)
+	},
+	"RulesReadStep": func() any {
+		return new(RulesReadStep)
+	},
+	"RulesReadStepPayloads": func() any {
+		return new(RulesReadStepPayloads)
+	},
+	"RulesReadToken": func() any {
+		return new(RulesReadToken)
+	},
+	"RulesReadWait": func() any {
+		return new(RulesReadWait)
+	},
+	"RulesRecord": func() any {
+		return new(RulesRecord)
+	},
+	"RulesRecordDisposal": func() any {
+		return new(RulesRecordDisposal)
+	},
+	"RulesRecordEvent": func() any {
+		return new(RulesRecordEvent)
+	},
+	"RulesRecordEvents": func() any {
+		return new(RulesRecordEvents)
+	},
+	"RulesRecordHook": func() any {
+		return new(RulesRecordHook)
+	},
+	"RulesRecordHooks": func() any {
+		return new(RulesRecordHooks)
+	},
+	"RulesRecordLockCall": func() any {
+		return new(RulesRecordLockCall)
+	},
+	"RulesRecordLockCalls": func() any {
+		return new(RulesRecordLockCalls)
+	},
+	"RulesRecordLockKey": func() any {
+		return new(RulesRecordLockKey)
+	},
+	"RulesRecordLockTick": func() any {
+		return new(RulesRecordLockTick)
+	},
+	"RulesRecordNone": func() any {
+		return new(RulesRecordNone)
+	},
+	"RulesRecordRateKey": func() any {
+		return new(RulesRecordRateKey)
+	},
+	"RulesRecordResume": func() any {
+		return new(RulesRecordResume)
+	},
+	"RulesRecordRun": func() any {
+		return new(RulesRecordRun)
+	},
+	"RulesRecordSlot": func() any {
+		return new(RulesRecordSlot)
+	},
+	"RulesRecordStartHookRejection": func() any {
+		return new(RulesRecordStartHookRejection)
+	},
+	"RulesRecordStep": func() any {
+		return new(RulesRecordStep)
+	},
+	"RulesRecordSwept": func() any {
+		return new(RulesRecordSwept)
+	},
+	"RulesRecordToken": func() any {
+		return new(RulesRecordToken)
+	},
+	"RulesRecordWait": func() any {
+		return new(RulesRecordWait)
+	},
+	"RulesWrite": func() any {
+		return new(RulesWrite)
+	},
+	"RulesWriteDeleteHook": func() any {
+		return new(RulesWriteDeleteHook)
+	},
+	"RulesWriteDeleteRun": func() any {
+		return new(RulesWriteDeleteRun)
+	},
+	"RulesWriteDeleteRunWaits": func() any {
+		return new(RulesWriteDeleteRunWaits)
+	},
+	"RulesWriteDeleteToken": func() any {
+		return new(RulesWriteDeleteToken)
+	},
+	"RulesWritePurgeRun": func() any {
+		return new(RulesWritePurgeRun)
+	},
+	"RulesWritePurgeStepWrite": func() any {
+		return new(RulesWritePurgeStepWrite)
+	},
+	"RulesWritePutDisposal": func() any {
+		return new(RulesWritePutDisposal)
+	},
+	"RulesWritePutHook": func() any {
+		return new(RulesWritePutHook)
+	},
+	"RulesWritePutLockCall": func() any {
+		return new(RulesWritePutLockCall)
+	},
+	"RulesWritePutLockKey": func() any {
+		return new(RulesWritePutLockKey)
+	},
+	"RulesWritePutLockTick": func() any {
+		return new(RulesWritePutLockTick)
+	},
+	"RulesWritePutRateKey": func() any {
+		return new(RulesWritePutRateKey)
+	},
+	"RulesWritePutResume": func() any {
+		return new(RulesWritePutResume)
+	},
+	"RulesWritePutRun": func() any {
+		return new(RulesWritePutRun)
+	},
+	"RulesWritePutStartHookRejection": func() any {
+		return new(RulesWritePutStartHookRejection)
+	},
+	"RulesWritePutStep": func() any {
+		return new(RulesWritePutStep)
+	},
+	"RulesWritePutToken": func() any {
+		return new(RulesWritePutToken)
+	},
+	"RulesWritePutWait": func() any {
+		return new(RulesWritePutWait)
+	},
+	"Run": func() any {
+		return new(Run)
+	},
+	"RunCancelledData": func() any {
+		return new(RunCancelledData)
+	},
+	"RunCompletedData": func() any {
+		return new(RunCompletedData)
+	},
+	"RunCreatedData": func() any {
+		return new(RunCreatedData)
+	},
+	"RunDispatchContext": func() any {
+		return new(RunDispatchContext)
+	},
+	"RunEnded": func() any {
+		return new(RunEnded)
+	},
+	"RunExpireResult": func() any {
+		return new(RunExpireResult)
+	},
+	"RunExpiry": func() any {
+		return new(RunExpiry)
+	},
+	"RunFailedData": func() any {
+		return new(RunFailedData)
+	},
+	"RunInfo": func() any {
+		return new(RunInfo)
+	},
+	"RunInput": func() any {
+		return new(RunInput)
+	},
+	"RunList": func() any {
+		return new(RunList)
+	},
+	"RunMemory": func() any {
+		return new(RunMemory)
+	},
+	"RunRecord": func() any {
+		return new(RunRecord)
+	},
+	"RunsDeleteDataManyInput": func() any {
+		return new(RunsDeleteDataManyInput)
+	},
+	"RunsDeleteDataParams": func() any {
+		return new(RunsDeleteDataParams)
+	},
+	"RunsExpireParams": func() any {
+		return new(RunsExpireParams)
+	},
+	"RunsGetEncryptionKeyInput": func() any {
+		return new(RunsGetEncryptionKeyInput)
+	},
+	"RunsGetInput": func() any {
+		return new(RunsGetInput)
+	},
+	"RunsListInput": func() any {
+		return new(RunsListInput)
+	},
+	"RunsReclaimParams": func() any {
+		return new(RunsReclaimParams)
+	},
+	"RunsSetAttributesInput": func() any {
+		return new(RunsSetAttributesInput)
+	},
+	"SandboxOperation": func() any {
+		return new(SandboxOperation)
+	},
+	"SandboxOperationAttribute": func() any {
+		return new(SandboxOperationAttribute)
+	},
+	"SandboxOperationHook": func() any {
+		return new(SandboxOperationHook)
+	},
+	"SandboxOperationHookDispose": func() any {
+		return new(SandboxOperationHookDispose)
+	},
+	"SandboxOperationLock": func() any {
+		return new(SandboxOperationLock)
+	},
+	"SandboxOperationLockRelease": func() any {
+		return new(SandboxOperationLockRelease)
+	},
+	"SandboxOperationRate": func() any {
+		return new(SandboxOperationRate)
+	},
+	"SandboxOperationStep": func() any {
+		return new(SandboxOperationStep)
+	},
+	"SandboxOperationWait": func() any {
+		return new(SandboxOperationWait)
+	},
+	"SandboxResult": func() any {
+		return new(SandboxResult)
+	},
+	"SandboxResultCompleted": func() any {
+		return new(SandboxResultCompleted)
+	},
+	"SandboxResultDiverged": func() any {
+		return new(SandboxResultDiverged)
+	},
+	"SandboxResultFailed": func() any {
+		return new(SandboxResultFailed)
+	},
+	"SandboxResultSuspended": func() any {
+		return new(SandboxResultSuspended)
+	},
+	"SandboxResultUnrestored": func() any {
+		return new(SandboxResultUnrestored)
+	},
+	"Spec": func() any {
+		return new(Spec)
+	},
+	"StartHook": func() any {
+		return new(StartHook)
+	},
+	"StartHookRejection": func() any {
+		return new(StartHookRejection)
+	},
+	"Step": func() any {
+		return new(Step)
+	},
+	"StepCommand": func() any {
+		return new(StepCommand)
+	},
+	"StepCreatedData": func() any {
+		return new(StepCreatedData)
+	},
+	"StepDispatchInput": func() any {
+		return new(StepDispatchInput)
+	},
+	"StepInvocation": func() any {
+		return new(StepInvocation)
+	},
+	"StepList": func() any {
+		return new(StepList)
+	},
+	"StepNameCount": func() any {
+		return new(StepNameCount)
+	},
+	"StepOutcome": func() any {
+		return new(StepOutcome)
+	},
+	"StepOutcomeCompleted": func() any {
+		return new(StepOutcomeCompleted)
+	},
+	"StepOutcomeFailed": func() any {
+		return new(StepOutcomeFailed)
+	},
+	"StepOutcomeNotRun": func() any {
+		return new(StepOutcomeNotRun)
+	},
+	"StepResultData": func() any {
+		return new(StepResultData)
+	},
+	"StepStartedData": func() any {
+		return new(StepStartedData)
+	},
+	"StepTelemetry": func() any {
+		return new(StepTelemetry)
+	},
+	"StepsGetInput": func() any {
+		return new(StepsGetInput)
+	},
+	"StepsListInput": func() any {
+		return new(StepsListInput)
+	},
+	"StoreAnswer": func() any {
+		return new(StoreAnswer)
+	},
+	"StoreAnswerCommitted": func() any {
+		return new(StoreAnswerCommitted)
+	},
+	"StoreAnswerConflict": func() any {
+		return new(StoreAnswerConflict)
+	},
+	"StoreAnswerFailed": func() any {
+		return new(StoreAnswerFailed)
+	},
+	"StoreAnswerRecords": func() any {
+		return new(StoreAnswerRecords)
+	},
+	"StoreCommit": func() any {
+		return new(StoreCommit)
+	},
+	"StoreCondition": func() any {
+		return new(StoreCondition)
+	},
+	"StoreConditionRun": func() any {
+		return new(StoreConditionRun)
+	},
+	"StoreConfig": func() any {
+		return new(StoreConfig)
+	},
+	"StreamChunk": func() any {
+		return new(StreamChunk)
+	},
+	"StreamChunksResponse": func() any {
+		return new(StreamChunksResponse)
+	},
+	"StreamInfoResponse": func() any {
+		return new(StreamInfoResponse)
+	},
+	"StreamsCloseInput": func() any {
+		return new(StreamsCloseInput)
+	},
+	"StreamsGetChunksInput": func() any {
+		return new(StreamsGetChunksInput)
+	},
+	"StreamsGetInfoInput": func() any {
+		return new(StreamsGetInfoInput)
+	},
+	"StreamsListInput": func() any {
+		return new(StreamsListInput)
+	},
+	"StreamsWriteMultiInput": func() any {
+		return new(StreamsWriteMultiInput)
+	},
+	"ThrownError": func() any {
+		return new(ThrownError)
+	},
+	"TokenOwner": func() any {
+		return new(TokenOwner)
+	},
+	"Turn": func() any {
+		return new(Turn)
+	},
+	"Wait": func() any {
+		return new(Wait)
+	},
+	"WaitCompletedData": func() any {
+		return new(WaitCompletedData)
+	},
+	"WaitContinuation": func() any {
+		return new(WaitContinuation)
+	},
+	"WaitCreatedData": func() any {
+		return new(WaitCreatedData)
+	},
+	"WorkflowInvokePayload": func() any {
+		return new(WorkflowInvokePayload)
+	},
+	"WorldCall": func() any {
+		return new(WorldCall)
+	},
+	"WorldCallEventsCreate": func() any {
+		return new(WorldCallEventsCreate)
+	},
+	"WorldCallEventsCreateBatch": func() any {
+		return new(WorldCallEventsCreateBatch)
+	},
+	"WorldCallEventsGet": func() any {
+		return new(WorldCallEventsGet)
+	},
+	"WorldCallEventsList": func() any {
+		return new(WorldCallEventsList)
+	},
+	"WorldCallEventsListByCorrelationID": func() any {
+		return new(WorldCallEventsListByCorrelationID)
+	},
+	"WorldCallHooksGetByToken": func() any {
+		return new(WorldCallHooksGetByToken)
+	},
+	"WorldCallLocksTick": func() any {
+		return new(WorldCallLocksTick)
+	},
+	"WorldCallQueueQueue": func() any {
+		return new(WorldCallQueueQueue)
+	},
+	"WorldCallQueueQueueBatch": func() any {
+		return new(WorldCallQueueQueueBatch)
+	},
+	"WorldCallRunsGet": func() any {
+		return new(WorldCallRunsGet)
+	},
+	"WorldCallRunsGetEncryptionKey": func() any {
+		return new(WorldCallRunsGetEncryptionKey)
+	},
+	"WorldCallStreamsClose": func() any {
+		return new(WorldCallStreamsClose)
+	},
+	"WorldCallStreamsWriteMulti": func() any {
+		return new(WorldCallStreamsWriteMulti)
+	},
+	"WorldError": func() any {
+		return new(WorldError)
+	},
+	"WorldResult": func() any {
+		return new(WorldResult)
+	},
 }

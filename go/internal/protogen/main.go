@@ -138,7 +138,8 @@ func (g *generator) typeTable(out string) error {
 	b.WriteString("// protocolTypes makes a new value of each struct type, by name.\n")
 	b.WriteString("var protocolTypes = map[string]func() any{\n")
 	for _, name := range slices.Sorted(slices.Values(g.structs)) {
-		fmt.Fprintf(&b, "\t%q: func() any { return new(%s) },\n", name, name)
+		// One line each would be aligned, which Go versions do differently.
+		fmt.Fprintf(&b, "\t%q: func() any {\n\t\treturn new(%s)\n\t},\n", name, name)
 	}
 	b.WriteString("}\n")
 	source, err := format.Source(b.Bytes())
