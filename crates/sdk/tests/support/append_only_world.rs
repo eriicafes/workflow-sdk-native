@@ -81,6 +81,10 @@ struct Inner {
     streams: Mutex<BTreeMap<String, Stream>>,
     /// Counts the World's writes, which waiters watch.
     changes: watch::Sender<u64>,
+    /// The step whose outcomes wait for a payload of the run's hooks.
+    held_step: Mutex<Option<String>>,
+    /// Whether one waited.
+    held: watch::Sender<bool>,
     queue: Arc<Queue>,
 }
 
@@ -101,12 +105,37 @@ impl AppendOnlyWorld {
                 records: Mutex::new(Records::default()),
                 streams: Mutex::new(BTreeMap::new()),
                 changes: watch::channel(0).0,
+                held_step: Mutex::new(None),
+                held: watch::channel(false).0,
                 queue: Arc::new(Queue::default()),
             }),
         };
         let runtime = Runtime::new(world.clone());
         *lock(&world.inner.queue.executor) = Some(BoundExecutor::new(executor, runtime));
         world
+    }
+
+    /// Has another writer's payload of a hook land below each completion of
+    /// the step named `step`: its commit conflicts until its run holds one.
+    #[allow(dead_code)]
+    pub fn hold_step(&self, step: &str) {
+        *lock(&self.inner.held_step) = Some(step.to_owned());
+    }
+
+    /// Waits until a commit [`Self::hold_step`] holds came.
+    #[allow(dead_code)]
+    pub async fn held(&self) {
+        let mut held = self.inner.held.subscribe();
+        held.wait_for(|held| *held).await.unwrap();
+    }
+
+    /// Reports whether `commit` is one [`Self::hold_step`] holds.
+    fn holds(&self, records: &Records, commit: &StoreCommit) -> bool {
+        let held = lock(&self.inner.held_step);
+        commit.events.iter().any(|event| {
+            matches!(&event.kind, EventKind::StepCompleted(data) if Some(&data.step_name) == held.as_ref())
+                && !records.received(&event.run_id)
+        })
     }
 
     /// The time the World decides a call by.
@@ -289,6 +318,8 @@ impl Store for AppendOnlyWorld {
     /// Answers the transaction's reads and commits its write under the
     /// World's lock, then signals the waiters.
     fn serve<'a>(&'a self, tx: &'a mut (dyn StoreTransaction + Send)) -> BoxFuture<'a, ()> {
+        let changes = self.inner.changes.subscribe();
+        let mut held = false;
         let committed = {
             let mut records = self.records();
             let mut answer = None;
@@ -299,7 +330,11 @@ impl Store for AppendOnlyWorld {
                         tx.answer(StoreAnswer::Records { records: found });
                     }
                     StoreRequest::Commit { commit } => {
-                        answer = Some(records.commit(commit));
+                        held = self.holds(&records, &commit);
+                        answer = Some(match held {
+                            true => StoreAnswer::Conflict,
+                            false => records.commit(commit),
+                        });
                         break;
                     }
                 }
@@ -311,6 +346,11 @@ impl Store for AppendOnlyWorld {
             tx.answer(answer);
             if purged {
                 self.close_purged_streams();
+            }
+            if held {
+                self.inner.held.send_replace(true);
+                let deadline = tokio::time::Instant::now() + MAX_STREAM_WAIT;
+                return Box::pin(self.wait_change(changes, deadline));
             }
             self.signal();
         }
@@ -780,6 +820,13 @@ struct Records {
 }
 
 impl Records {
+    /// Reports whether the run holds a payload of a hook.
+    fn received(&self, run_id: &RunId) -> bool {
+        self.events.values().any(|event| {
+            event.run_id == *run_id && matches!(event.kind, EventKind::HookReceived(_))
+        })
+    }
+
     /// `isAvailable`: a hook not disposed of whose token is retained or
     /// whose run has not ended.
     fn hook_available(&self, hook: &Hook, now: Timestamp) -> bool {

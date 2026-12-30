@@ -4475,9 +4475,13 @@ impl OrchestratorDelivery {
 }
 
 impl Pass {
-    /// Whether the workflow may take `event`, which landed below events it
-    /// took ahead, after them: a hook event it didn't wait on.
-    fn admits_below(&self, event: &Event) -> bool {
+    /// Whether the workflow may take `event`, which landed behind only the
+    /// first `before` jobs it took, after all of them: a hook event it didn't
+    /// wait on.
+    fn admits_below(&self, event: &Event, before: usize) -> bool {
+        if self.children.completes_on(&event.correlation_id) {
+            return self.children.admits_below(event, before);
+        }
         matches!(
             event.kind,
             EventKind::HookReceived(_) | EventKind::HookDisposed(_) | EventKind::HookConflict(_)

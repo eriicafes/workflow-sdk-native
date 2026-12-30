@@ -38,6 +38,7 @@ use std::collections::VecDeque;
 
 use super::OrchestratorDelivery;
 use crate::devalue;
+use crate::protocol::event::{Event, EventKind};
 use crate::protocol::ids::{HookId, RunId, StepId, WaitId};
 use crate::protocol::payload::EncodedValue;
 use crate::protocol::time::Timestamp;
@@ -75,6 +76,9 @@ pub(super) struct Children {
     conflicted: bool,
     /// The hook's payloads not yet taken, as devalue text.
     payloads: VecDeque<Vec<u8>>,
+    /// How many of the log's jobs the pass had taken when the loop last
+    /// looked for a payload.
+    looked: usize,
     /// The read in flight, and its result once applied: the IDs of the
     /// finished runs, or none when it failed.
     check: Option<StepId>,
@@ -109,6 +113,24 @@ impl Children {
     /// Reports whether the waits take the next payload of the hook `id`.
     pub(super) fn observes(&self, id: &str) -> bool {
         self.parked && self.hook.as_ref().is_some_and(|hook| hook.0 == id)
+    }
+
+    /// Reports whether the completion hook is `id`.
+    pub(super) fn completes_on(&self, id: &str) -> bool {
+        self.hook.as_ref().is_some_and(|hook| hook.0 == id)
+    }
+
+    /// Reports whether the waits may take `event` of the completion hook,
+    /// which landed behind only the first `before` jobs the pass took, after
+    /// all of them: a payload the loop has not looked for since, which it
+    /// finds at its next look all the same.
+    pub(super) fn admits_below(&self, event: &Event, before: usize) -> bool {
+        matches!(event.kind, EventKind::HookReceived(_)) && self.looked <= before
+    }
+
+    /// Notes that `late` jobs joined those the pass took, below some of them.
+    pub(super) fn jobs_joined(&mut self, late: usize) {
+        self.looked += late;
     }
 
     /// What the job with `correlation_id` is to the waits.
@@ -298,7 +320,9 @@ impl OrchestratorDelivery {
 
     /// Runs the loop as far as the applied jobs allow.
     fn children_progress(&mut self) -> Result<(), String> {
-        let clock = self.pass.as_ref().map_or(Timestamp(0), |pass| pass.clock);
+        let (clock, taken) = self.pass.as_ref().map_or((Timestamp(0), 0), |pass| {
+            (pass.clock, pass.taken.len() - pass.queued.len())
+        });
         let children = self.children();
         if children.hook.is_none() {
             return Ok(());
@@ -394,6 +418,7 @@ impl OrchestratorDelivery {
                 }
                 continue;
             }
+            children.looked = taken;
             if let Some(payload) = children.payloads.pop_front() {
                 match devalue::string_key(&payload, "runId") {
                     Some(child) => {

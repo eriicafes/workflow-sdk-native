@@ -170,6 +170,30 @@ async fn parent(values: Vec<u32>) -> Result<(u32, Vec<String>), workflow::Error>
     Ok((total, ids))
 }
 
+/// Released once a child of [`awaits_a_child_then_a_hook`] may end.
+static CHILD_ENDS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
+
+#[step]
+async fn child_ends() -> u32 {
+    CHILD_ENDS.acquire().await.unwrap().forget();
+    7
+}
+
+#[workflow]
+async fn held_child() -> u32 {
+    child_ends().await
+}
+
+#[workflow]
+async fn awaits_a_child_then_a_hook() -> Result<u32, workflow::Error> {
+    let child = workflow::start(held_child, ()).await?;
+    let value = child.return_value().await?;
+    let hook = workflow::create_hook_with::<u32>(
+        workflow::HookOptions::new().token("after-child".to_owned()),
+    );
+    Ok(value + hook.await?)
+}
+
 /// Starts a child, then calls a step, then awaits both with the step
 /// first: the child's start is recorded at its call, before the step, and
 /// the children started in a `try_join_all` start in argument order.
@@ -636,6 +660,32 @@ async fn workflows_start_and_await_child_runs() {
     // The parent replays to the same children.
     let again = workflow::start_on(&world, parent, vec![5]).await.unwrap();
     assert_eq!(again.return_value().await.unwrap().0, 23);
+}
+
+/// A child that ends while its parent reads the children's statuses resumes
+/// the parent below the read's outcome, which the parent took ahead of its
+/// write. The parent's next delivery replays the log to the same commands.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_that_ends_during_the_read_of_its_status_replays() {
+    let world = worker();
+    world.hold_step(workflow_sdk_rs_core::protocol::worker::READ_FINISHED_RUNS_STEP);
+    let run = workflow::start_on(&world, awaits_a_child_then_a_hook, ())
+        .await
+        .unwrap();
+    world.held().await;
+    CHILD_ENDS.add_permits(1);
+    let resume = async {
+        while workflow::with_world(world.clone(), workflow::resume_hook("after-child", &3u32))
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), resume)
+        .await
+        .unwrap();
+    assert_eq!(run.return_value().await.unwrap(), 10);
 }
 
 #[tokio::test(flavor = "multi_thread")]

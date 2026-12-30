@@ -255,6 +255,7 @@ impl OrchestratorDelivery {
         late: &[usize],
     ) -> Action {
         pass.late = late.len();
+        pass.children.jobs_joined(late.len());
         pass.queued.extend(late);
         pass.queued
             .extend(&indexes[pass.taken.len() + late.len()..]);
@@ -552,7 +553,7 @@ impl OrchestratorDelivery {
             let event = &self.log.events[index];
             if event.event_id == **id {
                 taken.next();
-            } else if pass.admits_below(event) {
+            } else if pass.admits_below(event, pass.taken.len() - taken.len()) {
                 late.push(index);
             } else {
                 return None;
