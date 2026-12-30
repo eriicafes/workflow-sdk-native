@@ -1,7 +1,7 @@
 //! The environment variables a World's configuration falls back to.
 
-use std::str::FromStr;
-use std::time::Duration;
+#[cfg(any(feature = "local", feature = "postgres"))]
+use std::{str::FromStr, time::Duration};
 
 use super::{SPEC_VERSION_MAX_SUPPORTED, SPEC_VERSION_MIN_SUPPORTED};
 use crate::Error;

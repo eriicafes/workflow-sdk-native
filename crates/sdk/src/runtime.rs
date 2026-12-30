@@ -64,6 +64,12 @@ pub trait Executor: Send + Sync + 'static {
 }
 
 /// Panics with the error of `executor`'s [`Executor::check`].
+#[cfg(any(
+    feature = "local",
+    feature = "postgres",
+    feature = "remote",
+    feature = "vercel"
+))]
 #[track_caller]
 pub(crate) fn assert_checked(executor: &impl Executor) {
     if let Err(error) = executor.check() {
