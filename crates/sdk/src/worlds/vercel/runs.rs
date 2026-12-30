@@ -125,8 +125,8 @@ impl VercelWorld {
         input: RunsWaitForTerminalStatusInput,
     ) -> BoxFuture<'_, Result<Run, WorldError>> {
         Box::pin(async move {
-            let budget =
-                super::world::REQUEST_TIMEOUT.as_millis() as u64 - WAIT_TIMEOUT_HEADROOM_MS;
+            let budget = (self.inner.request_timeout.as_millis() as u64)
+                .saturating_sub(WAIT_TIMEOUT_HEADROOM_MS);
             let wait_ms = (input.timeout.as_millis() as u64).min(budget);
             let base_url = self.request_config().base_url;
             let suppressed = LONG_POLL_UNSUPPORTED

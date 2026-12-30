@@ -3,6 +3,8 @@
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
+#[cfg(feature = "vercel")]
+use std::time::Duration;
 
 use crate::Limits;
 use workflow_sdk_rs_core::protocol::pure::Codec;
@@ -332,6 +334,38 @@ impl StreamLimits {
     }
 }
 
+/// Reads a variable's milliseconds, kept within `min` and `max`, or
+/// `default` when it holds no integer.
+#[cfg(feature = "vercel")]
+pub(crate) fn timeout(name: &str, default: Duration, min: Duration, max: Duration) -> Duration {
+    timeout_from(name, std::env::var(name).ok(), default, min, max)
+}
+
+#[cfg(feature = "vercel")]
+fn timeout_from(
+    name: &str,
+    raw: Option<String>,
+    default: Duration,
+    min: Duration,
+    max: Duration,
+) -> Duration {
+    let Some(raw) = raw.filter(|raw| !raw.is_empty()) else {
+        return default;
+    };
+    let Some(ms) = count(&raw) else {
+        warn_once(
+            &raw,
+            &format!("Ignoring {name}: not a finite integer; using default"),
+        );
+        return default;
+    };
+    let timeout = Duration::from_millis(ms.into());
+    if timeout < min || timeout > max {
+        warn_once(&raw, &format!("{name} out of range; clamped"));
+    }
+    timeout.clamp(min, max)
+}
+
 /// Reads a number of seconds as the Workflow SDK's `envNumber` does, as
 /// milliseconds: a value that isn't a finite number (or an integer, when
 /// `integer`) is ignored, and one below `min` is clamped to it.
@@ -394,6 +428,30 @@ fn warn_once(raw: &str, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "vercel")]
+    #[test]
+    fn timeouts_stay_in_range() {
+        let seconds = Duration::from_secs;
+        for (raw, want) in [
+            ("", 60),
+            ("15000", 15),
+            ("1", 10),
+            ("-1", 10),
+            ("600000", 120),
+            ("soon", 60),
+            ("15000.5", 60),
+        ] {
+            let timeout = timeout_from(
+                "T",
+                Some(raw.into()),
+                seconds(60),
+                seconds(10),
+                seconds(120),
+            );
+            assert_eq!(timeout, seconds(want), "{raw}");
+        }
+    }
 
     #[test]
     fn reads_the_codec_from_the_environment() {

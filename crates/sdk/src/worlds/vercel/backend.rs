@@ -1,6 +1,8 @@
 //! The HTTP requests the World sends and the responses it reads, and the
 //! encodings of their URLs.
 
+use std::time::Duration;
+
 /// An HTTP method.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Method {
@@ -77,9 +79,15 @@ pub(crate) enum FailureKind {
     Timeout,
 }
 
-/// Sends a request and reads its whole response.
-pub(crate) async fn send(client: &reqwest::Client, request: &Request) -> Result<Response, Failure> {
-    let mut builder = client.request(request.method.reqwest(), &request.url);
+/// Sends a request and reads its whole response, within `timeout`.
+pub(crate) async fn send(
+    client: &reqwest::Client,
+    request: &Request,
+    timeout: Duration,
+) -> Result<Response, Failure> {
+    let mut builder = client
+        .request(request.method.reqwest(), &request.url)
+        .timeout(timeout);
     for (name, value) in &request.headers {
         builder = builder.header(name, value);
     }

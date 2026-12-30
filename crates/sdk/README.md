@@ -1057,7 +1057,9 @@ send no write again.
 socket, except through the API proxy or with
 `WORKFLOW_EVENTS_TRANSPORT=http`; `runs.waitForTerminalStatus` holds the
 read on the backend; `runs.cancelMany` cancels up to 500 runs in one
-request. `Config::public_url`, or `WORKFLOW_PUBLIC_URL`, sets the app's
+request. A request may take 60 seconds, or `WORKFLOW_REQUEST_TIMEOUT_MS`,
+from 10 seconds to 2 minutes, and one to Vercel Queues 30 seconds, or
+`WORKFLOW_VERCEL_QUEUE_TIMEOUT_MS`, from 5 seconds to 2 minutes. `Config::public_url`, or `WORKFLOW_PUBLIC_URL`, sets the app's
 public URL, `https://$VERCEL_URL` by default. The flow route's
 response to an orchestrator message names the steps it ran, at most ten, in
 `x-vercel-internal-workflow-step-ids`, as world-vercel's

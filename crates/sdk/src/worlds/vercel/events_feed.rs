@@ -65,15 +65,11 @@ const WS_FLAGS_HEADER: &str = "x-workflow-ws-flags";
 /// Events buffered between the socket and the feed's reader.
 const FEED_BUFFER: usize = 64;
 
-/// Whether the events socket may be used, as world-vercel decides it:
-/// `WORKFLOW_EVENTS_TRANSPORT=http` turns it off unless
-/// `WORKFLOW_EVENTS_TRANSPORT_WS_OVERRIDE_WORKFLOWS` names workflows.
+/// Whether the events socket may be used: `WORKFLOW_EVENTS_TRANSPORT=http`
+/// turns it off.
 fn events_socket_possible() -> bool {
-    let http = std::env::var("WORKFLOW_EVENTS_TRANSPORT")
-        .is_ok_and(|value| value.trim().eq_ignore_ascii_case("http"));
-    let overrides = std::env::var("WORKFLOW_EVENTS_TRANSPORT_WS_OVERRIDE_WORKFLOWS")
-        .is_ok_and(|value| value.split(',').any(|name| !name.trim().is_empty()));
-    !http || overrides
+    !std::env::var("WORKFLOW_EVENTS_TRANSPORT")
+        .is_ok_and(|value| value.trim().eq_ignore_ascii_case("http"))
 }
 
 /// The events socket URL of a run under `base`, an `http` or `https` URL.

@@ -13,6 +13,7 @@ use super::run_id::RunIds;
 use super::storage::RequestConfig;
 use super::{Project, backend, deployments, keys, queue, run_id, step_ids, storage, stream_writer};
 use crate::Error;
+use crate::limits::timeout;
 use crate::runtime::now;
 use crate::wire::delivery::Envelope;
 use crate::worlds::urls::configured_public_url;
@@ -164,6 +165,10 @@ pub struct VercelWorld {
 pub(super) struct Inner {
     config: Config,
     http: reqwest::Client,
+    /// How long one request to Vercel's APIs may take.
+    pub(super) request_timeout: Duration,
+    /// How long one request to Vercel Queues may take.
+    queue_timeout: Duration,
     run_ids: Mutex<RunIds>,
     /// The OIDC token of the latest request that brought one.
     oidc_token: RwLock<Option<String>>,
@@ -189,7 +194,6 @@ impl VercelWorld {
         }
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(REQUEST_TIMEOUT)
             .build()
             .expect("the HTTP client builds");
         Ok(VercelWorld {
@@ -197,6 +201,18 @@ impl VercelWorld {
                 oidc_token: RwLock::new(None),
                 config,
                 http,
+                request_timeout: timeout(
+                    "WORKFLOW_REQUEST_TIMEOUT_MS",
+                    Duration::from_secs(60),
+                    Duration::from_secs(10),
+                    MAX_TIMEOUT,
+                ),
+                queue_timeout: timeout(
+                    "WORKFLOW_VERCEL_QUEUE_TIMEOUT_MS",
+                    Duration::from_secs(30),
+                    Duration::from_secs(5),
+                    MAX_TIMEOUT,
+                ),
                 run_ids: Mutex::new(RunIds::new()),
                 keys: Mutex::default(),
                 declined: Default::default(),
@@ -234,7 +250,7 @@ impl VercelWorld {
         let queue = self.queue();
         let delivery = if delivery.needs_receive() {
             let request = queue.receive_request(&delivery, now());
-            let received = match self.send(&request).await {
+            let received = match self.send_queue(&request).await {
                 Ok(response) => queue::read_received(delivery, &response, now()),
                 Err(failure) => Err(failure.message),
             };
@@ -440,7 +456,7 @@ impl VercelWorld {
     ) -> Result<T, String> {
         let mut attempt = 1;
         loop {
-            let result = match self.send(&request()).await {
+            let result = match self.send_queue(&request()).await {
                 Ok(response) => read(&response),
                 Err(failure) => Err(failure.message),
             };
@@ -466,7 +482,7 @@ impl VercelWorld {
                 tokio::time::sleep(LEASE_RENEWAL).await;
                 let request =
                     queue.visibility_request(&delivery, queue::LEASE_SECONDS, false, now());
-                if let Ok(response) = world.send(&request).await
+                if let Ok(response) = world.send_queue(&request).await
                     && let Err(error) = queue::read_visibility(&response)
                 {
                     tracing::warn!(message_id = delivery.message_id, %error, "renewing a Vercel Queues lease failed");
@@ -582,7 +598,7 @@ impl VercelWorld {
         let mut attempt = 0;
         loop {
             let request = queue.send_request(&outgoing, now());
-            let failure = match self.send(&request).await {
+            let failure = match self.send_queue(&request).await {
                 Ok(response) => match queue::read_send(&response, now()) {
                     Ok(id) => return Ok(id),
                     Err(failure) => failure,
@@ -649,7 +665,7 @@ impl VercelWorld {
         let mut attempt = 0;
         loop {
             let request = queue.batch_request(messages, &boundary, now());
-            let failure = match self.send(&request).await {
+            let failure = match self.send_queue(&request).await {
                 Ok(response) => {
                     match queue::read_batch(&response, messages.len(), deployment_id, now()) {
                         Ok(results) => return results,
@@ -790,7 +806,12 @@ impl VercelWorld {
 
     /// Sends a request.
     pub(super) async fn send(&self, request: &Request) -> Result<Response, Failure> {
-        backend::send(&self.inner.http, request).await
+        backend::send(&self.inner.http, request, self.inner.request_timeout).await
+    }
+
+    /// Sends a request to Vercel Queues.
+    async fn send_queue(&self, request: &Request) -> Result<Response, Failure> {
+        backend::send(&self.inner.http, request, self.inner.queue_timeout).await
     }
 }
 
@@ -827,7 +848,7 @@ impl VercelWorld {
                 url,
                 headers: Box::new(move || headers.request_config().headers),
                 fallback: Box::new(stream_writer::StreamWriter::new(self.clone(), input)),
-                reply_timeout: Some(REQUEST_TIMEOUT),
+                reply_timeout: Some(self.inner.request_timeout),
                 on_decline: Some(Arc::new(move || {
                     declining.inner.declined.note(STREAM_SOCKET_PAUSE)
                 })),
@@ -982,8 +1003,8 @@ crate::worlds::serve_namespaces!(
     subscribe = subscribe_events
 );
 
-/// How long one request may take.
-pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// The longest a request's timeout may be set to.
+const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How often a delivery's lease is renewed while it runs.
 const LEASE_RENEWAL: Duration = Duration::from_secs(60);
@@ -1113,6 +1134,24 @@ mod tests {
         })
         .unwrap();
         assert!(over_http.write_session(input).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_request_ends_at_its_timeout() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let request = Request {
+            method: backend::Method::Get,
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            headers: Vec::new(),
+            body: Vec::new(),
+        };
+        let client = reqwest::Client::new();
+        let failure = backend::send(&client, &request, Duration::from_millis(50)).await;
+        assert_eq!(failure.unwrap_err().kind, backend::FailureKind::Timeout);
+
+        let world = VercelWorld::new(Config::default()).unwrap();
+        assert_eq!(world.inner.request_timeout, Duration::from_secs(60));
+        assert_eq!(world.inner.queue_timeout, Duration::from_secs(30));
     }
 
     #[test]
