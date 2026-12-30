@@ -411,7 +411,7 @@ mod tests {
 
     use super::events_socket_url;
     use crate::worlds::vercel::testing::{Api, RUN, map, step_created_meta, text};
-    use crate::worlds::vercel::{Config, VercelWorld};
+    use crate::worlds::vercel::{Config, Environment, VercelWorld};
     use crate::worlds::{EventsSubscribeInput, Storage};
 
     fn frame(meta: &Value, body: &[u8]) -> Vec<u8> {
@@ -482,10 +482,13 @@ mod tests {
     }
 
     fn direct(server: &str) -> VercelWorld {
-        let world = VercelWorld::new(Config {
-            server_url: server.to_owned(),
-            ..Config::default()
-        })
+        let world = VercelWorld::new_in(
+            Config::default(),
+            Environment {
+                server_url: server.to_owned(),
+                ..Environment::read()
+            },
+        )
         .unwrap();
         world.set_oidc_token("oidc");
         world

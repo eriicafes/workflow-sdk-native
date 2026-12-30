@@ -622,12 +622,16 @@ async fn other_calls_are_unimplemented() {
 
 fn operation(call: serde_json::Value) -> Operation {
     let call: WorldCall = serde_json::from_value(call).expect("a World call");
-    let project = super::Project {
+    let project = super::ProjectConfig {
         project_id: "prj_1".into(),
         team_id: "team_1".into(),
-        environment: String::new(),
+        ..Default::default()
     };
-    Operation::new(RequestConfig::proxy("", &project, "token", 9), call, NOW)
+    Operation::new(
+        RequestConfig::proxy("", &project, Some("token"), 9),
+        call,
+        NOW,
+    )
 }
 
 fn runs_get() -> serde_json::Value {

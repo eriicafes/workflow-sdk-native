@@ -40,5 +40,7 @@ mod testing;
 mod world;
 
 pub use self::handler::{FlowHandler, flow, webhook};
-pub use self::storage::Project;
+pub use self::storage::ProjectConfig;
+#[doc(hidden)]
+pub use self::world::Environment;
 pub use self::world::{Config, VercelWorld};

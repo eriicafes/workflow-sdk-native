@@ -1044,9 +1044,30 @@ world-postgres's older per-run Graphile queues. See
 
 The `vercel` feature stores runs with Vercel's workflow API and carries
 their messages on Vercel Queues, which pushes each one to the deployment's
-flow route, `/.well-known/workflow/v1/flow`. `VercelWorld::new` reads the
-deployment, project, region, OIDC token and deployment key its `Config`
-leaves empty from the variables Vercel sets. Stream writes go over the backend's stream socket
+flow route, `/.well-known/workflow/v1/flow`. In a deployment,
+`VercelWorld::new` reads all it needs from the variables Vercel sets, and
+needs no `Config`. Elsewhere, name a Vercel token and the project:
+
+```rust,ignore
+let world = VercelWorld::new(Config {
+    token: Some(token),
+    project_config: Some(ProjectConfig {
+        project_id: "prj_...".into(),
+        team_id: "team_...".into(),
+        environment: "preview".into(),
+        git_branch: "main".into(),
+    }),
+    ..Config::default()
+})?;
+```
+
+With a project ID and a team ID, requests go through Vercel's API, which
+needs the token. Without a team ID, they go to the workflow server. Set
+`vercel_api_url` to send the API's requests to a proxy that authenticates
+them itself: they then need no token. `VERCEL_TOKEN` authorizes only run key
+and latest deployment requests, when `Config::token` is unset.
+
+Stream writes go over the backend's stream socket
 with the OIDC token, and through HTTP while it opens, when it fails, through
 Vercel's API proxy, or with `WORKFLOW_STREAMS_TRANSPORT=http`.
 A write whose connection drops, times out or is answered with a 5xx before
@@ -1127,7 +1148,7 @@ ready deployment in the same environment, as the Workflow
 SDK's `deploymentId: 'latest'` does: Vercel's API resolves it from the
 current deployment with the OIDC token, or, outside a deployment, from the
 project's newest ready deployment in its environment, on
-`Options::git_branch` for a preview. Code running in a deployment sets
+`ProjectConfig::git_branch` for a preview. Code running in a deployment sets
 none of these, so the same code starts runs in production and in previews.
 Worlds without deployments start them on the current deployment.
 

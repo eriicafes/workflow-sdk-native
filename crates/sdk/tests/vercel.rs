@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use workflow::worlds::local::LocalWorld;
-use workflow::worlds::vercel::{Config, FlowHandler, VercelWorld};
+use workflow::worlds::vercel::{Config, Environment, FlowHandler, VercelWorld};
 use workflow::worlds::{HooksGetByTokenInput, StepsListInput, Storage};
 use workflow::{Registry, StartOptions, step, workflow};
 use workflow_sdk_rs_core::protocol::event::{CreateEventRequest, EventType};
@@ -621,18 +621,23 @@ impl Fake {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(serve(listener, state.clone()));
-        let world = VercelWorld::new(Config {
-            server_url: base.clone(),
-            api_url: base.clone(),
-            queue_url: format!("{base}/queue"),
-            project_id: "prj_test".into(),
-            deployment_id: "dpl_test".into(),
-            environment: "preview".into(),
-            region: "cdg1".into(),
-            inside_vercel: true,
-            deployment_key: Some([7; 32]),
-            ..Config::default()
-        })
+        let world = VercelWorld::new_in(
+            Config {
+                queue_url: Some(format!("{base}/queue")),
+                ..Config::default()
+            },
+            Environment {
+                api_url: base.clone(),
+                server_url: base.clone(),
+                project_id: "prj_test".into(),
+                deployment_id: "dpl_test".into(),
+                environment: "preview".into(),
+                region: "cdg1".into(),
+                inside_vercel: true,
+                deployment_key: Some([7; 32]),
+                ..Environment::default()
+            },
+        )
         .unwrap();
         let request = http::Request::get("/")
             .header("x-vercel-oidc-token", "oidc-1")

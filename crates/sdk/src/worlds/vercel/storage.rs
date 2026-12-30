@@ -102,15 +102,20 @@ pub struct RequestConfig {
     pub deadline: Option<Timestamp>,
 }
 
-/// The Vercel project a client acts for.
+/// The Vercel project a World acts for from outside a deployment.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Project {
+pub struct ProjectConfig {
     /// The project's ID.
     pub project_id: String,
-    /// The team's ID.
+    /// The ID of the team that owns the project. With one, requests go
+    /// through Vercel's API; without one, they go to the workflow server,
+    /// and Vercel's API answers for the token's default team.
     pub team_id: String,
     /// The environment, `production` when empty.
     pub environment: String,
+    /// The git branch whose newest ready deployment is the latest one when
+    /// the environment is `preview`.
+    pub git_branch: String,
 }
 
 impl RequestConfig {
@@ -128,19 +133,28 @@ impl RequestConfig {
     }
 
     /// A client through Vercel's API at `<api_url>/v1/workflow` for a
-    /// project, with a Vercel token.
-    pub fn proxy(api_url: &str, project: &Project, token: &str, spec_version: u32) -> Self {
+    /// project, with a Vercel token, unless the API authenticates requests
+    /// itself.
+    pub fn proxy(
+        api_url: &str,
+        project: &ProjectConfig,
+        token: Option<&str>,
+        spec_version: u32,
+    ) -> Self {
         let api_url = if api_url.is_empty() {
             DEFAULT_API_URL
         } else {
             api_url
         };
-        Self::new(
+        let config = Self::new(
             format!("{}/v1/workflow", api_url.trim_end_matches('/')),
             spec_version,
         )
-        .project(project)
-        .header("Authorization", &format!("Bearer {token}"))
+        .project(project);
+        match token {
+            Some(token) => config.header("Authorization", &format!("Bearer {token}")),
+            None => config,
+        }
     }
 
     /// A client of the World's server at `<server_url>/api`, authorized by a
@@ -171,7 +185,7 @@ impl RequestConfig {
     }
 
     /// Adds the project's headers.
-    pub fn project(self, project: &Project) -> Self {
+    pub fn project(self, project: &ProjectConfig) -> Self {
         let environment = if project.environment.is_empty() {
             "production"
         } else {

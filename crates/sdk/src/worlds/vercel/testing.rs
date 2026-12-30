@@ -11,7 +11,7 @@ use workflow_sdk_rs_protocol::client::{ClientCall, ClientResult};
 use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 
 use super::backend::{Method, Request, Response};
-use super::storage::Project;
+use super::storage::ProjectConfig;
 use super::{Config, VercelWorld};
 
 /// What the API answers a request with.
@@ -48,12 +48,12 @@ impl Api {
             }
         });
         let world = VercelWorld::new(Config {
-            api_url: format!("http://{address}"),
+            vercel_api_url: Some(format!("http://{address}")),
             token: Some("token".into()),
-            project: Some(Project {
+            project_config: Some(ProjectConfig {
                 project_id: "prj_1".into(),
                 team_id: "team_1".into(),
-                environment: String::new(),
+                ..ProjectConfig::default()
             }),
             ..Config::default()
         })
