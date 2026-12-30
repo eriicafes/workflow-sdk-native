@@ -159,11 +159,16 @@ impl Session {
     pub fn command(&mut self, command: Command) -> Result<CommandReply, ProtocolError> {
         match &command {
             Command::Step {
-                input, input_error, ..
+                input,
+                input_error,
+                replay_only,
+                ..
             } => {
-                // Arguments that failed to serialize leave the input empty.
+                // Arguments that failed to serialize leave the input empty,
+                // as does a step that is only replayed.
                 match input_error {
                     Some(error) => check_value(error)?,
+                    None if *replay_only => {}
                     None => check_value(input)?,
                 }
             }

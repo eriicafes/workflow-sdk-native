@@ -1345,6 +1345,14 @@ pub enum Command {
         /// it, as the SDK does, and doesn't read `input`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_error: Option<EncodedValue>,
+        /// Replay the step from the log, never schedule it. `input` is left
+        /// empty, as a replay doesn't read it, which saves serializing the
+        /// arguments of recorded steps. When the log doesn't hold the step,
+        /// nothing is declared, the answer is
+        /// [`CommandReply::StepUnrecorded`], and the SDK sends the step
+        /// again with its arguments.
+        #[serde(default, skip_serializing_if = "is_false")]
+        replay_only: bool,
     },
     /// Declare a timer.
     Sleep {
@@ -1604,6 +1612,9 @@ pub enum CommandReply {
         /// The step.
         correlation_id: StepId,
     },
+    /// The log doesn't hold the step a [`Command::Step`] with `replay_only`
+    /// named.
+    StepUnrecorded,
     /// The wait's correlation ID, which its [`Job::WaitCompleted`] names.
     WaitScheduled {
         /// The wait.

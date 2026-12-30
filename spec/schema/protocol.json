@@ -3129,6 +3129,10 @@
                 }
               ],
               "description": "The `SerializationError` the step's arguments failed to\nserialize with. The core then records the step as failed with\nit, as the SDK does, and doesn't read `input`."
+            },
+            "replayOnly": {
+              "type": "boolean",
+              "description": "Replay the step from the log, never schedule it. `input` is left\nempty, as a replay doesn't read it, which saves serializing the\narguments of recorded steps. When the log doesn't hold the step,\nnothing is declared, the answer is\n[`CommandReply::StepUnrecorded`], and the SDK sends the step\nagain with its arguments."
             }
           },
           "required": [
@@ -3541,6 +3545,19 @@
             "correlationId"
           ],
           "description": "The step's correlation ID, which its [`Job::StepCompleted`] or\n[`Job::StepFailed`] names."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stepUnrecorded"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The log doesn't hold the step a [`Command::Step`] with `replay_only`\nnamed."
         },
         {
           "type": "object",

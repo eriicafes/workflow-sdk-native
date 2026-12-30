@@ -1507,6 +1507,15 @@ export type Command = {
    * it, as the SDK does, and doesn't read `input`.
    */
   inputError?: EncodedValue | null;
+  /**
+   * Replay the step from the log, never schedule it. `input` is left
+   * empty, as a replay doesn't read it, which saves serializing the
+   * arguments of recorded steps. When the log doesn't hold the step,
+   * nothing is declared, the answer is
+   * [`CommandReply::StepUnrecorded`], and the SDK sends the step
+   * again with its arguments.
+   */
+  replayOnly?: boolean;
 } | {
   type: "sleep";
   /**
@@ -1670,6 +1679,8 @@ export type CommandReply = {
    * The step.
    */
   correlationId: StepId;
+} | {
+  type: "stepUnrecorded";
 } | {
   type: "waitScheduled";
   /**

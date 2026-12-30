@@ -379,6 +379,7 @@ impl OrchestratorDelivery {
                     input: EncodedValue::from_devalue(input.as_bytes()),
                     inline: InlinePolicy::Auto,
                     input_error: None,
+                    replay_only: false,
                 };
                 match self.on_command(command)? {
                     CommandReply::StepScheduled { correlation_id } => {
@@ -447,6 +448,7 @@ impl OrchestratorDelivery {
             input: EncodedValue::from_devalue(input.as_bytes()),
             inline: InlinePolicy::Auto,
             input_error: None,
+            replay_only: false,
         };
         Ok(match self.on_command(command)? {
             CommandReply::StepScheduled { correlation_id } => Some(correlation_id),

@@ -479,13 +479,23 @@ fn worker_messages_round_trip() {
         input: EncodedValue::from(b"devl[]".to_vec()),
         inline: InlinePolicy::Never,
         input_error: None,
+        replay_only: false,
+    });
+    round_trip(&Command::Step {
+        step_name: "sendEmail".into(),
+        input: EncodedValue::from(Vec::new()),
+        inline: InlinePolicy::Auto,
+        input_error: None,
+        replay_only: true,
     });
     round_trip(&Command::Step {
         step_name: "sendEmail".into(),
         input: EncodedValue::from(Vec::new()),
         inline: InlinePolicy::Auto,
         input_error: Some(EncodedValue::from(b"devl[1]".to_vec())),
+        replay_only: false,
     });
+    round_trip(&CommandReply::StepUnrecorded);
     round_trip(&CommandReply::StepScheduled {
         correlation_id: StepId::from("step_01J"),
     });

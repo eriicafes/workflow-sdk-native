@@ -86,6 +86,7 @@ pub(crate) fn schedule<T: Serialize + ?Sized>(
                 input: encoded(input),
                 inline: InlinePolicy::Always,
                 input_error: None,
+                replay_only: false,
             };
             with_replay(|replay| {
                 if let Some(lost) = replay.lease_lost() {

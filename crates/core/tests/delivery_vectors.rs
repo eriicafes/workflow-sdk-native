@@ -14,6 +14,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use workflow_sdk_rs_core::envelope;
+use workflow_sdk_rs_core::protocol::payload::EncodedValue;
 use workflow_sdk_rs_core::protocol::worker::{
     Action, Command, CommandReply, DeliveryStart, Feed, Host, StepCommand, Turn,
 };
@@ -54,6 +55,56 @@ fn delivery_vectors() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../spec/vectors/delivery"
     ));
+}
+
+/// Sending each step as replay only before sending its input changes nothing: a
+/// recorded step is replayed without its input, and any other declares nothing.
+#[test]
+fn delivery_vectors_replaying_recorded_steps() {
+    let mut recorded = 0;
+    let mut unrecorded = 0;
+    for mut vector in read_dir(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/delivery"
+    )) {
+        let (mut session, _) = Session::start(Arc::new(vector.host.clone()), vector.start.clone());
+        let mut script = Vec::new();
+        for entry in vector.script {
+            match &entry {
+                Entry::Feed { feed, .. } => {
+                    session.feed(feed.clone()).unwrap();
+                }
+                Entry::StepCommand { step_command, .. } => {
+                    session.step_command(step_command.clone()).unwrap();
+                }
+                Entry::Command { command, reply } => {
+                    if let Some(replayed) = replay_only(command) {
+                        let got = session.command(replayed.clone()).unwrap();
+                        if got == CommandReply::StepUnrecorded {
+                            unrecorded += 1;
+                            script.push(Entry::Command {
+                                command: replayed,
+                                reply: got,
+                            });
+                        } else {
+                            recorded += 1;
+                            script.push(Entry::Command {
+                                command: replayed,
+                                reply: reply.clone(),
+                            });
+                            continue;
+                        }
+                    }
+                    session.command(command.clone()).unwrap();
+                }
+                Entry::Turn { .. } => {}
+            }
+            script.push(entry);
+        }
+        vector.script = script;
+        play(&vector);
+    }
+    assert!(recorded > 0 && unrecorded > 0);
 }
 
 /// The benchmarks' deliveries play as the vectors do.
@@ -98,19 +149,42 @@ fn resilient_start_answered_without_the_run() {
 }
 
 fn play_dir(dir: &str) {
-    let mut count = 0;
-    let mut failed = Vec::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        let vector: Vector = serde_json::from_slice(&fs::read(&path).unwrap())
-            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        if std::panic::catch_unwind(|| play(&vector)).is_err() {
-            failed.push(path.file_name().unwrap().to_owned());
-        }
-        count += 1;
-    }
-    assert!(count > 0);
+    let vectors = read_dir(dir);
+    assert!(!vectors.is_empty());
+    let failed: Vec<_> = vectors
+        .iter()
+        .filter(|vector| std::panic::catch_unwind(|| play(vector)).is_err())
+        .map(|vector| &vector.name)
+        .collect();
     assert!(failed.is_empty(), "failed vectors: {failed:?}");
+}
+
+fn read_dir(dir: &str) -> Vec<Vector> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            serde_json::from_slice(&fs::read(&path).unwrap())
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+        })
+        .collect()
+}
+
+/// The command that only replays `command`'s step, without its input.
+fn replay_only(command: &Command) -> Option<Command> {
+    let Command::Step {
+        step_name, inline, ..
+    } = command
+    else {
+        return None;
+    };
+    Some(Command::Step {
+        step_name: step_name.clone(),
+        input: EncodedValue::from(Vec::new()),
+        inline: *inline,
+        input_error: None,
+        replay_only: true,
+    })
 }
 
 fn play(vector: &Vector) {

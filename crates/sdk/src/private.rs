@@ -225,6 +225,7 @@ fn schedule(
             input: encoded(input),
             inline: InlinePolicy::Auto,
             input_error: None,
+            replay_only: false,
         },
         // The core records the step as failed with the error, as the SDK
         // does.
@@ -235,6 +236,7 @@ fn schedule(
             input_error: Some(encoded(
                 serialization_error("Failed to serialize step arguments", error).to_devalue(),
             )),
+            replay_only: false,
         },
     };
     let step = with_replay(|replay| {

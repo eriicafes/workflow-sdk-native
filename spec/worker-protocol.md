@@ -336,7 +336,7 @@ in the order the code reaches it, and gets a `CommandReply` at once:
 
 | Command | Reply | Later job |
 | --- | --- | --- |
-| `Step{stepName, input, inline}` | `StepScheduled{correlationId}` | `StepCompleted` or `StepFailed` |
+| `Step{stepName, input, inline, replayOnly?}` | `StepScheduled{correlationId}` or `StepUnrecorded` | `StepCompleted` or `StepFailed` |
 | `Sleep{until}` | `WaitScheduled{correlationId}` | `WaitCompleted` |
 | `CreateHook{token?, metadata, webhook, force, system, tokenRetentionUntil}` | `HookCreated{hookId, token}` | `HookCreated` or `HookConflict`, `HookReceived` (any number), `HookClaimed` |
 | `AwaitHookCreation{hookId}` | `Ok` | — |
@@ -354,6 +354,12 @@ in the order the code reaches it, and gets a `CommandReply` at once:
 Commands are synchronous because workflow code needs the answers straight
 away (a hook's token, a step's ID, random values), and because every ID comes
 from the run's seed in declaration order.
+
+A `Step` with `replayOnly` is replayed from the log and never scheduled, so it
+leaves its `input` empty. When the log doesn't hold the step, the core
+declares nothing and answers `StepUnrecorded`, and the SDK sends the step
+again with its input. A replay so passes the recorded steps without
+serializing their arguments.
 
 `Random` draws values in [0, 1) from the run's seed, the stream the
 Workflow SDK's `Math.random` reads, interleaved with the run's IDs. Every

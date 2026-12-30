@@ -1266,6 +1266,13 @@ type CommandStep struct {
 	// serialize with. The core then records the step as failed with
 	// it, as the SDK does, and doesn't read `input`.
 	InputError EncodedValue `cbor:"inputError,omitempty"`
+	// Replay the step from the log, never schedule it. `input` is left
+	// empty, as a replay doesn't read it, which saves serializing the
+	// arguments of recorded steps. When the log doesn't hold the step,
+	// nothing is declared, the answer is
+	// CommandReply::StepUnrecorded, and the SDK sends the step
+	// again with its arguments.
+	ReplayOnly bool `cbor:"replayOnly,omitempty"`
 }
 
 type CommandSleep struct {
@@ -1382,6 +1389,9 @@ type CommandReply struct {
 	// The step's correlation ID, which its Job::StepCompleted or
 	// Job::StepFailed names.
 	StepScheduled *CommandReplyStepScheduled `cbor:"-"`
+	// The log doesn't hold the step a Command::Step with `replay_only`
+	// named.
+	StepUnrecorded *CommandReplyStepUnrecorded `cbor:"-"`
 	// The wait's correlation ID, which its Job::WaitCompleted names.
 	WaitScheduled *CommandReplyWaitScheduled `cbor:"-"`
 	// The hook's ID and the token it claims.
@@ -1432,6 +1442,9 @@ type CommandReply struct {
 type CommandReplyStepScheduled struct {
 	// The step.
 	CorrelationID StepID `cbor:"correlationId"`
+}
+
+type CommandReplyStepUnrecorded struct {
 }
 
 type CommandReplyWaitScheduled struct {
@@ -12420,6 +12433,9 @@ func (v *CommandStep) fieldCount() int {
 	if len(v.InputError) != 0 {
 		n++
 	}
+	if v.ReplayOnly {
+		n++
+	}
 	return n
 }
 
@@ -12437,6 +12453,10 @@ func (v *CommandStep) encodeFields(e *encoder) {
 		} else {
 			e.bytes(v.InputError)
 		}
+	}
+	if v.ReplayOnly {
+		e.text("replayOnly")
+		e.bool(bool(v.ReplayOnly))
 	}
 }
 
@@ -12457,6 +12477,8 @@ func (v *CommandStep) decodeCBOR(d *decoder) {
 			v.Inline = InlinePolicy(d.text())
 		case "inputError":
 			v.InputError = d.bytes()
+		case "replayOnly":
+			v.ReplayOnly = d.boolean()
 		default:
 			d.skip()
 		}
@@ -13144,6 +13166,11 @@ func (u *CommandReply) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("stepScheduled")
 		u.StepScheduled.encodeFields(e)
+	case u.StepUnrecorded != nil:
+		e.mapHeader(1 + u.StepUnrecorded.fieldCount())
+		e.text("type")
+		e.text("stepUnrecorded")
+		u.StepUnrecorded.encodeFields(e)
 	case u.WaitScheduled != nil:
 		e.mapHeader(1 + u.WaitScheduled.fieldCount())
 		e.text("type")
@@ -13235,6 +13262,9 @@ func (u *CommandReply) decodeCBOR(d *decoder) {
 	case "stepScheduled":
 		u.StepScheduled = new(CommandReplyStepScheduled)
 		u.StepScheduled.decodeCBOR(d)
+	case "stepUnrecorded":
+		u.StepUnrecorded = new(CommandReplyStepUnrecorded)
+		u.StepUnrecorded.decodeCBOR(d)
 	case "waitScheduled":
 		u.WaitScheduled = new(CommandReplyWaitScheduled)
 		u.WaitScheduled.decodeCBOR(d)
@@ -13321,6 +13351,38 @@ func (v *CommandReplyStepScheduled) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("CommandReplyStepScheduled", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyStepUnrecorded) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyStepUnrecorded) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *CommandReplyStepUnrecorded) encodeFields(e *encoder) {
+}
+
+func (v *CommandReplyStepUnrecorded) decodeCBOR(d *decoder) {
+	*v = CommandReplyStepUnrecorded{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyStepUnrecorded", key)
 			return
 		}
 	}
@@ -34822,6 +34884,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case CommandReplyStepUnrecorded:
+		v.encodeCBOR(e)
+	case *CommandReplyStepUnrecorded:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case CommandReplyULID:
 		v.encodeCBOR(e)
 	case *CommandReplyULID:
@@ -37634,6 +37704,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *CommandReplyStepScheduled:
 		v.decodeCBOR(d)
+	case *CommandReplyStepUnrecorded:
+		v.decodeCBOR(d)
 	case *CommandReplyULID:
 		v.decodeCBOR(d)
 	case *CommandReplyUUID:
@@ -39659,6 +39731,18 @@ func (v CommandReplyStepScheduled) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *CommandReplyStepScheduled) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyStepUnrecorded) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyStepUnrecorded) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

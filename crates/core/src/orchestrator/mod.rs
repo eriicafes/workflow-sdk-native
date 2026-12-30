@@ -1807,8 +1807,17 @@ impl OrchestratorDelivery {
                 input,
                 inline,
                 input_error,
+                replay_only,
             } => {
+                let before = replay_only.then(|| pass.seed.clone());
                 let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
+                if let Some(before) = before
+                    && self.log.events.declaration(&ulid).is_none()
+                {
+                    // The step sent next draws the same ID.
+                    pass.seed = before;
+                    return Ok(CommandReply::StepUnrecorded);
+                }
                 let id = StepId(format!("step_{ulid}"));
                 pass.reached.insert(ulid.clone());
                 let Some(index) = self.log.events.declaration(&ulid) else {

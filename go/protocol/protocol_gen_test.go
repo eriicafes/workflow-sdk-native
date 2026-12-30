@@ -364,6 +364,9 @@ var protocolTypes = map[string]func() any{
 	"CommandReplyStepScheduled": func() any {
 		return new(CommandReplyStepScheduled)
 	},
+	"CommandReplyStepUnrecorded": func() any {
+		return new(CommandReplyStepUnrecorded)
+	},
 	"CommandReplyULID": func() any {
 		return new(CommandReplyULID)
 	},
