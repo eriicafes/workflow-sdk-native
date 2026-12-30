@@ -15,18 +15,13 @@ use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::world::{RunsGetInput, WorldError};
 
 use crate::client::{Client, Run, wrap_compressed};
+use crate::limits::StreamLimits;
 use crate::resume::{WriteKey, decode_public_key};
 use crate::telemetry::{SpanValue, stream_span};
 use crate::worlds::{
     StreamWriteSession, StreamsCreateWriteSessionInput, World, create_stream_write_session,
 };
 use crate::{Error, executor};
-
-/// How many bytes a writer buffers before a write waits.
-const BUFFER_BYTES: usize = 1 << 20;
-
-/// The most chunks a writer stores at once.
-const CHUNKS_PER_STORE: usize = 1000;
 
 /// How long one store of buffered chunks may take.
 const STORE_TIMEOUT: Duration = Duration::from_secs(150);
@@ -168,6 +163,7 @@ pub(crate) async fn open_writer(
             name,
             session: tokio::sync::Mutex::new(session),
             state: Mutex::new(State::default()),
+            limits: StreamLimits::from_env(),
             changed: tokio::sync::Notify::new(),
             ends_stream: AtomicBool::new(false),
         }),
@@ -389,6 +385,7 @@ struct Inner {
     name: String,
     session: tokio::sync::Mutex<Box<dyn StreamWriteSession>>,
     state: Mutex<State>,
+    limits: StreamLimits,
     /// Notified when a store ends or fails.
     changed: tokio::sync::Notify,
     /// Set for a writer that closes its stream when its step returns.
@@ -399,7 +396,9 @@ struct Inner {
 struct State {
     /// The buffered chunks, each with when it was buffered.
     pending: VecDeque<(Vec<u8>, SystemTime)>,
-    pending_bytes: usize,
+    /// The number and size of the chunks buffered and being stored.
+    unstored: usize,
+    unstored_bytes: usize,
     storing: bool,
     error: Option<Error>,
     closed: bool,
@@ -438,14 +437,19 @@ impl StreamWriter {
             if let Some(error) = &state.error {
                 return Err(error.clone());
             }
-            state.pending_bytes += chunk.len();
+            state.unstored += 1;
+            state.unstored_bytes += chunk.len();
             state.pending.push_back((chunk, SystemTime::now()));
             if !state.storing {
                 state.storing = true;
                 tokio::spawn(store(self.inner.clone()));
             }
         }
-        self.wait(|state| state.pending_bytes <= BUFFER_BYTES).await
+        let limits = self.inner.limits;
+        self.wait(|state| {
+            state.unstored < limits.buffered_chunks && state.unstored_bytes < limits.buffered_bytes
+        })
+        .await
     }
 
     /// Waits until every buffered chunk is stored.
@@ -565,6 +569,20 @@ impl Inner {
     }
 }
 
+/// How many of the pending chunks to store next.
+fn batch(pending: &VecDeque<(Vec<u8>, SystemTime)>, limits: StreamLimits) -> usize {
+    let mut bytes = 0;
+    pending
+        .iter()
+        .take(limits.batch_chunks)
+        .enumerate()
+        .take_while(|(index, (chunk, _))| {
+            bytes += chunk.len();
+            *index == 0 || bytes <= limits.batch_bytes
+        })
+        .count()
+}
+
 /// Stores buffered chunks until none remain or a store fails, recording a
 /// `workflow.stream.flush` span for each store.
 async fn store(inner: Arc<Inner>) {
@@ -575,7 +593,7 @@ async fn store(inner: Arc<Inner>) {
                 state.storing = false;
                 break;
             }
-            let count = state.pending.len().min(CHUNKS_PER_STORE);
+            let count = batch(&state.pending, inner.limits);
             let buffered = state.pending[0].1;
             let chunks = state
                 .pending
@@ -619,11 +637,13 @@ async fn store(inner: Arc<Inner>) {
         }
         {
             let mut state = inner.state();
-            state.pending_bytes -= bytes;
+            state.unstored -= count;
+            state.unstored_bytes -= bytes;
             if let Err(error) = stored {
                 state.error = Some(crate::client::world_failure(error));
                 state.pending.clear();
-                state.pending_bytes = 0;
+                state.unstored = 0;
+                state.unstored_bytes = 0;
             }
         }
         inner.changed.notify_waiters();
@@ -721,3 +741,135 @@ async fn close_all(writers: Vec<StreamWriter>) -> Result<(), Error> {
 
 /// A marker that keeps `T` in a handle without owning one.
 pub(crate) type Marker<T> = PhantomData<fn() -> T>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worlds::BoxFuture;
+    use tokio::sync::Semaphore;
+
+    /// The first byte and size of each chunk of each batch stored.
+    type Batches = Arc<Mutex<Vec<Vec<(u8, usize)>>>>;
+
+    /// A write session whose writes each wait for a permit.
+    struct Held(Arc<Semaphore>, Batches);
+
+    impl StreamWriteSession for Held {
+        fn write(&mut self, chunks: Vec<Payload>) -> BoxFuture<'_, Result<(), WorldError>> {
+            let batch = chunks.iter().map(|chunk| (chunk.0[0], chunk.0.len()));
+            self.1.lock().unwrap().push(batch.collect());
+            Box::pin(async {
+                self.0.acquire().await.unwrap().forget();
+                Ok(())
+            })
+        }
+        fn release(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+            Box::pin(std::future::ready(Ok(())))
+        }
+        fn dispose(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+            Box::pin(std::future::ready(Ok(())))
+        }
+        fn close(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+            Box::pin(std::future::ready(Ok(())))
+        }
+    }
+
+    const LIMITS: StreamLimits = StreamLimits {
+        buffered_bytes: 1 << 20,
+        buffered_chunks: 1000,
+        batch_bytes: 1 << 20,
+        batch_chunks: 1000,
+    };
+
+    fn held(limits: StreamLimits) -> (StreamWriter, Arc<Semaphore>, Batches) {
+        let (permits, batches) = (Arc::new(Semaphore::new(0)), Batches::default());
+        let writer = StreamWriter {
+            inner: Arc::new(Inner {
+                key: WriteKey::None,
+                run_id: RunId("wrun_1".into()),
+                name: "stream".into(),
+                session: tokio::sync::Mutex::new(Box::new(Held(permits.clone(), batches.clone()))),
+                state: Mutex::new(State::default()),
+                limits,
+                changed: tokio::sync::Notify::new(),
+                ends_stream: AtomicBool::new(false),
+            }),
+        };
+        (writer, permits, batches)
+    }
+
+    /// Lets the spawned tasks run until they wait.
+    async fn settle() {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_store_takes_the_chunks_that_fit_a_batch() {
+        for (limits, sizes, want) in [
+            (
+                StreamLimits {
+                    batch_chunks: 2,
+                    ..LIMITS
+                },
+                vec![1, 1, 1, 1],
+                vec![vec![1], vec![1, 1], vec![1]],
+            ),
+            (
+                StreamLimits {
+                    batch_bytes: 10,
+                    ..LIMITS
+                },
+                vec![1, 4, 6, 1, 20, 3],
+                vec![vec![1], vec![4, 6], vec![1], vec![20], vec![3]],
+            ),
+        ] {
+            let (writer, permits, batches) = held(limits);
+            for (index, size) in sizes.iter().enumerate() {
+                writer.write_raw(vec![index as u8; *size]).await.unwrap();
+                settle().await;
+            }
+            permits.add_permits(want.len());
+            writer.flush().await.unwrap();
+            let batches = batches.lock().unwrap();
+            let stored: Vec<Vec<usize>> = batches
+                .iter()
+                .map(|batch| batch.iter().map(|(_, size)| *size).collect())
+                .collect();
+            assert_eq!(stored, want);
+            let order: Vec<u8> = batches.iter().flatten().map(|(first, _)| *first).collect();
+            assert_eq!(order, (0..sizes.len() as u8).collect::<Vec<_>>());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_waits_while_the_buffer_is_full() {
+        for limits in [
+            StreamLimits {
+                buffered_bytes: 30,
+                ..LIMITS
+            },
+            StreamLimits {
+                buffered_chunks: 3,
+                ..LIMITS
+            },
+        ] {
+            let (writer, permits, _) = held(limits);
+            writer.write_raw(vec![0; 10]).await.unwrap();
+            writer.write_raw(vec![1; 10]).await.unwrap();
+            let third = writer.write_raw(vec![2; 10]);
+            tokio::pin!(third);
+            tokio::select! {
+                biased;
+                _ = &mut third => panic!("the write did not wait"),
+                () = settle() => {}
+            }
+            // The chunk being stored counts until its store ends.
+            permits.add_permits(1);
+            third.await.unwrap();
+            permits.add_permits(1);
+            writer.flush().await.unwrap();
+        }
+    }
+}

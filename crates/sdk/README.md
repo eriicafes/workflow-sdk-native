@@ -117,7 +117,15 @@ reader reads them. `write` buffers bytes as one `Uint8Array` chunk and
 and is released when the step returns, before its result is recorded.
 `release_lock` gives the writer up, leaving the stream open for other
 writers, and `close` closes the stream for every writer, as the SDK's
-`releaseLock()` and `close()` do.
+`releaseLock()` and `close()` do. These variables bound what a writer holds,
+with the SDK's defaults:
+
+| Variable | Default | |
+| --- | --- | --- |
+| `WORKFLOW_STREAM_MAX_BUFFERED_BYTES` | 8 MiB | The bytes not stored yet at which a write waits. |
+| `WORKFLOW_STREAM_MAX_INFLIGHT_CHUNKS` | 1000 | The chunks not stored yet at which a write waits. |
+| `WORKFLOW_STREAM_MAX_BYTES_PER_BATCH` | 1 MiB | The most bytes stored at once. A larger chunk is stored alone. |
+| `WORKFLOW_STREAM_MAX_CHUNKS_PER_BATCH` | 1000 | The most chunks stored at once. |
 
 ```rust
 #[step]

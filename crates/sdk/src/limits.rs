@@ -289,6 +289,49 @@ fn count(raw: &str) -> Option<u32> {
     (n.is_finite() && n.fract() == 0.0).then(|| n.clamp(0.0, f64::from(u32::MAX)) as u32)
 }
 
+/// What a stream writer buffers and stores at once.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StreamLimits {
+    /// How much a writer holds, buffered or being stored, before a write
+    /// waits.
+    pub(crate) buffered_bytes: usize,
+    pub(crate) buffered_chunks: usize,
+    /// The most one store takes. A larger chunk is stored alone.
+    pub(crate) batch_bytes: usize,
+    pub(crate) batch_chunks: usize,
+}
+
+impl StreamLimits {
+    /// The Workflow SDK's limits, or what their environment variables set.
+    pub(crate) fn from_env() -> Self {
+        Self::from_vars(|name| std::env::var(name).ok())
+    }
+
+    fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
+        let limit = |name: &str, default: usize| {
+            let Some(raw) = var(name).filter(|raw| !raw.is_empty()) else {
+                return default;
+            };
+            count(&raw).map_or_else(
+                || {
+                    warn_once(
+                        &raw,
+                        &format!("Ignoring {name}: not a finite integer; using default"),
+                    );
+                    default
+                },
+                |n| n.max(1) as usize,
+            )
+        };
+        StreamLimits {
+            buffered_bytes: limit("WORKFLOW_STREAM_MAX_BUFFERED_BYTES", 8 << 20),
+            buffered_chunks: limit("WORKFLOW_STREAM_MAX_INFLIGHT_CHUNKS", 1000),
+            batch_bytes: limit("WORKFLOW_STREAM_MAX_BYTES_PER_BATCH", 1 << 20),
+            batch_chunks: limit("WORKFLOW_STREAM_MAX_CHUNKS_PER_BATCH", 1000),
+        }
+    }
+}
+
 /// Reads a number of seconds as the Workflow SDK's `envNumber` does, as
 /// milliseconds: a value that isn't a finite number (or an integer, when
 /// `integer`) is ignored, and one below `min` is clamped to it.
@@ -455,6 +498,29 @@ mod tests {
             ]),
         );
         assert_eq!(limits, set);
+    }
+
+    #[test]
+    fn reads_the_stream_limits_from_the_environment() {
+        let limits = |pairs| {
+            let limits = StreamLimits::from_vars(vars(pairs));
+            (
+                limits.buffered_bytes,
+                limits.buffered_chunks,
+                limits.batch_bytes,
+                limits.batch_chunks,
+            )
+        };
+        assert_eq!(limits(&[]), (8 << 20, 1000, 1 << 20, 1000));
+        assert_eq!(
+            limits(&[
+                ("WORKFLOW_STREAM_MAX_BUFFERED_BYTES", "64"),
+                ("WORKFLOW_STREAM_MAX_INFLIGHT_CHUNKS", "0"),
+                ("WORKFLOW_STREAM_MAX_BYTES_PER_BATCH", "1.5"),
+                ("WORKFLOW_STREAM_MAX_CHUNKS_PER_BATCH", "2"),
+            ]),
+            (64, 1, 1 << 20, 2)
+        );
     }
 
     #[test]
