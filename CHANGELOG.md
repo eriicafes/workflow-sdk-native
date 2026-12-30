@@ -1,5 +1,11 @@
 # workflow-sdk-native
 
+## 0.4.0
+
+### Minor Changes
+
+- 0203de5: A `Step` command with `replayOnly` replays a recorded step without its input, and is answered `StepUnrecorded` when the log lacks the step.
+
 ## 0.3.0
 
 ### Minor Changes
