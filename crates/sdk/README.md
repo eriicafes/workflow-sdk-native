@@ -974,9 +974,9 @@ With a retention set, Graphile Worker's cron sweeps every 5 minutes; a
 run the sweep deleted refuses later writes as an ended run does.
 
 As world-postgres does, the World runs no lock ticks: a lock call that
-waits retries on its own. `Config::max_lock_waiters`, `max_lock_concurrency` and
-`max_run_end_records` set the World rules' limits of those names, unset by
-default as in world-postgres.
+waits retries on its own. `Config::max_lock_waiters` and `max_lock_concurrency`
+set the World rules' limits of those names, unset by default as in
+world-postgres.
 
 Runs are encrypted when keys are configured, with world-postgres's keys:
 `Config::encryption_keys` or `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` holds a

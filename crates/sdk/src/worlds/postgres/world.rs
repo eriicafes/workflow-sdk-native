@@ -91,7 +91,7 @@ impl Storage {
                     hook_retention_days: config.hook_retention_limit.as_secs_f64() / 86_400.0,
                     max_lock_waiters: config.max_lock_waiters,
                     max_lock_concurrency: config.max_lock_concurrency,
-                    max_run_end_records: config.max_run_end_records,
+                    max_run_end_records: None,
                     // The sweep deletes the data of runs that ended
                     // `dataRetention` ago and stamps their `expired_at`
                     // then, as world-postgres's does, so a run's end

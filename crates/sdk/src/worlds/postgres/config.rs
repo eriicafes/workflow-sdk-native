@@ -154,11 +154,6 @@ pub struct Config {
     /// fails with `lock_failed` reason `concurrency_too_high`. `None` sets
     /// no maximum, as world-postgres does.
     pub max_lock_concurrency: Option<u64>,
-    /// The most lock calls closed, lock key states, hooks and tokens one
-    /// transaction releases when a run ends; the
-    /// World releases the rest in transactions of their own right after.
-    /// `None` releases everything in the run's end, as world-postgres does.
-    pub max_run_end_records: Option<u32>,
     /// Root keys for the encryption of runs' payloads, each from the time
     /// it applies. `None` falls back to `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`
     /// when the World opens, as world-postgres's `encryptionKeys` does; with
@@ -204,7 +199,6 @@ pub(super) struct Settings {
     pub(super) hook_retention_limit: Duration,
     pub(super) max_lock_waiters: Option<u64>,
     pub(super) max_lock_concurrency: Option<u64>,
-    pub(super) max_run_end_records: Option<u32>,
     pub(super) encryption_keys: Option<Vec<EncryptionKeyEntry>>,
     pub(super) get_encryption_key_for_run: Option<EncryptionKeyFn>,
     pub(super) clock: Clock,
@@ -304,7 +298,6 @@ impl Settings {
                 .unwrap_or(DEFAULT_HOOK_RETENTION_LIMIT),
             max_lock_waiters: config.max_lock_waiters,
             max_lock_concurrency: config.max_lock_concurrency,
-            max_run_end_records: config.max_run_end_records,
             encryption_keys: config.encryption_keys,
             get_encryption_key_for_run: config.get_encryption_key_for_run,
             clock: config.clock,
