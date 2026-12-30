@@ -94,7 +94,24 @@ async fn postgres(requests: &mut tokio::sync::mpsc::UnboundedReceiver<String>) {
             graphile_schema: Some(format!("envg_{id}")),
             ..Config::default()
         };
-        let world = PostgresWorld::open(config.clone()).await.unwrap();
+        let graphile = config.graphile_schema.clone().unwrap();
+        set("GRAPHILE_WORKER_SCHEMA", &graphile);
+        let world = PostgresWorld::open(Config {
+            graphile_schema: None,
+            ..config.clone()
+        })
+        .await
+        .unwrap();
+        unset("GRAPHILE_WORKER_SCHEMA");
+        let pool = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        let migrated: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+            .bind(format!("{graphile}._private_jobs"))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(migrated);
         world.queue(message()).await.unwrap();
         assert_eq!(next(requests).await, format!("/app{FLOW_ROUTE}"));
         world.close().await;

@@ -950,7 +950,8 @@ A field of `Config` left unset reads world-postgres's variable:
 | Variable | Default | What it sets |
 | --- | --- | --- |
 | `WORKFLOW_POSTGRES_URL` | `DATABASE_URL`, then `postgres://world:world@localhost:5432/world` | The database. |
-| `WORKFLOW_POSTGRES_MAX_POOL_SIZE` | 20 | The most connections the World opens. |
+| `WORKFLOW_POSTGRES_MAX_POOL_SIZE` | 10 | The most connections the World opens. Raise it with the worker concurrency. |
+| `GRAPHILE_WORKER_SCHEMA` | `graphile_worker` | The schema of Graphile Worker's tables. |
 | `WORKFLOW_POSTGRES_WORKER_CONCURRENCY` | 50 | The jobs the worker runs at a time. |
 | `WORKFLOW_POSTGRES_POLL_INTERVAL_MS` | 500 | How often an idle worker looks for jobs. |
 | `WORKFLOW_LOCAL_BASE_URL` | | The base URL whose flow route jobs are posted to without an executor. |

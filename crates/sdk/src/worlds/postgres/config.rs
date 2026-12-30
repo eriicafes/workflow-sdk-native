@@ -62,12 +62,12 @@ pub struct Config {
     /// open when it closes.
     pub pool: Option<PgPool>,
     /// The most connections the World's own pool opens, or
-    /// `WORKFLOW_POSTGRES_MAX_POOL_SIZE`'s, or 20.
+    /// `WORKFLOW_POSTGRES_MAX_POOL_SIZE`'s, or 10.
     pub max_pool_size: Option<u32>,
     /// The schema of the World's tables, [`DEFAULT_SCHEMA`] by default.
     pub schema: Option<String>,
-    /// The schema of Graphile Worker's tables, [`DEFAULT_GRAPHILE_SCHEMA`] by
-    /// default.
+    /// The schema of Graphile Worker's tables, or `GRAPHILE_WORKER_SCHEMA`'s,
+    /// or [`DEFAULT_GRAPHILE_SCHEMA`].
     pub graphile_schema: Option<String>,
     /// Executes the World's deliveries in this process, such as a
     /// [`Registry`](crate::Registry). `None` posts each to the app's flow
@@ -246,10 +246,11 @@ impl Settings {
             max_pool_size: config
                 .max_pool_size
                 .or_else(|| env::positive("WORKFLOW_POSTGRES_MAX_POOL_SIZE"))
-                .unwrap_or(20),
+                .unwrap_or(10),
             schema: config.schema.unwrap_or_else(|| DEFAULT_SCHEMA.into()),
             graphile_schema: config
                 .graphile_schema
+                .or_else(|| env::var("GRAPHILE_WORKER_SCHEMA"))
                 .unwrap_or_else(|| DEFAULT_GRAPHILE_SCHEMA.into()),
             base_url: config.base_url,
             public_url: public_url(config.public_url.as_deref())?,
