@@ -2383,6 +2383,10 @@ type Host struct {
 	// World (`events.createBatch`, `runs.getMany`), from which the core
 	// takes the optional members it uses (Features::from_methods).
 	Methods []string `cbor:"methods"`
+	// The earliest spec version whose runs the host runs. The core fails a
+	// run of an earlier one. Unset, it hands a run from before spec version
+	// 9 on to the host's orchestrator of that version.
+	MinSpecVersion *uint32 `cbor:"minSpecVersion,omitempty"`
 	// The spec version the World declares, its Workflow SDK `specVersion`:
 	// the version it creates runs with, which a health check answers with.
 	// Unset when the World declares none, when a health check answers with
@@ -17539,6 +17543,9 @@ func (v *Host) fieldCount() int {
 	if v.SpecVersion != nil {
 		n++
 	}
+	if v.MinSpecVersion != nil {
+		n++
+	}
 	if v.MaxQueueDelayMs != nil {
 		n++
 	}
@@ -17564,6 +17571,10 @@ func (v *Host) encodeFields(e *encoder) {
 	if v.SpecVersion != nil {
 		e.text("specVersion")
 		e.uint(uint64((*v.SpecVersion)))
+	}
+	if v.MinSpecVersion != nil {
+		e.text("minSpecVersion")
+		e.uint(uint64((*v.MinSpecVersion)))
 	}
 	e.text("methods")
 	e.arrayHeader(len(v.Methods))
@@ -17612,6 +17623,14 @@ func (v *Host) decodeCBOR(d *decoder) {
 				p0 := new(uint32)
 				(*p0) = uint32(d.uint32())
 				v.SpecVersion = p0
+			}
+		case "minSpecVersion":
+			if d.null() {
+				v.MinSpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.MinSpecVersion = p0
 			}
 		case "methods":
 			if n0, ok := d.arrayHeader(); ok {

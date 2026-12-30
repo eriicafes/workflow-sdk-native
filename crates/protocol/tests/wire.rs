@@ -326,6 +326,7 @@ fn worker_messages_round_trip() {
         environment: "production".into(),
         capabilities: Default::default(),
         spec_version: Some(11),
+        min_spec_version: Some(9),
         methods: vec!["events.createBatch".into()],
         max_queue_delay_ms: Some(Millis(82_800_000)),
         store: Some(workflow_sdk_rs_protocol::store::StoreConfig {

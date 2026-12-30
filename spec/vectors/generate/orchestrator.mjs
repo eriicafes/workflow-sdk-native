@@ -6049,3 +6049,16 @@ for (const [file, title, answersRun] of [
     v.done({ type: 'retry', message: 'events.create failed (in_band_superseded): in-band count 2 is behind 3', error: { code: 'conflict', sentinel: 'in_band_superseded', message: 'in-band count 2 is behind 3' } }, { exitReason: 'superseded:in-band count 2 is behind 3' }).write('@workflow/core (9c2af435) runtime/spec9/delivery.ts > deliversUnstampedBesideHolder');
   }
 }
+
+// A run of a spec version its host does not run.
+{
+  const v = new Vector('orchestrator-spec-unsupported', "a run of a spec version earlier than its host runs fails", deliveryStart({ minSpecVersion: 9, message: { runSpecVersion: 9 } }));
+  const [get] = v.calls(call.runsGet());
+  v.answer(get, ok({ run: run({ specVersion: 8, deploymentId: 'dpl_a' }) }));
+  const [k] = v.calls(call.key());
+  v.answer(k, ok({ encryptionKey: null }));
+  const data = { error: await runError(new errs.FatalError('The run has spec version 8, but this SDK runs versions 9 to 11')), errorCode: 'RUNTIME_ERROR' };
+  const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: { eventType: 'run_failed', data, specVersion: 8 } } });
+  v.answer(c, eventResult({ ...event('run_failed', data, NOW), specVersion: 8 }));
+  v.done({ type: 'ack' }).write('the core: a host without an orchestrator of earlier spec versions');
+}

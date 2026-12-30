@@ -11,6 +11,7 @@ use std::time::Duration;
 use crate::worlds::WorldCapabilities;
 use ciborium::value::Value;
 use serde::de::DeserializeOwned;
+use workflow_sdk_rs_protocol::SPEC_VERSION_SINGLE_ORCHESTRATOR;
 use workflow_sdk_rs_protocol::client::ResolveData;
 use workflow_sdk_rs_protocol::entities::{Hook, Run};
 use workflow_sdk_rs_protocol::event::{Event, EventKind, EventType};
@@ -38,10 +39,6 @@ pub const DEFAULT_API_URL: &str = "https://api.vercel.com";
 
 /// The World's server, reached directly.
 pub const DEFAULT_SERVER_URL: &str = "https://vercel-workflow.com";
-
-/// The first spec version whose runs have a single orchestrator; their
-/// events go through the `/v5` routes.
-pub const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
 
 /// The furthest ahead Vercel Queues delivers an orchestrator message: its
 /// default retention less an hour's buffer, as world-vercel clamps delays.

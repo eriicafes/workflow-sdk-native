@@ -9,15 +9,13 @@ use sha2::Sha256;
 use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
 use crate::formats;
 use crate::health;
-use crate::protocol::SPEC_VERSION;
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::pure::{Codec, Protection, PureCall, PureReply};
 use crate::protocol::queue::{QueuePayload, WorkflowInvokePayload};
+use crate::protocol::{SPEC_VERSION, SPEC_VERSION_SINGLE_ORCHESTRATOR};
 
 /// The spec version from which payloads are compressed.
 const SPEC_VERSION_COMPRESSION: u32 = 5;
-/// The spec version from which a run has one orchestrator at a time.
-const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
 /// The length prefix of a stream frame.
 const FRAME_PREFIX: usize = 4;
 

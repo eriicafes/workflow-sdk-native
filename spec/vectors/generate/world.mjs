@@ -19,7 +19,6 @@ const RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
 const OTHER_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY';
 const T0 = 1742984105076;
 const SPEC = worldPkg.SPEC_VERSION_SINGLE_ORCHESTRATOR;
-const LEGACY_SPEC = worldPkg.SPEC_VERSION_SINGLE_ORCHESTRATOR - 1;
 const bytes = (text) => new Uint8Array(Buffer.from(text, 'utf8'));
 const RUN_DATA = { deploymentId: 'dpl_1', workflowName: 'order', input: bytes('devl[[1],100]') };
 
@@ -138,13 +137,6 @@ scenario('step-lazy-start', 'a step_started with its input creates its step', 'c
   await w.call('events.list', { runId: RUN });
 });
 
-scenario('step-lazy-start-legacy', 'before single orchestrators, a lazy step_started also records a step_created', 'create: lazy step creation', async (w) => {
-  await w.create(RUN, 'run_created', RUN_DATA, { inBand: false, specVersion: LEGACY_SPEC });
-  await w.create(RUN, 'run_started', null, { inBand: false, specVersion: LEGACY_SPEC });
-  await w.create(RUN, 'step_started', { attempt: 1, stepName: 'charge', input: bytes('devl[[7]]') }, { correlationId: 'step_1', inBand: false, specVersion: LEGACY_SPEC });
-  await w.call('events.list', { runId: RUN });
-});
-
 scenario('step-after-run-ended', 'a step running when its run ended may still finish', 'create: step ordering guards, terminal run', async (w) => {
   await w.create(RUN, 'run_created', RUN_DATA, { inBand: false });
   await w.create(RUN, 'run_started', null);
@@ -193,12 +185,6 @@ scenario('waits', 'a wait is created and completed by its orchestrator', 'create
   await w.create(RUN, 'wait_completed', null, { correlationId: 'wait_1' });
   await w.create(RUN, 'wait_completed', null, { correlationId: 'wait_1' });
   await w.create(RUN, 'wait_completed', null, { correlationId: 'wait_2' });
-});
-
-scenario('waits-legacy', 'before single orchestrators, any writer completes a wait', 'create: wait_completed', async (w) => {
-  await w.create(RUN, 'run_created', RUN_DATA, { inBand: false, specVersion: LEGACY_SPEC });
-  await w.create(RUN, 'wait_created', { resumeAt: T0 + 1000 }, { correlationId: 'wait_1', inBand: false, specVersion: LEGACY_SPEC });
-  await w.create(RUN, 'wait_completed', null, { correlationId: 'wait_1', inBand: false, specVersion: LEGACY_SPEC });
 });
 
 scenario('attributes', 'attr_set changes a run\'s attributes', 'applyEvent: attr_set', async (w) => {

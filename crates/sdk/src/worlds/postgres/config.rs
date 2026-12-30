@@ -136,8 +136,6 @@ pub struct Config {
     /// How long an ended run is kept, or
     /// `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS`'s, or for good.
     pub metadata_retention: Option<Duration>,
-    /// The spec version new runs get, or `WORKFLOW_SPEC_VERSION`'s.
-    pub spec_version: Option<u32>,
     /// The most events a run records, or `WORKFLOW_MAX_EVENTS`'s, or
     /// [`DEFAULT_MAX_EVENTS`].
     pub max_events: Option<u32>,
@@ -293,10 +291,7 @@ impl Settings {
             }),
             data_retention,
             metadata_retention,
-            spec_version: config
-                .spec_version
-                .or_else(env::spec_version)
-                .unwrap_or(SPEC_VERSION_LOCKS),
+            spec_version: env::spec_version(SPEC_VERSION_LOCKS)?,
             max_events: config
                 .max_events
                 .or_else(|| env::positive("WORKFLOW_MAX_EVENTS"))

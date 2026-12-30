@@ -8,8 +8,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use workflow::worlds::local::{Config, LocalWorld};
-use workflow::worlds::{BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime};
-use workflow::{Registry, WorkflowRunStatus, step, workflow};
+use workflow::worlds::{
+    BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime,
+    SPEC_VERSION_MAX_SUPPORTED, SPEC_VERSION_MIN_SUPPORTED,
+};
+use workflow::{Registry, StartOptions, WorkflowRunStatus, step, workflow};
 
 #[step]
 async fn shout(text: String) -> String {
@@ -271,7 +274,7 @@ async fn start_options_are_set_on_the_created_run() {
             greet,
             "gu".to_owned(),
             StartOptions::new()
-                .spec_version(4)
+                .spec_version(9)
                 .attributes([("customer", "c_2")]),
         )
         .await
@@ -286,7 +289,7 @@ async fn start_options_are_set_on_the_created_run() {
         })
         .await
         .unwrap();
-    assert_eq!(stored.spec_version, 4);
+    assert_eq!(stored.spec_version, 9);
 
     let reserved = workflow::with_world(world.clone(), async {
         workflow::start_with(
@@ -320,27 +323,11 @@ async fn start_options_are_set_on_the_created_run() {
         })
         .await,
         workflow::with_world(world.clone(), async {
-            workflow::start_with(greet, "x".to_owned(), StartOptions::new().spec_version(0)).await
+            workflow::start_with(greet, "x".to_owned(), StartOptions::new().spec_version(8)).await
         })
         .await,
         workflow::with_world(world.clone(), async {
-            workflow::start_with(
-                greet,
-                "x".to_owned(),
-                StartOptions::new().spec_version(2).hook("t"),
-            )
-            .await
-        })
-        .await,
-        workflow::with_world(world.clone(), async {
-            workflow::start_with(
-                greet,
-                "x".to_owned(),
-                StartOptions::new()
-                    .spec_version(3)
-                    .retention(RunRetention::None),
-            )
-            .await
+            workflow::start_with(greet, "x".to_owned(), StartOptions::new().spec_version(12)).await
         })
         .await,
     ] {
@@ -412,33 +399,43 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn reopening_queues_runs_that_have_not_ended() {
-    let dir = data_dir("recovered");
-    let world = LocalWorld::open(Config {
-        data_dir: Some(dir.clone()),
-        executor: Some(Arc::new(Idle)),
-        ..Config::default()
-    })
-    .unwrap();
-    let run = workflow::start_on(&world, greet, "bo".to_owned())
-        .await
-        .unwrap();
-    // Its delivery never ends, so it is dropped rather than closed.
-    drop(world);
+async fn runs_of_every_supported_version_run_and_recover() {
+    for version in SPEC_VERSION_MIN_SUPPORTED..=SPEC_VERSION_MAX_SUPPORTED {
+        let dir = data_dir(&format!("recovered-{version}"));
+        let open = |executor: Arc<dyn Executor>| {
+            LocalWorld::open(Config {
+                data_dir: Some(dir.clone()),
+                executor: Some(executor),
+                ..Config::default()
+            })
+            .unwrap()
+        };
+        let start = |name: &'static str| {
+            let options = StartOptions::new().spec_version(version);
+            workflow::start_with(greet, name.to_owned(), options)
+        };
+        let world = open(Arc::new(Idle));
+        let left = workflow::with_world(world.clone(), async { start("bo").await })
+            .await
+            .unwrap();
+        // Its delivery never ends, so it is dropped rather than closed.
+        drop(world);
 
-    let world = LocalWorld::open(Config {
-        data_dir: Some(dir.clone()),
-        executor: Some(Arc::new(Registry::registered())),
-        ..Config::default()
-    })
-    .unwrap();
-    let run = workflow::with_world(world.clone(), async {
-        workflow::get_run::<String>(run.run_id())
-    })
-    .await
-    .unwrap();
-    assert_eq!(run.return_value().await.unwrap(), "HELLO BO!");
-    workflow::worlds::World::close(&world).await.unwrap();
+        let world = open(Arc::new(Registry::registered()));
+        workflow::with_world(world.clone(), async {
+            let recovered = workflow::get_run::<String>(left.run_id()).unwrap();
+            let run = start("ada").await.unwrap();
+            for (run, want) in [
+                (recovered.return_value(), "HELLO BO!"),
+                (run.return_value(), "HELLO ADA!"),
+            ] {
+                let value = tokio::time::timeout(Duration::from_secs(20), run).await;
+                assert_eq!(value.expect("the run ends").unwrap(), want, "{version}");
+            }
+        })
+        .await;
+        workflow::worlds::World::close(&world).await.unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -607,7 +604,6 @@ async fn dropped_and_scoped_slots_are_released() {
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_older_than_locks_are_refused_them() {
     let config = workflow::worlds::local::Config {
-        spec_version: Some(10),
         data_dir: Some(data_dir("old-spec")),
         ..workflow::worlds::local::Config::default()
     };
@@ -616,9 +612,12 @@ async fn runs_older_than_locks_are_refused_them() {
         ..config
     })
     .unwrap();
-    let run = workflow::start_on(&world, exclusive, "a".to_owned())
-        .await
-        .unwrap();
+    let run = workflow::with_world(world.clone(), async {
+        let options = StartOptions::new().spec_version(10);
+        workflow::start_with(exclusive, "a".to_owned(), options).await
+    })
+    .await
+    .unwrap();
     let error = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the run fails")

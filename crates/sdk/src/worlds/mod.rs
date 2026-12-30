@@ -39,7 +39,7 @@ pub mod vercel;
 
 mod analytics;
 mod dispatch;
-#[cfg(any(feature = "local", feature = "postgres"))]
+#[cfg(any(feature = "local", feature = "postgres", feature = "vercel"))]
 mod env;
 mod errors;
 mod events_feed;
@@ -60,6 +60,13 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+
+/// The earliest spec version whose runs the SDK runs.
+pub const SPEC_VERSION_MIN_SUPPORTED: u32 =
+    workflow_sdk_rs_core::protocol::SPEC_VERSION_SINGLE_ORCHESTRATOR;
+
+/// The newest spec version whose runs the SDK runs.
+pub const SPEC_VERSION_MAX_SUPPORTED: u32 = workflow_sdk_rs_core::protocol::SPEC_VERSION_LOCKS;
 
 pub use workflow_sdk_rs_core::protocol::client::{
     AnalyticsAttributeKey, AnalyticsAttributesListInput, AnalyticsEvent, AnalyticsEventsGetInput,

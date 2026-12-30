@@ -871,6 +871,8 @@ A field of `Config` left unset reads world-local's variable:
 | `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS` | on | `0` or `false` doesn't queue the unfinished runs again on opening. |
 | `WORKFLOW_LOCAL_ANALYTICS` | on | `0` or `false` turns the `analytics.*` calls off; run usage is still served. |
 | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS` | 30 | The longest a hook's token is kept past its run. |
+| `WORKFLOW_MAX_EVENTS` | 25000 | The most events a run may record. |
+| `WORKFLOW_SPEC_VERSION` | 11 | The spec version of new runs, from 9 to 11. Set the version older processes read while they run beside newer ones. |
 | `WORKFLOW_LOCAL_BASE_URL` | `http://localhost:$PORT`, port 3000 when unset | The base URL whose flow route deliveries are posted to without an executor. |
 
 `world.db` holds world-local's tables, but
@@ -960,6 +962,8 @@ A field of `Config` left unset reads world-postgres's variable:
 | `WORKFLOW_POSTGRES_DATA_RETENTION_DAYS` | | How long an ended run's data is kept. |
 | `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS` | | How long an ended run is kept. |
 | `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS` | 30 | The longest a hook's token is kept past its run. |
+| `WORKFLOW_MAX_EVENTS` | 25000 | The most events a run may record. |
+| `WORKFLOW_SPEC_VERSION` | 11 | The spec version of new runs, from 9 to 11. Set the version older processes read while they run beside newer ones. |
 | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` | | Root keys encrypting runs' payloads, as world-postgres reads them; read when the World opens unless `Config::encryption_keys` is set. |
 | `WORKFLOW_POSTGRES_JOB_PREFIX` | `workflow_` | The prefix of the World's Graphile tasks. |
 | `WORKFLOW_POSTGRES_DEPLOYMENT_ID` | | The deployment this process serves: its jobs get their own tasks. |
@@ -1059,7 +1063,9 @@ socket, except through the API proxy or with
 read on the backend; `runs.cancelMany` cancels up to 500 runs in one
 request. A request may take 60 seconds, or `WORKFLOW_REQUEST_TIMEOUT_MS`,
 from 10 seconds to 2 minutes, and one to Vercel Queues 30 seconds, or
-`WORKFLOW_VERCEL_QUEUE_TIMEOUT_MS`, from 5 seconds to 2 minutes. `Config::public_url`, or `WORKFLOW_PUBLIC_URL`, sets the app's
+`WORKFLOW_VERCEL_QUEUE_TIMEOUT_MS`, from 5 seconds to 2 minutes.
+`WORKFLOW_SPEC_VERSION` sets the spec version of new runs, from 9 to 11, 11 by
+default. `Config::public_url`, or `WORKFLOW_PUBLIC_URL`, sets the app's
 public URL, `https://$VERCEL_URL` by default. The flow route's
 response to an orchestrator message names the steps it ran, at most ten, in
 `x-vercel-internal-workflow-step-ids`, as world-vercel's

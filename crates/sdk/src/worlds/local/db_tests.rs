@@ -501,7 +501,7 @@ fn reopening_wakes_runs_and_their_open_waits() {
         .unwrap();
     drop(world);
 
-    let mut world = open_at(&dir, None, T0 + 1_000);
+    let mut world = open(&dir, None);
     let messages = world.recovery(Timestamp(T0 + 1_000)).unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0].queue_name, "__wkf_workflow_order");
@@ -522,78 +522,16 @@ fn reopening_wakes_runs_and_their_open_waits() {
 }
 
 #[test]
-fn reopening_releases_steps_an_earlier_process_owned() {
-    let dir = data_dir("owned");
-    let config = |now| {
-        Storage::open(
-            &Config {
-                spec_version: Some(8),
-                data_dir: Some(dir.clone()),
-                ..Config::default()
-            },
-            Timestamp(now),
-        )
-        .unwrap()
-    };
-    let mut world = config(T0);
-    let run = start(&mut world, 1);
-    for event in [
-        (json!({"eventType": "step_created", "correlationId": "step_1", "specVersion": 8,
-                "data": {"stepName": "charge", "input": "ZGV2bFtbN11d"}})),
-        (json!({"eventType": "step_started", "correlationId": "step_1", "specVersion": 8,
-                "data": {"attempt": 1}})),
-    ] {
-        world
-            .call(Timestamp(T0), create(&run, event, None))
-            .unwrap();
-    }
-    drop(world);
-    // The Workflow SDK stamps a spec 8 inline start with its queue
-    // message; the protocol's events don't carry the stamp.
-    let db = rusqlite::Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
-    db.execute(
-        "UPDATE events SET doc = json_set(doc, '$.eventData.ownerMessageId', 'msg_1')
-         WHERE run_id = ? AND event_type = 'step_started' AND correlation_id = 'step_1'",
-        [&run],
-    )
-    .unwrap();
-    drop(db);
-
-    let mut world = config(T0 + 1_000);
-    world.recovery(Timestamp(T0 + 1_000)).unwrap();
-    let log = ok(world.call(
-        Timestamp(T0 + 1_000),
-        serde_json::from_value(json!({"method": "events.list", "input": {"runId": run}})).unwrap(),
-    ));
-    let last = log["data"].as_array().unwrap().last().unwrap().clone();
-    assert_eq!(last["eventType"], "step_retrying");
-    assert_eq!(last["correlationId"], "step_1");
-    assert_eq!(last["data"]["stepName"], "charge");
-
-    // Released once: a second restart leaves it queue-owned.
-    let mut world = config(T0 + 2_000);
-    world.recovery(Timestamp(T0 + 2_000)).unwrap();
-    let log = ok(world.call(
-        Timestamp(T0 + 2_000),
-        serde_json::from_value(json!({"method": "events.list", "input": {"runId": run}})).unwrap(),
-    ));
-    assert_eq!(log["data"].as_array().unwrap().len(), 5);
-}
-
-#[test]
 fn a_database_from_a_newer_release_is_refused() {
     let dir = data_dir("newer");
     drop(open(&dir, None));
     let db = rusqlite::Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
     db.execute_batch("PRAGMA user_version = 999").unwrap();
     drop(db);
-    let refused = Storage::open(
-        &Config {
-            data_dir: Some(dir),
-            ..Config::default()
-        },
-        Timestamp(T0),
-    )
+    let refused = Storage::open(&Config {
+        data_dir: Some(dir),
+        ..Config::default()
+    })
     .err()
     .unwrap();
     assert!(refused.to_string().contains("newer than"), "{refused}");
@@ -795,16 +733,12 @@ fn err(result: Result<WorldResult, WorldError>) -> WorldError {
 }
 
 fn open(dir: &Path, tag: Option<&str>) -> Storage {
-    open_at(dir, tag, T0)
-}
-
-fn open_at(dir: &Path, tag: Option<&str>, now: i64) -> Storage {
     let config = Config {
         tag: tag.map(Into::into),
         data_dir: Some(dir.to_owned()),
         ..Config::default()
     };
-    Storage::open(&config, Timestamp(now)).unwrap()
+    Storage::open(&config).unwrap()
 }
 
 fn data_dir(name: &str) -> PathBuf {

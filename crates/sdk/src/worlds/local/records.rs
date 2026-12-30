@@ -292,17 +292,6 @@ impl Store<'_> {
         Ok(())
     }
 
-    /// A run's steps.
-    pub(crate) fn steps(&self, run_id: &str) -> StoreResult<Vec<Step>> {
-        let mut select = self.db.prepare_cached(
-            "SELECT doc FROM steps WHERE run_id = ? ORDER BY created_at, step_id",
-        )?;
-        let docs = select
-            .query_map(params![run_id], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        docs.iter().map(|doc| decode_entity(doc)).collect()
-    }
-
     // --------------------------------------------------------------- waits
 
     pub(crate) fn get_wait(&self, run_id: &str, correlation_id: &str) -> StoreResult<Option<Wait>> {

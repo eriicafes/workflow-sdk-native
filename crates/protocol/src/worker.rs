@@ -114,6 +114,11 @@ pub struct Host {
     /// does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec_version: Option<u32>,
+    /// The earliest spec version whose runs the host runs. The core fails a
+    /// run of an earlier one. Unset, it hands a run from before spec version
+    /// 9 on to the host's orchestrator of that version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_spec_version: Option<u32>,
     /// The World's methods, by their dotted names in the Workflow SDK's
     /// World (`events.createBatch`, `runs.getMany`), from which the core
     /// takes the optional members it uses ([`Features::from_methods`]).

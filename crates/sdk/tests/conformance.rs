@@ -92,8 +92,6 @@ async fn the_local_world_conforms() {
         dirs.push(dir.clone());
         let config = Config {
             clock,
-            // The vectors' runs are single-orchestrator runs.
-            spec_version: Some(9),
             recover_active_runs: Some(false),
             data_dir: Some(dir),
             ..Config::default()
@@ -130,7 +128,6 @@ async fn a_world_that_answers_otherwise_fails() {
         let dir = root.join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
         let config = Config {
             clock,
-            spec_version: Some(9),
             recover_active_runs: Some(false),
             data_dir: Some(dir),
             ..Config::default()
@@ -246,8 +243,6 @@ async fn the_postgres_world_conforms() {
             schema: Some(format!("wc_{id}")),
             graphile_schema: Some(format!("wcg_{id}")),
             skip_workers: true,
-            // The vectors' runs are single-orchestrator runs.
-            spec_version: Some(9),
             clock,
             ..Config::default()
         };

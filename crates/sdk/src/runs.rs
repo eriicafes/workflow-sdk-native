@@ -14,7 +14,7 @@ use workflow_sdk_rs_core::protocol::client::{
 };
 use workflow_sdk_rs_core::protocol::entities;
 use workflow_sdk_rs_core::protocol::event::{
-    CreateEventRequest, EventKind, JsonValue, RunCancelledData, WaitCompletedData, WaitCreatedData,
+    CreateEventRequest, EventKind, JsonValue, RunCancelledData,
 };
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::queue::{
@@ -24,7 +24,7 @@ use workflow_sdk_rs_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, LockHandoff, RunsGetInput, WorldError,
     WorldErrorCode,
 };
-use workflow_sdk_rs_core::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
+use workflow_sdk_rs_core::protocol::{SPEC_VERSION, SPEC_VERSION_LOCKS};
 
 use crate::Error;
 use crate::children::COMPLETION_TOKEN_PREFIX;
@@ -32,8 +32,9 @@ use crate::client::world_failure;
 use crate::client::{Client, queue_prefix, queue_prefix_for};
 use crate::worlds::{
     BULK_CANCEL_MAX_RUN_IDS, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsResult,
-    CancelOutcome, CancelSummary, RunsCancelManyInput, World, world_error,
+    CancelOutcome, CancelSummary, RunsCancelManyInput, World,
 };
+use crate::worlds::{SPEC_VERSION_MAX_SUPPORTED, SPEC_VERSION_MIN_SUPPORTED};
 
 /// The execution context key naming the run a child's end notifies.
 const COMPLETION_PARENT_RUN_ID: &str = "completionParentRunId";
@@ -73,11 +74,8 @@ pub(crate) async fn cancel_run(
         }
         Err(error) => return Err(error),
     };
-    let spec_version = match &run {
-        Some(run) if run.spec_version > 0 => run.spec_version,
-        Some(_) => SPEC_VERSION_LEGACY,
-        None => SPEC_VERSION,
-    };
+    let spec_version = run.as_ref().map_or(SPEC_VERSION, |run| run.spec_version);
+    supported(spec_version)?;
     let event = CreateEventRequest {
         kind: EventKind::RunCancelled(
             reason
@@ -175,15 +173,11 @@ async fn resume_parent(
     }
 }
 
-/// Queues the orchestrator of a run of spec version 9 or later after a
-/// write it did not make, as the Workflow SDK's
+/// Queues a run's orchestrator after a write it did not make, as the Workflow SDK's
 /// `wakeRunAfterOutOfBandWrite` does, so a live or later delivery reads it.
 /// The wake has no idempotency key, and a failure to queue it is logged:
 /// the run's next delivery reads the write either way.
 pub(crate) async fn wake_run(world: &Arc<dyn World>, run: &entities::Run) {
-    if run.spec_version < SPEC_VERSION {
-        return;
-    }
     let mut opts = QueueOptions {
         spec_version: Some(run.spec_version),
         ..QueueOptions::default()
@@ -344,14 +338,22 @@ fn remember_wake_up(run_id: &RunId, waits: &[String]) -> impl FnOnce() + use<> {
     }
 }
 
+/// Refuses a call on a run of a spec version the SDK doesn't run.
+pub(crate) fn supported(spec_version: u32) -> Result<(), WorldError> {
+    if (SPEC_VERSION_MIN_SUPPORTED..=SPEC_VERSION_MAX_SUPPORTED).contains(&spec_version) {
+        return Ok(());
+    }
+    Err(workflow_sdk_rs_core::rules::errors::run_not_supported(
+        spec_version,
+    ))
+}
+
 /// Wakes a run's pending sleeps early, as the Workflow SDK's `wakeUpRun`
 /// does, and returns how many it asked to complete: those of
 /// `correlation_ids`, or every one when it is empty.
 ///
-/// A run of spec version 9 or later has its orchestrator complete them: it
-/// is queued with their correlation IDs, when there are any. An older
-/// run's `wait_completed` events are written out of band, then its
-/// orchestrator is queued.
+/// The run's orchestrator completes them: it is queued with their
+/// correlation IDs, when there are any.
 pub(crate) async fn wake_up_run(
     world: &Arc<dyn World>,
     run_id: &RunId,
@@ -365,6 +367,7 @@ pub(crate) async fn wake_up_run(
             resolve_data: ResolveData::None,
         })
         .await?;
+    supported(run.spec_version)?;
     let mut created = Vec::new();
     let mut completed = Vec::new();
     let mut cursor = None;
@@ -381,7 +384,7 @@ pub(crate) async fn wake_up_run(
         let page = world.events().list(input).await?;
         for event in page.data {
             match event.kind {
-                EventKind::WaitCreated(data) => created.push((event.correlation_id, data)),
+                EventKind::WaitCreated(_) => created.push(event.correlation_id),
                 EventKind::WaitCompleted(_) => completed.push(event.correlation_id),
                 _ => {}
             }
@@ -391,13 +394,13 @@ pub(crate) async fn wake_up_run(
             _ => break,
         }
     }
-    let pending: Vec<(String, WaitCreatedData)> = created
+    let waits: Vec<String> = created
         .into_iter()
-        .filter(|(wait, _)| !completed.contains(wait))
-        .filter(|(wait, _)| correlation_ids.is_empty() || correlation_ids.contains(wait))
+        .filter(|wait| !completed.contains(wait))
+        .filter(|wait| correlation_ids.is_empty() || correlation_ids.contains(wait))
         .collect();
     let mut opts = QueueOptions {
-        spec_version: Some(run.spec_version.max(SPEC_VERSION_LEGACY)),
+        spec_version: Some(run.spec_version),
         ..QueueOptions::default()
     };
     if world.capabilities().deployment_affinity {
@@ -407,67 +410,21 @@ pub(crate) async fn wake_up_run(
         queue_name: workflow_queue_name(&run_queue_prefix(&run, namespace), &run.workflow_name),
         message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
             run_id: run_id.clone(),
-            run_spec_version: run.spec_version.max(SPEC_VERSION_LEGACY),
+            run_spec_version: run.spec_version,
             complete_waits,
             ..WorkflowInvokePayload::default()
         })),
         opts: opts.clone(),
     };
-    if run.spec_version >= SPEC_VERSION {
-        let waits: Vec<String> = pending.into_iter().map(|(wait, _)| wait).collect();
-        let count = waits.len();
-        if count > 0 {
-            let forget = remember_wake_up(run_id, &waits);
-            if let Err(error) = world.queue(wake(waits)).await {
-                forget();
-                return Err(error);
-            }
-        }
-        return Ok(count);
-    }
-    let legacy = run.spec_version <= SPEC_VERSION_LEGACY;
-    let mut stopped = 0;
-    let mut failures = 0;
-    for (wait, data) in &pending {
-        let event = CreateEventRequest {
-            kind: EventKind::WaitCompleted((!legacy).then_some(WaitCompletedData {
-                resume_at: Some(data.resume_at),
-            })),
-            correlation_id: wait.clone(),
-            occurred_at: None,
-            consumed_through: None,
-            spec_version: run.spec_version.max(SPEC_VERSION_LEGACY),
-        };
-        let create = EventsCreateInput {
-            run_id: run_id.clone(),
-            event,
-            options: EventsCreateOptions::default(),
-        };
-        match world.events().create(create).await {
-            Ok(_) => stopped += 1,
-            Err(error) if error.code == WorldErrorCode::Conflict => stopped += 1,
-            Err(error) => {
-                tracing::warn!(run_id = %run_id, error = %error.message, "failed to complete a pending wait");
-                failures += 1;
-            }
+    let count = waits.len();
+    if count > 0 {
+        let forget = remember_wake_up(run_id, &waits);
+        if let Err(error) = world.queue(wake(waits)).await {
+            forget();
+            return Err(error);
         }
     }
-    if stopped > 0 {
-        world.queue(wake(Vec::new())).await?;
-    }
-    if failures > 0 {
-        let mut error = world_error(
-            WorldErrorCode::Internal,
-            format!(
-                "Failed to complete {}/{} pending wait(s) for run {run_id}",
-                failures,
-                pending.len(),
-            ),
-        );
-        error.name = Some("AggregateError".to_owned());
-        return Err(error);
-    }
-    Ok(stopped)
+    Ok(count)
 }
 
 /// The most single-run cancellations [`cancel_runs`] makes at once on a

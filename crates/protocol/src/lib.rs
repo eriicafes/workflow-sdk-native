@@ -43,7 +43,11 @@ pub mod world;
 
 /// The version of the Workflow SDK's World spec these types follow. Runs
 /// record it, and the core refuses deliveries of runs with a newer one.
-pub const SPEC_VERSION: u32 = 9;
+pub const SPEC_VERSION: u32 = SPEC_VERSION_SINGLE_ORCHESTRATOR;
+
+/// The spec version from which one orchestrator at a time makes a run's
+/// decisions.
+pub const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
 
 /// The Workflow SDK's `SPEC_VERSION_CURRENT`: the spec version the SDK
 /// assumes for a World that declares none, which a health check answers

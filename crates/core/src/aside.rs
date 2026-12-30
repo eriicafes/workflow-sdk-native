@@ -31,7 +31,7 @@ use crate::protocol::world::{
     DeclaredCapabilities, EventsCreateInput, EventsCreateOptions, RunsGetEncryptionKeyInput,
     RunsGetInput, WorldCall, WorldError, WorldResult,
 };
-use crate::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY};
+use crate::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY, SPEC_VERSION_SINGLE_ORCHESTRATOR};
 use crate::rules;
 use std::sync::Arc;
 
@@ -57,8 +57,6 @@ pub const DYNAMIC_WORKFLOW_VERSION: u32 = 1;
 /// The resume deduplication version from which a World that attests it on
 /// a hook records a named resume's payload once.
 const HOOK_RESUME_DEDUP_VERSION: u32 = 1;
-/// The spec version from which a run has one orchestrator at a time.
-const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
 
 /// What an aside asks the host for.
 pub(crate) enum Asked {

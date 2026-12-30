@@ -398,6 +398,7 @@ impl Runtime {
             environment: self.world.get_environment(),
             capabilities: Some(self.capabilities()),
             spec_version: Some(self.world.spec_version()),
+            min_spec_version: Some(crate::worlds::SPEC_VERSION_MIN_SUPPORTED),
             methods: features.methods(),
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
             store: self.world.store().map(|store| store.store_config()),

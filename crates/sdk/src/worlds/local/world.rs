@@ -115,7 +115,8 @@ impl LocalWorld {
         }
         let public_url = public_url(config.public_url.as_deref())?;
         let clock = config.clock.clone();
-        let mut store = Storage::open(&config, clock.timestamp()).map_err(local_error)?;
+        let mut store = Storage::open(&config).map_err(local_error)?;
+        let spec_version = env::spec_version(store.capabilities().minted_spec_version())?;
         let queue = MemoryQueue::new(QueueConfig {
             concurrency: config
                 .queue_concurrency
@@ -142,7 +143,7 @@ impl LocalWorld {
                     max_concurrency: true,
                     ..store.capabilities()
                 },
-                spec_version: store.spec_version(),
+                spec_version,
                 analytics: config
                     .analytics
                     .unwrap_or_else(|| flag("WORKFLOW_LOCAL_ANALYTICS")),

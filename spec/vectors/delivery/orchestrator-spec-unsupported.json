@@ -1,0 +1,188 @@
+{
+  "name": "a run of a spec version earlier than its host runs fails",
+  "source": "the core: a host without an orchestrator of earlier spec versions",
+  "kind": "delivery",
+  "host": {
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "minSpecVersion": 9,
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "runSpecVersion": 9
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "limits": {
+      "maxInlineSteps": 0
+    }
+  },
+  "script": [
+    {
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "ok": {
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 8,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076,
+                  "deploymentId": "dpl_a"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 2,
+            "call": {
+              "method": "runs.getEncryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 2,
+            "result": {
+              "ok": {
+                "encryptionKey": null
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 3,
+            "call": {
+              "method": "events.create",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "event": {
+                  "eventType": "run_failed",
+                  "data": {
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJUaGUgcnVuIGhhcyBzcGVjIHZlcnNpb24gOCwgYnV0IHRoaXMgU0RLIHJ1bnMgdmVyc2lvbnMgOSB0byAxMSIsIkZhdGFsRXJyb3I6IFRoZSBydW4gaGFzIHNwZWMgdmVyc2lvbiA4LCBidXQgdGhpcyBTREsgcnVucyB2ZXJzaW9ucyA5IHRvIDExIl0=",
+                    "errorCode": "RUNTIME_ERROR"
+                  },
+                  "specVersion": 8
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 3,
+            "result": {
+              "ok": {
+                "event": {
+                  "event": {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000289",
+                    "eventType": "run_failed",
+                    "data": {
+                      "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJUaGUgcnVuIGhhcyBzcGVjIHZlcnNpb24gOCwgYnV0IHRoaXMgU0RLIHJ1bnMgdmVyc2lvbnMgOSB0byAxMSIsIkZhdGFsRXJyb3I6IFRoZSBydW4gaGFzIHNwZWMgdmVyc2lvbiA4LCBidXQgdGhpcyBTREsgcnVucyB2ZXJzaW9ucyA5IHRvIDExIl0=",
+                      "errorCode": "RUNTIME_ERROR"
+                    },
+                    "createdAt": 1742984115076,
+                    "specVersion": 8
+                  },
+                  "allocated": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "ack"
+            },
+            "runEnded": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "failed",
+                "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJUaGUgcnVuIGhhcyBzcGVjIHZlcnNpb24gOCwgYnV0IHRoaXMgU0RLIHJ1bnMgdmVyc2lvbnMgOSB0byAxMSIsIkZhdGFsRXJyb3I6IFRoZSBydW4gaGFzIHNwZWMgdmVyc2lvbiA4LCBidXQgdGhpcyBTREsgcnVucyB2ZXJzaW9ucyA5IHRvIDExIl0=",
+                "errorCode": "RUNTIME_ERROR"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

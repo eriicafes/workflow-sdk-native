@@ -57,6 +57,7 @@ use super::runner::Claimed;
 use crate::runtime::{BoundExecutor, now};
 use crate::wire::delivery::{self, decode_message, encode_message};
 use crate::worlds::flow_route;
+use workflow_sdk_rs_core::protocol::SPEC_VERSION_SINGLE_ORCHESTRATOR;
 use workflow_sdk_rs_core::pure::run_spec_version;
 
 /// The Graphile task of the World's messages with the default job prefix
@@ -82,10 +83,6 @@ pub const COMPLETED_IDEMPOTENCY_CACHE_LIMIT: usize = 10_000;
 
 /// The Graphile priority of a handoff's job: ahead of the default 0.
 const HANDOFF_PRIORITY: i16 = -1;
-
-/// The spec version from which a run's orchestrator messages are
-/// serialized: a `{ timeoutSeconds: 0 }` is a handoff.
-const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
 
 /// The retention sweep's crontab line for `task`: every 5 minutes, one job
 /// per tick across every worker on the database, with no catch-up and no

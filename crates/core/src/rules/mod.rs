@@ -51,6 +51,9 @@ pub(crate) use self::create::{preload_cursor, preload_read};
 pub use self::locks::{has_waiters, next_tick_at};
 use self::tx::{Fail, Overlay, Tx};
 
+/// The earliest spec version the rules store runs of.
+pub const SPEC_VERSION_MIN_SUPPORTED: u32 = crate::protocol::SPEC_VERSION_SINGLE_ORCHESTRATOR;
+
 /// The newest spec version the rules store runs of.
 pub const SPEC_VERSION_MAX_SUPPORTED: u32 = crate::protocol::SPEC_VERSION_LOCKS;
 

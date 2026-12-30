@@ -31,7 +31,6 @@ pub(super) async fn open(url: &str, name: &str, config: Config) -> Storage {
         max_pool_size: Some(4),
         schema: Some(schema(name)),
         // The vectors' runs are single-orchestrator runs.
-        spec_version: Some(9),
         ..config
     };
     Storage::connect(&Settings::new(config).unwrap())

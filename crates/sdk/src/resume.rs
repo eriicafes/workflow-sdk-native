@@ -11,6 +11,7 @@ use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
 use workflow_sdk_rs_core::envelope::{Encryption, RunKeys};
 use workflow_sdk_rs_core::formats::{compression_for, run_formats};
+use workflow_sdk_rs_core::protocol::SPEC_VERSION;
 use workflow_sdk_rs_core::protocol::entities::Hook;
 use workflow_sdk_rs_core::protocol::event::{CreateEventRequest, EventKind, HookReceivedData};
 use workflow_sdk_rs_core::protocol::ids::RunId;
@@ -21,7 +22,6 @@ use workflow_sdk_rs_core::protocol::queue::{
 use workflow_sdk_rs_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, WorldError, WorldErrorCode,
 };
-use workflow_sdk_rs_core::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY};
 
 use crate::Error;
 use crate::client::{Client, queue_prefix, ulid, wrap_compressed};
@@ -230,14 +230,17 @@ pub(crate) async fn deliver(
     resume_id: Option<String>,
 ) -> Result<(), WorldError> {
     let world = &client.world;
-    let legacy = hook.spec_version <= SPEC_VERSION_LEGACY;
+    // A hook that names no version of its run is resumed all the same.
+    if hook.resume_context.run_spec_version != 0 {
+        crate::runs::supported(hook.resume_context.run_spec_version)?;
+    }
     // The World deduplicates resumes when it says so, or attests it on the
     // hook it answered.
     let attested = hook
         .resume_capabilities
         .as_ref()
         .is_some_and(|attested| attested.hook_resume_dedup_version >= 1);
-    let dedup = (world.capabilities().hook_resume_dedup || attested) && !legacy;
+    let dedup = world.capabilities().hook_resume_dedup || attested;
     let (resume_id, resume_payload_digest) = if dedup {
         (
             Some(resume_id.unwrap_or_else(ulid)),

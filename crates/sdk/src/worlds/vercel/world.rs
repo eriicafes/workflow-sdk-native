@@ -17,7 +17,7 @@ use crate::limits::timeout;
 use crate::runtime::now;
 use crate::wire::delivery::Envelope;
 use crate::worlds::urls::configured_public_url;
-use crate::worlds::{BoundExecutor, BoxFuture, World, WorldCapabilities, world_error};
+use crate::worlds::{BoundExecutor, BoxFuture, World, WorldCapabilities, env, world_error};
 use bytes::Bytes;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
 use workflow_sdk_rs_core::protocol::entities::Hook;
@@ -164,6 +164,7 @@ pub struct VercelWorld {
 
 pub(super) struct Inner {
     config: Config,
+    spec_version: u32,
     http: reqwest::Client,
     /// How long one request to Vercel's APIs may take.
     pub(super) request_timeout: Duration,
@@ -199,6 +200,7 @@ impl VercelWorld {
         Ok(VercelWorld {
             inner: Arc::new(Inner {
                 oidc_token: RwLock::new(None),
+                spec_version: env::spec_version(storage::capabilities().minted_spec_version())?,
                 config,
                 http,
                 request_timeout: timeout(
@@ -494,7 +496,7 @@ impl VercelWorld {
     /// The client of the World's storage, authorized by the latest token.
     pub(super) fn request_config(&self) -> RequestConfig {
         let config = &self.inner.config;
-        let spec_version = workflow_sdk_rs_core::protocol::SPEC_VERSION;
+        let spec_version = self.inner.spec_version;
         if let Some((project, token)) = self.proxy() {
             let mut requests = RequestConfig::proxy(&config.api_url, project, token, spec_version);
             if !config.backend_url.is_empty() {
@@ -860,6 +862,10 @@ impl VercelWorld {
 impl World for VercelWorld {
     fn capabilities(&self) -> WorldCapabilities {
         storage::capabilities()
+    }
+
+    fn spec_version(&self) -> u32 {
+        self.inner.spec_version
     }
 
     /// The configured public URL, else

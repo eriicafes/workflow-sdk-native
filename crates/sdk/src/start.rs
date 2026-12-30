@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde::Serialize;
 use workflow_sdk_rs_core::envelope::{Compression, Encryption};
 use workflow_sdk_rs_core::orchestrator::check_attribute_changes;
+use workflow_sdk_rs_core::protocol::entities;
 use workflow_sdk_rs_core::protocol::entities::AttributeChange;
 use workflow_sdk_rs_core::protocol::event::{
     CreateEventRequest, EventKind, JsonValue, RunCreatedData,
@@ -23,7 +24,6 @@ use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, WorldError, WorldErrorCode,
 };
-use workflow_sdk_rs_core::protocol::{SPEC_VERSION, entities};
 
 use crate::argument_streams::{self, ArgumentStreams, Target};
 use crate::children::{Lineage, PARENT_RUN_ID_ATTRIBUTE, ROOT_RUN_ID_ATTRIBUTE};
@@ -35,6 +35,7 @@ use crate::registry::Workflow;
 use crate::resume::WriteKey;
 use crate::runtime::now;
 use crate::worlds::{BoxFuture, World, world_error};
+use crate::worlds::{SPEC_VERSION_MAX_SUPPORTED, SPEC_VERSION_MIN_SUPPORTED};
 use crate::{Error, executor};
 
 /// Starts a run of a workflow with `args`, as the Workflow SDK's
@@ -254,8 +255,8 @@ impl StartOptions {
         self
     }
 
-    /// Sets the spec version of the run, from 1 to the SDK's; by default
-    /// the World's.
+    /// Sets the spec version of the run, from [`SPEC_VERSION_MIN_SUPPORTED`]
+    /// to [`SPEC_VERSION_MAX_SUPPORTED`]; by default the World's.
     pub fn spec_version(mut self, version: u32) -> Self {
         self.spec_version = Some(version);
         self
@@ -410,14 +411,6 @@ const START_HOOK_CONFIRM_DELAYS: [Duration; 3] = [
     Duration::from_millis(900),
 ];
 
-/// The spec version a start hook needs: it rides the queue's CBOR
-/// transport.
-const SPEC_VERSION_START_HOOKS: u32 = 3;
-/// The spec version initial attributes and retention need.
-const SPEC_VERSION_ATTRIBUTES: u32 = 4;
-/// The spec version from which a run's input is stored compressed.
-const SPEC_VERSION_COMPRESSION: u32 = 5;
-
 /// The attribute that records a run's retention.
 const RETENTION_ATTRIBUTE: &str = "$retention";
 
@@ -554,20 +547,15 @@ impl Client {
             )));
         }
         if let Some(version) = options.spec_version
-            && !(1..=SPEC_VERSION).contains(&version)
+            && !(SPEC_VERSION_MIN_SUPPORTED..=SPEC_VERSION_MAX_SUPPORTED).contains(&version)
         {
             return Err(Error::new(format!(
-                "invalid start options: spec_version {version} is outside 1 to {SPEC_VERSION}"
+                "invalid start options: spec_version {version} is outside {SPEC_VERSION_MIN_SUPPORTED} to {SPEC_VERSION_MAX_SUPPORTED}"
             )));
         }
         let spec_version = options
             .spec_version
             .unwrap_or_else(|| self.world.spec_version());
-        if hook.is_some() && spec_version < SPEC_VERSION_START_HOOKS {
-            return Err(invalid_start_options(format!(
-                "a start hook needs spec version {SPEC_VERSION_START_HOOKS} or later"
-            )));
-        }
         let mut attributes = options.attributes;
         if options.retention == RunRetention::None {
             attributes.insert(RETENTION_ATTRIBUTE.to_owned(), "0".to_owned());
@@ -575,11 +563,6 @@ impl Client {
         if let Some(lineage) = &lineage {
             attributes.insert(PARENT_RUN_ID_ATTRIBUTE.to_owned(), lineage.parent.clone());
             attributes.insert(ROOT_RUN_ID_ATTRIBUTE.to_owned(), lineage.root.clone());
-        }
-        if !attributes.is_empty() && spec_version < SPEC_VERSION_ATTRIBUTES {
-            return Err(invalid_start_options(format!(
-                "attributes and retention need spec version {SPEC_VERSION_ATTRIBUTES} or later"
-            )));
         }
         // The retention and the lineage are reserved attributes the SDK
         // sets.
@@ -617,11 +600,10 @@ impl Client {
             .map_err(world_failure)?;
         let keys = self.run_keys(&run_id, &deployment_id).await?;
         let encryption = keys.as_ref().map_or(Encryption::None, Encryption::Run);
-        let compression = if !options.compress_arguments || spec_version < SPEC_VERSION_COMPRESSION
-        {
-            Compression::None
-        } else {
+        let compression = if options.compress_arguments {
             Compression::Zstd
+        } else {
+            Compression::None
         };
         let start_hook = hook.map(|hook| entities::StartHook {
             token: hook.token,
@@ -907,10 +889,6 @@ fn retryable(error: &WorldError) -> bool {
 /// `opentelemetry` feature.
 fn trace_carrier() -> BTreeMap<String, String> {
     crate::telemetry::current_carrier()
-}
-
-fn invalid_start_options(message: String) -> Error {
-    Error::new(format!("invalid start options: {message}"))
 }
 
 /// The `WorkflowStartError` of a start with a hook that could not confirm

@@ -10,6 +10,7 @@
 //! the `read_*` functions read their answers. [`read_push`] reads a pushed
 //! delivery.
 
+use workflow_sdk_rs_protocol::SPEC_VERSION_SINGLE_ORCHESTRATOR;
 use workflow_sdk_rs_protocol::queue::{
     QueueInput, QueuePayload, QueueResult, WorkflowInvokePayload, queue_prefix,
 };
@@ -41,9 +42,6 @@ pub const MAX_COALESCED_RERUNS: u32 = 32;
 /// The longest delay of a message sent without a retention: an hour short
 /// of Vercel's default retention of 24 hours.
 pub const MAX_DELAY_SECONDS: u64 = 23 * 60 * 60;
-
-/// The run spec version from which a run has one orchestrator at a time.
-const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = super::storage::SPEC_VERSION_SINGLE_ORCHESTRATOR;
 
 const DEFAULT_RETENTION_SECONDS: u64 = 24 * 60 * 60;
 const MIN_RETENTION_SECONDS: u64 = 60;

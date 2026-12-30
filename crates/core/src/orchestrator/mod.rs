@@ -116,7 +116,7 @@ pub const MAX_REPLAY_TIMEOUT: Millis = Millis(780_000);
 pub const REPLAY_TIMEOUT_MAX_RETRIES: u32 = 3;
 /// The first spec version whose runs this orchestrator runs: earlier runs
 /// have the Workflow SDK's earlier orchestrator.
-pub const SINGLE_ORCHESTRATOR_SPEC: u32 = 9;
+pub const SINGLE_ORCHESTRATOR_SPEC: u32 = crate::protocol::SPEC_VERSION_SINGLE_ORCHESTRATOR;
 /// The execution context key naming the workflow that started a run and
 /// waits for it through its child-run completion hook.
 const COMPLETION_PARENT_RUN_ID: &str = "completionParentRunId";
@@ -3028,9 +3028,8 @@ impl OrchestratorDelivery {
         ])
     }
 
-    /// Reads the key of a run of an earlier spec version past the most
-    /// deliveries, as the SDK reads it by the run's ID alone before it
-    /// fails the run.
+    /// Reads the key of a run of an earlier spec version that is to fail, as
+    /// the SDK reads it by the run's ID alone past the most deliveries.
     fn read_earlier_spec_key(&mut self, spec_version: u32) -> Action {
         self.state = State::EarlierSpecKey { spec_version };
         Action::Effects(vec![WorldCall::RunsGetEncryptionKey(
@@ -3041,9 +3040,9 @@ impl OrchestratorDelivery {
         )])
     }
 
-    /// Fails a run of an earlier spec version whose message was delivered
-    /// more than the most times, as the SDK's spec 8 orchestrator does
-    /// (`writeMaxDeliveriesFailure`): out of band, without reading the log,
+    /// Fails a run of an earlier spec version that the host doesn't run, or
+    /// whose message was delivered more than the most times, as the SDK's
+    /// spec 8 orchestrator does (`writeMaxDeliveriesFailure`): out of band, without reading the log,
     /// as a spec 8 event, with payloads of the run's spec version.
     fn fail_earlier_spec(
         &mut self,
@@ -3061,14 +3060,24 @@ impl OrchestratorDelivery {
             }
             _ => return retry("runs.getEncryptionKey returned no key"),
         }
-        let max = self.past_max_deliveries.unwrap_or_default();
-        let error = ErrorRecord::typed(
-            "FatalError",
-            format!(
-                "Workflow exceeded maximum queue deliveries ({}/{max})",
-                self.start.meta.attempt
+        let (message, error_code) = match self.past_max_deliveries {
+            Some(max) => (
+                format!(
+                    "Workflow exceeded maximum queue deliveries ({}/{max})",
+                    self.start.meta.attempt
+                ),
+                MAX_DELIVERIES_EXCEEDED,
             ),
-        );
+            None => (
+                format!(
+                    "The run has spec version {spec_version}, but this SDK runs versions {} to {}",
+                    self.start.host.min_spec_version.unwrap_or_default(),
+                    crate::rules::SPEC_VERSION_MAX_SUPPORTED
+                ),
+                RUNTIME_ERROR,
+            ),
+        };
+        let error = ErrorRecord::typed("FatalError", message);
         let compression = crate::pure::compression(spec_version, self.codec);
         let encryption = self.keys.as_ref().map_or(Encryption::None, Encryption::Run);
         let error = Payload::from(envelope::wrap(
@@ -3080,7 +3089,7 @@ impl OrchestratorDelivery {
         let event = CreateEventRequest {
             kind: EventKind::RunFailed(RunFailedData {
                 error: Some(error),
-                error_code: MAX_DELIVERIES_EXCEEDED.into(),
+                error_code: error_code.into(),
             }),
             correlation_id: String::new(),
             occurred_at: None,
@@ -3336,10 +3345,15 @@ impl OrchestratorDelivery {
             }
         }
         // Past the most deliveries, a run of an earlier spec fails as its
-        // own orchestrator fails it.
-        if self.past_max_deliveries.is_some()
-            && run.spec_version != 0
-            && run.spec_version < SINGLE_ORCHESTRATOR_SPEC
+        // own orchestrator fails it. A host that has no such orchestrator
+        // fails it on its first.
+        if run.spec_version != 0
+            && (self.past_max_deliveries.is_some() && run.spec_version < SINGLE_ORCHESTRATOR_SPEC
+                || self
+                    .start
+                    .host
+                    .min_spec_version
+                    .is_some_and(|min| run.spec_version < min))
         {
             let spec_version = run.spec_version;
             self.run = Some(run);

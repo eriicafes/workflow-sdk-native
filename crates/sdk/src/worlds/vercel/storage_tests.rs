@@ -420,7 +420,7 @@ async fn run_already_started() {
     let meta = meta_of(&request.body);
     assert_eq!(
         field(&meta, "executorSpecVersion"),
-        Some(&Value::Integer(9.into()))
+        Some(&Value::Integer(11.into()))
     );
     assert_eq!(field(&meta, "skipPreload"), Some(&Value::Bool(true)));
     assert_eq!(field(&meta, "remoteRefBehavior"), Some(&text("resolve")));

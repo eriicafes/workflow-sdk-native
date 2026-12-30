@@ -6722,6 +6722,15 @@
           "minimum": 0,
           "description": "The spec version the World declares, its Workflow SDK `specVersion`:\nthe version it creates runs with, which a health check answers with.\nUnset when the World declares none, when a health check answers with\n[`SPEC_VERSION_CURRENT`](crate::SPEC_VERSION_CURRENT), as the SDK\ndoes."
         },
+        "minSpecVersion": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The earliest spec version whose runs the host runs. The core fails a\nrun of an earlier one. Unset, it hands a run from before spec version\n9 on to the host's orchestrator of that version."
+        },
         "methods": {
           "type": "array",
           "items": {

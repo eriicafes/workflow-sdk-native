@@ -6,6 +6,7 @@
 //! wait, hook, rate limit and lock records that follow from them.
 
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 
 use crate::protocol::entities::{
     AttributeChange, Hook, HookForceClaim, Run, StartHook, Step, Wait,
@@ -13,7 +14,7 @@ use crate::protocol::entities::{
 use crate::protocol::event::{
     CreateEventRequest, Event, EventKind, EventType, HookConflictData, HookCreatedData,
     HookDisposedData, LockAcquiredData, LockCreatedData, LockReleasedData, RateAcquiredData,
-    RateCreatedData, RateFailedData, RunCreatedData, StepCreatedData,
+    RateCreatedData, RateFailedData, RunCreatedData,
 };
 use crate::protocol::ids::{EventId, HookId, RunId, StepId};
 use crate::protocol::payload::Payload;
@@ -30,14 +31,13 @@ use super::locks::{self, CallRef, CallState, ClosedCall, LockCall, ReleaseResult
 use super::rates::{self, RateCall, RateDecision, Wake};
 use super::tx::{Fail, Result, Tx};
 use super::{
-    IN_BAND_SEQ_AT_RUN_CREATION, SPEC_VERSION_MAX_SUPPORTED, attributes, errors, ran_purge,
-    resume_context, retention, run_without_payloads, ulid,
+    IN_BAND_SEQ_AT_RUN_CREATION, SPEC_VERSION_MAX_SUPPORTED, SPEC_VERSION_MIN_SUPPORTED,
+    attributes, errors, ran_purge, resume_context, retention, run_without_payloads, ulid,
 };
 
-/// The first spec version whose runs have a single orchestrator.
-const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
-/// The first spec version a running victim reads a forced hook claim on.
-const SPEC_VERSION_SUPPORTS_HOOK_FORCE_CLAIM: u32 = 8;
+/// The spec versions the rules store runs of.
+const SUPPORTED_SPEC_VERSIONS: RangeInclusive<u32> =
+    SPEC_VERSION_MIN_SUPPORTED..=SPEC_VERSION_MAX_SUPPORTED;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// How a write is fenced and what it reports.
@@ -155,6 +155,14 @@ pub(crate) fn check_fence(tx: &mut Tx<'_>, run_id: &str, expected: Option<u64>) 
     Ok(())
 }
 
+/// Refuses a run of a spec version the rules don't store.
+fn check_spec_version(spec_version: u32) -> Result<()> {
+    if SUPPORTED_SPEC_VERSIONS.contains(&spec_version) {
+        return Ok(());
+    }
+    Err(errors::run_not_supported(spec_version).into())
+}
+
 /// The body of one create.
 fn create_in_transaction(
     tx: &mut Tx<'_>,
@@ -218,6 +226,7 @@ fn create_in_transaction(
             }
             .into());
         }
+        check_spec_version(spec_version)?;
         check_attributes(&seed.attributes, None, seed.allow_reserved_attributes)?;
         // The run is created at the World's clock, as a run_created is: the
         // writer's occurredAt dates its run_started, which starts the run no
@@ -253,10 +262,8 @@ fn create_in_transaction(
         return Err(errors::run_not_found(run_id).into());
     }
     let run: Option<Run> = current.as_ref().map(|record| record.run.clone());
-    if let Some(run) = &run
-        && run.spec_version > SPEC_VERSION_MAX_SUPPORTED
-    {
-        return Err(errors::run_not_supported(run.spec_version, SPEC_VERSION_MAX_SUPPORTED).into());
+    if let Some(run) = &run {
+        check_spec_version(run.spec_version)?;
     }
     let run_spec = run.as_ref().map_or(0, |run| run.spec_version);
 
@@ -270,9 +277,6 @@ fn create_in_transaction(
         _ => false,
     };
     let lazy_step_start = creates_child && matches!(kind, EventKind::StepStarted(_));
-    // A single-orchestrator run records an inline step's creation on its
-    // step_started alone.
-    let creation_on_start = lazy_step_start && run_spec >= SPEC_VERSION_SINGLE_ORCHESTRATOR;
 
     // Terminal run.
     if let Some(run) = run.as_ref().filter(|run| run.status.is_terminal()) {
@@ -484,10 +488,7 @@ fn create_in_transaction(
 
     // A single-orchestrator run's waits are completed only by its
     // orchestrator.
-    if matches!(kind, EventKind::WaitCompleted(_))
-        && !params.in_band
-        && run_spec >= SPEC_VERSION_SINGLE_ORCHESTRATOR
-    {
+    if matches!(kind, EventKind::WaitCompleted(_)) && !params.in_band {
         return Err(errors::world_error(
             409,
             "wait-completion-in-band-only",
@@ -511,23 +512,6 @@ fn create_in_transaction(
             }
             EventKind::RunCreated(data)
         }
-        // A spec 8 lazy step_started's input belongs on the synthetic
-        // step_created; its step name stays for replay.
-        EventKind::StepStarted(mut data) if lazy_step_start && !creation_on_start => {
-            let input = data.input.take();
-            let lazy = EventKind::StepStarted(data);
-            return finish_lazy_start(
-                tx,
-                run_id,
-                lazy,
-                input,
-                correlation_id,
-                at,
-                spec_version,
-                resume_id,
-                validated_step,
-            );
-        }
         kind => kind,
     };
     let mut event = Event {
@@ -548,6 +532,7 @@ fn create_in_transaction(
     let correlation_id = event.correlation_id.clone();
     match &mut event.kind {
         EventKind::RunCreated(data) => {
+            check_spec_version(spec_version)?;
             check_attributes(&data.attributes, None, data.allow_reserved_attributes)?;
             let created = build_run(run_id, data, spec_version, at);
             if let Some(start_hook) = data.start_hook.clone() {
@@ -696,7 +681,7 @@ fn create_in_transaction(
         }
         EventKind::StepStarted(data) => {
             if validated_step.is_none() && lazy_step_start {
-                // Spec 9 and later: the start records the creation.
+                // The start records the creation.
                 let created = new_step(
                     run_id,
                     &correlation_id,
@@ -950,64 +935,6 @@ fn lifecycle(tx: &mut Tx<'_>, run_id: &str, next: Run, run_purged: &mut bool) ->
     Ok(updated)
 }
 
-/// A spec 8 lazy step_started: the step and its synthetic step_created,
-/// then the start.
-#[allow(clippy::too_many_arguments)]
-fn finish_lazy_start(
-    tx: &mut Tx<'_>,
-    run_id: &str,
-    kind: EventKind,
-    input: Option<Payload>,
-    correlation_id: String,
-    at: Timestamp,
-    spec_version: u32,
-    resume_id: Option<String>,
-    validated_step: Option<Step>,
-) -> Result<Created> {
-    let step_name = match &kind {
-        EventKind::StepStarted(data) => data.step_name.clone(),
-        _ => String::new(),
-    };
-    let mut step = validated_step;
-    if step.is_none() {
-        let created = new_step(
-            run_id,
-            &correlation_id,
-            &step_name,
-            input.clone(),
-            at,
-            spec_version,
-        );
-        tx.put_step(created.clone());
-        tx.append(Event {
-            kind: EventKind::StepCreated(StepCreatedData {
-                step_name,
-                input: input.unwrap_or_default(),
-                ..StepCreatedData::default()
-            }),
-            correlation_id: correlation_id.clone(),
-            ..event_at(run_id, at, spec_version)
-        })?;
-        step = Some(created);
-    }
-    let started = match step {
-        Some(step) => Some(start_step(tx, step, &correlation_id, at)?),
-        None => None,
-    };
-    let stored = tx.append(Event {
-        kind,
-        correlation_id,
-        resume_id,
-        ..event_at(run_id, at, spec_version)
-    })?;
-    Ok(Created {
-        event: Some(stored),
-        step: started,
-        step_created: true,
-        ..Created::default()
-    })
-}
-
 /// A step_started's step, refused while its retry is not due.
 fn start_step(tx: &mut Tx<'_>, step: Step, correlation_id: &str, at: Timestamp) -> Result<Step> {
     if let Some(retry_after) = step.retry_after
@@ -1222,11 +1149,6 @@ enum HookCreation {
     Conflict(Event),
 }
 
-/// Why a forced claim the World supports was refused because the run
-/// holding the token cannot read a forced disposal, as the Workflow SDK's
-/// Worlds record it.
-const FORCE_REFUSED_VICTIM_SPEC_VERSION: &str = "victim-spec-version";
-
 /// `hook_created`: takes the hook's token, or records a `hook_conflict`
 /// when another live hook holds it. A forced creation takes the token from
 /// its holder, whose run records the `hook_disposed`.
@@ -1254,33 +1176,21 @@ fn create_hook(
             );
         }
         if !token_releasable(tx, &owner)? {
-            let conflict = |tx: &mut Tx<'_>, reason: Option<&str>| -> Result<HookCreation> {
-                Ok(HookCreation::Conflict(tx.append(Event {
+            if !data.force {
+                return Ok(HookCreation::Conflict(tx.append(Event {
                     kind: EventKind::HookConflict(HookConflictData {
                         token: data.token.clone(),
                         conflicting_run_id: owner.run_id.clone(),
-                        force_refused_reason: reason.map(str::to_owned),
+                        force_refused_reason: None,
                     }),
                     correlation_id: hook_id.into(),
                     ..event_at(run_id, at, spec_version)
-                })?))
-            };
-            if !data.force {
-                return conflict(tx, None);
+                })?));
             }
             let victim = tx.get_run_any_tag(&owner.run_id.0)?;
             let victim_running = victim
                 .as_ref()
                 .is_some_and(|victim| !victim.run.status.is_terminal());
-            // A running victim on a runtime that cannot read a forced
-            // disposal would wait on the hook forever: decline.
-            if victim_running
-                && victim.as_ref().is_some_and(|victim| {
-                    victim.run.spec_version < SPEC_VERSION_SUPPORTS_HOOK_FORCE_CLAIM
-                })
-            {
-                return conflict(tx, Some(FORCE_REFUSED_VICTIM_SPEC_VERSION));
-            }
             let victim_run = victim.filter(|_| victim_running).map(|record| record.run);
             claimed_from = Some(HookForceClaim {
                 run_id: owner.run_id.clone(),

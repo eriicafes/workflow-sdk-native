@@ -2,6 +2,7 @@
 //! and `@eriicafes/workflow-native`'s World adapter reports them: the SDK's error
 //! classes by sentinel, and a `WorkflowWorldError` by its status and code.
 
+use super::{SPEC_VERSION_MAX_SUPPORTED, SPEC_VERSION_MIN_SUPPORTED};
 use crate::protocol::ids::{HookId, RunId};
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
@@ -101,13 +102,13 @@ pub fn in_band_superseded(run_id: &str, expected: u64, current: u64) -> WorldErr
 }
 
 /// `RunNotSupportedError`.
-pub fn run_not_supported(run_spec_version: u32, world_spec_version: u32) -> WorldError {
+pub fn run_not_supported(run_spec_version: u32) -> WorldError {
     error(
         WorldErrorCode::Internal,
         "",
         Some("RunNotSupportedError"),
         format!(
-            "Run requires spec version {run_spec_version}, but world supports version {world_spec_version}. Please upgrade 'workflow' package."
+            "Run requires spec version {run_spec_version}, but world supports versions {SPEC_VERSION_MIN_SUPPORTED} to {SPEC_VERSION_MAX_SUPPORTED}"
         ),
     )
 }

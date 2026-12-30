@@ -22,15 +22,12 @@ use std::time::Duration;
 use workflow_sdk_rs_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
 use rusqlite::{Connection, TransactionBehavior};
-use workflow_sdk_rs_protocol::SPEC_VERSION_LOCKS;
 use workflow_sdk_rs_protocol::entities::Hook;
 use workflow_sdk_rs_protocol::event::Event;
 use workflow_sdk_rs_protocol::rules::{RulesCall, RulesLimits};
 use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreConfig};
 use workflow_sdk_rs_protocol::time::Timestamp;
-use workflow_sdk_rs_protocol::world::{
-    Active, EventResult, EventsCreateInput, WorldCall, WorldError, WorldResult,
-};
+use workflow_sdk_rs_protocol::world::{Active, EventResult, WorldCall, WorldError, WorldResult};
 
 use workflow_sdk_rs_core::rules::errors;
 
@@ -54,10 +51,6 @@ pub const DEFAULT_MAX_EVENTS: u32 = 25_000;
 /// The longest a hook's token is kept past its run, unless
 /// `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS` says otherwise.
 pub const DEFAULT_HOOK_RETENTION_LIMIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-
-/// The spec version new runs get unless `WORKFLOW_SPEC_VERSION` says
-/// otherwise: world-local declares the fence, rate limits and locks.
-pub const DEFAULT_SPEC_VERSION: u32 = SPEC_VERSION_LOCKS;
 
 /// How long a write waits for another connection's lock, in milliseconds.
 pub(super) const BUSY_TIMEOUT_MS: u32 = 30_000;
@@ -89,8 +82,6 @@ pub struct Config {
     /// The tag the World's runs carry. A tagged World sees untagged runs and
     /// its own; an untagged World sees untagged runs only.
     pub tag: Option<String>,
-    /// The spec version new runs get, or `WORKFLOW_SPEC_VERSION`'s.
-    pub spec_version: Option<u32>,
     /// The most events a run records, or `WORKFLOW_MAX_EVENTS`'s, or 25,000.
     pub max_events: Option<u32>,
     /// The longest a hook's token is kept past its run, or
@@ -130,7 +121,6 @@ pub(super) fn flag(name: &str) -> bool {
 pub(super) struct Settings {
     pub(super) data_dir: PathBuf,
     pub(super) tag: Option<String>,
-    spec_version: u32,
     max_events: u32,
     hook_retention_limit: Duration,
     deployment_affinity: bool,
@@ -145,10 +135,6 @@ impl From<&Config> for Settings {
                 .or_else(|| env::var("WORKFLOW_LOCAL_DATA_DIR").map(PathBuf::from))
                 .unwrap_or_else(|| DEFAULT_DATA_DIR.into()),
             tag: config.tag.clone(),
-            spec_version: config
-                .spec_version
-                .or_else(env::spec_version)
-                .unwrap_or(DEFAULT_SPEC_VERSION),
             max_events: config
                 .max_events
                 .or_else(|| env::positive("WORKFLOW_MAX_EVENTS"))
@@ -191,16 +177,12 @@ pub struct Storage {
     pub(super) db: Connection,
     pub(super) config: Settings,
     pub(super) limits: Limits,
-    /// When this World opened: a step started inline before it belongs to a
-    /// process that is gone.
-    pub(super) booted_at: Timestamp,
 }
 
 impl Storage {
     /// Opens a data directory, creating it and its database when missing,
-    /// and brings the database's schema up to date. `now` is the World's
-    /// clock as it opens.
-    pub fn open(config: &Config, now: Timestamp) -> Result<Self, Error> {
+    /// and brings the database's schema up to date.
+    pub fn open(config: &Config) -> Result<Self, Error> {
         let config = Settings::from(config);
         std::fs::create_dir_all(&config.data_dir).map_err(|error| {
             Error(format!(
@@ -223,17 +205,7 @@ impl Storage {
             max_events: config.max_events,
             hook_retention_days: config.hook_retention_limit.as_secs_f64() / 86_400.0,
         };
-        Ok(Storage {
-            db,
-            config,
-            limits,
-            booted_at: now,
-        })
-    }
-
-    /// The spec version new runs get.
-    pub fn spec_version(&self) -> u32 {
-        self.config.spec_version
+        Ok(Storage { db, config, limits })
     }
 
     /// The capabilities world-local declares for its storage. The queue's,
@@ -332,20 +304,6 @@ impl Storage {
             return Ok(None);
         };
         Ok(Some(store::with_context(&store, hook)?))
-    }
-
-    /// One `events.create` in its own transaction.
-    pub(super) fn create(
-        &mut self,
-        now: Timestamp,
-        input: EventsCreateInput,
-    ) -> Result<EventResult, WorldError> {
-        match self.decide(now, RulesCall::EventsCreate(Box::new(input)))? {
-            WorldResult::Event(result) => Ok(*result),
-            _ => Err(errors::internal(
-                "world-local: events.create answered without its event".into(),
-            )),
-        }
     }
 
     /// Decides a write in a call session on the World's database, a

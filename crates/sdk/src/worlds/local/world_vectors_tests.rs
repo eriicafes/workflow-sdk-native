@@ -54,7 +54,7 @@ fn stream_chunks_number_from_one() {
     use workflow_sdk_rs_protocol::ids::RunId;
 
     let data_dir = data_dir("streams");
-    let mut world = open(&data_dir, Timestamp(0));
+    let mut world = open(&data_dir);
     let run_id = RunId("wrun_1".into());
     let name = "wrun_1-out".to_owned();
     for chunks in [vec![b"a".to_vec(), b"b".to_vec()], vec![b"c".to_vec()]] {
@@ -178,7 +178,7 @@ fn play(dir: &str, reference: Reference) {
         let vector: Vector = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         let data_dir = data_dir(&vector.name);
         for (i, entry) in vector.script.into_iter().enumerate() {
-            let mut world = open(&data_dir, entry.now);
+            let mut world = open(&data_dir);
             let mut answer = match world.call(entry.now, entry.call) {
                 Ok(result) => serde_json::json!({ "ok": result }),
                 Err(error) => serde_json::json!({ "err": error }),
@@ -276,14 +276,12 @@ fn data_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn open(data_dir: &std::path::Path, now: Timestamp) -> Storage {
+fn open(data_dir: &std::path::Path) -> Storage {
     let config = Config {
-        // The vectors' runs are single-orchestrator runs.
-        spec_version: Some(9),
         data_dir: Some(data_dir.to_owned()),
         ..Config::default()
     };
-    Storage::open(&config, now).unwrap()
+    Storage::open(&config).unwrap()
 }
 
 // Reports where `got` differs from `want`, other than in fields one of them

@@ -152,11 +152,10 @@ pub(crate) fn run_write_spec_version(run: &Run) -> u32 {
     if run.spec_version == 0 {
         SPEC_VERSION_WHEN_UNKNOWN
     } else {
-        run.spec_version.min(SPEC_VERSION_MAX_SUPPORTED)
+        run.spec_version
+            .min(crate::rules::SPEC_VERSION_MAX_SUPPORTED)
     }
 }
 
 /// The spec version the SDK assumes of a run that names none.
 const SPEC_VERSION_WHEN_UNKNOWN: u32 = 8;
-/// The newest spec version the SDK writes.
-const SPEC_VERSION_MAX_SUPPORTED: u32 = 11;

@@ -811,6 +811,12 @@ with no deployment) and writes the same `run_failed` out of band, as a spec
 8 event with no `occurredAt`, without reading the log. Its answers end the
 delivery as above.
 
+A host that names the earliest spec version it runs (`Host.minSpecVersion`)
+has every run below it failed this way on its first delivery instead of handed
+on, with the code `RUNTIME_ERROR` and the message "The run has spec version
+{version}, but this SDK runs versions {min} to {max}". The Workflow SDK sets
+none: it has an orchestrator of its own for those runs.
+
 Lock ticks have no delivery limit: the SDK runs a tick before it checks
 the limit.
 
