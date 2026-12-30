@@ -82,8 +82,6 @@ pub struct Config {
     /// The tag the World's runs carry. A tagged World sees untagged runs and
     /// its own; an untagged World sees untagged runs only.
     pub tag: Option<String>,
-    /// The most events a run records, or `WORKFLOW_MAX_EVENTS`'s, or 25,000.
-    pub max_events: Option<u32>,
     /// The longest a hook's token is kept past its run, or
     /// `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`'s, or 30 days.
     pub hook_retention_limit: Option<Duration>,
@@ -135,10 +133,7 @@ impl From<&Config> for Settings {
                 .or_else(|| env::var("WORKFLOW_LOCAL_DATA_DIR").map(PathBuf::from))
                 .unwrap_or_else(|| DEFAULT_DATA_DIR.into()),
             tag: config.tag.clone(),
-            max_events: config
-                .max_events
-                .or_else(|| env::positive("WORKFLOW_MAX_EVENTS"))
-                .unwrap_or(DEFAULT_MAX_EVENTS),
+            max_events: env::positive("WORKFLOW_MAX_EVENTS").unwrap_or(DEFAULT_MAX_EVENTS),
             hook_retention_limit: config
                 .hook_retention_limit
                 .or_else(|| env::days("WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS"))

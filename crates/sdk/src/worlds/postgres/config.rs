@@ -136,9 +136,6 @@ pub struct Config {
     /// How long an ended run is kept, or
     /// `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS`'s, or for good.
     pub metadata_retention: Option<Duration>,
-    /// The most events a run records, or `WORKFLOW_MAX_EVENTS`'s, or
-    /// [`DEFAULT_MAX_EVENTS`].
-    pub max_events: Option<u32>,
     /// The longest a hook's token is kept past its run, or
     /// `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS`'s, or
     /// [`DEFAULT_HOOK_RETENTION_LIMIT`].
@@ -292,10 +289,7 @@ impl Settings {
             data_retention,
             metadata_retention,
             spec_version: env::spec_version(SPEC_VERSION_LOCKS)?,
-            max_events: config
-                .max_events
-                .or_else(|| env::positive("WORKFLOW_MAX_EVENTS"))
-                .unwrap_or(DEFAULT_MAX_EVENTS),
+            max_events: env::positive("WORKFLOW_MAX_EVENTS").unwrap_or(DEFAULT_MAX_EVENTS),
             hook_retention_limit: config
                 .hook_retention_limit
                 .or_else(|| env::days("WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS"))
