@@ -974,13 +974,20 @@ async fn a_live_feed_delivers_a_runs_events_in_order() {
     let run = workflow::start_on(&world, greet, "fe".to_owned())
         .await
         .unwrap();
-    let mut feed = timeout(world.events().subscribe(EventsSubscribeInput {
-        run_id: RunId(run.run_id().to_owned()),
-        after_slot: 0,
-    }))
-    .await
-    .unwrap()
-    .expect("a feed");
+    // There is none until the World's listening connection is open.
+    let mut feed = timeout(async {
+        loop {
+            let input = EventsSubscribeInput {
+                run_id: RunId(run.run_id().to_owned()),
+                after_slot: 0,
+            };
+            if let Some(feed) = world.events().subscribe(input).await.unwrap() {
+                return feed;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
     let mut types = Vec::new();
     while let Some(event) = timeout(futures_util::StreamExt::next(&mut feed)).await {
         let event = event.unwrap();
