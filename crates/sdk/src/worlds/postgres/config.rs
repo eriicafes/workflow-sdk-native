@@ -107,6 +107,12 @@ pub struct Config {
     /// job prefix takes every run, and runs record
     /// [`UNPINNED_DEPLOYMENT_ID`].
     pub deployment_id: Option<String>,
+    /// Declares that the World's executor delivers each message to the
+    /// deployment it is addressed to, such as a remote executor that posts
+    /// to each deployment's flow route. The World then takes the jobs of
+    /// every deployment, and [`deployment_id`](Self::deployment_id) only
+    /// names its own.
+    pub deployment_affinity: bool,
     /// The queue namespace of the runs startup recovery queues again when
     /// they record none, as world-postgres's `namespace`, or
     /// `WORKFLOW_QUEUE_NAMESPACE`'s.
@@ -185,6 +191,7 @@ pub(super) struct Settings {
     /// a run's `app_prefix`.
     pub(super) job_prefix: String,
     pub(super) deployment_id: Option<String>,
+    pub(super) deployment_affinity: bool,
     pub(super) namespace: Option<String>,
     pub(super) queue_concurrency: usize,
     pub(super) poll_interval: Duration,
@@ -259,6 +266,7 @@ impl Settings {
             deployment_id: config
                 .deployment_id
                 .or_else(|| env::var("WORKFLOW_POSTGRES_DEPLOYMENT_ID")),
+            deployment_affinity: config.deployment_affinity,
             namespace: config
                 .namespace
                 .or_else(|| env::var("WORKFLOW_QUEUE_NAMESPACE")),
@@ -305,10 +313,11 @@ impl Settings {
 
     /// The effective job prefix, as world-postgres's `resolveJobPrefix`
     /// makes it: the base prefix, and the deployment ID and `_` when one is
-    /// set. The prefix of the World's own tasks, and the one stamped on the
+    /// set and the World takes only its jobs. The prefix of the World's own tasks, and the one stamped on the
     /// runs it creates. Fails for an unusable deployment ID.
     pub(super) fn effective_job_prefix(&self) -> Result<String, Error> {
-        job_prefix_of(&self.job_prefix, self.deployment_id.as_deref())
+        let own = self.deployment_id.as_deref();
+        job_prefix_of(&self.job_prefix, own.filter(|_| !self.deployment_affinity))
     }
 
     /// The Graphile task the World's workers take its jobs from:
@@ -337,7 +346,10 @@ impl Settings {
     /// [`UNPINNED_DEPLOYMENT_ID`]) to the unpinned task. `None` means the
     /// World's own task, as for an ID that names no deployment's task.
     pub(super) fn deployment_task(&self, deployment_id: &str) -> Option<String> {
-        if deployment_id.is_empty() || deployment_id == self.reported_deployment_id() {
+        if deployment_id.is_empty()
+            || deployment_id == self.reported_deployment_id()
+            || self.deployment_affinity
+        {
             return None;
         }
         if deployment_id == UNPINNED_DEPLOYMENT_ID {
@@ -408,6 +420,16 @@ mod tests {
             Some("app_flows")
         );
         assert_eq!(pinned.deployment_task("bad id"), None);
+
+        let shared = settings(Config {
+            job_prefix: Some("app_".into()),
+            deployment_id: Some("v2".into()),
+            deployment_affinity: true,
+            ..Config::default()
+        });
+        assert_eq!(shared.flows_task().unwrap(), "app_flows");
+        assert_eq!(shared.reported_deployment_id(), "v2");
+        assert_eq!(shared.deployment_task("v1"), None);
 
         let long = "x".repeat(73);
         for bad in ["postgres", "a b", "", long.as_str()] {

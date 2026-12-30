@@ -1207,8 +1207,8 @@ axum::serve(tokio::net::TcpListener::bind("0.0.0.0:8080").await?, app).await?;
 
 The flow route can also be a closure of the deployment a delivery is
 addressed to, such as `|deployment: &str| Ok(format!("https://{deployment}.app.example.com/.well-known/workflow/v1/flow"))`,
-with the World declaring deployment affinity, as the Local World does with
-`Config::deployment_affinity`, so each run stays on the deployment that
+with the World declaring deployment affinity, as the Local and Postgres
+Worlds do with `Config::deployment_affinity`, so each run stays on the deployment that
 started it.
 
 `workflow::rpc::Server` is the same RPC as a framework-free handler on `http`

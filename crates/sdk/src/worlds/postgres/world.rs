@@ -435,7 +435,8 @@ impl PostgresWorld {
                     hook_resume_dedup: true,
                     hook_force_claim: true,
                     max_concurrency: true,
-                    deployment_affinity: config.deployment_id.is_some(),
+                    deployment_affinity: config.deployment_affinity
+                        || config.deployment_id.is_some(),
                     ..WorldCapabilities::default()
                 },
                 spec_version: config.spec_version,
