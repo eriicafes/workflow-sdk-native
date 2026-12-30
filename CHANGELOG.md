@@ -1,5 +1,12 @@
 # workflow-sdk-native
 
+## 0.4.1
+
+### Patch Changes
+
+- 65132fc: A run no longer fails with a replay divergence when a child it awaits ends while it reads its children's statuses.
+- 3b14152: The Local World's event feed ends at a hook resume, as the Postgres World's does.
+
 ## 0.4.0
 
 ### Minor Changes

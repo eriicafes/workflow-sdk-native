@@ -1,6 +1,6 @@
 {
   "name": "workflow-sdk-native",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "A shared runtime for the Workflow SDK, whose version the crates and packages share.",
   "license": "MIT",
