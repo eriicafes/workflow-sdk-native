@@ -1,5 +1,40 @@
 # workflow-sdk-native
 
+## 0.3.0
+
+### Minor Changes
+
+- f8af1c8: Opening a World and serving a flow route refuse a `Registry` that holds no workflows or steps.
+- 84d0f7c: `Config::max_events` of the Local and Postgres Worlds is removed; `WORKFLOW_MAX_EVENTS` sets it.
+- f8af1c8: `@eriicafes/workflow-world-remote` errors have the Workflow SDK's `code` and `status`, such as 410 for an expired run.
+- 17c2109: `@eriicafes/workflow-world-remote` sends a stream write whose answer is lost again only when the server stores it once, and otherwise fails with `StreamWriteOutcomeUnknownError`.
+- f3df495: Add the Postgres World's `Config::deployment_affinity`.
+- 0f5c1ac: Add `Config::direct_connection_string` to the Postgres World for migrations and `LISTEN`, and read `POSTGRES_URL`, `WORKFLOW_POSTGRES_DIRECT_URL`, `DATABASE_URL_UNPOOLED` and `POSTGRES_URL_NON_POOLING`.
+- f8af1c8: Local and Postgres Worlds without an executor post deliveries to the flow route under `base_url`, which replaces Postgres's `deliver_over_http` and `routes`.
+- 7761b56: The Postgres World opens at most 10 connections by default rather than 20, and reads `GRAPHILE_WORKER_SCHEMA`.
+- 0f5c1ac: Add `Config::prepared_statements` to the Postgres World.
+- f8af1c8: World Remote sends event data as CBOR, so its server and clients must be upgraded together.
+- 0d42025: `remote::serve` refuses every request when `WORKFLOW_REMOTE_TOKEN` is unset, unless `ServeOptions::token` is `None`.
+- 17c2109: A remote stream write whose answer is lost is sent again only on a World whose sessions implement the new `StreamWriteDeduper`, and otherwise fails with `StreamWriteOutcomeUnknownError`.
+- 17c2109: Remove `world.getManifest`, with Rust's `ServeOptions::manifest` and `handlers::Manifest` and npm's `Manifest`.
+- 17c2109: `rpc::Server` serves the stream socket when a request carries hyper's upgrade.
+- 0357316: Add `rpc::VERSION`, the version of the RPC protocol.
+- f8af1c8: The Local and Postgres Worlds start from a single migration with the Workflow SDK's tables, and refuse databases of earlier releases.
+- 5fa2806: `WORKFLOW_SPEC_VERSION` takes 9 to 11 on every World, `Config::spec_version` is removed, and runs before spec version 9 are refused.
+- 8a86395: A stream writer buffers up to 8 MiB and stores at most 1 MiB at once, and reads the Workflow SDK's `WORKFLOW_STREAM_MAX_*` variables.
+- 4389f74: A `StreamWriteSession` can write and close after `release`, and must implement `dispose`.
+- 54b69c0: The Vercel World's `Config` holds `token`, `vercel_api_url`, `project_config`, `http_client`, `queue_url` and `public_url`, and everything else comes from the environment.
+- 706798a: The Vercel World reads `WORKFLOW_REQUEST_TIMEOUT_MS` and `WORKFLOW_VERCEL_QUEUE_TIMEOUT_MS`, and no longer reads `WORKFLOW_EVENTS_TRANSPORT_WS_OVERRIDE_WORKFLOWS`.
+- e00181c: Rename `vercel::Options` to `Config` and Postgres's `worker_concurrency` to `queue_concurrency`, take `hook_retention_limit` as a `Duration`, and remove the Vercel World's `usage`.
+- f8af1c8: Worlds open with one `Config` that holds the executor and reads its unset fields from the environment, instead of `open_default`, `open_with`, `from_env` and `start`, and `VercelWorld::new` returns a `Result`.
+- f8af1c8: Rename `remote::queue` and `vercel::queue` to `flow` and `QueueHandler` to `FlowHandler`, and add `flow` to the Local and Postgres Worlds, `remote::webhook`, and a `handler` of both routes to all three.
+- f8af1c8: Rename `World::base_url` to `public_url` and set it with `Config::public_url` or `WORKFLOW_PUBLIC_URL`, which webhook URLs are made under.
+- e00181c: Rename World types and functions to the Workflow SDK's names, such as `PaginatedResponse`, `RunsCancelManyInput` and `World::get_encryption_key_for_run`.
+
+### Patch Changes
+
+- b512006: The Rust build step's flow trigger follows `WORKFLOW_QUEUE_NAMESPACE`.
+
 ## 0.2.0
 
 ### Minor Changes
