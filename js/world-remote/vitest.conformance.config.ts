@@ -15,6 +15,7 @@ export default defineConfig({
 	resolve: {
 		alias: [
 			{ find: /^workflow-sdk\/(.*)\.js$/, replacement: join(sdk, "packages/world/src/test-support/$1.ts") },
+			{ find: /^\.\.\/spec-version\.js$/, replacement: join(import.meta.dirname, "tests/conformance/spec-version.ts") },
 			{ find: /^vitest$/, replacement: join(own.resolve("vitest/package.json"), "../dist/index.js") },
 			...["ulid", "zod"].map((name) => ({ find: new RegExp(`^${name}$`), replacement: world.resolve(name) })),
 		],
