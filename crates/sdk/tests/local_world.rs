@@ -79,15 +79,11 @@ async fn waits_and_feeds_wake_on_the_worlds_writes() {
     assert!(ended.output.is_some());
     assert!(waited < Duration::from_secs(10), "{waited:?}");
 
-    // The resume and the run's end reach the feed.
-    loop {
-        let event = feed.next().await.unwrap().unwrap();
-        slot += 1;
-        assert_eq!(event.event_id.slot(), Some(slot));
-        if event.kind.event_type() == EventType::RunCompleted {
-            break;
-        }
+    // The feed ends at the resume, which its own wake delivers.
+    while let Ok(event) = feed.next().await.unwrap() {
+        assert_ne!(event.kind.event_type(), EventType::HookReceived);
     }
+    assert!(feed.next().await.is_none());
     World::close(&world).await.unwrap();
 }
 

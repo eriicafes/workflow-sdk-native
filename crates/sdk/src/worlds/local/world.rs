@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
 use workflow_sdk_rs_core::protocol::entities::{Hook, Run};
-use workflow_sdk_rs_core::protocol::event::Event;
+use workflow_sdk_rs_core::protocol::event::{Event, EventType};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::time::Timestamp;
@@ -280,7 +280,9 @@ impl LocalWorld {
     }
 
     /// `events.subscribe`: a live feed of the run's events after the slot,
-    /// read from the database after each write.
+    /// read from the database after each write. It ends, after an error
+    /// item, at a hook resume another writer made, which its own wake
+    /// delivers with the timing its latency is measured from.
     fn subscribe_events(
         &self,
         input: EventsSubscribeInput,
@@ -290,7 +292,7 @@ impl LocalWorld {
             run_id: input.run_id,
             after: input.after_slot,
             ready: VecDeque::new(),
-            failed: false,
+            ended: false,
         };
         let stream = futures_util::stream::unfold(feed, |mut feed| async move {
             let event = feed.next().await?;
@@ -306,20 +308,21 @@ struct Feed {
     run_id: RunId,
     /// The last slot the feed read.
     after: u64,
-    ready: VecDeque<Event>,
-    failed: bool,
+    ready: VecDeque<Result<Event, WorldError>>,
+    /// Whether the feed ends after what is ready.
+    ended: bool,
 }
 
 impl Feed {
     /// The feed's next event, waiting for a write when it has read every
-    /// one; `None` once it failed.
+    /// one; `None` once it ended.
     async fn next(&mut self) -> Option<Result<Event, WorldError>> {
-        if self.failed {
-            return None;
-        }
         loop {
-            if let Some(event) = self.ready.pop_front() {
-                return Some(Ok(event));
+            if let Some(item) = self.ready.pop_front() {
+                return Some(item);
+            }
+            if self.ended {
+                return None;
             }
             let mark = self.world.mark();
             let read =
@@ -336,18 +339,29 @@ impl Feed {
                         if let Some(slot) = event.event_id.slot() {
                             self.after = slot;
                         }
-                        self.ready.push_back(event);
+                        if event.kind.event_type() == EventType::HookReceived
+                            && event.resume_id.is_some()
+                        {
+                            self.end(format!(
+                                "Live run event feed of {} stopped at a hook resume (slot {}), which its wake delivers",
+                                self.run_id.as_str(),
+                                self.after
+                            ));
+                            break;
+                        }
+                        self.ready.push_back(Ok(event));
                     }
                 }
-                Err(error) => {
-                    self.failed = true;
-                    return Some(Err(world_error(
-                        WorldErrorCode::Internal,
-                        error.to_string(),
-                    )));
-                }
+                Err(error) => self.end(error.to_string()),
             }
         }
+    }
+
+    /// Ends the feed after what is ready, with an error.
+    fn end(&mut self, message: String) {
+        self.ended = true;
+        self.ready
+            .push_back(Err(world_error(WorldErrorCode::Internal, message)));
     }
 }
 
