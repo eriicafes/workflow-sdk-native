@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use graphile_worker::{Worker, WorkerOptions, WorkerUtils};
+use graphile_worker::WorkerUtils;
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
@@ -26,6 +26,7 @@ use workflow_sdk_rs_core::rules::errors;
 use super::config::Settings;
 use super::encryption_keys::Keys;
 use super::leases::{JobLocks, LockPolicy, RunLeases};
+use super::queries::Queries;
 use super::queue::{Dedup, Delivery, Jobs, Target};
 use super::retention::Retention;
 use super::runner::{Runner, RunnerOptions};
@@ -49,40 +50,94 @@ use crate::worlds::{
 #[derive(Clone)]
 pub(crate) struct Storage {
     pub(super) db: Db,
+    /// The pool of the connection that listens, unless it is one of `db`'s.
+    direct: Option<PgPool>,
     notifications: notify::Notifications,
     retention: Retention,
     keys: Keys,
 }
 
-impl Storage {
+/// The World's connections, before anything listens on them.
+struct Connections {
+    pool: PgPool,
+    /// The pool of the World's one direct connection, when it is configured,
+    /// which migrates and then listens.
+    direct: Option<PgPool>,
+}
+
+impl Connections {
     /// Connects to the database `config` names and migrates the World's
     /// tables.
-    pub(super) async fn connect(config: &Settings) -> Result<Self, Error> {
-        let job_prefix = config.effective_job_prefix()?;
-        // Before anything connects, so a bad key list fails fast.
-        let keys = Keys::configure(
-            config.encryption_keys.as_deref(),
-            config.get_encryption_key_for_run.as_ref(),
-        )?;
+    async fn open(config: &Settings) -> Result<Self, Error> {
+        let options = |url: &str| -> Result<PgConnectOptions, Error> {
+            let options: PgConnectOptions = url
+                .parse()
+                .map_err(|error| Error::new(format!("invalid Postgres URL: {error}")))?;
+            Ok(if config.prepared_statements {
+                options
+            } else {
+                options.statement_cache_capacity(0)
+            })
+        };
         let pool = match &config.pool {
             Some(pool) => pool.clone(),
             None => PgPoolOptions::new()
                 .max_connections(config.max_pool_size)
-                .connect(&config.connection_string)
+                .connect_with(options(&config.connection_string)?)
                 .await
                 .map_err(|error| Error::new(format!("connect to Postgres: {error}")))?,
         };
-        schema::migrate(&pool, &config.schema)
+        let direct = match &config.direct_connection_string {
+            Some(url) => Some(
+                PgPoolOptions::new()
+                    .max_connections(1)
+                    .connect_with(options(url)?)
+                    .await
+                    .map_err(|error| {
+                        Error::new(format!("connect to Postgres directly: {error}"))
+                    })?,
+            ),
+            None => None,
+        };
+        let connections = Connections { pool, direct };
+        schema::migrate(connections.direct(), &config.schema)
             .await
             .map_err(|error| Error::new(format!("migrate the Postgres World's tables: {error}")))?;
+        Ok(connections)
+    }
+
+    /// The pool to migrate and listen on.
+    fn direct(&self) -> &PgPool {
+        self.direct.as_ref().unwrap_or(&self.pool)
+    }
+}
+
+impl Storage {
+    /// Connects to the database `config` names and migrates the World's
+    /// tables, without Graphile Worker's.
+    #[cfg(test)]
+    pub(super) async fn connect(config: &Settings) -> Result<Self, Error> {
+        let keys = Keys::configure(
+            config.encryption_keys.as_deref(),
+            config.get_encryption_key_for_run.as_ref(),
+        )?;
+        Self::new(config, keys, Connections::open(config).await?)
+    }
+
+    /// The storage on `connections`, whose direct connection it listens on
+    /// from now on.
+    fn new(config: &Settings, keys: Keys, connections: Connections) -> Result<Self, Error> {
+        let job_prefix = config.effective_job_prefix()?;
         let retention = Retention {
             data_ms: config.data_retention.map(|d| d.as_millis() as u64),
             metadata_ms: config.metadata_retention.map(|d| d.as_millis() as u64),
         };
         Ok(Storage {
-            notifications: notify::Notifications::start(&pool),
+            notifications: notify::Notifications::start(connections.direct()),
+            direct: connections.direct,
             db: Db {
-                pool,
+                queries: Queries::new(connections.pool.clone(), config.prepared_statements),
+                pool: connections.pool,
                 schema: config.schema.clone(),
                 scope: config.job_prefix.clone(),
                 job_prefix,
@@ -205,7 +260,7 @@ impl Storage {
     /// the World's own queue prefix, or `None` when the jobs can't be read.
     async fn locked_orchestrator_run_ids(&self, jobs: &Jobs) -> Option<Vec<String>> {
         use sqlx::Row;
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "SELECT payload FROM {}._private_jobs WHERE locked_at IS NOT NULL",
             schema::ident(&jobs.graphile_schema)
         )))
@@ -329,8 +384,7 @@ struct Inner {
     /// The start of the workers that waits for the app, and what stops the
     /// wait when dropped.
     starting: tokio::sync::Mutex<Option<(oneshot::Sender<()>, JoinHandle<()>)>>,
-    /// The running worker, and the Graphile Worker that runs the retention
-    /// sweep's cron.
+    /// The running worker.
     worker: tokio::sync::Mutex<Option<Running>>,
     /// The live event feeds.
     feeds: events_feed::Feeds,
@@ -341,13 +395,22 @@ struct Inner {
 /// A started worker.
 struct Running {
     runner: Runner,
-    cron: Option<(Arc<Worker>, JoinHandle<()>)>,
+    /// Adds the retention sweep's jobs.
+    cron: Option<JoinHandle<()>>,
     orphans: JoinHandle<()>,
 }
 
 /// How often a process with workers recovers the run delivery leases whose
 /// owner can no longer run, as world-postgres's orphan recovery does.
 const ORPHAN_RECOVERY_INTERVAL: Duration = Duration::from_secs(60);
+
+/// The retention sweep's next tick after `now`: every 5 minutes on the clock,
+/// as world-postgres's crontab `*/5 * * * *`. A tick missed is not made up.
+pub(super) fn next_sweep(now: time::OffsetDateTime) -> time::OffsetDateTime {
+    const INTERVAL: i64 = 5 * 60;
+    let past = now.unix_timestamp().rem_euclid(INTERVAL);
+    now.replace_nanosecond(0).unwrap_or(now) + time::Duration::seconds(INTERVAL - past)
+}
 
 impl PostgresWorld {
     /// Opens a World on the database `config` names: migrates its tables
@@ -404,19 +467,26 @@ impl PostgresWorld {
     /// Connects and migrates, without starting.
     pub(super) async fn connect(config: Settings) -> Result<Self, Error> {
         let flows_task = config.flows_task()?;
-        let storage = Storage::connect(&config).await?;
-        let pool = storage.db.pool.clone();
-        let utils = WorkerUtils::new(pool.clone(), config.graphile_schema.as_str());
-        utils
-            .migrate()
-            .await
-            .map_err(|error| Error::new(format!("migrate Graphile Worker's tables: {error}")))?;
-        let queue_key = queue_key(&pool, &config.schema)
+        // Before anything connects, so a bad key list fails fast.
+        let keys = Keys::configure(
+            config.encryption_keys.as_deref(),
+            config.get_encryption_key_for_run.as_ref(),
+        )?;
+        let connections = Connections::open(&config).await?;
+        WorkerUtils::new(
+            connections.direct().clone(),
+            config.graphile_schema.as_str(),
+        )
+        .migrate()
+        .await
+        .map_err(|error| Error::new(format!("migrate Graphile Worker's tables: {error}")))?;
+        let storage = Storage::new(&config, keys, connections)?;
+        let queue_key = queue_key(&storage.db.queries, &config.schema)
             .await
             .map_err(|error| Error::new(format!("load the queue key: {error}")))?;
         let config = Arc::new(config);
         let jobs = Jobs {
-            pool: pool.clone(),
+            queries: storage.db.queries.clone(),
             graphile_schema: config.graphile_schema.clone(),
             config: config.clone(),
             flows_task,
@@ -474,10 +544,10 @@ impl PostgresWorld {
     async fn start_workers(&self, target: Target) -> Result<(), Error> {
         let config = &self.inner.config;
         let mut worker = self.inner.worker.lock().await;
-        let pool = self.inner.storage.db.pool.clone();
+        let queries = &self.inner.storage.db.queries;
         let retained = config.data_retention.is_some() || config.metadata_retention.is_some();
         let sweep_task = config.retention_sweep_task();
-        let leases = RunLeases::new(pool.clone(), &config.graphile_schema, &config.schema);
+        let leases = RunLeases::new(queries.clone(), &config.graphile_schema, &config.schema);
         let delivery = Delivery {
             target,
             jobs: self.inner.jobs.clone(),
@@ -493,14 +563,14 @@ impl PostgresWorld {
         let policy = LockPolicy::of(config.job_lock_stale_seconds);
         let runner = Runner::start(
             RunnerOptions {
-                pool: pool.clone(),
+                queries: queries.clone(),
                 graphile_schema: config.graphile_schema.clone(),
                 tasks,
                 concurrency: config.queue_concurrency.max(1),
                 poll_interval: config.poll_interval,
                 shutdown_grace: config.shutdown_grace,
                 lock_policy: policy,
-                locks: JobLocks::new(pool.clone(), &config.graphile_schema),
+                locks: JobLocks::new(queries.clone(), &config.graphile_schema),
                 notifications: self.inner.storage.notifications.clone(),
             },
             Arc::new(move |claimed| {
@@ -510,30 +580,19 @@ impl PostgresWorld {
         )
         .await
         .map_err(|error| Error::new(format!("start the Graphile worker: {error}")))?;
-        // Graphile Worker's cron adds the sweep's jobs, which the runner
-        // takes: this worker defines no task of its own.
-        let cron = if retained {
-            let options = WorkerOptions::default()
-                .pg_pool(pool.clone())
-                .schema(config.graphile_schema.as_str())
-                .concurrency(1)
-                .poll_interval(Duration::from_secs(3600))
-                .listen_os_shutdown_signals(false)
-                .with_cron(&queue::retention_sweep_crontab(&sweep_task))
-                .map_err(|error| Error::new(format!("invalid retention sweep crontab: {error}")))?;
-            let cron = Arc::new(options.init().await.map_err(|error| {
-                Error::new(format!("start the retention sweep's cron: {error}"))
-            })?);
-            let running = cron.clone();
-            let handle = tokio::spawn(async move {
-                if let Err(error) = running.run().await {
-                    tracing::error!(%error, "[world-postgres] retention sweep cron stopped");
+        let cron = retained.then(|| {
+            let jobs = self.inner.jobs.clone();
+            tokio::spawn(async move {
+                loop {
+                    let now = time::OffsetDateTime::now_utc();
+                    let tick = next_sweep(now);
+                    tokio::time::sleep((tick - now).unsigned_abs()).await;
+                    if let Err(error) = jobs.add_cron(&sweep_task, tick).await {
+                        tracing::warn!(%error, "[world-postgres] failed to schedule the retention sweep");
+                    }
                 }
-            });
-            Some((cron, handle))
-        } else {
-            None
-        };
+            })
+        });
         let orphans = tokio::spawn(async move {
             loop {
                 let jitter = Duration::from_millis(u64::from(rand_byte()) * 40);
@@ -594,31 +653,26 @@ impl PostgresWorld {
         let running = self.inner.worker.lock().await.take();
         if let Some(running) = running {
             running.orphans.abort();
-            if let Some((cron, handle)) = running.cron {
-                cron.request_shutdown();
-                let abort = handle.abort_handle();
-                if tokio::time::timeout(Duration::from_secs(5), handle)
-                    .await
-                    .is_err()
-                {
-                    abort.abort();
-                }
+            if let Some(cron) = running.cron {
+                cron.abort();
             }
             running.runner.stop().await;
         }
     }
 
-    /// Stops the worker as [`stop`](Self::stop) does, then closes the pool
+    /// Stops the worker as [`stop`](Self::stop) does, then closes the pools
     /// the World opened, as world-postgres's `close` does; a pool passed in
     /// [`Config::pool`] is left open. The World is not used after.
     pub async fn close(&self) {
         self.stop().await;
-        if self.inner.config.pool.is_none()
-            && !self
-                .inner
-                .closed
-                .swap(true, std::sync::atomic::Ordering::SeqCst)
-        {
+        let closed = &self.inner.closed;
+        if closed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        if let Some(direct) = &self.inner.storage.direct {
+            direct.close().await;
+        }
+        if self.inner.config.pool.is_none() {
             self.inner.storage.db.pool.close().await;
         }
     }
@@ -632,6 +686,18 @@ impl PostgresWorld {
             .map_err(Error::new)
     }
 
+    /// The queue's jobs.
+    #[cfg(test)]
+    pub(super) fn jobs(&self) -> &Jobs {
+        &self.inner.jobs
+    }
+
+    /// The queries of the World's pool.
+    #[cfg(test)]
+    pub(super) fn queries(&self) -> Queries {
+        self.inner.storage.db.queries.clone()
+    }
+
     /// The settings the World was opened with.
     #[cfg(test)]
     pub(super) fn config(&self) -> &Settings {
@@ -640,20 +706,24 @@ impl PostgresWorld {
 }
 
 /// The queue key the database keeps, made by the first World opened on it.
-async fn queue_key(pool: &PgPool, schema: &str) -> Result<String, sqlx::Error> {
-    sqlx::query(sqlx::AssertSqlSafe(schema::qualify(
-        "INSERT INTO workflow.workflow_settings (name, value) VALUES ('queue_auth_key', $1) ON CONFLICT (name) DO NOTHING",
-        schema,
-    )))
-    .bind(flow_route::new_key())
-    .execute(pool)
-    .await?;
-    sqlx::query_scalar(sqlx::AssertSqlSafe(schema::qualify(
-        "SELECT value FROM workflow.workflow_settings WHERE name = 'queue_auth_key'",
-        schema,
-    )))
-    .fetch_one(pool)
-    .await
+async fn queue_key(queries: &Queries, schema: &str) -> Result<String, sqlx::Error> {
+    use sqlx::Row;
+    queries
+        .fetch_all(
+            sqlx::query(sqlx::AssertSqlSafe(schema::qualify(
+                "INSERT INTO workflow.workflow_settings (name, value) VALUES ('queue_auth_key', $1) ON CONFLICT (name) DO NOTHING",
+                schema,
+            )))
+            .bind(flow_route::new_key()),
+        )
+        .await?;
+    queries
+        .fetch_one(sqlx::query(sqlx::AssertSqlSafe(schema::qualify(
+            "SELECT value FROM workflow.workflow_settings WHERE name = 'queue_auth_key'",
+            schema,
+        ))))
+        .await?
+        .try_get(0)
 }
 
 fn rand_byte() -> u8 {

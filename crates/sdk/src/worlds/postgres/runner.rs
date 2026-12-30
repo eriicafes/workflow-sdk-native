@@ -20,14 +20,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::FutureExt;
-use graphile_worker::{Database, Job};
+use graphile_worker::{DbError, Job};
 use graphile_worker_queries::task_identifiers::{TaskDetails, get_tasks_details};
-use sqlx::PgPool;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinSet;
 
 use super::leases::{JobLocks, LockPolicy};
 use super::notify::{Note, Notifications};
+use super::queries::Queries;
 use crate::worlds::BoxFuture;
 
 /// A job a slot claimed.
@@ -45,7 +45,7 @@ pub(super) type Handler =
 
 /// How a worker runs.
 pub(super) struct RunnerOptions {
-    pub(super) pool: PgPool,
+    pub(super) queries: Queries,
     pub(super) graphile_schema: String,
     /// The tasks whose jobs it takes.
     pub(super) tasks: Vec<String>,
@@ -67,17 +67,15 @@ pub(super) struct Runner {
 impl Runner {
     /// Registers the tasks and starts the worker's slots.
     pub(super) async fn start(options: RunnerOptions, handler: Handler) -> Result<Self, String> {
-        let db = Database::from(options.pool.clone());
-        let details =
-            get_tasks_details(&db, options.graphile_schema.as_str(), options.tasks.clone())
-                .await
-                .map_err(|error| format!("registering the tasks {:?}: {error}", options.tasks))?;
+        let details = task_details(&options)
+            .await
+            .map_err(|error| format!("registering the tasks {:?}: {error}", options.tasks))?;
         let worker_ids: Vec<String> = (0..options.concurrency.max(1))
             .map(|_| worker_id())
             .collect();
         let (stop, stopped) = watch::channel(false);
         let ids = worker_ids.clone();
-        let handle = tokio::spawn(run(options, db, details, handler, stopped, ids));
+        let handle = tokio::spawn(run(options, details, handler, stopped, ids));
         Ok(Runner {
             stop,
             handle,
@@ -107,10 +105,60 @@ fn worker_id() -> String {
     format!("worker-{hex}")
 }
 
+/// Registers the worker's tasks.
+async fn task_details(options: &RunnerOptions) -> Result<TaskDetails, String> {
+    let error = |error: DbError| error.to_string();
+    let queries = options.queries.graphile().await.map_err(error)?;
+    let schema = options.graphile_schema.as_str();
+    let details = get_tasks_details(&queries, schema, options.tasks.clone())
+        .await
+        .map_err(|error| error.to_string())?;
+    queries.commit().await.map_err(error)?;
+    Ok(details)
+}
+
+/// Takes the next due job.
+async fn claim(
+    queries: &Queries,
+    details: &TaskDetails,
+    schema: &str,
+    worker_id: &str,
+) -> Result<Option<Job>, String> {
+    let error = |error: DbError| error.to_string();
+    let queries = queries.graphile().await.map_err(error)?;
+    let job =
+        graphile_worker_queries::get_job::get_job(&queries, details, schema, worker_id, &[], None)
+            .await
+            .map_err(|error| error.to_string())?;
+    queries.commit().await.map_err(error)?;
+    Ok(job)
+}
+
+/// Fails a job with `message`, for a retry.
+async fn fail(
+    queries: &Queries,
+    claimed: &Claimed,
+    schema: &str,
+    message: &str,
+) -> Result<(), String> {
+    let error = |error: DbError| error.to_string();
+    let queries = queries.graphile().await.map_err(error)?;
+    graphile_worker_queries::fail_job::single::fail_job(
+        &queries,
+        &claimed.job,
+        schema,
+        &claimed.worker_id,
+        message,
+        None,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    queries.commit().await.map_err(error)
+}
+
 /// The worker's loop: hands free slots the next due jobs until stopped.
 async fn run(
     options: RunnerOptions,
-    db: Database,
     details: TaskDetails,
     handler: Handler,
     mut stopped: watch::Receiver<bool>,
@@ -143,16 +191,7 @@ async fn run(
                 break 'slots;
             }
             while tasks.try_join_next().is_some() {}
-            match graphile_worker_queries::get_job::get_job(
-                &db,
-                &details,
-                schema.as_str(),
-                &worker_id,
-                &[],
-                None,
-            )
-            .await
-            {
+            match claim(&options.queries, &details, &schema, &worker_id).await {
                 Ok(Some(job)) => {
                     let claimed = Claimed {
                         job,
@@ -162,7 +201,7 @@ async fn run(
                     tasks.spawn(deliver(
                         claimed,
                         handler.clone(),
-                        db.clone(),
+                        options.queries.clone(),
                         schema.clone(),
                         options.lock_policy,
                         options.locks.clone(),
@@ -195,13 +234,11 @@ async fn run(
         while tasks.join_next().await.is_some() {}
         let left: Vec<Claimed> = lock(&running).drain().map(|(_, claimed)| claimed).collect();
         for claimed in left {
-            if let Err(error) = graphile_worker_queries::fail_job::single::fail_job(
-                &db,
-                &claimed.job,
-                schema.as_str(),
-                &claimed.worker_id,
+            if let Err(error) = fail(
+                &options.queries,
+                &claimed,
+                &schema,
                 "worker shut down before the job finished",
-                None,
             )
             .await
             {
@@ -253,7 +290,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 async fn deliver(
     claimed: Claimed,
     handler: Handler,
-    db: Database,
+    queries: Queries,
     schema: String,
     policy: LockPolicy,
     locks: JobLocks,
@@ -297,16 +334,7 @@ async fn deliver(
             }
         },
         Err(message) => {
-            if let Err(error) = graphile_worker_queries::fail_job::single::fail_job(
-                &db,
-                &claimed.job,
-                schema.as_str(),
-                &worker_id,
-                &message,
-                None,
-            )
-            .await
-            {
+            if let Err(error) = fail(&queries, &claimed, &schema, &message).await {
                 tracing::warn!(job_id, %error, "[world-postgres] failed to fail a job");
             }
         }

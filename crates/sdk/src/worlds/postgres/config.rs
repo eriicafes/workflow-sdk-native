@@ -55,12 +55,32 @@ pub const DEFAULT_JOB_LOCK_STALE_SECONDS: u64 = 300;
 #[derive(Clone, Debug, Default)]
 pub struct Config {
     /// The database's connection string, or `WORKFLOW_POSTGRES_URL`'s, or
-    /// `DATABASE_URL`'s, or [`DEFAULT_CONNECTION_STRING`].
+    /// `DATABASE_URL`'s, or `POSTGRES_URL`'s, or
+    /// `WORKFLOW_POSTGRES_DIRECT_URL`'s, or [`DEFAULT_CONNECTION_STRING`].
     pub connection_string: Option<String>,
+    /// Connects to the same database without a transaction-mode pooler, for
+    /// migrations and for the connection that listens for notifications.
+    /// `None` reads the variable that pairs with the one
+    /// [`connection_string`](Self::connection_string) came from:
+    /// `WORKFLOW_POSTGRES_DIRECT_URL` with any, `DATABASE_URL_UNPOOLED` with
+    /// `DATABASE_URL`, and `POSTGRES_URL_NON_POOLING` with `POSTGRES_URL`, or
+    /// with `DATABASE_URL` unless `POSTGRES_URL` differs. Without one, when
+    /// it is empty, or with `connection_string` or [`pool`](Self::pool) set
+    /// and this unset, both use the World's pool.
+    pub direct_connection_string: Option<String>,
     /// A pool to use instead of connecting with
     /// [`connection_string`](Self::connection_string). The World leaves it
     /// open when it closes.
     pub pool: Option<PgPool>,
+    /// Whether the World's queries use named prepared statements. `None`
+    /// reads `WORKFLOW_POSTGRES_PREPARED_STATEMENTS`, which `0` or `false`
+    /// turns off, and is `true` without it. Turn them off behind a
+    /// transaction-mode pooler that doesn't support them, with a
+    /// [`direct_connection_string`](Self::direct_connection_string). A
+    /// [`pool`](Self::pool) must then have a
+    /// [`statement_cache_capacity`](sqlx::postgres::PgConnectOptions::statement_cache_capacity)
+    /// of 0.
+    pub prepared_statements: Option<bool>,
     /// The most connections the World's own pool opens, or
     /// `WORKFLOW_POSTGRES_MAX_POOL_SIZE`'s, or 10.
     pub max_pool_size: Option<u32>,
@@ -175,7 +195,9 @@ pub struct Config {
 /// A [`Config`] whose unset fields were read from the environment.
 pub(super) struct Settings {
     pub(super) connection_string: String,
+    pub(super) direct_connection_string: Option<String>,
     pub(super) pool: Option<PgPool>,
+    pub(super) prepared_statements: bool,
     pub(super) max_pool_size: u32,
     pub(super) schema: String,
     pub(super) graphile_schema: String,
@@ -219,6 +241,58 @@ fn retention(name: &str) -> Result<Option<Duration>, Error> {
     }
 }
 
+/// The connection string of the World's pool, unused with [`Config::pool`],
+/// and that of its direct connection, `None` when it uses the pool. The
+/// environment's direct variables are used only with the variable they pair
+/// with, as world-postgres's `resolveConnectionStrings` does, so the two never
+/// name different databases.
+fn connection_strings(
+    config: &Config,
+    env: impl Fn(&str) -> Option<String>,
+) -> (String, Option<String>) {
+    let set = |value: &Option<String>| {
+        let value = value.as_deref()?.trim();
+        (!value.is_empty()).then(|| value.to_owned())
+    };
+    let configured = set(&config.direct_connection_string);
+    let direct = |paired: Option<String>| match config.direct_connection_string {
+        Some(_) => configured.clone(),
+        None => paired,
+    };
+    let explicit = set(&config.connection_string);
+    if config.pool.is_some() || explicit.is_some() {
+        return (explicit.unwrap_or_default(), configured);
+    }
+    let workflow_direct = env("WORKFLOW_POSTGRES_DIRECT_URL");
+    if let Some(url) = env("WORKFLOW_POSTGRES_URL") {
+        return (url, direct(workflow_direct));
+    }
+    let postgres_url = env("POSTGRES_URL");
+    let non_pooling = env("POSTGRES_URL_NON_POOLING");
+    if let Some(url) = env("DATABASE_URL") {
+        let same = postgres_url.is_none_or(|postgres_url| postgres_url == url);
+        let paired = workflow_direct
+            .or_else(|| env("DATABASE_URL_UNPOOLED"))
+            .or(non_pooling.filter(|_| same));
+        return (url, direct(paired));
+    }
+    if let Some(url) = postgres_url {
+        return (url, direct(workflow_direct.or(non_pooling)));
+    }
+    let url = workflow_direct
+        .clone()
+        .unwrap_or_else(|| DEFAULT_CONNECTION_STRING.into());
+    (url, direct(workflow_direct))
+}
+
+/// Whether the World's queries use named prepared statements.
+fn prepared_statements(config: &Config, env: impl Fn(&str) -> Option<String>) -> bool {
+    config.prepared_statements.unwrap_or_else(|| {
+        let value = env("WORKFLOW_POSTGRES_PREPARED_STATEMENTS").unwrap_or_default();
+        !matches!(value.trim().to_lowercase().as_str(), "0" | "false")
+    })
+}
+
 impl Settings {
     /// Reads the fields `config` leaves unset from the environment, as
     /// world-postgres does: a retention that is not a positive number of
@@ -232,13 +306,13 @@ impl Settings {
             None => retention("WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS")?,
             set => set,
         };
+        let (connection_string, direct_connection_string) = connection_strings(&config, env::var);
+        let prepared_statements = prepared_statements(&config, env::var);
         Ok(Settings {
-            connection_string: config
-                .connection_string
-                .or_else(|| env::var("WORKFLOW_POSTGRES_URL"))
-                .or_else(|| env::var("DATABASE_URL"))
-                .unwrap_or_else(|| DEFAULT_CONNECTION_STRING.into()),
+            connection_string,
+            direct_connection_string,
             pool: config.pool,
+            prepared_statements,
             max_pool_size: config
                 .max_pool_size
                 .or_else(|| env::positive("WORKFLOW_POSTGRES_MAX_POOL_SIZE"))
@@ -384,6 +458,119 @@ mod tests {
 
     fn settings(config: Config) -> Settings {
         Settings::new(config).unwrap()
+    }
+
+    /// The cases of world-postgres's `config.test.ts`.
+    #[test]
+    fn connection_strings_pair_with_their_direct_ones() {
+        let resolve = |config: Config, vars: &[(&str, &str)]| {
+            connection_strings(&config, |name| {
+                vars.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            })
+        };
+        let none = Config::default;
+        let both = |url: &str, direct: Option<&str>| (url.to_owned(), direct.map(str::to_owned));
+
+        for (vars, expected) in [
+            (
+                &[("DATABASE_URL", "a"), ("DATABASE_URL_UNPOOLED", "b")][..],
+                both("a", Some("b")),
+            ),
+            (
+                &[
+                    ("POSTGRES_URL", "a"),
+                    ("POSTGRES_URL_NON_POOLING", "b"),
+                    ("DATABASE_URL_UNPOOLED", "other"),
+                ],
+                both("a", Some("b")),
+            ),
+            (
+                &[
+                    ("DATABASE_URL", "a"),
+                    ("WORKFLOW_POSTGRES_DIRECT_URL", "b"),
+                    ("DATABASE_URL_UNPOOLED", "c"),
+                ],
+                both("a", Some("b")),
+            ),
+            (
+                &[
+                    ("WORKFLOW_POSTGRES_URL", "a"),
+                    ("DATABASE_URL", "app"),
+                    ("DATABASE_URL_UNPOOLED", "app-direct"),
+                    ("POSTGRES_URL_NON_POOLING", "app-direct2"),
+                ],
+                both("a", None),
+            ),
+            (
+                &[
+                    ("WORKFLOW_POSTGRES_URL", "a"),
+                    ("WORKFLOW_POSTGRES_DIRECT_URL", "b"),
+                ],
+                both("a", Some("b")),
+            ),
+            (
+                &[("WORKFLOW_POSTGRES_DIRECT_URL", "b")],
+                both("b", Some("b")),
+            ),
+            (
+                &[
+                    ("DATABASE_URL", "a"),
+                    ("POSTGRES_URL", "other"),
+                    ("POSTGRES_URL_NON_POOLING", "other-direct"),
+                ],
+                both("a", None),
+            ),
+            (
+                &[
+                    ("DATABASE_URL", "a"),
+                    ("POSTGRES_URL", "a"),
+                    ("POSTGRES_URL_NON_POOLING", "b"),
+                ],
+                both("a", Some("b")),
+            ),
+            (&[], both(DEFAULT_CONNECTION_STRING, None)),
+        ] {
+            assert_eq!(resolve(none(), vars), expected, "{vars:?}");
+        }
+
+        let vars = [("DATABASE_URL", "a"), ("DATABASE_URL_UNPOOLED", "b")];
+        let configured = |url: &str| Config {
+            connection_string: Some(url.into()),
+            ..none()
+        };
+        assert_eq!(resolve(configured("c"), &vars), both("c", None));
+        assert_eq!(resolve(configured("  "), &vars), both("a", Some("b")));
+        let direct = |url: &str| Config {
+            direct_connection_string: Some(url.into()),
+            ..none()
+        };
+        assert_eq!(resolve(direct("d"), &vars), both("a", Some("d")));
+        assert_eq!(resolve(direct(""), &vars), both("a", None));
+    }
+
+    /// The cases of world-postgres's `config.test.ts`.
+    #[test]
+    fn prepared_statements_are_on_unless_turned_off() {
+        let resolve = |set: Option<bool>, var: Option<&str>| {
+            let config = Config {
+                prepared_statements: set,
+                ..Config::default()
+            };
+            prepared_statements(&config, |_| var.map(str::to_owned))
+        };
+        for (var, expected) in [
+            (None, true),
+            (Some("1"), true),
+            (Some("true"), true),
+            (Some("0"), false),
+            (Some(" FALSE "), false),
+        ] {
+            assert_eq!(resolve(None, var), expected, "{var:?}");
+        }
+        assert!(resolve(Some(true), Some("0")));
+        assert!(!resolve(Some(false), Some("1")));
     }
 
     #[test]

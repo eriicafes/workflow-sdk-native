@@ -43,7 +43,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use sqlx::{PgPool, Row};
+use sqlx::Row;
 use tokio::sync::watch;
 use workflow_sdk_rs_core::protocol::queue::{
     QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult,
@@ -53,6 +53,7 @@ use workflow_sdk_rs_core::protocol::world::WorldError;
 
 use super::config::Settings;
 use super::leases::{Claim, Continuation, LeftJob, LeftKind, RunLeases};
+use super::queries::Queries;
 use super::runner::Claimed;
 use crate::runtime::{BoundExecutor, now};
 use crate::wire::delivery::{self, decode_message, encode_message};
@@ -83,13 +84,6 @@ pub const COMPLETED_IDEMPOTENCY_CACHE_LIMIT: usize = 10_000;
 
 /// The Graphile priority of a handoff's job: ahead of the default 0.
 const HANDOFF_PRIORITY: i16 = -1;
-
-/// The retention sweep's crontab line for `task`: every 5 minutes, one job
-/// per tick across every worker on the database, with no catch-up and no
-/// retries.
-pub(super) fn retention_sweep_crontab(task: &str) -> String {
-    format!("*/5 * * * * {task} ?fill=0s&max=1")
-}
 
 /// world-postgres's `MessageData`: a job's payload.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -177,7 +171,7 @@ impl NewJob {
 /// The queue's side of the database: adding jobs, and where they go.
 #[derive(Clone)]
 pub(super) struct Jobs {
-    pub(super) pool: PgPool,
+    pub(super) queries: Queries,
     /// The schema of Graphile Worker's tables.
     pub(super) graphile_schema: String,
     /// The World's configuration: its tasks and deployment.
@@ -194,7 +188,7 @@ impl Jobs {
         let task = job.task.clone().unwrap_or_else(|| self.flows_task.clone());
         let payload = serde_json::to_value(&job.data).map_err(|error| error.to_string())?;
         let graphile = super::schema::ident(&self.graphile_schema);
-        sqlx::query(sqlx::AssertSqlSafe(format!(
+        self.queries.fetch_one(sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT ({graphile}.add_job(identifier => $1, payload => $2::json, run_at => $3::timestamptz, max_attempts => $4::int, job_key => $5, priority => $6::int, job_key_mode => $7)).id"
         )))
         .bind(&task)
@@ -203,11 +197,30 @@ impl Jobs {
         .bind(i32::from(job.max_attempts))
         .bind(&job.job_key)
         .bind(job.priority.map(i32::from))
-        .bind(job.mode)
-        .fetch_one(&self.pool)
+        .bind(job.mode))
         .await
         .and_then(|row| row.try_get(0))
         .map_err(|error| format!("adding a Graphile Worker job: {error}"))
+    }
+
+    /// Adds the job of a cron task's tick, with one attempt, unless this tick
+    /// or a later one was added before, as Graphile Worker's cron does.
+    pub(super) async fn add_cron(
+        &self,
+        task: &str,
+        tick: time::OffsetDateTime,
+    ) -> Result<(), sqlx::Error> {
+        let graphile = super::schema::ident(&self.graphile_schema);
+        self.queries
+            .fetch_all(
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "WITH tick AS (INSERT INTO {graphile}._private_known_crontabs AS known (identifier, known_since, last_execution) VALUES ($1, $2, $2) ON CONFLICT (identifier) DO UPDATE SET last_execution = excluded.last_execution WHERE known.last_execution IS NULL OR known.last_execution < excluded.last_execution RETURNING known.identifier, known.last_execution) SELECT {graphile}.add_job(identifier => tick.identifier, payload => json_build_object('_cron', json_build_object('ts', to_char(tick.last_execution AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'backfilled', false)), run_at => tick.last_execution, max_attempts => 1) FROM tick"
+                )))
+                .bind(task)
+                .bind(tick),
+            )
+            .await
+            .map(|_| ())
     }
 
     /// Queues a message, as world-postgres's `queue`. `job_key` replaces
@@ -516,15 +529,19 @@ impl Delivery {
             return Ok(false);
         }
         let schema = self.leases_schema();
-        let spec: Option<i32> = sqlx::query(sqlx::AssertSqlSafe(super::schema::qualify(
-            "SELECT spec_version::int4 FROM workflow.workflow_runs WHERE id = $1",
-            &schema,
-        )))
-        .bind(&invoke.run_id.0)
-        .fetch_optional(&self.jobs.pool)
-        .await
-        .map_err(|error| format!("reading a run's spec version: {error}"))?
-        .and_then(|row| row.try_get::<Option<i32>, _>(0).ok().flatten());
+        let spec: Option<i32> = self
+            .jobs
+            .queries
+            .fetch_optional(
+                sqlx::query(sqlx::AssertSqlSafe(super::schema::qualify(
+                    "SELECT spec_version::int4 FROM workflow.workflow_runs WHERE id = $1",
+                    &schema,
+                )))
+                .bind(&invoke.run_id.0),
+            )
+            .await
+            .map_err(|error| format!("reading a run's spec version: {error}"))?
+            .and_then(|row| row.try_get::<Option<i32>, _>(0).ok().flatten());
         let Some(spec) = spec.filter(|spec| *spec >= SPEC_VERSION_SINGLE_ORCHESTRATOR as i32)
         else {
             return Ok(false);
@@ -735,12 +752,11 @@ impl Delivery {
                 {
                     // The run consumed the wakes it had: startup recovery may
                     // treat it as parked again. Best effort.
-                    let cleared = sqlx::query(sqlx::AssertSqlSafe(super::schema::qualify(
+                    let cleared = self.jobs.queries.fetch_all(sqlx::query(sqlx::AssertSqlSafe(super::schema::qualify(
                         "UPDATE workflow.workflow_runs SET wake_pending = false WHERE id = $1 AND wake_pending IS TRUE",
                         &self.leases_schema(),
                     )))
-                    .bind(run_id)
-                    .execute(&self.jobs.pool)
+                    .bind(run_id))
                     .await;
                     if let Err(error) = cleared {
                         tracing::warn!(

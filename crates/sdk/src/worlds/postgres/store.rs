@@ -37,6 +37,7 @@ use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{LockHandoff, WorldError, WorldResult};
 
 use super::codec::{self, Sql};
+use super::queries::Queries;
 use super::sql;
 use crate::worlds::{BoxFuture, StoreTransaction};
 
@@ -44,6 +45,7 @@ use crate::worlds::{BoxFuture, StoreTransaction};
 #[derive(Clone)]
 pub(super) struct Db {
     pub(super) pool: PgPool,
+    pub(super) queries: Queries,
     /// The World's schema.
     pub(super) schema: String,
     /// The scope of rate limit and lock keys: world-postgres's base job

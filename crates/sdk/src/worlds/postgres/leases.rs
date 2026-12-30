@@ -24,8 +24,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use sqlx::{PgPool, Row};
+use sqlx::Row;
 
+use super::queries::Queries;
 use super::schema::ident;
 
 /// The most attempts at claiming a lease that keeps changing hands, after
@@ -101,7 +102,7 @@ pub(super) struct Continuation {
 /// The run delivery leases of one database.
 #[derive(Clone)]
 pub(super) struct RunLeases {
-    pool: PgPool,
+    queries: Queries,
     /// Graphile Worker's schema, quoted.
     graphile: String,
     /// The leases table, qualified.
@@ -127,9 +128,9 @@ fn held_by_worker(graphile: &str, leases: &str, param: &str) -> String {
 const LEASES: &str = "workflow.workflow_run_delivery_leases";
 
 impl RunLeases {
-    pub(super) fn new(pool: PgPool, graphile_schema: &str, schema: &str) -> Self {
+    pub(super) fn new(queries: Queries, graphile_schema: &str, schema: &str) -> Self {
         RunLeases {
-            pool,
+            queries,
             graphile: ident(graphile_schema),
             table: super::schema::qualify(LEASES, schema),
         }
@@ -163,33 +164,42 @@ impl RunLeases {
         );
         let left = serde_json::to_value(left).unwrap_or_default();
         for _ in 0..MAX_CLAIM_TRIES {
-            let claimed = sqlx::query(sqlx::AssertSqlSafe(claim.clone()))
-                .bind(run_id)
-                .bind(job_id)
-                .fetch_optional(&self.pool)
+            let claimed = self
+                .queries
+                .fetch_optional(
+                    sqlx::query(sqlx::AssertSqlSafe(claim.clone()))
+                        .bind(run_id)
+                        .bind(job_id),
+                )
                 .await?;
             if claimed.is_some() {
                 return Ok(Claim::Owner);
             }
-            let leaving = sqlx::query(sqlx::AssertSqlSafe(leave.clone()))
-                .bind(run_id)
-                .bind(job_id)
-                .bind(kind.as_str())
-                .bind(&left)
-                .bind(resume)
-                .bind(false)
-                .bind(MAX_DEFERRED)
-                .fetch_optional(&self.pool)
+            let leaving = self
+                .queries
+                .fetch_optional(
+                    sqlx::query(sqlx::AssertSqlSafe(leave.clone()))
+                        .bind(run_id)
+                        .bind(job_id)
+                        .bind(kind.as_str())
+                        .bind(&left)
+                        .bind(resume)
+                        .bind(false)
+                        .bind(MAX_DEFERRED),
+                )
                 .await?;
             if leaving.is_some() {
                 return Ok(Claim::Left);
             }
             if kind == LeftKind::Deferred {
-                let is_full = sqlx::query(sqlx::AssertSqlSafe(full.clone()))
-                    .bind(run_id)
-                    .bind(job_id)
-                    .bind(MAX_DEFERRED)
-                    .fetch_optional(&self.pool)
+                let is_full = self
+                    .queries
+                    .fetch_optional(
+                        sqlx::query(sqlx::AssertSqlSafe(full.clone()))
+                            .bind(run_id)
+                            .bind(job_id)
+                            .bind(MAX_DEFERRED),
+                    )
                     .await?;
                 if is_full.is_some() {
                     return Ok(Claim::Busy);
@@ -213,11 +223,14 @@ impl RunLeases {
             "WITH old AS (SELECT leases.run_id, leases.wake FROM {t} AS leases WHERE leases.run_id = $1 AND leases.owner_job_id = $2::bigint AND leases.wake IS NOT NULL AND NOT coalesce((leases.wake->>'executor')::boolean, false) AND {} FOR UPDATE OF leases) UPDATE {t} AS leases SET wake = NULL, wake_resume = false FROM old WHERE leases.run_id = old.run_id RETURNING old.wake",
             held_by_worker(&self.graphile, "leases", "$3")
         );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
-            .bind(run_id)
-            .bind(job_id)
-            .bind(worker_id)
-            .fetch_optional(&self.pool)
+        let row = self
+            .queries
+            .fetch_optional(
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(run_id)
+                    .bind(job_id)
+                    .bind(worker_id),
+            )
             .await?;
         Ok(row
             .and_then(|row| row.try_get::<Json, _>(0).ok())
@@ -236,7 +249,7 @@ impl RunLeases {
         continuation: &Continuation,
     ) -> Result<bool, sqlx::Error> {
         let t = &self.table;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.queries.begin().await?;
         let added: i64 = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT ({}.add_job(identifier => $1, payload => $2::json, run_at => $3::timestamptz, max_attempts => $4::int, job_key => $5, priority => $6::int, job_key_mode => $7)).id",
             self.graphile
@@ -275,18 +288,17 @@ impl RunLeases {
     ) -> Result<(), sqlx::Error> {
         let t = &self.table;
         let held = held_by_worker(&self.graphile, "leases", "$3");
-        let empty = sqlx::query(sqlx::AssertSqlSafe(format!(
+        let empty = self.queries.fetch_optional(sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {t} AS leases WHERE leases.run_id = $1 AND leases.owner_job_id = $2::bigint AND leases.wake IS NULL AND leases.deferred = '[]'::jsonb AND {held} RETURNING 1"
         )))
         .bind(run_id)
         .bind(job_id)
-        .bind(worker_id)
-        .fetch_optional(&self.pool)
+        .bind(worker_id))
         .await?;
         if empty.is_some() {
             return Ok(());
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.queries.begin().await?;
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {t} AS leases WHERE leases.run_id = $1 AND leases.owner_job_id = $2::bigint AND {held} RETURNING wake, deferred"
         )))
@@ -329,7 +341,7 @@ impl RunLeases {
     pub(super) async fn recover_orphans(&self) -> Result<(i32, i32), sqlx::Error> {
         let t = &self.table;
         let g = &self.graphile;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.queries.begin().await?;
         let locked: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT run_id FROM {t} AS leases WHERE NOT {} LIMIT $1 FOR UPDATE",
             live_owner(g, "leases")
@@ -406,14 +418,14 @@ impl LockPolicy {
 /// Graphile Worker's tables.
 #[derive(Clone)]
 pub(super) struct JobLocks {
-    pool: PgPool,
+    queries: Queries,
     graphile: String,
 }
 
 impl JobLocks {
-    pub(super) fn new(pool: PgPool, graphile_schema: &str) -> Self {
+    pub(super) fn new(queries: Queries, graphile_schema: &str) -> Self {
         JobLocks {
-            pool,
+            queries,
             graphile: ident(graphile_schema),
         }
     }
@@ -422,12 +434,11 @@ impl JobLocks {
     /// named queue. `false` once it no longer holds it.
     pub(super) async fn renew(&self, job_id: i64, worker_id: &str) -> Result<bool, sqlx::Error> {
         let g = &self.graphile;
-        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        let row = self.queries.fetch_one(sqlx::query(sqlx::AssertSqlSafe(format!(
             "WITH renewed AS (UPDATE {g}._private_jobs AS jobs SET locked_at = now() WHERE jobs.id = $1 AND jobs.locked_by = $2 RETURNING jobs.id, jobs.job_queue_id, jobs.locked_by), renewed_queues AS (UPDATE {g}._private_job_queues AS job_queues SET locked_at = now() FROM renewed WHERE job_queues.id = renewed.job_queue_id AND job_queues.locked_by = renewed.locked_by) SELECT count(*) FROM renewed"
         )))
         .bind(job_id)
-        .bind(worker_id)
-        .fetch_one(&self.pool)
+        .bind(worker_id))
         .await?;
         Ok(row.try_get::<i64, _>(0)? > 0)
     }
@@ -447,22 +458,28 @@ impl JobLocks {
         let mut delays = [100u64, 500, 2000].into_iter();
         let mut retried = false;
         loop {
-            let result = sqlx::query(sqlx::AssertSqlSafe(acknowledge.clone()))
-                .bind(job_id)
-                .bind(worker_id)
-                .fetch_one(&self.pool)
+            let result = self
+                .queries
+                .fetch_one(
+                    sqlx::query(sqlx::AssertSqlSafe(acknowledge.clone()))
+                        .bind(job_id)
+                        .bind(worker_id),
+                )
                 .await;
             match result {
                 Ok(row) if row.try_get::<i64, _>(0)? > 0 => return Ok(true),
                 Ok(_) if retried => {
                     // An earlier attempt may have committed: the job is gone
                     // unless another worker holds it now.
-                    let holder = sqlx::query(sqlx::AssertSqlSafe(format!(
-                        "SELECT locked_by FROM {g}._private_jobs WHERE id = $1"
-                    )))
-                    .bind(job_id)
-                    .fetch_optional(&self.pool)
-                    .await?;
+                    let holder = self
+                        .queries
+                        .fetch_optional(
+                            sqlx::query(sqlx::AssertSqlSafe(format!(
+                                "SELECT locked_by FROM {g}._private_jobs WHERE id = $1"
+                            )))
+                            .bind(job_id),
+                        )
+                        .await?;
                     return Ok(holder.is_none());
                 }
                 Ok(_) => return Ok(false),
@@ -488,12 +505,11 @@ impl JobLocks {
             return Ok(0);
         };
         let g = &self.graphile;
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        let rows = self.queries.fetch_all(sqlx::query(sqlx::AssertSqlSafe(format!(
             "WITH stale AS (SELECT jobs.id, jobs.job_queue_id, jobs.locked_by FROM {g}._private_jobs AS jobs JOIN {g}._private_tasks AS tasks ON tasks.id = jobs.task_id WHERE jobs.locked_at < now() - make_interval(secs => $1::double precision) AND tasks.identifier = ANY($2::text[]) FOR UPDATE OF jobs SKIP LOCKED), released AS (UPDATE {g}._private_jobs AS jobs SET locked_at = NULL, locked_by = NULL, run_at = greatest(jobs.run_at, now()) FROM stale WHERE jobs.id = stale.id RETURNING jobs.id), released_queues AS (UPDATE {g}._private_job_queues AS job_queues SET locked_at = NULL, locked_by = NULL FROM stale WHERE job_queues.id = stale.job_queue_id AND job_queues.locked_by = stale.locked_by) SELECT id FROM released"
         )))
         .bind(stale.as_secs_f64())
-        .bind(tasks)
-        .fetch_all(&self.pool)
+        .bind(tasks))
         .await?;
         Ok(rows.len() as u64)
     }

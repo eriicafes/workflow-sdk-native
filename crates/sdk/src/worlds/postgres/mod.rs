@@ -33,7 +33,7 @@
 //! `runs.waitForTerminalStatus` listen to.
 //!
 //! With [`Config::data_retention`] or [`Config::metadata_retention`] set,
-//! Graphile Worker's cron runs a sweep every 5 minutes that deletes the
+//! a Graphile Worker job runs a sweep every 5 minutes that deletes the
 //! data, then the records, of runs that ended longer ago than that. A run
 //! the sweep deleted refuses its late writes as an ended run does.
 //!
@@ -70,6 +70,7 @@ mod handler;
 mod leases;
 mod loopback;
 mod notify;
+mod queries;
 mod queue;
 mod retention;
 mod runner;

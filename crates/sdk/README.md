@@ -951,7 +951,9 @@ A field of `Config` left unset reads world-postgres's variable:
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
-| `WORKFLOW_POSTGRES_URL` | `DATABASE_URL`, then `postgres://world:world@localhost:5432/world` | The database. |
+| `WORKFLOW_POSTGRES_URL` | `DATABASE_URL`, `POSTGRES_URL`, `WORKFLOW_POSTGRES_DIRECT_URL`, then `postgres://world:world@localhost:5432/world` | The database. |
+| `WORKFLOW_POSTGRES_DIRECT_URL` | See [Connection poolers](#connection-poolers) | The database without a pooler, for migrations and `LISTEN`. |
+| `WORKFLOW_POSTGRES_PREPARED_STATEMENTS` | on | `0` or `false` stops queries using named prepared statements, for [poolers](#connection-poolers) that don't support them. |
 | `WORKFLOW_POSTGRES_MAX_POOL_SIZE` | 10 | The most connections the World opens. Raise it with the worker concurrency. |
 | `GRAPHILE_WORKER_SCHEMA` | `graphile_worker` | The schema of Graphile Worker's tables. |
 | `WORKFLOW_POSTGRES_WORKER_CONCURRENCY` | 50 | The jobs the worker runs at a time. |
@@ -970,7 +972,7 @@ A field of `Config` left unset reads world-postgres's variable:
 | `WORKFLOW_QUEUE_NAMESPACE` | | The queue namespace the World's runs are delivered on. |
 | `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS` | `300` | How long a job's lock may go unrenewed before another process delivers the job; `0` neither renews nor releases locks. |
 
-With a retention set, Graphile Worker's cron sweeps every 5 minutes; a
+With a retention set, a Graphile Worker job sweeps every 5 minutes; a
 run the sweep deleted refuses later writes as an ended run does.
 
 As world-postgres does, the World runs no lock ticks: a lock call that
@@ -1039,6 +1041,27 @@ The World has no invoke mode or executor lane, which need the invocation
 mailbox the Rust runtime does not have, and does not move the jobs of
 world-postgres's older per-run Graphile queues. See
 [`examples/postgres.rs`](examples/postgres.rs).
+
+### Connection poolers
+
+Poolers in transaction mode, such as PgBouncer, do not support `LISTEN`. Behind
+one, set `Config::direct_connection_string` to the database's direct or
+session-mode URL. The World migrates and listens over it, and runs its other
+queries through the pooler. For a pooler that doesn't support prepared
+statements, such as Supabase's shared pooler, also set
+`Config::prepared_statements` to `Some(false)`. A `pool` you pass in must then
+have a `statement_cache_capacity` of 0.
+
+When the connection string comes from the environment, so does the direct one:
+
+| Connection string from | Direct connection string, the first set |
+| --- | --- |
+| `WORKFLOW_POSTGRES_URL` | `WORKFLOW_POSTGRES_DIRECT_URL` |
+| `DATABASE_URL` | `WORKFLOW_POSTGRES_DIRECT_URL`, `DATABASE_URL_UNPOOLED`, or `POSTGRES_URL_NON_POOLING` unless `POSTGRES_URL` names another database |
+| `POSTGRES_URL` | `WORKFLOW_POSTGRES_DIRECT_URL`, or `POSTGRES_URL_NON_POOLING` |
+
+`WORKFLOW_POSTGRES_DIRECT_URL` alone is used for everything. With
+`connection_string` or `pool` set, only `direct_connection_string` is used.
 
 ## On Vercel
 

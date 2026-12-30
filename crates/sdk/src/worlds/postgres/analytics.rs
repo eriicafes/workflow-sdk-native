@@ -394,17 +394,21 @@ impl Analytics<'_> {
 
     /// The run an event belongs to.
     async fn run_context(&self, run_id: &str) -> Result<Option<RunContext>> {
-        let row = sqlx::query(sqlx::AssertSqlSafe(super::schema::qualify(
-            &format!(
-                "SELECT name, deployment_id, {} FROM workflow.workflow_runs WHERE id = $1",
-                super::codec::millis("created_at")
-            ),
-            &self.db.schema,
-        )))
-        .bind(run_id)
-        .fetch_optional(&self.db.pool)
-        .await
-        .map_err(|error| Fail::from(error).into_world())?;
+        let row = self
+            .db
+            .queries
+            .fetch_optional(
+                sqlx::query(sqlx::AssertSqlSafe(super::schema::qualify(
+                    &format!(
+                        "SELECT name, deployment_id, {} FROM workflow.workflow_runs WHERE id = $1",
+                        super::codec::millis("created_at")
+                    ),
+                    &self.db.schema,
+                )))
+                .bind(run_id),
+            )
+            .await
+            .map_err(|error| Fail::from(error).into_world())?;
         Ok(row.map(|row| RunContext {
             run_id: run_id.to_owned(),
             workflow_name: row.try_get(0).unwrap_or_default(),

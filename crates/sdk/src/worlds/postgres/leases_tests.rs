@@ -46,16 +46,12 @@ async fn world(name: &str) -> Option<PostgresWorld> {
 
 fn leases(world: &PostgresWorld) -> RunLeases {
     let config = world.config();
-    RunLeases::new(
-        world.pool().clone(),
-        &config.graphile_schema,
-        &config.schema,
-    )
+    RunLeases::new(world.queries(), &config.graphile_schema, &config.schema)
 }
 
 fn locks(world: &PostgresWorld) -> JobLocks {
     let config = world.config();
-    JobLocks::new(world.pool().clone(), &config.graphile_schema)
+    JobLocks::new(world.queries(), &config.graphile_schema)
 }
 
 /// Adds a job of the flows task, returning its ID.

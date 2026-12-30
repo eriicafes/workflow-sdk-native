@@ -1407,6 +1407,83 @@ async fn free_address() -> std::net::SocketAddr {
     listener.local_addr().unwrap()
 }
 
+/// Runs complete without named prepared statements.
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_complete_without_prepared_statements() {
+    let Some(config) = config("unprepared") else {
+        return;
+    };
+    let world = PostgresWorld::open(Config {
+        prepared_statements: Some(false),
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    })
+    .await
+    .unwrap();
+    let run = workflow::start_on(&world, greet, "ed".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(timeout(run.return_value()).await.unwrap(), "HELLO ED!");
+    let run = workflow::start_on(&world, exclusive, "ed".to_owned())
+        .await
+        .unwrap();
+    assert!(timeout(run.return_value()).await.unwrap().1);
+    world.close().await;
+}
+
+/// The World migrates and listens over its direct connection, which it closes
+/// though it leaves the pool it was given open.
+#[tokio::test(flavor = "multi_thread")]
+async fn direct_connections_migrate_and_listen() {
+    let Some(config) = config("direct") else {
+        return;
+    };
+    let url = config.connection_string.clone().unwrap();
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let name = config.schema.clone().unwrap();
+    let separator = if url.contains('?') { '&' } else { '?' };
+    let config = Config {
+        connection_string: None,
+        pool: Some(pool.clone()),
+        direct_connection_string: Some(format!("{url}{separator}application_name={name}")),
+        data_retention: Some(Duration::from_secs(86_400)),
+        executor: Some(Arc::new(Registry::registered())),
+        ..config
+    };
+    let connections = async |filter: &str| -> i64 {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1{filter}"
+        )))
+        .bind(&name)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let world = timeout(PostgresWorld::open(config.clone())).await.unwrap();
+    timeout(async {
+        while connections(" AND query LIKE 'LISTEN%'").await != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(connections("").await, 1);
+    timeout(world.close()).await;
+    timeout(async {
+        while connections("").await != 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(!pool.is_closed());
+
+    let missing = format!("{url}{separator}dbname={name}");
+    let refused = PostgresWorld::open(Config {
+        direct_connection_string: Some(missing),
+        ..config
+    });
+    assert!(timeout(refused).await.is_err());
+}
+
 /// A configuration on the database `DATABASE_URL` names, in schemas no
 /// other test uses, or `None` when it names none.
 fn config(name: &str) -> Option<Config> {
