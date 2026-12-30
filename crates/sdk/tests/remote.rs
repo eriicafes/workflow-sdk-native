@@ -248,7 +248,7 @@ async fn streams_read_through_the_stream_route() {
                     cursor: None,
                     start_index: Some(1),
                     limit: None,
-                    wait: Some(Millis(5000)),
+                    wait: Some(Millis(30_000)),
                 })
                 .await
         })
@@ -427,7 +427,14 @@ async fn remote_worlds_write_streams_over_the_socket() {
         .write(vec![Payload::from(b"a".to_vec())])
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while upgrades.load(Ordering::SeqCst) == 0 {
+        assert!(std::time::Instant::now() < deadline, "no socket was opened");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Most likely the next write finds the socket open. It is stored the
+    // same if not.
+    tokio::time::sleep(Duration::from_millis(100)).await;
     session
         .write(vec![
             Payload::from(b"b".to_vec()),

@@ -89,7 +89,7 @@ async function fetchWhenUp(url) {
     try {
       return await fetch(url, { signal: AbortSignal.timeout(10_000) });
     } catch (error) {
-      if (tries > 250) throw error;
+      if (tries > 1_500) throw error;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
   }

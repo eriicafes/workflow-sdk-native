@@ -150,7 +150,7 @@ test("refuses a delivery without the World's token or for another prefix", async
 		});
 	expect((await route(delivery({}))).status).toBe(401);
 	expect((await route(delivery({ Authorization: "Bearer wrong-token-xx" }))).status).toBe(401);
-	for (let attempt = 0; refused.length < 2 && attempt < 100; attempt++) {
+	for (let attempt = 0; refused.length < 2 && attempt < 3_000; attempt++) {
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	}
 	expect(refused).toEqual([

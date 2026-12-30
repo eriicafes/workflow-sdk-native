@@ -172,7 +172,7 @@ async fn a_run_is_created_from_its_first_message() {
             }
         }
     };
-    let output = tokio::time::timeout(Duration::from_secs(10), output).await;
+    let output = tokio::time::timeout(Duration::from_secs(30), output).await;
     assert_eq!(output.unwrap(), "HELLO EVE!");
     workflow::worlds::World::close(&world).await.unwrap();
 }
@@ -465,7 +465,7 @@ async fn client_calls_read_the_data_directory() {
     let read = StreamsGetChunksInput {
         run_id: RunId(run.run_id().to_owned()),
         name: "out".into(),
-        wait: Some(workflow_sdk_rs_core::protocol::time::Millis(5_000)),
+        wait: Some(workflow_sdk_rs_core::protocol::time::Millis(30_000)),
         ..Default::default()
     };
     let waiting = tokio::spawn({
@@ -644,6 +644,15 @@ async fn rate_limits_refuse_calls_past_their_longest_wait() {
     workflow::worlds::World::close(&world).await.unwrap();
 }
 
+/// Runs until the test resumes its hook.
+#[workflow]
+async fn greet_once_told() -> Result<String, workflow::Error> {
+    let hook = workflow::create_hook_with::<String>(
+        workflow::HookOptions::new().token("optional:name".to_owned()),
+    );
+    Ok(format!("hello {}", hook.await?))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn optional_world_members_are_served() {
     use futures_util::StreamExt;
@@ -655,7 +664,7 @@ async fn optional_world_members_are_served() {
     use workflow_sdk_rs_core::protocol::status::Status;
 
     let world = LocalWorld::open_temp(Registry::registered());
-    let run = workflow::start_on(&world, greet, "ada".to_owned())
+    let run = workflow::start_on(&world, greet_once_told, ())
         .await
         .unwrap();
     let id = RunId(run.run_id().to_owned());
@@ -672,6 +681,17 @@ async fn optional_world_members_are_served() {
         .await
         .unwrap();
     assert!(!going.status.is_terminal());
+    // The hook exists once the run's first delivery creates it.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while let Err(error) = workflow::with_world(
+        world.clone(),
+        workflow::resume_hook("optional:name", &"ada".to_owned()),
+    )
+    .await
+    {
+        assert!(std::time::Instant::now() < deadline, "{error:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let ended = world
         .runs()
         .wait_for_terminal_status(wait(Duration::from_secs(30)))
@@ -747,7 +767,7 @@ async fn health_checks_are_answered_through_the_queue() {
     let result = workflow::health_check(
         &world,
         workflow::HealthCheckOptions {
-            timeout: Some(Duration::from_secs(10)),
+            timeout: Some(Duration::from_secs(60)),
             ..Default::default()
         },
     )

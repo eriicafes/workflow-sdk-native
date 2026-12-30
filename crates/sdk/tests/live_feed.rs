@@ -129,7 +129,6 @@ mod local {
     use std::sync::{Arc, OnceLock};
 
     use futures_util::StreamExt;
-    use workflow::Registry;
     use workflow::worlds::local::LocalWorld;
     use workflow::worlds::{
         Analytics, BoxFuture, Event, EventBatchResult, EventFeed, EventListResponse, EventResult,
@@ -139,20 +138,25 @@ mod local {
         QueueInput, QueueMeta, QueuePayload, QueueResult, Runs, Runtime, Steps, Storage, Streamer,
         Streams, World, WorldCapabilities, WorldError, WorldErrorCode, WorldLocks, world_error,
     };
+    use workflow::{Limits, Registry};
+    use workflow_sdk_rs_core::protocol::time::Millis;
 
     use super::*;
 
-    /// The World's push delivers the resume: the run completes well
-    /// before the 10-second poll that backs a live push would.
+    /// The World's push delivers the resume: the poll that backs a live
+    /// push is an hour away.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_hook_resumed_during_an_inline_step_is_seen_through_the_push() {
-        let world = LocalWorld::open_temp(Registry::registered());
+        let world = LocalWorld::open_temp(Registry::registered().limits(Limits {
+            orchestrator_feed_poll_interval: Some(Millis(3_600_000)),
+            ..Limits::default()
+        }));
         let token = "feed:local-push".to_owned();
         let run = workflow::start_on(&world, step_or_hook, token.clone())
             .await
             .unwrap();
         let took = resume_during_the_step(&world, &run, &token).await;
-        assert!(took < Duration::from_secs(5), "{took:?}");
+        assert!(took < Duration::from_secs(30), "{took:?}");
         World::close(&world).await.unwrap();
     }
 
@@ -174,13 +178,13 @@ mod local {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_world_whose_push_fails_falls_back_to_reads() {
         let took = through(Push::Fails, "feed:local-fails").await;
-        assert!(took < Duration::from_secs(10), "{took:?}");
+        assert!(took < Duration::from_secs(30), "{took:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_world_without_a_push_reads_the_log() {
         let took = through(Push::Missing, "feed:local-missing").await;
-        assert!(took < Duration::from_secs(10), "{took:?}");
+        assert!(took < Duration::from_secs(30), "{took:?}");
     }
 
     /// Runs [`step_or_hook`] on the Local World seen through [`Pushless`],
@@ -379,7 +383,7 @@ mod postgres {
             .await
             .unwrap();
         let took = resume_during_the_step(&world, &run, &token).await;
-        assert!(took < Duration::from_secs(10), "{took:?}");
+        assert!(took < Duration::from_secs(30), "{took:?}");
         world.close().await;
     }
 

@@ -1,6 +1,5 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -13,7 +12,9 @@ use workflow_sdk_rs_core::protocol::ids::RunId;
 
 use super::super::{Config, Environment};
 use super::*;
+use crate::stream_socket::socket_is;
 use crate::wire::{self, Frame, FrameReader, int, map};
+use crate::worlds::SocketStatus;
 
 /// Stores one stream and deduplicates its writes per writer. It answers each
 /// write as its script says, in turn, and stores and acknowledges it
@@ -29,6 +30,8 @@ struct Backend {
     /// The writes received: transport, position and whether it is a resend.
     writes: Vec<String>,
     sockets: usize,
+    /// Whether it ends or drains the socket behind the reply it sends.
+    ends: bool,
 }
 
 type Shared = Arc<Mutex<Backend>>;
@@ -128,6 +131,7 @@ async fn serve(backend: Shared, mut socket: WebSocket) {
         let (step, dedupe) = {
             let mut backend = backend.lock().unwrap();
             let step = backend.next(format!("ws {seq}"));
+            backend.ends = step.starts_with("ack-then");
             let writer = wire::text(&frame.meta, "writerId").unwrap();
             let applies = step != "lost" && step.parse::<u16>().is_err();
             let dedupe = applies
@@ -195,13 +199,8 @@ async fn open(backend: Backend) -> (Box<dyn StreamWriteSession>, Shared) {
         writer_id: "wrtr_1".into(),
     };
     let writer = world.write_session(input).unwrap();
-    pause().await;
+    socket_is(&*writer, SocketStatus::Dialed).await;
     (writer, backend)
-}
-
-/// Lets a socket open, or what a server sends behind a reply arrive.
-async fn pause() {
-    tokio::time::sleep(Duration::from_millis(100)).await;
 }
 
 fn backend(script: &[&'static str]) -> Backend {
@@ -211,19 +210,29 @@ fn backend(script: &[&'static str]) -> Backend {
     }
 }
 
-/// Writes each text as one chunk of its own write.
-async fn write(writer: &mut dyn StreamWriteSession, texts: &[&str]) -> Result<(), WorldError> {
+/// Writes each text as one chunk of its own write, and lets what the server
+/// sends behind a reply arrive.
+async fn write(
+    writer: &mut dyn StreamWriteSession,
+    backend: &Shared,
+    texts: &[&str],
+) -> Result<(), WorldError> {
     for text in texts {
         let chunk = Payload::from(text.as_bytes().to_vec());
         writer.write(vec![chunk]).await?;
-        pause().await;
+        let ends = std::mem::take(&mut backend.lock().unwrap().ends);
+        if ends {
+            socket_is(writer, SocketStatus::Ended).await;
+        }
     }
     Ok(())
 }
 
 async fn settles(backend: Backend, writes: &[&str], sockets: usize) {
     let (mut writer, backend) = open(backend).await;
-    write(&mut *writer, &["a", "b", "c"]).await.unwrap();
+    write(&mut *writer, &backend, &["a", "b", "c"])
+        .await
+        .unwrap();
     let backend = backend.lock().unwrap();
     assert_eq!(backend.stored, ["a", "b", "c"], "{:?}", backend.writes);
     assert_eq!(backend.writes, writes);
@@ -262,7 +271,9 @@ async fn a_lost_write_is_stored_once() {
 
 async fn fails(backend: Backend, resends: usize) {
     let (mut writer, backend) = open(backend).await;
-    let error = write(&mut *writer, &["a", "b"]).await.unwrap_err();
+    let error = write(&mut *writer, &backend, &["a", "b"])
+        .await
+        .unwrap_err();
     assert_eq!(
         error.name.as_deref(),
         Some("StreamWriteOutcomeUnknownError")
@@ -276,7 +287,10 @@ async fn fails(backend: Backend, resends: usize) {
     // The writer takes no write that could land ahead of the lost one.
     let before = backend.lock().unwrap().writes.len();
     assert_eq!(before, 2 + resends);
-    assert_eq!(write(&mut *writer, &["c"]).await.unwrap_err(), error);
+    assert_eq!(
+        write(&mut *writer, &backend, &["c"]).await.unwrap_err(),
+        error
+    );
     assert_eq!(writer.close().await.unwrap_err(), error);
     assert_eq!(backend.lock().unwrap().writes.len(), before);
 }
@@ -298,8 +312,10 @@ async fn a_lost_write_that_cannot_be_settled_fails_the_writer() {
 #[tokio::test]
 async fn a_stream_that_takes_no_more_chunks_fails_the_step_for_good() {
     for script in [&["ack", "409"][..], &["ack", "lost", "409"]] {
-        let (mut writer, _) = open(backend(script)).await;
-        let error = write(&mut *writer, &["a", "b"]).await.unwrap_err();
+        let (mut writer, backend) = open(backend(script)).await;
+        let error = write(&mut *writer, &backend, &["a", "b"])
+            .await
+            .unwrap_err();
         assert!(crate::client::world_failure(error).is_fatal(), "{script:?}");
     }
 }
@@ -328,7 +344,7 @@ async fn each_http_request_names_its_own_range() {
         ..Backend::default()
     };
     let (mut writer, backend) = open(declines).await;
-    write(&mut *writer, &["a"]).await.unwrap();
+    write(&mut *writer, &backend, &["a"]).await.unwrap();
     let many = vec![Payload::from(Vec::new()); MAX_CHUNKS_PER_STREAM_WRITE + 1];
     writer.write(many).await.unwrap();
     assert_eq!(

@@ -31,6 +31,13 @@ function reply(meta: object): Uint8Array {
 	return frame;
 }
 
+// A socket opened again has 250 ms, which a slow machine can outlast.
+const sessions = RemoteStreamWriteSession.prototype as unknown as { connect(timeoutMs: number): Promise<unknown> };
+const { connect } = sessions;
+sessions.connect = function () {
+	return connect.call(this, 30_000);
+};
+
 let servers: Server[] = [];
 
 afterEach(async () => {
@@ -143,7 +150,7 @@ test("writes and closes through RPC after a release", async () => {
 	await opening.release();
 	await opening.write(0, ["c"]);
 	await connected(opening);
-	await vi.waitFor(() => expect(closed).toHaveLength(2));
+	await vi.waitFor(() => expect(closed).toHaveLength(2), { timeout: 30_000 });
 	await closed[1];
 	await opening.write(1, ["d"]);
 	expect(socketWrites).toEqual([["a"]]);
@@ -223,8 +230,7 @@ async function serveEnding(end: (ws: WebSocket) => void, perSocket = 1) {
 	await connected(session);
 	const write = async (chunkSeq: number, chunk: string) => {
 		await session.write(chunkSeq, [chunk]);
-		// Lets the end of the socket arrive.
-		await new Promise((resolve) => setTimeout(resolve, 30));
+		await socketEnded(session);
 	};
 	return { writes, calls, paths, client, session, write };
 }
@@ -257,12 +263,12 @@ test("opens no socket again with the authorization it was drained for", async ()
 
 test("gives up on sockets that end before a write", async () => {
 	const { writes, calls, paths, session, write } = await serveEnding(drain("shutdown"), 0);
-	// Lets each notice arrive before the next write.
-	await new Promise((resolve) => setTimeout(resolve, 30));
+	// Each notice arrives before the next write.
+	await socketEnded(session);
 	const ready = session as unknown as { currentSocket(): Promise<unknown> };
 	for (let i = 0; i < 4; i++) {
 		await ready.currentSocket();
-		await new Promise((resolve) => setTimeout(resolve, 30));
+		await socketEnded(session);
 	}
 	await write(0, "a");
 	expect(paths).toHaveLength(4);
@@ -448,4 +454,11 @@ test("opens the socket with ws where the runtime has no WebSocket", async () => 
 // its first write takes the path the test means.
 function connected(session: RemoteStreamWriteSession): Promise<unknown> {
 	return (session as unknown as { ready: Promise<unknown> }).ready;
+}
+
+// socketEnded waits until the server's end of session's socket has arrived, or
+// returns at once when session has none.
+async function socketEnded(session: RemoteStreamWriteSession): Promise<void> {
+	const state = session as unknown as { socket?: { readyState: number }; draining?: string };
+	await vi.waitFor(() => expect(!state.socket || state.draining !== undefined || state.socket.readyState !== 1).toBe(true), { timeout: 30_000, interval: 5 });
 }

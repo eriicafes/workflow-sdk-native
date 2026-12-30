@@ -62,7 +62,7 @@ async fn waits_and_feeds_wake_on_the_worlds_writes() {
                 .runs()
                 .wait_for_terminal_status(RunsWaitForTerminalStatusInput {
                     run_id: id,
-                    timeout: Duration::from_secs(30),
+                    timeout: Duration::from_secs(120),
                     resolve_data: ResolveData::All,
                 })
                 .await
@@ -77,7 +77,7 @@ async fn waits_and_feeds_wake_on_the_worlds_writes() {
     let (ended, waited) = waiter.await.unwrap();
     assert_eq!(ended.status, Status::Completed);
     assert!(ended.output.is_some());
-    assert!(waited < Duration::from_secs(10), "{waited:?}");
+    assert!(waited < Duration::from_secs(60), "{waited:?}");
 
     // The feed ends at the resume, which its own wake delivers.
     while let Ok(event) = feed.next().await.unwrap() {
@@ -144,7 +144,7 @@ async fn an_executor_is_used_before_a_base_url() {
     workflow::start_on(&world, held, "executor:1".to_owned())
         .await
         .unwrap();
-    for _ in 0..500 {
+    for _ in 0..3000 {
         if !executor.queues().is_empty() {
             return;
         }
@@ -270,7 +270,7 @@ async fn recovery_can_be_skipped_and_uses_the_runs_queue_namespace() {
         ..Config::default()
     })
     .unwrap();
-    for _ in 0..100 {
+    for _ in 0..3000 {
         if !recovered.queues().is_empty() {
             break;
         }

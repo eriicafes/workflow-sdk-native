@@ -1231,7 +1231,12 @@ mod tests {
     fn timeouts_abort_outside_a_runtime() {
         let signal = AbortSignal::timeout(Duration::from_millis(10));
         let dropped = Arc::downgrade(&AbortSignal::timeout(Duration::from_millis(10)).inner);
-        std::thread::sleep(Duration::from_millis(200));
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while (!signal.is_aborted() || dropped.strong_count() > 0)
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(signal.reason().unwrap().name(), "TimeoutError");
         assert!(dropped.upgrade().is_none());
     }

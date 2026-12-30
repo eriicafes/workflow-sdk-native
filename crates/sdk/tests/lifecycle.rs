@@ -111,7 +111,7 @@ fn calls(run_id: &str) -> Vec<String> {
 /// Waits for the hooks to report the run, then a little longer for any
 /// second report.
 async fn reported(run_id: &str) -> Vec<String> {
-    for _ in 0..500 {
+    for _ in 0..1500 {
         if !calls(run_id).is_empty() {
             tokio::time::sleep(Duration::from_millis(300)).await;
             return calls(run_id);

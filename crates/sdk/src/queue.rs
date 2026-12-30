@@ -726,7 +726,7 @@ mod tests {
     }
 
     async fn settled(queue: &MemoryQueue, script: &Script, n: usize) {
-        for _ in 0..500 {
+        for _ in 0..3_000 {
             if script.count() >= n
                 && queue.keys() == 0
                 && queue.inner.tasks.load(Ordering::SeqCst) == 0
@@ -757,7 +757,7 @@ mod tests {
         assert_eq!(script.count(), 2);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn deliveries_are_bounded_by_the_concurrency() {
         let script = Script {
             pause: Duration::from_millis(30),
@@ -779,7 +779,7 @@ mod tests {
         assert_eq!(script.most.load(Ordering::SeqCst), 2);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_runs_orchestrator_messages_are_delivered_one_at_a_time() {
         let script = Script {
             pause: Duration::from_millis(30),
@@ -809,7 +809,7 @@ mod tests {
         assert_eq!(queue.inner.gate.len(), 0);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn waiting_orchestrator_messages_are_coalesced_into_the_running_one() {
         let script = Script {
             pause: Duration::from_millis(50),
@@ -861,7 +861,7 @@ mod tests {
             let response = format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n");
             stream.write_all(response.as_bytes()).await.unwrap();
         }
-        for _ in 0..500 {
+        for _ in 0..3_000 {
             if queue.keys() == 0 {
                 return;
             }
@@ -911,7 +911,7 @@ mod tests {
         assert_eq!(failing.count(), MAX_DELIVERIES as usize);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn close_waits_for_running_deliveries_and_drops_the_rest() {
         let script = Script {
             pause: Duration::from_millis(100),

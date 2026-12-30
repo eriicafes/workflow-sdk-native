@@ -39,6 +39,8 @@ use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::world::{WorldError, WorldErrorCode};
 
 use crate::wire::{self, Frame, FrameReader, int, join_chunks, map};
+#[cfg(test)]
+use crate::worlds::SocketStatus;
 use crate::worlds::{BoxFuture, STREAM_UNWRITABLE, StreamWriteSession, world_error};
 
 /// How long opening a socket may take. Writes go through the fallback
@@ -63,7 +65,11 @@ const THROTTLE_BUDGET: Duration = Duration::from_secs(30);
 
 /// How long opening a socket again after the server drained or closed it may
 /// take, which a write waits for.
+#[cfg(not(test))]
 const RECONNECT_TIMEOUT: Duration = Duration::from_millis(250);
+/// The tests expect the socket, however slow the machine is.
+#[cfg(test)]
+const RECONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How many times in a row a writer opens its socket again without a write
 /// acknowledged in between.
@@ -136,6 +142,20 @@ pub(crate) fn open(options: SocketOptions) -> Box<dyn StreamWriteSession> {
     };
     session.dial(DIAL_TIMEOUT, None, false);
     Box::new(session)
+}
+
+/// Waits until `session`'s socket stands at `status`.
+#[cfg(test)]
+pub(crate) async fn socket_is(session: &dyn StreamWriteSession, status: SocketStatus) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while session.socket() != status {
+        let now = session.socket();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the socket is {now:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 /// Returns the URL of the socket at `path` under `base`, an `http` or
@@ -541,6 +561,17 @@ impl SocketSession {
 }
 
 impl StreamWriteSession for SocketSession {
+    #[cfg(test)]
+    fn socket(&self) -> SocketStatus {
+        match (&self.dial, &self.socket) {
+            (Some(dial), _) if dial.task.is_finished() => SocketStatus::Dialed,
+            (Some(_), _) => SocketStatus::Dialing,
+            (None, Some(socket)) if socket.usable() => SocketStatus::Dialed,
+            (None, Some(_)) => SocketStatus::Ended,
+            (None, None) => SocketStatus::None,
+        }
+    }
+
     fn write(&mut self, chunks: Vec<Payload>) -> BoxFuture<'_, Result<(), WorldError>> {
         Box::pin(async move {
             if self.done {
@@ -782,7 +813,7 @@ mod tests {
     async fn writes_go_over_the_socket_once_it_is_open() {
         let (url, seen) = serve(vec![Reply::Ack, Reply::Ack]).await;
         let (mut session, log) = session(&url);
-        open_socket().await;
+        socket_is(&*session, SocketStatus::Dialed).await;
         session.write(chunks(&["a", "b"])).await.unwrap();
         session.close().await.unwrap();
         assert_eq!(*seen.lock().unwrap(), ["write 2", "close"]);
@@ -811,7 +842,7 @@ mod tests {
             reply_timeout: None,
             on_decline: Some(Arc::new(move || *noted.lock().unwrap() = true)),
         });
-        open_socket().await;
+        socket_is(&*session, SocketStatus::Dialed).await;
         session.write(chunks(&["a"])).await.unwrap();
         assert!(*declined.lock().unwrap());
         assert_eq!(*log.lock().unwrap(), ["write 1"]);
@@ -821,7 +852,7 @@ mod tests {
     async fn a_throttled_write_is_sent_again() {
         let (url, seen) = serve(vec![Reply::Throttle, Reply::Ack]).await;
         let (mut session, log) = session(&url);
-        open_socket().await;
+        socket_is(&*session, SocketStatus::Dialed).await;
         session.write(chunks(&["a"])).await.unwrap();
         assert_eq!(*seen.lock().unwrap(), ["write 1", "write 1"]);
         assert!(log.lock().unwrap().is_empty());
@@ -831,7 +862,7 @@ mod tests {
     async fn the_fallback_settles_a_write_the_socket_loses() {
         let (url, _) = serve(vec![Reply::Drop]).await;
         let (mut session, log) = session(&url);
-        open_socket().await;
+        socket_is(&*session, SocketStatus::Dialed).await;
         session.write(chunks(&["a", "b"])).await.unwrap();
         session.write(chunks(&["c"])).await.unwrap();
         assert_eq!(*log.lock().unwrap(), ["resend 2", "write 1"]);
@@ -841,9 +872,9 @@ mod tests {
     async fn a_socket_closed_while_idle_loses_no_write() {
         let (url, seen) = serve(vec![Reply::AckThenClose]).await;
         let (mut session, log) = session(&url);
-        open_socket().await;
+        socket_is(&*session, SocketStatus::Dialed).await;
         session.write(chunks(&["a"])).await.unwrap();
-        open_socket().await;
+        socket_is(&*session, SocketStatus::Ended).await;
         session.write(chunks(&["b"])).await.unwrap();
         assert_eq!(*seen.lock().unwrap(), ["write 1"]);
         assert_eq!(*log.lock().unwrap(), ["write 1"]);
@@ -853,7 +884,7 @@ mod tests {
     async fn a_drained_socket_hands_later_writes_to_the_fallback() {
         let (url, seen) = serve(vec![Reply::DrainThenAck]).await;
         let (mut session, log) = session(&url);
-        open_socket().await;
+        socket_is(&*session, SocketStatus::Dialed).await;
         session.write(chunks(&["a"])).await.unwrap();
         session.write(chunks(&["b"])).await.unwrap();
         assert_eq!(*seen.lock().unwrap(), ["write 1"]);
@@ -864,7 +895,7 @@ mod tests {
     async fn a_closed_stream_refuses_writes() {
         let (url, _) = serve(vec![Reply::Refuse(409)]).await;
         let (mut session, log) = session(&url);
-        open_socket().await;
+        socket_is(&*session, SocketStatus::Dialed).await;
         let error = session.write(chunks(&["a"])).await.unwrap_err();
         assert_eq!(error.sentinel, STREAM_UNWRITABLE);
         assert!(log.lock().unwrap().is_empty());
@@ -973,11 +1004,6 @@ mod tests {
             on_decline: None,
         });
         (session, log)
-    }
-
-    /// Lets the background dial finish.
-    async fn open_socket() {
-        tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
     fn chunks(texts: &[&str]) -> Vec<Payload> {

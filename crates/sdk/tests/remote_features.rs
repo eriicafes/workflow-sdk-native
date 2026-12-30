@@ -208,8 +208,31 @@ async fn writers_open_no_socket_for_a_while_after_one_is_declined() {
         let mut session = create_stream_write_session(world.clone(), input)
             .await
             .unwrap();
-        // The refusal answers the socket opening in the background.
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        // The refusal answers the socket opening in the background. It is
+        // sent as soon as the server is asked, on the test's one thread, so
+        // it arrives before calls that follow it are answered.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !server
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| call == "streams.writeSession")
+            && writer == "wrtr_1"
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no socket was asked for"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        for _ in 0..20 {
+            let input = RunsGetInput {
+                run_id: run_id.clone(),
+                ..RunsGetInput::default()
+            };
+            world.runs().get(input).await.unwrap();
+        }
         session
             .write(vec![Payload::from(b"a".to_vec())])
             .await

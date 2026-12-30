@@ -75,9 +75,13 @@ async fn approve(request: String) -> Result<String, workflow::Error> {
     ))
 }
 
+/// Released once the hook of [`interrupted`] is resumed.
+static RESUMED: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
+
+/// Runs until the hook is resumed.
 #[step]
 async fn slowly(text: String) -> String {
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    RESUMED.acquire().await.unwrap().forget();
     text
 }
 
@@ -260,6 +264,7 @@ async fn messages_coalesced_into_a_delivery_run_it_again() {
         }
     })
     .await;
+    RESUMED.add_permits(1);
     assert_eq!(timeout(run.return_value()).await.unwrap(), "r2 by ada");
     fake.settle().await;
     assert!(lock(&fake.state.stats).coalesced >= 1);
@@ -607,6 +612,14 @@ async fn timeout<T>(future: impl Future<Output = T>) -> T {
 /// timeout, so retries and timers come quickly.
 const SCALE_MS: u64 = 50;
 
+/// How long the fake delays a message sent with a delay of `seconds`. The
+/// first second is real: a wait's timer due before its wait can be coalesced
+/// into a delivery that still counts on it, and the run never wakes.
+fn send_delay(seconds: u64) -> Duration {
+    let real = seconds.min(1);
+    Duration::from_millis(real * 1000 + (seconds - real) * SCALE_MS)
+}
+
 /// A fake of Vercel's workflow API and Vercel Queues, with a World and its
 /// flow route.
 struct Fake {
@@ -667,10 +680,16 @@ impl Fake {
             .cloned()
     }
 
-    /// Waits until every queued message is settled.
+    /// Waits until every queued message is settled and every push answered.
     async fn settle(&self) {
         timeout(async {
-            while !lock(&self.state.queue).messages.is_empty() {
+            loop {
+                {
+                    let queue = lock(&self.state.queue);
+                    if queue.messages.is_empty() && queue.pushing == 0 {
+                        return;
+                    }
+                }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
@@ -735,6 +754,8 @@ struct Vqs {
     next_id: u64,
     idempotency: BTreeMap<String, u64>,
     pushes: u64,
+    /// The pushes not answered yet.
+    pushing: u32,
 }
 
 struct Message {
@@ -773,7 +794,7 @@ impl State {
             Message {
                 topic: topic.to_owned(),
                 body,
-                due: Instant::now() + Duration::from_millis(delay * SCALE_MS),
+                due: Instant::now() + send_delay(delay),
                 key,
                 delivery_count: 0,
                 handoff_count: 0,
@@ -818,6 +839,7 @@ async fn dispatch(state: Arc<State>) {
                     continue;
                 }
                 queue.pushes += 1;
+                queue.pushing += 1;
                 let binary = queue.pushes % 2 == 1;
                 let handle = format!("lease-{id}-{}", queue.pushes);
                 let message = queue.messages.get_mut(&id).unwrap();
@@ -846,6 +868,7 @@ async fn dispatch(state: Arc<State>) {
                     ));
                 }
                 let mut queue = lock(&state.queue);
+                queue.pushing -= 1;
                 if let Some(message) = queue.messages.get_mut(&id)
                     && message.lease.as_deref() == Some(&handle)
                 {

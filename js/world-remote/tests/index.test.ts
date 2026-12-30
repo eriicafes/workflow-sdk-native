@@ -124,10 +124,10 @@ test("follows a run's events while subscribed, and stops at once on unsubscribe"
 	const events: string[] = [];
 	const errors: unknown[] = [];
 	const unsubscribe = world.events.subscribe?.("wrun 1", 2, (event) => events.push(event.eventId), { onError: (error) => errors.push(error) });
-	await vi.waitFor(() => expect(push).toBeDefined());
+	await vi.waitFor(() => expect(push).toBeDefined(), { timeout: 30_000 });
 	push?.(feedFrame({ type: "ping" }));
 	push?.(feedFrame({ type: "events" }, encode([feedEvent(3)])));
-	await vi.waitFor(() => expect(events).toEqual(["evnt_00000000000000000000000003"]));
+	await vi.waitFor(() => expect(events).toEqual(["evnt_00000000000000000000000003"]), { timeout: 30_000 });
 	unsubscribe?.();
 	push?.(feedFrame({ type: "events" }, encode([feedEvent(4)])));
 	await new Promise((resolve) => setTimeout(resolve, 10));

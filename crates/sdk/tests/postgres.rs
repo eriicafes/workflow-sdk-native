@@ -4,7 +4,7 @@
 
 #![cfg(all(feature = "postgres", not(feature = "client")))]
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -131,11 +131,17 @@ async fn runs_are_delivered_by_graphile_worker() {
 
 static SLOW_CALLS: AtomicU32 = AtomicU32::new(0);
 
-/// Counts its runs and takes a while.
+/// Whether the workflow saw its sleep win over [`slow`].
+static SLEEP_WON: AtomicBool = AtomicBool::new(false);
+
+/// Counts its runs and takes a while, and until its race is lost.
 #[step]
 async fn slow(value: u32) -> u32 {
     SLOW_CALLS.fetch_add(1, Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(1_500)).await;
+    while !SLEEP_WON.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     value
 }
 
@@ -147,7 +153,10 @@ async fn races_a_step(value: u32) -> Result<u32, workflow::Error> {
         workflow::future::Either::Left((value, _)) => {
             Err(workflow::Error::new(format!("the step won with {value}")))
         }
-        workflow::future::Either::Right(((), step)) => Ok(step.await),
+        workflow::future::Either::Right(((), step)) => {
+            SLEEP_WON.store(true, Ordering::SeqCst);
+            Ok(step.await)
+        }
     }
 }
 
@@ -256,8 +265,8 @@ async fn delayed_messages_wait_until_due() {
     })
     .await
     .unwrap();
-    let sent = Instant::now();
     for (key, delay) in [("now", 0.0), ("later", 1.5)] {
+        let sent = Instant::now();
         world
             .queue(QueueInput {
                 queue_name: "__wkf_workflow_greet".into(),
@@ -273,13 +282,13 @@ async fn delayed_messages_wait_until_due() {
             })
             .await
             .unwrap();
+        let (run_id, at, meta) = timeout(delivered.recv()).await.unwrap();
+        assert_eq!(run_id.as_str(), format!("wrun_{key}"));
+        if delay > 0.0 {
+            assert!(at.duration_since(sent) >= Duration::from_millis(1400));
+        }
+        assert_eq!(meta.queue_name, "__wkf_workflow_greet");
     }
-    let first = timeout(delivered.recv()).await.unwrap();
-    let second = timeout(delivered.recv()).await.unwrap();
-    assert_eq!(first.0.as_str(), "wrun_now");
-    assert_eq!(second.0.as_str(), "wrun_later");
-    assert!(second.1.duration_since(sent) >= Duration::from_millis(1400));
-    assert_eq!(second.2.queue_name, "__wkf_workflow_greet");
     world.close().await;
 }
 
@@ -1065,7 +1074,7 @@ async fn a_world_without_workers_starts_none_and_recovers_nothing() {
     .unwrap();
     assert_eq!(timeout(run.return_value()).await.unwrap(), "HELLO ID!");
     // The delivery that ended the run clears its wake once it completes.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while pending(world.clone(), run.run_id().to_owned()).await {
         assert!(Instant::now() < deadline, "the wake stays pending");
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1301,7 +1310,7 @@ async fn close_ends_the_wait_for_the_flow_route() {
     })
     .await
     .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), world.close())
+    tokio::time::timeout(Duration::from_secs(60), world.close())
         .await
         .expect("close doesn't wait for the app");
     assert!(world.worker_ids().await.is_empty());

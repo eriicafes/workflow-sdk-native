@@ -130,6 +130,8 @@ pub use self::storage::{
 };
 pub use self::store::{Store, StoreTransaction};
 pub(crate) use self::streamer::STREAM_UNWRITABLE;
+#[cfg(test)]
+pub(crate) use self::streamer::SocketStatus;
 #[cfg(any(feature = "vercel", feature = "remote"))]
 pub(crate) use self::streamer::direct_write_session;
 pub use self::streamer::{

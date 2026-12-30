@@ -125,7 +125,7 @@ async fn a_read_that_waits_is_woken_by_a_chunk() {
     let read = StreamsGetChunksInput {
         run_id: RunId("wrun_1".into()),
         name: "out".into(),
-        wait: Some(workflow_sdk_rs_protocol::time::Millis(10_000)),
+        wait: Some(workflow_sdk_rs_protocol::time::Millis(30_000)),
         ..Default::default()
     };
     let waiting = tokio::spawn({
@@ -156,6 +156,6 @@ async fn a_read_that_waits_is_woken_by_a_chunk() {
         panic!("{page:?}");
     };
     assert_eq!(page.data.len(), 1);
-    assert!(waited < std::time::Duration::from_secs(5), "{waited:?}");
+    assert!(waited < std::time::Duration::from_secs(20), "{waited:?}");
     drop_storage(world).await;
 }

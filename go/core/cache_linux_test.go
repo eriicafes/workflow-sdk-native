@@ -46,13 +46,17 @@ func TestCacheReadOnly(t *testing.T) {
 		t.Error("a read-only directory holding the module isn't used")
 	}
 
-	started = time.Now()
-	core, err = Load(ctx, module, WithCacheDir(filled))
-	if err != nil {
-		t.Fatal(err)
+	// The fastest of a few, since a busy machine can stall any one of them.
+	warm := cold
+	for i := 0; i < 5 && warm >= cold/2; i++ {
+		started = time.Now()
+		core, err = Load(ctx, module, WithCacheDir(filled))
+		if err != nil {
+			t.Fatal(err)
+		}
+		warm = min(warm, time.Since(started))
+		core.Close(ctx)
 	}
-	warm := time.Since(started)
-	core.Close(ctx)
 	t.Logf("load: %v compiling into the cache, %v from a read-only one", cold, warm)
 	if warm >= cold/2 {
 		t.Errorf("a read-only cache took %v, compiling %v", warm, cold)

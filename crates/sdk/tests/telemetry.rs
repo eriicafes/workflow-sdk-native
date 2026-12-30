@@ -115,7 +115,7 @@ async fn spans_of(run_id: &str, last: &str) -> Vec<SpanData> {
 
 /// The finished spans of a run once `done` holds for them.
 async fn spans_until(run_id: &str, done: impl Fn(&[SpanData]) -> bool) -> Vec<SpanData> {
-    for _ in 0..500 {
+    for _ in 0..1500 {
         let all = telemetry().spans.get_finished_spans().unwrap();
         let mine: Vec<SpanData> = all
             .iter()
@@ -382,7 +382,7 @@ async fn hook_resumes_record_the_hook_they_reach() {
         .unwrap();
     // The hook exists once the run's first delivery ended.
     let mut resumed = Err(workflow::Error::new("not yet"));
-    for _ in 0..500 {
+    for _ in 0..1500 {
         resumed = workflow::with_world(world.clone(), workflow::resume_hook(&token, &true)).await;
         if resumed.is_ok() {
             break;

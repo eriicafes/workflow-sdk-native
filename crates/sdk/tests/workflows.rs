@@ -3,6 +3,7 @@
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -222,7 +223,7 @@ async fn release(token: String) -> Result<(), workflow::Error> {
     loop {
         match workflow::resume_hook(&token, &true).await {
             Ok(()) => return Ok(()),
-            Err(error) if attempts == 250 => return Err(error),
+            Err(error) if attempts == 1500 => return Err(error),
             Err(_) => {
                 attempts += 1;
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -362,9 +363,9 @@ async fn uses_tokio() -> u32 {
 }
 
 /// A future another thread wakes: at once, while workflow code polls it,
-/// or after `delay`.
+/// or once `when` returns.
 struct WokenElsewhere {
-    delay: Option<Duration>,
+    when: Option<fn()>,
     polled: bool,
 }
 
@@ -380,24 +381,47 @@ impl std::future::Future for WokenElsewhere {
         }
         self.polled = true;
         let waker = cx.waker().clone();
-        let delay = self.delay;
+        let when = self.when;
         let thread = std::thread::spawn(move || {
-            if let Some(delay) = delay {
-                std::thread::sleep(delay);
+            if let Some(when) = when {
+                when();
+                waker.wake();
+                WOKEN.store(true, Ordering::SeqCst);
+            } else {
+                waker.wake();
             }
-            waker.wake();
         });
-        if delay.is_none() {
+        if when.is_none() {
             thread.join().unwrap();
         }
         std::task::Poll::Pending
     }
 }
 
+/// Whether [`slow_add`] runs, and whether a thread woke the future beside it.
+static ADDING: AtomicBool = AtomicBool::new(false);
+static WOKEN: AtomicBool = AtomicBool::new(false);
+
+/// Adds once a thread woke the workflow's future, so the wake comes while
+/// the step runs.
 #[step]
 async fn slow_add(a: u32, b: u32) -> u32 {
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    ADDING.store(true, Ordering::SeqCst);
+    while !WOKEN.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     a + b
+}
+
+/// Waits until [`slow_add`] runs.
+fn adding() {
+    while !ADDING.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn half_a_second() {
+    std::thread::sleep(Duration::from_millis(500));
 }
 
 /// When [`woken_elsewhere`] wakes its future.
@@ -405,7 +429,7 @@ async fn slow_add(a: u32, b: u32) -> u32 {
 enum Wake {
     /// At once, while workflow code polls it.
     AtOnce,
-    /// After a short delay, while a step runs beside it.
+    /// While a step runs beside it.
     BesideStep,
     /// After the delivery ended: nothing else is outstanding.
     AfterDelivery,
@@ -416,11 +440,10 @@ async fn woken_elsewhere(wake: Wake) -> u32 {
     match wake {
         Wake::AtOnce => {}
         Wake::BesideStep => {
-            let delay = Some(Duration::from_millis(10));
             let (total, ()) = workflow::join!(
                 slow_add(1, 2),
                 WokenElsewhere {
-                    delay,
+                    when: Some(adding),
                     polled: false
                 }
             );
@@ -428,7 +451,7 @@ async fn woken_elsewhere(wake: Wake) -> u32 {
         }
         Wake::AfterDelivery => {
             WokenElsewhere {
-                delay: Some(Duration::from_millis(500)),
+                when: Some(half_a_second),
                 polled: false,
             }
             .await;
@@ -436,7 +459,7 @@ async fn woken_elsewhere(wake: Wake) -> u32 {
         }
     }
     WokenElsewhere {
-        delay: None,
+        when: None,
         polled: false,
     }
     .await;
@@ -864,7 +887,7 @@ async fn futures_woken_outside_the_replay_fail_the_run() {
         let run = workflow::start_on(&world, woken_elsewhere, wake)
             .await
             .unwrap();
-        let error = tokio::time::timeout(Duration::from_secs(10), run.return_value())
+        let error = tokio::time::timeout(Duration::from_secs(30), run.return_value())
             .await
             .unwrap_or_else(|_| panic!("{wake:?}: the run never ended"))
             .unwrap_err();
@@ -901,10 +924,12 @@ async fn fallible(fail: bool) -> Result<u32, workflow::Error> {
 /// and a branch whose precondition is false.
 #[workflow]
 async fn select_skips(fail: bool) -> String {
+    // The step that succeeds wins however long it takes.
+    let timeout = Duration::from_millis(if fail { 50 } else { 3_600_000 });
     workflow::select! {
         Ok(value) = fallible(fail) => format!("step:{value}"),
         () = workflow::sleep(Duration::from_secs(3600)), if false => "never".to_owned(),
-        () = workflow::sleep(Duration::from_millis(50)) => "sleep".to_owned(),
+        () = workflow::sleep(timeout) => "sleep".to_owned(),
     }
 }
 

@@ -135,12 +135,14 @@ mod tests {
 
     #[tokio::test]
     async fn the_system_time_is_the_wall_time_when_tokio_runs_in_real_time() {
-        let wall = SystemTime::now();
+        let before = SystemTime::now();
         let now = system_now();
-        let skew = now
-            .duration_since(wall)
-            .unwrap_or_else(|error| error.duration());
-        assert!(skew < Duration::from_millis(50), "{skew:?}");
+        let after = SystemTime::now();
+        let margin = Duration::from_millis(1);
+        assert!(
+            before - margin <= now && now <= after + margin,
+            "{before:?} {now:?} {after:?}"
+        );
     }
 
     #[test]

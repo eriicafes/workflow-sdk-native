@@ -93,6 +93,27 @@ pub trait StreamWriteSession: Send {
     fn deduper(&mut self) -> Option<&mut dyn StreamWriteDeduper> {
         None
     }
+
+    /// Where the socket of a session that has one stands, for tests to wait
+    /// on.
+    #[cfg(test)]
+    fn socket(&self) -> crate::worlds::SocketStatus {
+        crate::worlds::SocketStatus::None
+    }
+}
+
+/// Where a session's stream socket stands.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(feature = "handlers"), allow(dead_code))]
+pub enum SocketStatus {
+    None,
+    /// It is being opened.
+    Dialing,
+    /// Its dial ended: it is open, or was declined.
+    Dialed,
+    /// The server drained or ended it since.
+    Ended,
 }
 
 /// A [`StreamWriteSession`] of a World that records what each writer has

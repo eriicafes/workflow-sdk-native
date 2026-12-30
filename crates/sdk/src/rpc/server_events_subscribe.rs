@@ -168,7 +168,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn events_go_in_order_with_pings_while_idle_then_the_end() {
         let frames = frames(vec![Some(Ok(event(1))), None, Some(Ok(event(2)))]).await;
         let kinds: Vec<&str> = frames.iter().map(Frame::kind).collect();

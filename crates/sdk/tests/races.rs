@@ -6,7 +6,7 @@
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -30,16 +30,48 @@ fn runs(key: &str) -> u32 {
         .unwrap_or(0)
 }
 
-/// Counts a run of `key`, waits `millis`, and returns `millis`.
+/// A step that takes this many milliseconds or more also waits for the
+/// [`release`] of its key.
+const HELD: u64 = 1_000;
+
+/// The keys of the held steps the workflow let end.
+static RELEASED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// Lets the held step of `key` end. Workflow code calls it once the step
+/// lost its race, so the step loses however slow the machine is.
+fn release(key: &str) {
+    RELEASED
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashSet::new)
+        .insert(key.to_owned());
+}
+
+async fn released(key: &str) {
+    while !RELEASED
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|released| released.contains(key))
+    {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Counts a run of `key`, waits `millis`, and for its release from [`HELD`]
+/// on, and returns `millis`.
 #[step]
 async fn counted(key: String, millis: u64) -> Result<u64, workflow::Error> {
     *RUNS
         .lock()
         .unwrap()
         .get_or_insert_with(HashMap::new)
-        .entry(key)
+        .entry(key.clone())
         .or_default() += 1;
     tokio::time::sleep(Duration::from_millis(millis)).await;
+    if millis >= HELD {
+        released(&key).await;
+    }
     Ok(millis)
 }
 
@@ -51,12 +83,15 @@ async fn select_then_await(
     step_ms: u64,
     sleep_ms: u64,
 ) -> Result<(String, u64), workflow::Error> {
-    let work = std::pin::pin!(counted(key, step_ms));
+    let work = std::pin::pin!(counted(key.clone(), step_ms));
     let (winner, value) = match select(work, workflow::sleep(Duration::from_millis(sleep_ms))).await
     {
         Either::Left((value, _)) => ("step", value?),
         // The step still runs: awaiting it takes its result.
-        Either::Right(((), work)) => ("sleep", work.await?),
+        Either::Right(((), work)) => {
+            release(&key);
+            ("sleep", work.await?)
+        }
     };
     // A step after the race replays the log past it.
     workflow::sleep(Duration::from_millis(1)).await;
@@ -85,6 +120,7 @@ async fn race_any_timeout(
         }),
     ])
     .await?;
+    release(&format!("{key}:race"));
     trace.push(format!("race:{raced}"));
     // `any` of a step and a sleep.
     let anyone = any([
@@ -99,6 +135,7 @@ async fn race_any_timeout(
     ])
     .await
     .map_err(|errors| errors.into_errors().remove(0))?;
+    release(&format!("{key}:any"));
     trace.push(format!("any:{anyone}"));
     // `timeout` of a step awaited by reference, then awaited again.
     let mut work = counted(format!("{key}:timeout"), step_ms);
@@ -108,6 +145,7 @@ async fn race_any_timeout(
             "step"
         }
         Err(_) => {
+            release(&format!("{key}:timeout"));
             work.await?;
             "sleep"
         }
@@ -120,7 +158,10 @@ async fn race_any_timeout(
         let _abort = controller.abort_on_drop();
         match select(work, workflow::sleep(Duration::from_millis(sleep_ms))).await {
             Either::Left((value, _)) => value.map(|_| "step"),
-            Either::Right(((), work)) => work.await.map(|_| "sleep"),
+            Either::Right(((), work)) => {
+                release(&format!("{key}:scope"));
+                work.await.map(|_| "sleep")
+            }
         }
     }?;
     trace.push(format!("scope:{scoped}"));
@@ -128,10 +169,12 @@ async fn race_any_timeout(
     Ok(trace)
 }
 
-/// Fails after `millis` with `message`.
+/// Fails with `message`, once `held` is released when there is one.
 #[step]
-async fn fail_after(millis: u64, message: String) -> Result<u64, workflow::Error> {
-    tokio::time::sleep(Duration::from_millis(millis)).await;
+async fn fail_after(held: Option<String>, message: String) -> Result<u64, workflow::Error> {
+    if let Some(key) = held {
+        released(&key).await;
+    }
     Err(workflow::FatalError::new(workflow::Error::new(message)).into())
 }
 
@@ -149,11 +192,16 @@ async fn macros(key: String) -> Result<Vec<String>, workflow::Error> {
         Ok(workflow::uuid().len())
     })?;
     trace.push(format!("try_join:{value}:{uuid}"));
-    let failed = workflow::try_join!(fail_after(300, "slow".into()), fail_after(0, "fast".into()));
+    let slow = format!("{key}:slow");
+    let failed = workflow::try_join!(
+        fail_after(Some(slow.clone()), "slow".into()),
+        fail_after(None, "fast".into())
+    );
+    release(&slow);
     trace.push(format!("try_join:{}", failed.unwrap_err().message()));
     let picked = workflow::select! {
         value = counted(format!("{key}:select"), 0) => format!("step:{}", value?),
-        () = workflow::sleep(Duration::from_secs(5)) => "sleep".to_owned(),
+        () = workflow::sleep(Duration::from_secs(3600)) => "sleep".to_owned(),
     };
     trace.push(format!("select:{picked}"));
     // Both are ready at once: the first in order wins.
@@ -162,11 +210,13 @@ async fn macros(key: String) -> Result<Vec<String>, workflow::Error> {
         two = async { 2 } => two,
     };
     trace.push(format!("biased:{first}"));
+    let first = format!("{key}:first");
     let joined = workflow::future::try_join_all([
-        fail_after(300, "first".into()),
-        fail_after(0, "second".into()),
+        fail_after(Some(first.clone()), "first".into()),
+        fail_after(None, "second".into()),
     ])
     .await;
+    release(&first);
     trace.push(format!("try_join_all:{}", joined.unwrap_err().message()));
     workflow::sleep(Duration::from_millis(1)).await;
     Ok(trace)
@@ -179,7 +229,7 @@ mod tokio_names {
     #[allow(unused_imports)]
     use tokio::{join, select, try_join};
 
-    use super::{counted, fail_after};
+    use super::{counted, fail_after, release};
     use workflow::workflow;
 
     /// Joins, try-joins and selects with the bare macros.
@@ -191,7 +241,12 @@ mod tokio_names {
             workflow::sleep(std::time::Duration::from_millis(5)),
         );
         trace.push(format!("join:{}", value?));
-        let failed = try_join!(fail_after(300, "slow".into()), fail_after(0, "fast".into()));
+        let slow = format!("{key}:slow");
+        let failed = try_join!(
+            fail_after(Some(slow.clone()), "slow".into()),
+            fail_after(None, "fast".into())
+        );
+        release(&slow);
         trace.push(format!("try_join:{}", failed.unwrap_err().message()));
         // Both are ready at once: the SDK's picks the first every time,
         // where Tokio's would pick at random.
@@ -254,7 +309,7 @@ async fn select_case(key: &str, inline: u32, step_ms: u64, sleep_ms: u64, winner
 
 #[tokio::test(flavor = "multi_thread")]
 async fn inline_step_wins_then_is_awaited() {
-    select_case("inline-step-first", 3, 0, 5_000, "step").await;
+    select_case("inline-step-first", 3, 0, 3_600_000, "step").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -264,7 +319,7 @@ async fn inline_step_loses_then_is_awaited() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn queued_step_wins_then_is_awaited() {
-    select_case("queued-step-first", 0, 0, 5_000, "step").await;
+    select_case("queued-step-first", 0, 0, 3_600_000, "step").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -304,7 +359,7 @@ async fn combinators_case(key: &str, inline: u32, step_ms: u64, sleep_ms: u64, w
 
 #[tokio::test(flavor = "multi_thread")]
 async fn combinators_with_inline_steps_that_win() {
-    combinators_case("combinators-inline-step", 3, 0, 5_000, "step").await;
+    combinators_case("combinators-inline-step", 3, 0, 3_600_000, "step").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -314,7 +369,7 @@ async fn combinators_with_inline_steps_that_lose() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn combinators_with_queued_steps_that_win() {
-    combinators_case("combinators-queued-step", 0, 0, 5_000, "step").await;
+    combinators_case("combinators-queued-step", 0, 0, 3_600_000, "step").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
