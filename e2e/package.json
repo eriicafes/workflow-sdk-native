@@ -3,6 +3,6 @@
   "private": true,
   "description": "The World client the Workflow SDK's e2e app loads",
   "dependencies": {
-    "@eriicafes/workflow-world-remote": "^0.2.0"
+    "@eriicafes/workflow-world-remote": "^0.3.0"
   }
 }
