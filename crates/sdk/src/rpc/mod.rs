@@ -32,6 +32,9 @@ use server_streams_read::query;
 /// What separates the server's base path from a method in a request's path.
 const PATH: &str = "/rpc/";
 
+/// The version of the RPC protocol that [`Server`] serves and `Client` speaks.
+pub const VERSION: u32 = 1;
+
 /// The header a client sends the RPC version it speaks in.
 const VERSION_HEADER: &str = "x-workflow-rpc-version";
 

@@ -3,7 +3,7 @@
 use ciborium::value::Value;
 use workflow_sdk_rs_core::protocol::world::{WorldError, WorldErrorCode};
 
-use super::{PATH, VERSION_HEADER, token_from_env};
+use super::{PATH, VERSION, VERSION_HEADER, token_from_env};
 use crate::stream_socket::{escape, socket_url};
 use crate::wire::{self, incoming, take};
 use crate::worlds::world_error;
@@ -89,7 +89,7 @@ impl Client {
         let mut request = self
             .request(reqwest::Method::POST, format!("{}{PATH}{method}", self.url))
             .header(http::header::CONTENT_TYPE, wire::CONTENT_TYPE)
-            .header(VERSION_HEADER, wire::RPC_VERSION);
+            .header(VERSION_HEADER, VERSION);
         if !input.is_null() {
             request = request.body(wire::encode(&input));
         }

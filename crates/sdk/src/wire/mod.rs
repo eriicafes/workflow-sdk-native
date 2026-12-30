@@ -29,9 +29,6 @@ mod tests;
 /// The RPC's media type.
 pub(crate) const CONTENT_TYPE: &str = "application/cbor";
 
-/// The RPC version this crate speaks.
-pub(crate) const RPC_VERSION: u64 = 1;
-
 const TAG_TIME: u64 = 0;
 const TAG_EPOCH: u64 = 1;
 const NANOS_PER_MILLI: i128 = 1_000_000;

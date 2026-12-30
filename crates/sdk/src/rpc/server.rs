@@ -16,7 +16,7 @@ use workflow_sdk_rs_core::protocol::world::Spec;
 
 use super::server_events::{event_options, event_write};
 use super::server_streams_write_session::{self, chunk_seq, write_dedupe};
-use super::{Body, PATH, VERSION_HEADER, server_events_subscribe, server_streams_read};
+use super::{Body, PATH, VERSION, VERSION_HEADER, server_events_subscribe, server_streams_read};
 use crate::DeploymentId;
 use crate::reader::{get_chunks, index_cursor, index_of_cursor};
 use crate::start::start_deployment_id;
@@ -139,12 +139,12 @@ impl Server {
 
     async fn answer(&self, method: &str, request: &http::Request<Bytes>) -> Result<Value, Failure> {
         if let Some(version) = request.headers().get(VERSION_HEADER)
-            && version.as_bytes() != wire::RPC_VERSION.to_string().as_bytes()
+            && version.as_bytes() != VERSION.to_string().as_bytes()
         {
             return Err(invalid(format!(
                 "RPC version does not match server: client={} server={}",
                 String::from_utf8_lossy(version.as_bytes()),
-                wire::RPC_VERSION
+                VERSION
             )));
         }
         let input = if request.body().is_empty() {
@@ -415,7 +415,7 @@ impl Server {
             ..self.world.capabilities()
         };
         to_wire(&Spec {
-            rpc_version: wire::RPC_VERSION as u32,
+            rpc_version: VERSION,
             spec_version: self.world.spec_version(),
             deployment_id: self.world.get_deployment_id(),
             environment: self.world.get_environment(),
