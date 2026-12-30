@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
-import { defaultOutput, shellQuote, TRIGGER_TOPIC, type VercelConfig, withBuildStep } from "../shared.js";
+import { defaultOutput, shellQuote, triggerTopic, type VercelConfig, withBuildStep } from "../shared.js";
 import { cargoManifest, type Metadata, linkedPackages, sdkPackage, VERCEL_RUNTIME } from "./cargo.js";
 
 export { defaultBuildCommand, type Rewrite, type VercelConfig, WEBHOOK_REWRITE } from "../shared.js";
@@ -85,6 +85,7 @@ export async function build(options: WorkflowOptions = {}): Promise<void> {
   const dir = resolve(project, options.dir ?? ".");
   const output = options.output === undefined ? defaultOutput(project) : resolve(project, options.output);
   const maxDuration = checkMaxDuration(options.maxDuration ?? "max");
+  const topic = triggerTopic();
   const env = rustEnv();
   ensureCargo(env);
 
@@ -110,7 +111,7 @@ export async function build(options: WorkflowOptions = {}): Promise<void> {
     ...base,
     maxDuration,
     experimentalTriggers: [
-      { type: "queue/v2beta", topic: TRIGGER_TOPIC, consumer: "default", retryAfterSeconds: 5, initialDelaySeconds: 0 },
+      { type: "queue/v2beta", topic, consumer: "default", retryAfterSeconds: 5, initialDelaySeconds: 0 },
     ],
   });
   writeFunction(join(functions, "webhook", "[token].func"), executables.webhook, base);

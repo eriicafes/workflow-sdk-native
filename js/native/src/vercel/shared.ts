@@ -21,8 +21,19 @@ export const WEBHOOK_REWRITE: Rewrite = {
   destination: "/.well-known/workflow/v1/webhook/[token]",
 };
 
-/** The Vercel Queues topics the flow function consumes: every workflow queue's. */
-export const TRIGGER_TOPIC: string = "__wkf_workflow_*";
+/**
+ * Returns the Vercel Queues topics the flow function consumes: every workflow
+ * queue's, under the namespace WORKFLOW_QUEUE_NAMESPACE names. Throws for one
+ * that is not lowercase alphanumeric starting with a letter.
+ */
+export function triggerTopic(): string {
+  const namespace = process.env.WORKFLOW_QUEUE_NAMESPACE;
+  if (!namespace) return "__wkf_workflow_*";
+  if (!/^[a-z][a-z0-9]*$/.test(namespace)) {
+    throw new Error(`workflow: WORKFLOW_QUEUE_NAMESPACE must be lowercase alphanumeric, starting with a letter, not ${JSON.stringify(namespace)}`);
+  }
+  return `__${namespace}_wkf_workflow_*`;
+}
 
 /**
  * Returns config with step appended to its build command and the webhook's

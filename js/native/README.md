@@ -78,6 +78,10 @@ function (`WEBHOOK_REWRITE`) before the config's own rewrites, which Vercel
 applies whatever the framework; a config with legacy `routes` gets the same
 route first instead.
 
+The flow function's trigger consumes the queues of the namespace
+`WORKFLOW_QUEUE_NAMESPACE` names, so set the variable for the project's builds
+as well as its functions.
+
 ### Go
 
 The Go step runs go-workflow's `workflow vercel` command with `go tool` when

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildStep, WEBHOOK_REWRITE, withWorkflow } from "@eriicafes/workflow-native/vercel/rust";
 import { cargoManifest, linkedPackages, sdkPackage, source } from "../dist/vercel/rust/cargo.mjs";
+import { triggerTopic } from "../dist/vercel/shared.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -28,6 +29,24 @@ test("the build step runs build from the project's install of the package", () =
     buildStep({ dir: "it's" }),
     `node --input-type=module -e 'const { build } = await import("@eriicafes/workflow-native/vercel/rust"); await build({"dir":"it'\\''s"});'`,
   );
+});
+
+test("the flow trigger consumes the queues of WORKFLOW_QUEUE_NAMESPACE", (t) => {
+  const namespace = process.env.WORKFLOW_QUEUE_NAMESPACE;
+  t.after(() => {
+    if (namespace === undefined) delete process.env.WORKFLOW_QUEUE_NAMESPACE;
+    else process.env.WORKFLOW_QUEUE_NAMESPACE = namespace;
+  });
+  delete process.env.WORKFLOW_QUEUE_NAMESPACE;
+  assert.equal(triggerTopic(), "__wkf_workflow_*");
+  process.env.WORKFLOW_QUEUE_NAMESPACE = "";
+  assert.equal(triggerTopic(), "__wkf_workflow_*");
+  process.env.WORKFLOW_QUEUE_NAMESPACE = "eve2";
+  assert.equal(triggerTopic(), "__eve2_wkf_workflow_*");
+  for (const invalid of ["Eve", "2eve", "eve-2", "eve_2"]) {
+    process.env.WORKFLOW_QUEUE_NAMESPACE = invalid;
+    assert.throws(() => triggerTopic(), /WORKFLOW_QUEUE_NAMESPACE must be lowercase/);
+  }
 });
 
 test("the functions link the SDK from the source the project resolved", () => {
