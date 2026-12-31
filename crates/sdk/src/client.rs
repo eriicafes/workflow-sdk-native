@@ -149,6 +149,16 @@ impl Client {
         run_id: &RunId,
         deployment_id: &str,
     ) -> Result<Option<RunKeys>, Error> {
+        self.read_run_keys(run_id, deployment_id)
+            .await
+            .map_err(Error::from)
+    }
+
+    async fn read_run_keys(
+        &self,
+        run_id: &RunId,
+        deployment_id: &str,
+    ) -> Result<Option<RunKeys>, ReadError> {
         let input = RunsGetEncryptionKeyInput {
             run_id: run_id.clone(),
             deployment_id: deployment_id.to_owned(),
@@ -156,13 +166,32 @@ impl Client {
         match self.world.get_encryption_key_for_run(input).await {
             Ok(Some(Payload(key))) => {
                 let key = <[u8; 32]>::try_from(&key[..]).map_err(|_| {
-                    Error::new(format!("the run's key is {} bytes, not 32", key.len()))
+                    ReadError::Other(Error::new(format!(
+                        "the run's key is {} bytes, not 32",
+                        key.len()
+                    )))
                 })?;
                 Ok(Some(RunKeys::new(&key)))
             }
             Ok(_) => Ok(None),
             Err(error) if error.code == WorldErrorCode::Unimplemented => Ok(None),
-            Err(error) => Err(world_failure(error)),
+            Err(error) => Err(ReadError::World(error)),
+        }
+    }
+}
+
+/// Why a run could not be read.
+enum ReadError {
+    /// A World call failed, which may succeed when tried again.
+    World(WorldError),
+    Other(Error),
+}
+
+impl From<ReadError> for Error {
+    fn from(error: ReadError) -> Self {
+        match error {
+            ReadError::World(error) => world_failure(error),
+            ReadError::Other(error) => error,
         }
     }
 }
@@ -289,7 +318,7 @@ impl<T> Run<T> {
     /// Waits for the run to end and returns how it ended, as the Workflow
     /// SDK's `returnValue` does: with the World's
     /// `runs.waitForTerminalStatus`, again until the run has ended, then
-    /// one read of its payloads. A run whose creation did not land yet is
+    /// a read of its payloads. A run whose creation did not land yet is
     /// read again after 50 ms, doubling up to a second; a World call that
     /// fails retryably is tried again, after the poll interval and doubling
     /// up to 30 s, until it fails 10 times in a row. A run whose data is
@@ -309,56 +338,71 @@ impl<T> Run<T> {
                 timeout: WAIT_TIMEOUT,
                 resolve_data: ResolveData::None,
             };
-            match self.world.runs().wait_for_terminal_status(wait).await {
-                Ok(run) if run.status.is_terminal() => {
-                    let run = self.read(ResolveData::All).await?;
-                    return self.ended(&run).await;
-                }
+            let error = match self.world.runs().wait_for_terminal_status(wait).await {
+                Ok(run) if run.status.is_terminal() => match self.ended().await {
+                    Ok(outcome) => return Ok(outcome),
+                    Err(ReadError::World(error)) => error,
+                    Err(ReadError::Other(error)) => return Err(error),
+                },
                 Ok(_) => {
                     // A World whose wait returns early is read again at most
                     // once a poll interval.
                     transient = 0;
                     tokio::time::sleep_until(started + POLL_INTERVAL).await;
+                    continue;
                 }
                 // A run whose creation did not land yet.
                 Err(error) if error.code == WorldErrorCode::NotFound => {
                     transient = 0;
                     tokio::time::sleep(not_found_delay).await;
                     not_found_delay = (not_found_delay * 2).min(POLL_INTERVAL);
+                    continue;
                 }
-                Err(error)
-                    if transient < TRANSIENT_MAX_RETRIES && crate::runs::retryable(&error) =>
-                {
-                    let backoff = (POLL_INTERVAL * 2u32.pow(transient)).min(TRANSIENT_MAX_BACKOFF);
-                    let asked = error
-                        .retry_after
-                        .map(|millis| Duration::from_millis(millis.0))
-                        .unwrap_or_default()
-                        .min(Duration::from_secs(300));
-                    transient += 1;
-                    tokio::time::sleep(backoff.max(asked)).await;
-                }
-                Err(error) => return Err(world_failure(error)),
+                Err(error) => error,
+            };
+            if transient == TRANSIENT_MAX_RETRIES || !crate::runs::retryable(&error) {
+                return Err(world_failure(error));
             }
+            let backoff = (POLL_INTERVAL * 2u32.pow(transient)).min(TRANSIENT_MAX_BACKOFF);
+            let asked = error
+                .retry_after
+                .map(|millis| Duration::from_millis(millis.0))
+                .unwrap_or_default()
+                .min(Duration::from_secs(300));
+            transient += 1;
+            tokio::time::sleep(backoff.max(asked)).await;
         }
     }
 
-    /// How a run that has ended ended.
-    async fn ended(&self, run: &entities::Run) -> Result<RunOutcome, Error> {
+    /// Reads how a run that has ended ended.
+    async fn ended(&self) -> Result<RunOutcome, ReadError> {
+        let input = RunsGetInput {
+            run_id: self.id.clone(),
+            resolve_data: ResolveData::All,
+        };
+        let run = &match self.world.runs().get(input).await {
+            Ok(run) => run,
+            Err(error) if error.code == WorldErrorCode::NotFound => {
+                return Err(ReadError::Other(Error::run_not_found(&self.id.0)));
+            }
+            Err(error) => return Err(ReadError::World(error)),
+        };
         if run.expired_at.is_some_and(|at| at <= crate::runtime::now()) {
             return Ok(RunOutcome::Ended(expired(run)));
         }
         match status(run) {
             WorkflowRunStatus::Completed => {
-                let text = self.open(run.output.as_ref(), run).await?;
+                let keys = self.keys(run.output.as_ref(), run).await?;
+                let text = open(run.output.as_ref(), keys.as_ref()).map_err(ReadError::Other)?;
                 Ok(RunOutcome::Completed(
                     text.unwrap_or_else(|| "-1".to_owned()),
                 ))
             }
             WorkflowRunStatus::Failed => {
+                let keys = self.keys(run.error.as_ref(), run).await?;
                 // An error that can't be read is reported as the Workflow
                 // SDK reports it, keeping the run's error code.
-                let cause = match self.open(run.error.as_ref(), run).await {
+                let cause = match open(run.error.as_ref(), keys.as_ref()) {
                     Ok(Some(text)) => Error::from_devalue(&text),
                     Ok(None) => Error::new("Unknown error"),
                     Err(_) => Error::new("Failed to hydrate workflow run error"),
@@ -369,10 +413,12 @@ impl<T> Run<T> {
                 })
             }
             WorkflowRunStatus::Cancelled => Ok(RunOutcome::Ended(Error::run_cancelled(&self.id.0))),
-            WorkflowRunStatus::Pending | WorkflowRunStatus::Running => Err(Error::named(
-                "WorkflowRunNotCompletedError",
-                format!("Workflow run \"{}\" has not completed", self.id),
-            )),
+            WorkflowRunStatus::Pending | WorkflowRunStatus::Running => {
+                Err(ReadError::Other(Error::named(
+                    "WorkflowRunNotCompletedError",
+                    format!("Workflow run \"{}\" has not completed", self.id),
+                )))
+            }
         }
     }
 
@@ -390,24 +436,29 @@ impl<T> Run<T> {
         }
     }
 
-    async fn open(
+    /// Returns the keys that open `payload`, one of the run's.
+    async fn keys(
         &self,
         payload: Option<&Payload>,
         run: &entities::Run,
-    ) -> Result<Option<String>, Error> {
-        let Some(payload) = payload else {
+    ) -> Result<Option<RunKeys>, ReadError> {
+        if payload.is_none() || run.encryption_public_key.is_empty() {
             return Ok(None);
-        };
-        let client = Client::from_arc(self.world.clone());
-        let keys = if run.encryption_public_key.is_empty() {
-            None
-        } else {
-            client.run_keys(&run.run_id, &run.deployment_id).await?
-        };
-        let text = envelope::open(&payload.0, keys.as_ref())
-            .map_err(|error| Error::new(format!("open the run's payload: {error}")))?;
-        Ok(Some(String::from_utf8_lossy(&text).into_owned()))
+        }
+        Client::from_arc(self.world.clone())
+            .read_run_keys(&run.run_id, &run.deployment_id)
+            .await
     }
+}
+
+/// Returns the devalue text of a run's payload.
+fn open(payload: Option<&Payload>, keys: Option<&RunKeys>) -> Result<Option<String>, Error> {
+    let Some(payload) = payload else {
+        return Ok(None);
+    };
+    let text = envelope::open(&payload.0, keys)
+        .map_err(|error| Error::new(format!("open the run's payload: {error}")))?;
+    Ok(Some(String::from_utf8_lossy(&text).into_owned()))
 }
 
 #[linkme::distributed_slice(BUILTIN_STEPS)]
@@ -723,5 +774,177 @@ mod tests {
         assert_eq!(id.len(), 26);
         let created = workflow_sdk_rs_core::seed::ulid_time(&id).unwrap();
         assert!((created - crate::runtime::now().0).abs() < 1000);
+    }
+
+    #[cfg(feature = "local")]
+    mod outcomes {
+        use std::sync::Mutex;
+
+        use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
+        use workflow_sdk_rs_core::protocol::entities::Hook;
+        use workflow_sdk_rs_core::protocol::queue::{QueueHandlerResult, QueueMeta, QueuePayload};
+        use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldResult};
+
+        use super::*;
+        use crate::children::Lineage;
+        use crate::runtime::{Executor, Runtime};
+        use crate::worlds::local::LocalWorld;
+        use crate::worlds::{
+            BoxFuture, Features, HooksGetByTokenInput, Queue, WorldCapabilities, world_error,
+        };
+
+        struct Idle;
+
+        impl Executor for Idle {
+            fn execute<'a>(
+                &'a self,
+                _: &'a Runtime,
+                _: QueuePayload,
+                _: QueueMeta,
+            ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>> {
+                Box::pin(std::future::pending())
+            }
+        }
+
+        /// A World whose runs have completed with an encrypted run's key,
+        /// that fails the first reads of their payloads and keys it is told
+        /// to with a retryable error.
+        #[derive(Clone)]
+        struct Ended {
+            world: LocalWorld,
+            status: Status,
+            reads: Arc<Mutex<u32>>,
+            keys: Arc<Mutex<u32>>,
+        }
+
+        /// Counts a failure down, and returns it while there is one left.
+        fn fail(left: &Mutex<u32>) -> Result<(), WorldError> {
+            let mut left = left.lock().unwrap();
+            if *left == 0 {
+                return Ok(());
+            }
+            *left -= 1;
+            Err(world_error(WorldErrorCode::Internal, "unavailable"))
+        }
+
+        impl Ended {
+            fn base_features(&self) -> Features {
+                self.world.features()
+            }
+
+            fn dispatch(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
+                Box::pin(async move {
+                    match &call {
+                        WorldCall::RunsGet(input) if input.resolve_data == ResolveData::All => {
+                            fail(&self.reads)?;
+                        }
+                        WorldCall::RunsGetEncryptionKey(_) => {
+                            fail(&self.keys)?;
+                            return Ok(WorldResult::EncryptionKey(None));
+                        }
+                        _ => {}
+                    }
+                    let mut result = self.world.dispatch(call).await?;
+                    if let WorldResult::Run(run) = &mut result {
+                        run.status = self.status;
+                        run.encryption_public_key = "key".to_owned();
+                        run.output = Some(Payload(b"devl[7]".to_vec().into()));
+                        run.error = Some(Payload(br#"devl["boom"]"#.to_vec().into()));
+                    }
+                    Ok(result)
+                })
+            }
+
+            fn dispatch_client(
+                &self,
+                call: ClientCall,
+            ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
+                self.world.dispatch_client(call)
+            }
+
+            fn hook_by_token(
+                &self,
+                input: HooksGetByTokenInput,
+            ) -> BoxFuture<'_, Result<Hook, WorldError>> {
+                self.world.hook_by_token(input)
+            }
+        }
+
+        impl World for Ended {
+            fn capabilities(&self) -> WorldCapabilities {
+                self.world.capabilities()
+            }
+
+            fn spec_version(&self) -> u32 {
+                self.world.spec_version()
+            }
+
+            crate::worlds::namespace_accessors!();
+        }
+
+        impl Queue for Ended {
+            crate::worlds::queue_calls!();
+        }
+
+        crate::worlds::serve_namespaces!(Ended);
+
+        /// Awaits a run that ended with `status`, whose payloads and key
+        /// fail to be read `reads` and `keys` times.
+        async fn outcome(status: Status, reads: u32, keys: u32) -> Result<RunOutcome, Error> {
+            let world = Ended {
+                world: LocalWorld::open_temp(Idle),
+                status,
+                reads: Arc::default(),
+                keys: Arc::default(),
+            };
+            let client = Client::new(world.clone());
+            let lineage = Lineage {
+                run_id: RunId(format!("wrun_{}", ulid())),
+                parent: "wrun_parent".to_owned(),
+                root: "wrun_parent".to_owned(),
+            };
+            let id = client
+                .start_child_text(
+                    "workflow//t//f",
+                    "[]".to_owned(),
+                    Default::default(),
+                    lineage,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+            *world.reads.lock().unwrap() = reads;
+            *world.keys.lock().unwrap() = keys;
+            tokio::time::pause();
+            let outcome = client.get_run::<()>(id.0).outcome().await;
+            tokio::time::resume();
+            outcome
+        }
+
+        #[tokio::test]
+        async fn an_ended_runs_payloads_are_read_again() {
+            for (reads, keys) in [(1, 0), (0, 1), (4, 6)] {
+                let ended = outcome(Status::Completed, reads, keys).await;
+                assert!(
+                    matches!(&ended, Ok(RunOutcome::Completed(text)) if text == "[7]"),
+                    "{reads} {keys}: {:?}",
+                    ended.err()
+                );
+                let ended = outcome(Status::Failed, reads, keys).await;
+                assert!(
+                    matches!(&ended, Ok(RunOutcome::Failed { error, .. }) if error.message().contains("boom")),
+                    "{reads} {keys}: {:?}",
+                    ended.err()
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn an_ended_run_that_stays_unreadable_fails() {
+            for (reads, keys) in [(11, 0), (0, 11), (5, 6)] {
+                let error = outcome(Status::Completed, reads, keys).await.err().unwrap();
+                assert_eq!(error.message(), "unavailable");
+            }
+        }
     }
 }
