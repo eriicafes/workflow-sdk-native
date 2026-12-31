@@ -17,6 +17,11 @@ const NEGATIVE_INFINITY: i64 = -5;
 const NEGATIVE_ZERO: i64 = -6;
 const SPARSE: i64 = -7;
 
+/// How many bytes text may parse to beyond what its own length allows. A
+/// value that recurs in the text is parsed again wherever it does, so a short
+/// text can hold one far too large for memory.
+const MAX_EXPANSION: usize = 64 << 20;
+
 /// A devalue value.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Node {
@@ -154,9 +159,9 @@ pub(crate) fn parse(text: &str) -> Result<Node, Error> {
         _ => return Err(Error::invalid("devalue text is not an array")),
     };
     let mut hydrator = Hydrator {
-        hydrated: vec![None; values.len()],
         active: vec![false; values.len()],
         values,
+        left: MAX_EXPANSION + text.len() * size_of::<Node>(),
     };
     hydrator.hydrate(0)
 }
@@ -269,8 +274,9 @@ impl Writer {
 
 struct Hydrator {
     values: Vec<Json>,
-    hydrated: Vec<Option<Node>>,
     active: Vec<bool>,
+    /// How many more bytes the nodes may take.
+    left: usize,
 }
 
 impl Hydrator {
@@ -284,9 +290,6 @@ impl Hydrator {
                 "devalue index {index} out of range"
             )));
         }
-        if let Some(node) = &self.hydrated[position] {
-            return Ok(node.clone());
-        }
         if self.active[position] {
             return Err(Error::invalid("circular devalue reference"));
         }
@@ -295,9 +298,16 @@ impl Hydrator {
         let node = self.build(&raw);
         self.values[position] = raw;
         self.active[position] = false;
-        let node = node?;
-        self.hydrated[position] = Some(node.clone());
-        Ok(node)
+        node
+    }
+
+    /// Counts `bytes` a node is about to take.
+    fn take(&mut self, bytes: usize) -> Result<(), Error> {
+        self.left = self
+            .left
+            .checked_sub(bytes)
+            .ok_or_else(|| Error::invalid("the devalue text's value is too large"))?;
+        Ok(())
     }
 
     fn reference(&mut self, raw: &Json) -> Result<Node, Error> {
@@ -306,6 +316,12 @@ impl Hydrator {
     }
 
     fn build(&mut self, raw: &Json) -> Result<Node, Error> {
+        let text = match raw {
+            Json::Number(text) | Json::String(text) => text.len(),
+            Json::Object(entries) => entries.iter().map(|(key, _)| key.len()).sum(),
+            _ => 0,
+        };
+        self.take(size_of::<Node>() + text)?;
         Ok(match raw {
             Json::Null => Node::Null,
             Json::Bool(value) => Node::Bool(*value),
@@ -342,6 +358,7 @@ impl Hydrator {
             .and_then(|raw| reference_index(raw).ok())
             .filter(|length| (0..1 << 24).contains(length))
             .ok_or_else(|| Error::invalid("sparse array length"))?;
+        self.take(length as usize * size_of::<Node>())?;
         let mut items = vec![Node::Undefined; length as usize];
         for pair in rest[1..].chunks(2) {
             let [at, value] = pair else { break };
@@ -365,6 +382,7 @@ impl Hydrator {
                     let [Json::String(key), value] = pair else {
                         return Err(Error::invalid("object key is not a string"));
                     };
+                    self.take(key.len())?;
                     entries.push((key.clone(), self.reference(value)?));
                 }
                 return Ok(Node::Object(entries));
@@ -413,7 +431,10 @@ impl Hydrator {
         let value = match rest.first() {
             None => Node::Undefined,
             Some(raw @ Json::Number(_)) => self.reference(raw)?,
-            Some(Json::String(text)) => Node::String(text.clone()),
+            Some(Json::String(text)) => {
+                self.take(text.len())?;
+                Node::String(text.clone())
+            }
             Some(other) => self.build(other)?,
         };
         // devalue's own typed arrays reference an ArrayBuffer.
@@ -732,5 +753,34 @@ mod tests {
         );
         assert_eq!(parse("-1").unwrap(), Node::Undefined);
         assert!(parse("[[0]]").is_err());
+    }
+
+    /// Returns text whose root holds `levels` levels of arrays, each
+    /// holding the next twice, around `leaf`.
+    fn doubled(levels: usize, leaf: &str) -> String {
+        let mut text = String::from("[");
+        for level in 1..=levels {
+            let _ = write!(text, "[{level},{level}],");
+        }
+        text + leaf + "]"
+    }
+
+    #[test]
+    fn values_shared_a_few_times_parse() {
+        let items = "1,".repeat(999) + "1";
+        let node = parse(&format!(r#"[[{items}],{{"a":2}},"b"]"#)).unwrap();
+        let shared = Node::Object(vec![("a".into(), Node::String("b".into()))]);
+        assert_eq!(node, Node::Array(vec![shared; 1000]));
+    }
+
+    #[test]
+    fn values_that_expand_past_the_limit_are_refused() {
+        let error = parse(&doubled(21, "0")).unwrap_err();
+        assert!(error.to_string().contains("too large"), "{error}");
+        let long = format!("\"{}\"", "a".repeat(1 << 20));
+        let error = parse(&doubled(8, &long)).unwrap_err();
+        assert!(error.to_string().contains("too large"), "{error}");
+        let error = parse("[[-7,16000000]]").unwrap_err();
+        assert!(error.to_string().contains("too large"), "{error}");
     }
 }
