@@ -25,8 +25,7 @@ import (
 	"github.com/tetratelabs/wazero/api"
 )
 
-// Core is the core's module, compiled once. Each Instance of it runs one
-// delivery at a time.
+// Core is the core's module, compiled once, that each Instance of it runs.
 type Core struct {
 	runtime  wazero.Runtime
 	compiled wazero.CompiledModule
@@ -148,8 +147,14 @@ func (c *Core) Close(ctx context.Context) error {
 	return err
 }
 
-// Instance is an instance of the core's module. It is not safe for
-// concurrent use.
+// errTrapped is the error of a call to an instance after one that trapped.
+var errTrapped = errors.New("the core trapped in an earlier call")
+
+// Instance is an instance of the core's module. It holds any number of
+// sessions, and is not safe for concurrent use. A call that traps, as one
+// the core panics in does, leaves the module's memory as it was mid-call, so
+// every later call to the instance or its sessions fails, [Session.Free]
+// included: close the instance.
 type Instance struct {
 	module api.Module
 	memory api.Memory
@@ -170,6 +175,8 @@ type Instance struct {
 	input    uint32
 	inputCap uint32
 	stack    []uint64
+	// trapped is set once a call trapped.
+	trapped bool
 }
 
 // Instantiate returns a new instance of the core.
@@ -210,7 +217,7 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 
 // ProtocolVersion returns the worker protocol version the module speaks.
 func (i *Instance) ProtocolVersion(ctx context.Context) (uint32, error) {
-	if err := i.fns.version.CallWithStack(ctx, i.stack); err != nil {
+	if err := i.invoke(ctx, i.fns.version); err != nil {
 		return 0, err
 	}
 	return uint32(i.stack[0]), nil
@@ -255,7 +262,7 @@ func (i *Instance) host(ctx context.Context, host *Host) (uint32, error) {
 		}
 	}
 	i.stack[0] = 0
-	if err := i.fns.hostNew.CallWithStack(ctx, i.stack); err != nil {
+	if err := i.invoke(ctx, i.fns.hostNew); err != nil {
 		return 0, err
 	}
 	handle := uint32(i.stack[0])
@@ -278,7 +285,7 @@ func (i *Instance) host(ctx context.Context, host *Host) (uint32, error) {
 
 func (i *Instance) freeHost(ctx context.Context, handle uint32) error {
 	i.stack[0] = uint64(handle)
-	return i.fns.hostFree.CallWithStack(ctx, i.stack)
+	return i.invoke(ctx, i.fns.hostFree)
 }
 
 // Start starts a delivery on host from an encoded DeliveryStart and returns
@@ -289,7 +296,7 @@ func (i *Instance) Start(ctx context.Context, host *Host, start []byte) (*Sessio
 		return nil, nil, err
 	}
 	i.stack[0] = 0
-	if err := i.fns.new.CallWithStack(ctx, i.stack); err != nil {
+	if err := i.invoke(ctx, i.fns.new); err != nil {
 		return nil, nil, err
 	}
 	session := &Session{instance: i, handle: uint32(i.stack[0])}
@@ -309,7 +316,7 @@ func (i *Instance) Start(ctx context.Context, host *Host, start []byte) (*Sessio
 // the session when the call is done.
 func (i *Instance) StartCall(ctx context.Context, start []byte) (*CallSession, []byte, error) {
 	i.stack[0] = 0
-	if err := i.fns.callNew.CallWithStack(ctx, i.stack); err != nil {
+	if err := i.invoke(ctx, i.fns.callNew); err != nil {
 		return nil, nil, err
 	}
 	session := &CallSession{instance: i, handle: uint32(i.stack[0])}
@@ -329,7 +336,7 @@ func (i *Instance) StartCall(ctx context.Context, start []byte) (*CallSession, [
 func (i *Instance) Pure(ctx context.Context, call []byte) ([]byte, error) {
 	if i.pure == 0 {
 		i.stack[0] = 0
-		if err := i.fns.pureNew.CallWithStack(ctx, i.stack); err != nil {
+		if err := i.invoke(ctx, i.fns.pureNew); err != nil {
 			return nil, err
 		}
 		if i.pure = uint32(i.stack[0]); i.pure == 0 {
@@ -359,14 +366,14 @@ func (i *Instance) reserve(ctx context.Context, size uint32) error {
 	}
 	if i.input != 0 {
 		i.stack[0], i.stack[1] = uint64(i.input), uint64(i.inputCap)
-		if err := i.fns.dealloc.CallWithStack(ctx, i.stack); err != nil {
+		if err := i.invoke(ctx, i.fns.dealloc); err != nil {
 			return err
 		}
 		i.input, i.inputCap = 0, 0
 	}
 	capacity := max(size, 4096)
 	i.stack[0] = uint64(capacity)
-	if err := i.fns.alloc.CallWithStack(ctx, i.stack); err != nil {
+	if err := i.invoke(ctx, i.fns.alloc); err != nil {
 		return err
 	}
 	i.input, i.inputCap = uint32(i.stack[0]), capacity
@@ -400,7 +407,7 @@ func (s *Session) StepCommand(ctx context.Context, command []byte) ([]byte, erro
 // Free frees the session.
 func (s *Session) Free(ctx context.Context) error {
 	s.instance.stack[0] = uint64(s.handle)
-	return s.instance.fns.free.CallWithStack(ctx, s.instance.stack)
+	return s.instance.invoke(ctx, s.instance.fns.free)
 }
 
 // call writes input to the instance's input buffer, calls fn with the
@@ -424,7 +431,7 @@ func (s *CallSession) Send(ctx context.Context, answer []byte) ([]byte, error) {
 // Free frees the session.
 func (s *CallSession) Free(ctx context.Context) error {
 	s.instance.stack[0] = uint64(s.handle)
-	return s.instance.fns.callFree.CallWithStack(ctx, s.instance.stack)
+	return s.instance.invoke(ctx, s.instance.fns.callFree)
 }
 
 func (s *CallSession) call(ctx context.Context, fn api.Function, input []byte) ([]byte, error) {
@@ -449,7 +456,7 @@ func (i *Instance) call(ctx context.Context, handle uint32, fn api.Function, inp
 		at++
 	}
 	i.stack[at], i.stack[at+1] = uint64(i.input), uint64(len(input))
-	if err := fn.CallWithStack(ctx, i.stack); err != nil {
+	if err := i.invoke(ctx, fn); err != nil {
 		if message := i.panicked(ctx); message != "" {
 			return nil, &StatusError{Status: StatusPanic, Message: message}
 		}
@@ -464,6 +471,17 @@ func (i *Instance) call(ctx context.Context, handle uint32, fn api.Function, inp
 		return nil, &StatusError{Status: int32(status), Message: string(view[1:])}
 	}
 	return append([]byte(nil), view[1:]...), nil
+}
+
+// invoke calls fn with the arguments on the instance's stack, unless an
+// earlier call trapped.
+func (i *Instance) invoke(ctx context.Context, fn api.Function) error {
+	if i.trapped {
+		return errTrapped
+	}
+	err := fn.CallWithStack(ctx, i.stack)
+	i.trapped = err != nil
+	return err
 }
 
 // panicked returns the message of the panic the last call trapped on, or
