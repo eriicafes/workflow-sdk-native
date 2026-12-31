@@ -335,7 +335,8 @@ pub(crate) struct Replay {
     rates: RefCell<HashMap<String, RateOutcome>>,
     locks: RefCell<HashMap<String, LockState>>,
     /// The slots workflow code holds, in the order it got them: from a lock
-    /// call's resolution until its release.
+    /// call's resolution, even one whose future it dropped, until its
+    /// release.
     held: RefCell<Vec<HeldSlot>>,
     /// The run's durable abort signals.
     pub(crate) aborts: RefCell<crate::cancel::Aborts>,
@@ -357,17 +358,19 @@ pub(crate) type LockOutcome = Result<(u64, Timestamp), (String, Option<u64>)>;
 /// What a lock call has received.
 #[derive(Default)]
 pub(crate) struct LockState {
+    /// The key workflow code called with.
+    pub(crate) key: String,
     pub(crate) outcome: Option<LockOutcome>,
     /// Whether the slot was still held, and whether its lease had run out.
     pub(crate) released: Option<(bool, bool)>,
 }
 
 /// A slot workflow code holds.
-pub(crate) struct HeldSlot {
-    pub(crate) lock_id: String,
-    pub(crate) key: String,
-    pub(crate) fencing_token: u64,
-    pub(crate) lease_expires_at: Timestamp,
+struct HeldSlot {
+    lock_id: String,
+    key: String,
+    fencing_token: u64,
+    lease_expires_at: Timestamp,
 }
 
 /// What a hook has received.
@@ -547,9 +550,9 @@ impl Replay {
         result
     }
 
-    /// Records a slot workflow code holds from now on.
-    pub(crate) fn hold(&self, slot: HeldSlot) {
-        self.held.borrow_mut().push(slot);
+    /// Records the key of a lock call that workflow code made.
+    pub(crate) fn lock_called(&self, lock_id: &str, key: &str) {
+        self.lock(lock_id, |lock| key.clone_into(&mut lock.key));
     }
 
     /// Forgets a slot workflow code gave back.
@@ -755,8 +758,16 @@ impl Replay {
                 lease_expires_at,
             } => {
                 self.now.set(at);
+                let mut key = String::new();
                 self.lock(&lock_id, |lock| {
                     lock.outcome = Some(Ok((fencing_token, lease_expires_at)));
+                    key.clone_from(&lock.key);
+                });
+                self.held.borrow_mut().push(HeldSlot {
+                    lock_id: lock_id.clone(),
+                    key,
+                    fencing_token,
+                    lease_expires_at,
                 });
                 Key::Lock(lock_id)
             }

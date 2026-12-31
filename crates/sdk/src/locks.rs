@@ -10,7 +10,7 @@ use workflow_sdk_rs_core::protocol::worker::{Command, CommandReply};
 
 use crate::Error;
 use crate::api::{halt, system_time};
-use crate::executor::{HeldSlot, Replay, with_replay};
+use crate::executor::{Replay, with_replay};
 
 /// The longest a rate limit call waits.
 const MAX_WAIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -198,7 +198,10 @@ pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSl
             allow_reserved_key: options.allow_reserved_key,
         };
         match replay.try_command(command)? {
-            Ok(CommandReply::LockScheduled { lock_id }) => Some(Ok(lock_id)),
+            Ok(CommandReply::LockScheduled { lock_id }) => {
+                replay.lock_called(&lock_id, &key);
+                Some(Ok(lock_id))
+            }
             Ok(_) => None,
             Err(error) => Some(Err(error)),
         }
@@ -223,24 +226,14 @@ pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSl
     })
     .await;
     match outcome {
-        Ok((fencing_token, lease_expires_at)) => {
-            with_replay(|replay| {
-                replay.hold(HeldSlot {
-                    lock_id: lock_id.clone(),
-                    key: key.clone(),
-                    fencing_token,
-                    lease_expires_at,
-                })
-            });
-            Ok(LockSlot {
-                lock_id,
-                key,
-                concurrency: options.concurrency,
-                fencing_token,
-                lease_expires_at: system_time(lease_expires_at.0),
-                held: true,
-            })
-        }
+        Ok((fencing_token, lease_expires_at)) => Ok(LockSlot {
+            lock_id,
+            key,
+            concurrency: options.concurrency,
+            fencing_token,
+            lease_expires_at: system_time(lease_expires_at.0),
+            held: true,
+        }),
         Err((reason, max_concurrency)) => Err(sdk_error(ErrorRecord::lock_failed(
             &key,
             options.concurrency,

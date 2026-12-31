@@ -67,6 +67,25 @@ async fn callback() -> Result<String, workflow::Error> {
     Ok(format!("{} {}", request.method, request.url))
 }
 
+/// Drops a lock call before its slot arrives, and returns whether the next
+/// lock call after the slot's lease fails with a `LockLostError`.
+#[workflow]
+async fn abandoned_lock() -> Result<bool, workflow::Error> {
+    let options = workflow::LockOptions::new().lease(Duration::from_secs(60));
+    let mut call = Box::pin(workflow::lock("abandoned", options));
+    std::future::poll_fn(|cx| {
+        assert!(call.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(call);
+    workflow::sleep(DAY).await;
+    match workflow::lock("another", workflow::LockOptions::new()).await {
+        Ok(_) => Ok(false),
+        Err(error) => Ok(workflow::LockLostError::is(&error)),
+    }
+}
+
 static ATTEMPTS: AtomicU32 = AtomicU32::new(0);
 
 /// Fails its first two attempts, each retried after an hour.
@@ -301,4 +320,11 @@ async fn retry_delays_pass_on_a_paused_clock() {
     let waited = done.duration_since(started).unwrap();
     assert!(waited >= Duration::from_secs(2 * 3_600), "{waited:?}");
     assert_eq!(ATTEMPTS.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slot_that_arrives_after_its_call_was_dropped_is_held() {
+    let world = TestWorld::new();
+    let run = world.start(abandoned_lock, ()).await.unwrap();
+    assert!(run.return_value().await.unwrap());
 }
