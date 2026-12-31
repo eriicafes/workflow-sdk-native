@@ -1,5 +1,13 @@
 # workflow-sdk-native
 
+## 0.4.2
+
+### Patch Changes
+
+- 7a5c2e2: Runs in progress may replay differently: a lock slot that arrives after its `lock()` call was dropped counts as held, so the run fails with `LockLostError` once its lease runs out.
+- f01c73b: A payload is refused when it holds a sparse array longer than 100,000, as in the Workflow SDK, or expands far beyond its size.
+- f01c73b: The Postgres World recovers at once from lost connections and cancelled calls, and its retention sweep keeps to its own app's runs.
+
 ## 0.4.1
 
 ### Patch Changes

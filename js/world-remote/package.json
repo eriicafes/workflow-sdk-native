@@ -1,6 +1,6 @@
 {
   "name": "@eriicafes/workflow-world-remote",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "A Workflow SDK World that calls a World another process serves over the world-remote RPC.",
   "license": "MIT",
   "repository": {
