@@ -25,6 +25,45 @@ const POSITION: WriterPosition<'static> = WriterPosition {
     chunk_seq: 0,
 };
 
+/// A stream's name is kept as it is, though it holds the text that names the
+/// World's schema.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_named_as_the_schema_ends() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let world = open(&url, "named", Config::default()).await;
+    let run_id = RunId("wrun_1".into());
+    let name = "workflow.log".to_owned();
+    let close = StreamsCloseInput {
+        run_id: run_id.clone(),
+        name: name.clone(),
+    };
+    let info = StreamsGetInfoInput {
+        run_id: run_id.clone(),
+        name: name.clone(),
+    };
+    let chunks = StreamsGetChunksInput {
+        run_id,
+        name,
+        ..Default::default()
+    };
+    let mut ended = Vec::new();
+    for call in [
+        ClientCall::StreamsClose(close),
+        ClientCall::StreamsGetInfo(info),
+        ClientCall::StreamsGetChunks(chunks),
+    ] {
+        match world.client_call(Timestamp(0), call).await.unwrap() {
+            ClientResult::StreamInfo(info) => ended.push(info.done),
+            ClientResult::StreamChunks(page) => ended.push(page.done),
+            _ => {}
+        }
+    }
+    assert_eq!(ended, [true, true]);
+    drop_storage(world).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn streams_read_from_index_zero_and_end_at_their_close() {
     let Some(url) = database_url() else {
