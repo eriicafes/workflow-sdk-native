@@ -17,6 +17,9 @@ const NEGATIVE_INFINITY: i64 = -5;
 const NEGATIVE_ZERO: i64 = -6;
 const SPARSE: i64 = -7;
 
+/// The longest sparse array read, as the Workflow SDK's.
+const MAX_SPARSE_ARRAY_LENGTH: i64 = 100_000;
+
 /// How many bytes text may parse to beyond what its own length allows. A
 /// value that recurs in the text is parsed again wherever it does, so a short
 /// text can hold one far too large for memory.
@@ -356,7 +359,7 @@ impl Hydrator {
         let length = rest
             .first()
             .and_then(|raw| reference_index(raw).ok())
-            .filter(|length| (0..1 << 24).contains(length))
+            .filter(|length| (0..=MAX_SPARSE_ARRAY_LENGTH).contains(length))
             .ok_or_else(|| Error::invalid("sparse array length"))?;
         self.take(length as usize * size_of::<Node>())?;
         let mut items = vec![Node::Undefined; length as usize];
@@ -791,8 +794,21 @@ mod tests {
         let long = format!("\"{}\"", "a".repeat(1 << 20));
         let error = parse(&doubled(8, &long)).unwrap_err();
         assert!(error.to_string().contains("too large"), "{error}");
-        let error = parse("[[-7,16000000]]").unwrap_err();
+        // Many sparse arrays, each at the longest length.
+        let holes = "[-7,100000],".repeat(40);
+        let items: Vec<_> = (1..=40).map(|index| index.to_string()).collect();
+        let error = parse(&format!("[[{}],{holes}0]", items.join(","))).unwrap_err();
         assert!(error.to_string().contains("too large"), "{error}");
+    }
+
+    #[test]
+    fn sparse_arrays_stop_at_the_sdk_length() {
+        let Node::Array(items) = parse(r#"[[-7,100000,2,1],"a"]"#).unwrap() else {
+            panic!("not an array");
+        };
+        assert_eq!(items.len(), 100_000);
+        assert_eq!(items[2], Node::String("a".into()));
+        assert!(parse("[[-7,100001]]").is_err());
     }
 
     /// Escapes pair up as `JSON.parse` pairs them; each lone surrogate reads
