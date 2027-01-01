@@ -1,6 +1,6 @@
 {
   "name": "@eriicafes/workflow-native",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "The Workflow SDK native core's WebAssembly module, its loader, the worker protocol's types, and the native SDKs' Vercel build steps.",
   "license": "MIT",
   "repository": {
