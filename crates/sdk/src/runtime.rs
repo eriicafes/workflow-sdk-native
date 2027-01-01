@@ -242,77 +242,105 @@ impl Watch {
     }
 }
 
-/// A delivery's writes as a Store transaction: the reads and commits its
-/// session asks of the Store, and the events it committed, which the host
-/// observes as it would a World's answer.
-struct DeliveryWrite<'a> {
-    delivery: &'a Arc<Mutex<Machine>>,
-    /// The Store's reads and commits the session asked for, in order.
-    asked: VecDeque<Action>,
-    /// The turns' other actions, which the delivery carries out after.
-    rest: Vec<Action>,
-    /// The commit asked for last.
+/// A delivery's write as a Store transaction, which runs beside the
+/// delivery: it feeds the session what its reads find, and keeps the answer
+/// to its commit for the delivery to feed.
+struct DeliveryWrite {
+    delivery: Arc<Mutex<Machine>>,
+    watch: Arc<Watch>,
+    /// Takes the other actions of the turns the reads' answers made, or the
+    /// session's refusal of one.
+    turns: mpsc::UnboundedSender<Result<Vec<Action>, String>>,
+    /// What the session asks of the Store next.
+    asked: Option<StoreRequest>,
+    /// The commit asked for.
     commit: Option<StoreCommit>,
-    observed: Vec<WorldResult>,
-    /// The session's refusal of an answer.
-    failed: Option<String>,
+    /// The commit's span.
+    span: Option<telemetry::CallSpan>,
+    /// The answer that ended the transaction.
+    ended: Option<StoreAnswer>,
 }
 
-impl StoreTransaction for DeliveryWrite<'_> {
+impl DeliveryWrite {
+    /// Runs the transaction on the World's Store and returns its answer. One
+    /// that ends without an answer fails the delivery.
+    async fn run(mut self, world: Arc<dyn World>) -> Answer {
+        if let Some(store) = world.store() {
+            store.serve(&mut self).await;
+        }
+        if let Some(answer) = self.ended {
+            return Answer::Store { answer };
+        }
+        // The delivery ends with the first failure sent.
+        let _ = self.turns.send(Err(
+            "the Store transaction ended without a commit".to_owned()
+        ));
+        std::future::pending().await
+    }
+}
+
+impl StoreTransaction for DeliveryWrite {
     fn request(&mut self) -> Option<StoreRequest> {
-        if self.failed.is_some() {
-            return None;
+        let request = self.asked.take()?;
+        if let StoreRequest::Commit { commit } = &request {
+            self.span = self.watch.trace.commit(commit);
+            self.commit = Some(commit.clone());
         }
-        match self.asked.pop_front()? {
-            Action::Read { reads } => Some(StoreRequest::Read { reads }),
-            Action::Commit { commit } => {
-                self.commit = Some(commit.clone());
-                Some(StoreRequest::Commit { commit })
-            }
-            _ => None,
-        }
+        Some(request)
     }
 
     fn answer(&mut self, answer: StoreAnswer) {
-        match &answer {
-            StoreAnswer::Committed => {
-                if let Some(commit) = self.commit.take() {
-                    self.observed.extend(committed(commit));
+        let StoreAnswer::Records { records } = &answer else {
+            if let (StoreAnswer::Committed, Some(commit)) = (&answer, self.commit.take()) {
+                for result in committed(commit) {
+                    self.watch.observe(&result);
                 }
             }
-            StoreAnswer::Records { records } => {
-                for record in records {
-                    if let RulesRecord::Events { events } = record
-                        && !events.is_empty()
-                    {
-                        self.observed
-                            .push(WorldResult::EventBatch(EventBatchResult {
-                                results: Vec::new(),
-                                events: events.clone(),
-                                has_more: false,
-                                allocated: None,
-                            }));
-                    }
-                }
+            if let Some(span) = self.span.take() {
+                span.end(&match &answer {
+                    StoreAnswer::Failed { error } => Err((**error).clone()),
+                    _ => Ok(WorldResult::Queued(QueueResult::default())),
+                });
             }
-            _ => {}
+            self.ended = Some(answer);
+            return;
+        };
+        for record in records {
+            if let RulesRecord::Events { events } = record
+                && !events.is_empty()
+            {
+                self.watch
+                    .observe(&WorldResult::EventBatch(EventBatchResult {
+                        results: Vec::new(),
+                        events: events.clone(),
+                        has_more: false,
+                        allocated: None,
+                    }));
+            }
         }
-        let turn = lock(self.delivery).feed(Feed {
+        // The turn is sent under the session's lock, so the delivery takes
+        // the turns in the order the session made them.
+        let mut session = lock(&self.delivery);
+        let turn = session.feed(Feed {
             now: now(),
             answers: vec![Answer::Store { answer }],
         });
-        match turn {
+        let _ = self.turns.send(match turn {
             Ok(turn) => {
+                let mut rest = Vec::new();
                 for action in turn.actions {
-                    if matches!(action, Action::Read { .. } | Action::Commit { .. }) {
-                        self.asked.push_back(action);
-                    } else {
-                        self.rest.push(action);
+                    match action {
+                        Action::Read { reads } => self.asked = Some(StoreRequest::Read { reads }),
+                        Action::Commit { commit } => {
+                            self.asked = Some(StoreRequest::Commit { commit });
+                        }
+                        action => rest.push(action),
                     }
                 }
+                Ok(rest)
             }
-            Err(error) => self.failed = Some(error.to_string()),
-        }
+            Err(error) => Err(error.to_string()),
+        });
     }
 }
 
@@ -360,12 +388,12 @@ impl Runtime {
         message: QueuePayload,
         meta: QueueMeta,
     ) -> DeliveryOutcome {
-        let watch = Watch {
+        let watch = Arc::new(Watch {
             trace: telemetry::DeliveryTrace::start(&message, &meta),
             run_span: Mutex::new(None),
             log: Mutex::default(),
             ends: Mutex::default(),
-        };
+        });
         let outcome = watch
             .trace
             .instrument(self.drive(registry, message, meta, &watch))
@@ -382,7 +410,7 @@ impl Runtime {
         registry: &Registry,
         message: QueuePayload,
         meta: QueueMeta,
-        watch: &Watch,
+        watch: &Arc<Watch>,
     ) -> DeliveryOutcome {
         let run_id = message
             .invoke()
@@ -440,12 +468,14 @@ impl Runtime {
         let (machine, first) = Machine::start(Arc::new(host), start);
         let delivery = Arc::new(Mutex::new(machine));
         let mut actions: VecDeque<Action> = first.actions.into();
-        // The World calls and the replay in flight.
+        // The World calls, the Store transaction and the replay in flight.
         let mut calls: FuturesUnordered<LocalCall<'_, Option<Answer>>> = FuturesUnordered::new();
         // The steps, timers and push send their answers here; dropping the
         // tasks stops the timers and the push.
         let (answer_tx, mut answer_rx) = mpsc::unbounded_channel();
         let mut tasks = JoinSet::new();
+        // The turns the session made of the Store transaction's reads.
+        let (turn_tx, mut turn_rx) = mpsc::unbounded_channel();
         let mut answers = Vec::new();
         // The spans of the steps that returned, open until the turn that
         // answers their `StepDone` sets the attributes the core reports.
@@ -466,6 +496,31 @@ impl Runtime {
                 &open_steps,
                 answer_tx.clone(),
             );
+        };
+        // A Store transaction runs on a task of its own, so the delivery
+        // takes the steps that return while it commits, and the workflow
+        // runs ahead of it. The session has one open at a time.
+        let write = |request, calls: &mut FuturesUnordered<LocalCall<'_, Option<Answer>>>| {
+            let tx = DeliveryWrite {
+                delivery: delivery.clone(),
+                watch: watch.clone(),
+                turns: turn_tx.clone(),
+                asked: Some(request),
+                commit: None,
+                span: None,
+                ended: None,
+            };
+            // Dropping the set, with the delivery, stops the transaction.
+            let mut task = JoinSet::new();
+            let world = self.world.clone();
+            let watch = watch.clone();
+            task.spawn(async move { watch.trace.instrument(tx.run(world)).await });
+            calls.push(Box::pin(async move {
+                match task.join_next().await? {
+                    Ok(answer) => Some(answer),
+                    Err(error) => std::panic::resume_unwind(error.into_panic()),
+                }
+            }));
         };
         loop {
             while let Some(action) = actions.pop_front() {
@@ -489,33 +544,9 @@ impl Runtime {
                             cancel.abort();
                         }
                     }
-                    action @ (Action::Read { .. } | Action::Commit { .. }) => {
-                        let Some(store) = self.world.store() else {
-                            return DeliveryOutcome::Retry {
-                                message: "the core asked a World without a Store to read"
-                                    .to_owned(),
-                                error: None,
-                            };
-                        };
-                        let mut tx = DeliveryWrite {
-                            delivery: &delivery,
-                            asked: VecDeque::from([action]),
-                            rest: Vec::new(),
-                            commit: None,
-                            observed: Vec::new(),
-                            failed: None,
-                        };
-                        store.serve(&mut tx).await;
-                        if let Some(error) = tx.failed {
-                            return DeliveryOutcome::Retry {
-                                message: error,
-                                error: None,
-                            };
-                        }
-                        for result in &tx.observed {
-                            watch.observe(result);
-                        }
-                        actions.extend(tx.rest);
+                    Action::Read { reads } => write(StoreRequest::Read { reads }, &mut calls),
+                    Action::Commit { commit } => {
+                        write(StoreRequest::Commit { commit }, &mut calls);
                     }
                     Action::Replay { jobs } => {
                         if let Some(Job::StartWorkflow { run, .. }) = jobs.first() {
@@ -643,6 +674,13 @@ impl Runtime {
                         None => return thread_ended(),
                     },
                     Some(answer) = answer_rx.recv() => answers.push(answer),
+                    Some(turn) = turn_rx.recv() => match turn {
+                        Ok(turn) => {
+                            actions.extend(turn);
+                            continue;
+                        }
+                        Err(message) => return retry(message),
+                    },
                 }
             }
             // Everything else already answered goes in the same feed.
@@ -659,18 +697,22 @@ impl Runtime {
                 Answer::StepDone { step_id, .. } => Some(step_id.clone()),
                 _ => None,
             }));
-            let fed = lock(&delivery).feed(Feed {
+            let mut session = lock(&delivery);
+            let fed = session.feed(Feed {
                 now: now(),
                 answers: std::mem::take(&mut answers),
             });
+            // The turns of the transaction's reads came before this one.
+            while let Ok(turn) = turn_rx.try_recv() {
+                match turn {
+                    Ok(turn) => actions.extend(turn),
+                    Err(message) => return retry(message),
+                }
+            }
+            drop(session);
             match fed {
                 Ok(turn) => actions.extend(turn.actions),
-                Err(error) => {
-                    return DeliveryOutcome::Retry {
-                        message: error.to_string(),
-                        error: None,
-                    };
-                }
+                Err(error) => return retry(error.to_string()),
             }
         }
     }
@@ -786,8 +828,13 @@ fn contract_error(error: WorldError) -> WorldError {
 /// The outcome of a delivery whose workflow's thread ended without a
 /// replay's result.
 fn thread_ended() -> DeliveryOutcome {
+    retry("the workflow's thread ended".to_owned())
+}
+
+/// The outcome of a delivery that failed with `message`.
+fn retry(message: String) -> DeliveryOutcome {
     DeliveryOutcome::Retry {
-        message: "the workflow's thread ended".to_owned(),
+        message,
         error: None,
     }
 }

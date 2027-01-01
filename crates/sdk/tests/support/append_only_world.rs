@@ -17,7 +17,7 @@
 //! the Local World's.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -85,7 +85,35 @@ struct Inner {
     held_step: Mutex<Option<String>>,
     /// Whether one waited.
     held: watch::Sender<bool>,
+    /// What the commits of step outcomes wait for.
+    gate: Mutex<Option<Arc<Gate>>>,
     queue: Arc<Queue>,
+}
+
+/// Holds the commits of step outcomes, outside the World's lock.
+#[derive(Default)]
+pub struct Gate {
+    open: watch::Sender<bool>,
+    /// The next held commit fails without committing.
+    fails: AtomicBool,
+    /// The commits that came.
+    pub commits: AtomicU32,
+    /// The most events one of them appended.
+    pub largest: AtomicUsize,
+}
+
+#[allow(dead_code)]
+impl Gate {
+    /// Lets the commits through.
+    pub fn open(&self) {
+        self.open.send_replace(true);
+    }
+
+    /// Lets the commits through but for the first, which fails.
+    pub fn fail(&self) {
+        self.fails.store(true, Ordering::SeqCst);
+        self.open();
+    }
 }
 
 /// A stream's chunks, by name.
@@ -107,6 +135,7 @@ impl AppendOnlyWorld {
                 changes: watch::channel(0).0,
                 held_step: Mutex::new(None),
                 held: watch::channel(false).0,
+                gate: Mutex::new(None),
                 queue: Arc::new(Queue::default()),
             }),
         };
@@ -120,6 +149,14 @@ impl AppendOnlyWorld {
     #[allow(dead_code)]
     pub fn hold_step(&self, step: &str) {
         *lock(&self.inner.held_step) = Some(step.to_owned());
+    }
+
+    /// Has each commit of a step's outcome wait until the gate opens.
+    #[allow(dead_code)]
+    pub fn gate_outcomes(&self) -> Arc<Gate> {
+        let gate = Arc::new(Gate::default());
+        *lock(&self.inner.gate) = Some(gate.clone());
+        gate
     }
 
     /// Waits until a commit [`Self::hold_step`] holds came.
@@ -247,6 +284,7 @@ impl World for AppendOnlyWorld {
             max_concurrency: true,
             in_band_fence: true,
             consumed_through: true,
+            batch_outcome_barrier: true,
             rate_limits: true,
             locks: true,
             hook_resume_dedup: true,
@@ -258,6 +296,7 @@ impl World for AppendOnlyWorld {
     fn features(&self) -> Features {
         Features {
             delete_data: true,
+            create_batch: true,
             ..Features::default()
         }
     }
@@ -318,6 +357,9 @@ impl Store for AppendOnlyWorld {
     /// Answers the transaction's reads and commits its write under the
     /// World's lock, then signals the waiters.
     fn serve<'a>(&'a self, tx: &'a mut (dyn StoreTransaction + Send)) -> BoxFuture<'a, ()> {
+        if let Some(gate) = lock(&self.inner.gate).clone() {
+            return Box::pin(self.serve_gated(gate, tx));
+        }
         let changes = self.inner.changes.subscribe();
         let mut held = false;
         let committed = {
@@ -359,6 +401,44 @@ impl Store for AppendOnlyWorld {
 }
 
 impl AppendOnlyWorld {
+    /// Answers a transaction whose commit waits for `gate` when it appends a
+    /// step's outcome. One delivery writes at a time, so the records it read
+    /// stay as they are.
+    async fn serve_gated(&self, gate: Arc<Gate>, tx: &mut (dyn StoreTransaction + Send)) {
+        while let Some(request) = tx.request() {
+            let commit = match request {
+                StoreRequest::Read { reads } => {
+                    let records = self.records();
+                    let found = reads.iter().map(|read| records.read(read)).collect();
+                    drop(records);
+                    tx.answer(StoreAnswer::Records { records: found });
+                    continue;
+                }
+                StoreRequest::Commit { commit } => commit,
+            };
+            if commit
+                .events
+                .iter()
+                .any(|event| matches!(event.kind, EventKind::StepCompleted(_)))
+            {
+                gate.commits.fetch_add(1, Ordering::SeqCst);
+                gate.largest
+                    .fetch_max(commit.events.len(), Ordering::SeqCst);
+                let mut open = gate.open.subscribe();
+                let _ = open.wait_for(|open| *open).await;
+                if gate.fails.swap(false, Ordering::SeqCst) {
+                    return tx.answer(StoreAnswer::Failed {
+                        error: Box::new(errors::world_error(500, "", "connection lost".to_owned())),
+                    });
+                }
+            }
+            let answer = self.records().commit(commit);
+            tx.answer(answer);
+            self.signal();
+            return;
+        }
+    }
+
     /// Ends the streams of the runs whose data was deleted.
     fn close_purged_streams(&self) {
         let purged: Vec<String> = self
@@ -1031,12 +1111,23 @@ impl Records {
 
     fn write(&mut self, write: RulesWrite) {
         match write {
-            RulesWrite::PutRun { record } => {
+            // A write leaves out the payloads the record already holds.
+            RulesWrite::PutRun { mut record } => {
+                if let Some(stored) = self.runs.remove(&record.run.run_id.0) {
+                    record.run.input = record.run.input.or(stored.run.input);
+                    record.run.output = record.run.output.or(stored.run.output);
+                    record.run.error = record.run.error.or(stored.run.error);
+                }
                 self.runs.insert(record.run.run_id.0.clone(), *record);
             }
-            RulesWrite::PutStep { step } => {
-                self.steps
-                    .insert((step.run_id.0.clone(), step.step_id.0.clone()), *step);
+            RulesWrite::PutStep { mut step } => {
+                let key = (step.run_id.0.clone(), step.step_id.0.clone());
+                if let Some(stored) = self.steps.remove(&key) {
+                    step.input = step.input.or(stored.input);
+                    step.output = step.output.or(stored.output);
+                    step.error = step.error.or(stored.error);
+                }
+                self.steps.insert(key, *step);
             }
             RulesWrite::PutWait {
                 correlation_id,
