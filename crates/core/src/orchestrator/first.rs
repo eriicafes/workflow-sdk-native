@@ -37,7 +37,7 @@ use crate::protocol::world::{
 use crate::seed::run_created_at;
 
 /// The slot of a run's `run_created`.
-const FIRST_EVENT_SLOT: u64 = 1;
+pub(crate) const FIRST_EVENT_SLOT: u64 = 1;
 
 /// The oldest the first message of a run may be for its first delivery to
 /// start the run without reading it, as the Workflow SDK's

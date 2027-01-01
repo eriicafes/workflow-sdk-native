@@ -28,6 +28,7 @@
 use crate::hash::HashSet;
 use crate::ordered::Map;
 
+use crate::orchestrator::first::FIRST_EVENT_SLOT;
 use crate::orchestrator::warnings::read_timed_out;
 use crate::protocol::client::{PaginationOptions, ResolveData};
 use crate::protocol::event::Event;
@@ -447,7 +448,10 @@ impl LogWatch {
         while let Some(event) = feed.pending.remove(&feed.next_slot) {
             feed.next_slot += 1;
             passed += 1;
-            if !self.known.contains(&event.event_id) {
+            // The run's creation comes before any delivery of it, and its
+            // first delivery fills it in without reading it.
+            let creation = event.event_id.slot() == Some(FIRST_EVENT_SLOT);
+            if !creation && !self.known.contains(&event.event_id) {
                 self.unseen.push(event);
             }
         }

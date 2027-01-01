@@ -27,7 +27,7 @@ mod consumed;
 mod engine;
 mod events;
 mod fanout;
-mod first;
+pub(crate) mod first;
 mod hooks;
 mod inline;
 mod latency;

@@ -14,9 +14,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use workflow_sdk_rs_core::envelope;
+use workflow_sdk_rs_core::protocol::ids::EventId;
 use workflow_sdk_rs_core::protocol::payload::EncodedValue;
 use workflow_sdk_rs_core::protocol::worker::{
-    Action, Command, CommandReply, DeliveryStart, Feed, Host, StepCommand, Turn,
+    Action, Answer, Command, CommandReply, DeliveryStart, Feed, Host, PushedEvent, StepCommand,
+    Turn,
 };
 use workflow_sdk_rs_core::session::Session;
 
@@ -193,6 +195,50 @@ fn resilient_start_answered_without_the_run() {
         Some(&serde_json::Value::from("runs.get")),
         "{turn}"
     );
+}
+
+/// A first delivery fills in the run's `run_created` without reading it, and
+/// doesn't read the log again when the World pushes it.
+#[test]
+fn a_first_delivery_knows_the_runs_creation() {
+    let mut vector: serde_json::Value =
+        serde_json::from_str(&vector_text("orchestrator-inline-latency")).unwrap();
+    let methods = vector["host"]["methods"].as_array_mut().unwrap();
+    methods.push("events.subscribe".into());
+    let Vector {
+        host,
+        start,
+        script,
+        ..
+    } = serde_json::from_value(vector).unwrap();
+    let (mut session, _) = Session::start(Arc::new(host), start);
+    let mut script = script.into_iter().skip(1);
+    // The run started, and its first step runs beside the write creating it.
+    let mut now = None;
+    for entry in script.by_ref().take(3) {
+        match entry {
+            Entry::Feed { feed, .. } => {
+                now = Some(feed.now);
+                session.feed(feed).unwrap();
+            }
+            Entry::Command { command, .. } => {
+                session.command(command).unwrap();
+            }
+            _ => unreachable!("the script feeds and commands"),
+        }
+    }
+    let now = now.unwrap();
+    let events = vec![PushedEvent {
+        event_id: EventId::for_slot(1),
+        event_type: "run_created".into(),
+        correlation_id: String::new(),
+    }];
+    let answers = vec![Answer::Events { events }];
+    session.feed(Feed { now, answers }).unwrap();
+    let Some(Entry::Feed { feed, turn }) = script.next() else {
+        unreachable!("the step returns");
+    };
+    assert_eq!(opened(&session.feed(feed).unwrap()), opened(&turn));
 }
 
 fn play_dir(dir: &str) {
