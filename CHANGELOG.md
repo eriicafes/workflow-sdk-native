@@ -1,5 +1,14 @@
 # workflow-sdk-native
 
+## 0.5.0
+
+### Minor Changes
+
+- 21d1bb7: A host can keep a run's frozen state itself with `DeliveryStart.stateRecords`, so passing frozen values between steps no longer costs time in their size.
+- 82099f6: The Postgres World's `runs.list` answers 20 runs by default rather than 200, and `hooks.list` and `events.listByCorrelationId` 100 rather than 20.
+- 78de05a: The Postgres World lists runs, steps and hooks in ID order and its cursors are the last ID, as world-postgres's are, so cursors from earlier versions don't continue a list.
+- 72f8b94: A stream reader of the Rust SDK goes on after a failed read, as often as the Workflow SDK's `WORKFLOW_FRAMED_STREAM_MAX_*` variables allow.
+
 ## 0.4.2
 
 ### Patch Changes
