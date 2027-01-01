@@ -1,5 +1,11 @@
 # workflow-sdk-native
 
+## 0.5.1
+
+### Patch Changes
+
+- 2f615cc: A run's first delivery no longer reads the run's log again when the World pushes its `run_created`.
+
 ## 0.5.0
 
 ### Minor Changes
