@@ -104,9 +104,8 @@ loop:
   match session.next():
     Read{reads}      -> store.answer(Records{[read(read) for read in reads]})
     Commit{commit}   -> append commit.events, apply commit.writes,
-                        check commit.conditions, commit:
-                        Committed, or Conflict when a record read or a
-                        condition changed
+                        commit: Committed, or Conflict when a record read
+                        changed
     Done{result, lockHandoffs} -> answer the call
 ```
 
@@ -117,12 +116,6 @@ loop:
   the session decides the write again from fresh reads, at most 64 times;
   `Failed` ends the write with the Store's error.
 - **`StoreConfig`.** `tag` and `limits` are what the rules decide by.
-  `conditions` says that the Store checks a commit's `conditions`
-  (`StoreCondition::Run`: a run's event count and in-band count are as
-  given): a delivery's session then decides its next write from the
-  records its last commit left (see "Payloads") and conditions the commit
-  on them, rather than reading them again. A Store that holds what it read
-  until it commits, such as a database's row or advisory locks, sets none.
 - **A delivery's writes.** A delivery on a Store World
   (`Host.store`) decides its `events.create`,
   `events.createBatch` and `locks.tick` itself, one at a time, before its
@@ -178,10 +171,9 @@ run, step and hook records without their payloads.
 A delivery's session answers the core without echoing payloads the core
 already holds: the results of its writes carry the run, step and hook as
 the records left them, and the only payload it reads after a decision is a
-started run's input, when the Store read the run without it. Between a
-delivery's writes the session keeps the run and step records its last
-commit left, with their payloads stripped, and decides the next write from
-them.
+started run's input, when the Store read the run without it. Each write
+reads its records again: a World's `runs.setAttributes` may change a run
+between two of them without appending an event.
 
 A client's answer carries every payload, as the Workflow SDK's Worlds
 answer: after the decision, in the same transaction, the session reads
@@ -197,8 +189,8 @@ and only while every record the machine read is unchanged:
 - a Store with transactions (SQLite, Postgres) reads and commits in one
   transaction, holding the database's write lock or the records' locks;
 - a Store with conditional writes conditions each write on the records it
-  read and on the commit's `conditions`, and when one fails answers
-  `Conflict`, and the session decides the write again.
+  read, and when one fails answers `Conflict`, and the session decides the
+  write again.
 
 It appends the events first, then applies the writes in order. Each event
 carries its event ID, `EventId::for_slot` of the next slot of its run's
@@ -587,7 +579,7 @@ The Rust SDK's Local World (`crates/sdk/src/worlds/local`) is a Store
 for `events.create`, `events.createBatch` and each run of
 `runs.deleteDataMany` (`runs.deleteData`): each transaction is one SQLite
 `IMMEDIATE` transaction that answers the session's reads from the
-database and commits what it asks to, so it checks no conditions. Like world-local, it runs no lock ticks
+database and commits what it asks to. Like world-local, it runs no lock ticks
 and sets none of the optional limits, so each run's end releases
 everything in its own transaction, and it has no time-based retention. It
 stores no `dataPurged`: it stamps a run's `expiredAt` only in the write
@@ -602,8 +594,7 @@ go-workflow's Postgres World keys them (a run's covers its log, steps,
 waits, resumes, start hook admission and lock calls; a hook, a token, a
 lock key and a rate limit key each have their own), then one that reads
 them all as `jsonb`, its records without their payloads. The commit is
-one more round trip, which takes the locks of what it writes. Since a
-transaction holds the locks of what it read, it checks no conditions. A
+one more round trip, which takes the locks of what it writes. A
 deadlock, serialization failure or unique violation answers a conflict. Disposals and resumes are its `hook_disposed` and
 `hook_received` events; a start hook rejection is a
 `workflow_start_hook_admissions` row. Like world-postgres, it runs no lock ticks. `maxLockWaiters`,
@@ -624,7 +615,7 @@ has no rules of its own: its server decides.
 ## Conformance
 
 The World vectors (`vectors/world/`, `vectors/world-local/`) play through
-call sessions on an in-memory Store that checks conditions
+call sessions on an in-memory Store
 (`crates/core/tests/world_rules_vectors.rs`), so the rules pass every World
 vector before a World stores anything. The Store vectors
 (`vectors/store/`) play what the session adds around the rules on the same

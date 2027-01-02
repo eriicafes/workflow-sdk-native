@@ -5225,7 +5225,7 @@ type StoreAnswer struct {
 	// The commit committed.
 	Committed *StoreAnswerCommitted `cbor:"-"`
 	// The commit did not commit: a record the transaction read changed
-	// since, or a condition failed. The session decides the write again.
+	// since. The session decides the write again.
 	Conflict *StoreAnswerConflict `cbor:"-"`
 	// The Store failed; the transaction is rolled back.
 	Failed *StoreAnswerFailed `cbor:"-"`
@@ -5248,12 +5248,8 @@ type StoreAnswerFailed struct {
 }
 
 // StoreCommit is one write's commit: the events to append, then the record writes in
-// order, while every record the transaction read and every condition is
-// unchanged.
+// order, while every record the transaction read is unchanged.
 type StoreCommit struct {
-	// What must still hold of records the transaction did not read, which
-	// the session decided from as it last wrote them.
-	Conditions []StoreCondition `cbor:"conditions,omitempty"`
 	// The events to append, in order, each with its event ID.
 	Events []Event `cbor:"events,omitempty"`
 	// When the write ends a run: when `runs.expire` first has something to
@@ -5269,30 +5265,10 @@ type StoreCommit struct {
 	Writes []RulesWrite `cbor:"writes,omitempty"`
 }
 
-// StoreCondition is a condition a commit holds on a record it did not read.
-type StoreCondition struct {
-	// The run's log is as the session last wrote it: its event count and
-	// in-band count are these. Every change to a run, its steps, waits,
-	// hooks and resumes appends to its log, so they all still hold.
-	Run *StoreConditionRun `cbor:"-"`
-}
-
-type StoreConditionRun struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-	// Its event count.
-	EventCount uint64 `cbor:"eventCount"`
-	// Its in-band count.
-	SeqInBand uint64 `cbor:"seqInBand"`
-}
-
 // StoreConfig is how a Store World is configured.
 type StoreConfig struct {
 	// The World's limits on what the rules decide.
 	Limits RulesLimits `cbor:"limits"`
-	// The Store checks a commit's StoreConditions, so a delivery may
-	// decide a write from records it holds instead of reading them again.
-	Conditions bool `cbor:"conditions,omitempty"`
 	// The World's tag, which partitions its lock keys and the runs it
 	// serves. `None` for an untagged World.
 	Tag *string `cbor:"tag,omitempty"`
@@ -31498,9 +31474,6 @@ func (v *StoreCommit) fieldCount() int {
 	if len(v.Writes) != 0 {
 		n++
 	}
-	if len(v.Conditions) != 0 {
-		n++
-	}
 	if v.Expire != nil {
 		n++
 	}
@@ -31523,13 +31496,6 @@ func (v *StoreCommit) encodeFields(e *encoder) {
 		e.arrayHeader(len(v.Writes))
 		for i0 := range v.Writes {
 			v.Writes[i0].encodeCBOR(e)
-		}
-	}
-	if len(v.Conditions) != 0 {
-		e.text("conditions")
-		e.arrayHeader(len(v.Conditions))
-		for i0 := range v.Conditions {
-			v.Conditions[i0].encodeCBOR(e)
 		}
 	}
 	if v.Expire != nil {
@@ -31577,17 +31543,6 @@ func (v *StoreCommit) decodeCBOR(d *decoder) {
 			} else {
 				v.Writes = nil
 			}
-		case "conditions":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]StoreCondition, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, StoreCondition{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Conditions = list0
-			} else {
-				v.Conditions = nil
-			}
 		case "expire":
 			if d.null() {
 				v.Expire = nil
@@ -31614,75 +31569,6 @@ func (v *StoreCommit) decodeCBOR(d *decoder) {
 	}
 }
 
-func (u *StoreCondition) encodeCBOR(e *encoder) {
-	switch {
-	case u.Run != nil:
-		e.mapHeader(1 + u.Run.fieldCount())
-		e.text("type")
-		e.text("run")
-		u.Run.encodeFields(e)
-	default:
-		e.fail(errNoVariant("StoreCondition"))
-	}
-}
-
-func (u *StoreCondition) decodeCBOR(d *decoder) {
-	*u = StoreCondition{}
-	switch tag := d.tag("type"); tag {
-	case "run":
-		u.Run = new(StoreConditionRun)
-		u.Run.decodeCBOR(d)
-	default:
-		if d.err == nil {
-			d.fail(errUnknownVariant("StoreCondition", tag))
-		}
-	}
-}
-
-func (v *StoreConditionRun) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreConditionRun) fieldCount() int {
-	n := 3
-	return n
-}
-
-func (v *StoreConditionRun) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("eventCount")
-	e.uint(uint64(v.EventCount))
-	e.text("seqInBand")
-	e.uint(uint64(v.SeqInBand))
-}
-
-func (v *StoreConditionRun) decodeCBOR(d *decoder) {
-	*v = StoreConditionRun{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "eventCount":
-			v.EventCount = uint64(d.uint64())
-		case "seqInBand":
-			v.SeqInBand = uint64(d.uint64())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreConditionRun", key)
-			return
-		}
-	}
-}
-
 func (v *StoreConfig) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -31691,9 +31577,6 @@ func (v *StoreConfig) encodeCBOR(e *encoder) {
 func (v *StoreConfig) fieldCount() int {
 	n := 1
 	if v.Tag != nil {
-		n++
-	}
-	if v.Conditions {
 		n++
 	}
 	return n
@@ -31706,10 +31589,6 @@ func (v *StoreConfig) encodeFields(e *encoder) {
 	}
 	e.text("limits")
 	v.Limits.encodeCBOR(e)
-	if v.Conditions {
-		e.text("conditions")
-		e.bool(bool(v.Conditions))
-	}
 }
 
 func (v *StoreConfig) decodeCBOR(d *decoder) {
@@ -31731,8 +31610,6 @@ func (v *StoreConfig) decodeCBOR(d *decoder) {
 			}
 		case "limits":
 			v.Limits.decodeCBOR(d)
-		case "conditions":
-			v.Conditions = d.boolean()
 		default:
 			d.skip()
 		}
@@ -37209,22 +37086,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case StoreCondition:
-		v.encodeCBOR(e)
-	case *StoreCondition:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreConditionRun:
-		v.encodeCBOR(e)
-	case *StoreConditionRun:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case StoreConfig:
 		v.encodeCBOR(e)
 	case *StoreConfig:
@@ -38356,10 +38217,6 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *StoreAnswerRecords:
 		v.decodeCBOR(d)
 	case *StoreCommit:
-		v.decodeCBOR(d)
-	case *StoreCondition:
-		v.decodeCBOR(d)
-	case *StoreConditionRun:
 		v.decodeCBOR(d)
 	case *StoreConfig:
 		v.decodeCBOR(d)
@@ -43228,30 +43085,6 @@ func (v StoreCommit) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *StoreCommit) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreCondition) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreCondition) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreConditionRun) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreConditionRun) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

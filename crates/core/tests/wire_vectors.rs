@@ -176,7 +176,6 @@ impl Wire {
             store: StoreConfig {
                 tag: None,
                 limits: store.limits.clone(),
-                conditions: true,
             },
         };
         self.keep(&start);

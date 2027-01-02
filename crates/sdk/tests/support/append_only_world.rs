@@ -30,8 +30,8 @@ use workflow::worlds::{
     Hooks, HooksGetByTokenInput, HooksGetInput, HooksListInput, PaginatedResponse,
     PaginationOptions, Payload, QueueHandlerResult, QueueInput, QueueMeta, QueuePayload,
     QueueResult, ResolveData, Run, Runs, RunsDeleteDataManyInput, RunsGetInput, RunsListInput,
-    Runtime, SortOrder, Step, Steps, StepsGetInput, StepsListInput, Storage, Store,
-    StoreTransaction, StreamChunksResponse, StreamInfoResponse, Streamer, Streams,
+    RunsSetAttributesInput, Runtime, SortOrder, Step, Steps, StepsGetInput, StepsListInput,
+    Storage, Store, StoreTransaction, StreamChunksResponse, StreamInfoResponse, Streamer, Streams,
     StreamsCloseInput, StreamsGetChunksInput, StreamsGetInfoInput, StreamsListInput,
     StreamsWriteMultiInput, World, WorldCapabilities, WorldError, WorldErrorCode, WorldResult,
     world_error,
@@ -45,9 +45,7 @@ use workflow_sdk_rs_core::protocol::rules::{
     RulesCall, RulesLimits, RulesRead, RulesRecord, RulesWrite, RunRecord, RunsDeleteDataParams,
     StartHookRejection, TokenOwner,
 };
-use workflow_sdk_rs_core::protocol::store::{
-    StoreAnswer, StoreCommit, StoreCondition, StoreConfig, StoreRequest,
-};
+use workflow_sdk_rs_core::protocol::store::{StoreAnswer, StoreCommit, StoreConfig, StoreRequest};
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::{Active, EventLogSnapshot};
 use workflow_sdk_rs_core::pure::route;
@@ -295,6 +293,7 @@ impl World for AppendOnlyWorld {
 
     fn features(&self) -> Features {
         Features {
+            set_attributes: true,
             delete_data: true,
             create_batch: true,
             ..Features::default()
@@ -350,7 +349,6 @@ impl Store for AppendOnlyWorld {
         StoreConfig {
             tag: None,
             limits: limits(),
-            conditions: true,
         }
     }
 
@@ -503,6 +501,28 @@ impl Runs for AppendOnlyWorld {
             (run.created_at, run.run_id.0.clone())
         });
         Box::pin(std::future::ready(Ok(page)))
+    }
+
+    /// Applies the changes to the run alone, appending no event.
+    fn set_attributes(
+        &self,
+        input: RunsSetAttributesInput,
+    ) -> BoxFuture<'_, Result<BTreeMap<String, String>, WorldError>> {
+        let mut records = self.records();
+        let attributes = match records.runs.get_mut(&input.run_id.0) {
+            Some(record) => {
+                let attributes = &mut record.run.attributes;
+                for change in input.changes {
+                    match change.value {
+                        Some(value) => attributes.insert(change.key, value),
+                        None => attributes.remove(&change.key),
+                    };
+                }
+                Ok(attributes.clone())
+            }
+            None => Err(errors::run_not_found(&input.run_id.0)),
+        };
+        Box::pin(std::future::ready(attributes))
     }
 
     fn delete_data_many(
@@ -921,21 +941,8 @@ impl Records {
             .is_some_and(|record| !record.run.status.is_terminal())
     }
 
-    /// Commits a session's write: refuses it when a condition fails.
+    /// Commits a session's write.
     fn commit(&mut self, commit: StoreCommit) -> StoreAnswer {
-        for condition in &commit.conditions {
-            let StoreCondition::Run {
-                run_id,
-                event_count,
-                seq_in_band,
-            } = condition;
-            match self.runs.get(&run_id.0) {
-                Some(record)
-                    if record.event_count == *event_count && record.seq_in_band == *seq_in_band => {
-                }
-                _ => return StoreAnswer::Conflict,
-            }
-        }
         for event in commit.events {
             self.append(event);
         }

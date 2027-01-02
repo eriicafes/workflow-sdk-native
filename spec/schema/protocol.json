@@ -13615,7 +13615,7 @@
           "required": [
             "type"
           ],
-          "description": "The commit did not commit: a record the transaction read changed\nsince, or a condition failed. The session decides the write again."
+          "description": "The commit did not commit: a record the transaction read changed\nsince. The session decides the write again."
         },
         {
           "type": "object",
@@ -13655,13 +13655,6 @@
           },
           "description": "The record writes, applied in order after the events."
         },
-        "conditions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/StoreCondition"
-          },
-          "description": "What must still hold of records the transaction did not read, which\nthe session decided from as it last wrote them."
-        },
         "expire": {
           "anyOf": [
             {
@@ -13685,44 +13678,7 @@
           "description": "When the write ends a run whose release it left to `runs.reclaim`:\nthe run. The session reclaims it once the commit committed; a Store\nthat recovers a release a stopped process left, such as by queueing\na delivery that reclaims the run, records it with the commit."
         }
       },
-      "description": "One write's commit: the events to append, then the record writes in\norder, while every record the transaction read and every condition is\nunchanged."
-    },
-    "StoreCondition": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "run"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            },
-            "eventCount": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0,
-              "description": "Its event count."
-            },
-            "seqInBand": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0,
-              "description": "Its in-band count."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "eventCount",
-            "seqInBand"
-          ],
-          "description": "The run's log is as the session last wrote it: its event count and\nin-band count are these. Every change to a run, its steps, waits,\nhooks and resumes appends to its log, so they all still hold."
-        }
-      ],
-      "description": "A condition a commit holds on a record it did not read."
+      "description": "One write's commit: the events to append, then the record writes in\norder, while every record the transaction read is unchanged."
     },
     "StoreConfig": {
       "type": "object",
@@ -13737,10 +13693,6 @@
         "limits": {
           "$ref": "#/$defs/RulesLimits",
           "description": "The World's limits on what the rules decide."
-        },
-        "conditions": {
-          "type": "boolean",
-          "description": "The Store checks a commit's [`StoreCondition`]s, so a delivery may\ndecide a write from records it holds instead of reading them again."
         }
       },
       "required": [

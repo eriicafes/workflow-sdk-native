@@ -143,14 +143,11 @@ impl Db {
         self.call(now, call).await.0
     }
 
-    /// How the World serves as a Store: untagged, with its limits, and
-    /// without conditions, since a transaction holds the advisory lock of
-    /// every record it read until it commits.
+    /// How the World serves as a Store: untagged, with its limits.
     pub(super) fn store_config(&self) -> StoreConfig {
         StoreConfig {
             tag: None,
             limits: self.limits.clone(),
-            conditions: false,
         }
     }
 

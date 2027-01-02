@@ -313,8 +313,7 @@ impl Storage {
     }
 
     /// How the World serves as a Store: untagged or of its tag, with its
-    /// limits, and without conditions, since every write reads in an
-    /// immediate transaction that no other write runs beside.
+    /// limits.
     pub fn store_config(&self) -> StoreConfig {
         StoreConfig {
             tag: self.config.tag.clone(),
@@ -327,7 +326,6 @@ impl Storage {
                 data_retention_ms: None,
                 metadata_retention_ms: None,
             },
-            conditions: false,
         }
     }
 

@@ -112,15 +112,9 @@ struct Batch {
 impl Rules {
     /// Starts deciding a call.
     pub fn start(start: RulesStart) -> Self {
-        Rules::seeded(start, Map::default())
-    }
-
-    /// Starts deciding a call from records already known, which the
-    /// machine reads as though the World had answered them.
-    pub(crate) fn seeded(start: RulesStart, records: Map<RulesRead, RulesRecord>) -> Self {
         let mut rules = Rules {
             start,
-            cache: records,
+            cache: Map::default(),
             asked: false,
             batch: Batch::default(),
             next: RulesNext::Read { reads: Vec::new() },

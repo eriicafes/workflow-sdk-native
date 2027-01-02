@@ -22,8 +22,7 @@ use super::BoxFuture;
 /// A World that answers keyed reads and commits atomically, whose writes
 /// the core decides.
 pub trait Store: Send + Sync {
-    /// How the Store is configured: its tag, its limits, and whether it
-    /// checks a commit's conditions.
+    /// How the Store is configured: its tag and its limits.
     fn store_config(&self) -> StoreConfig;
 
     /// Runs one write's transaction: answers each request `tx` makes, its

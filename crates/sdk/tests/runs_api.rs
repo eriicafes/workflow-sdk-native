@@ -1,20 +1,24 @@
 //! Run handles and client calls: cancelling runs, waking their sleeps,
-//! deleting their data, reading their metadata and hooks, from outside a
-//! run and in workflow code.
+//! deleting their data, setting their attributes, reading their metadata and
+//! hooks, from outside a run and in workflow code.
 
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
 
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
+
+use tokio::sync::Notify;
 
 mod support;
 
 use support::AppendOnlyWorld;
 use workflow::worlds::{
     CancelOutcome, DeleteDataOutcome, EventsListInput, HooksGetByTokenInput, Run as RunEntity,
-    RunsGetInput, Storage,
+    RunsGetInput, RunsSetAttributesInput, Storage,
 };
 use workflow::{Registry, Run, StartOptions, StopSleepOptions, step, workflow};
+use workflow_sdk_rs_core::protocol::entities::AttributeChange;
 use workflow_sdk_rs_core::protocol::event::{EventKind, EventType, JsonValue};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 
@@ -26,6 +30,22 @@ async fn add(a: u32, b: u32) -> u32 {
 #[workflow]
 async fn sum(a: u32, b: u32) -> u32 {
     add(a, b).await
+}
+
+static HELD_STARTED: Notify = Notify::const_new();
+static HELD_RELEASED: Notify = Notify::const_new();
+
+/// Runs until the test releases it.
+#[step]
+async fn held() {
+    HELD_STARTED.notify_one();
+    HELD_RELEASED.notified().await;
+}
+
+#[workflow]
+async fn holds() -> u32 {
+    held().await;
+    add(1, 2).await
 }
 
 /// Sleeps for a day, then adds.
@@ -288,6 +308,32 @@ async fn cancel_runs_reports_each_run() {
     .await
     .unwrap_err();
     assert!(error.message().contains("unique"), "{error:?}");
+}
+
+/// Attributes set while a delivery runs, which append no event, outlive the
+/// delivery's later writes.
+#[tokio::test]
+async fn attributes_set_during_a_delivery_outlive_its_writes() {
+    let world = worker();
+    let run = workflow::start_on(&world, holds, ()).await.unwrap();
+    HELD_STARTED.notified().await;
+    let set = world
+        .runs()
+        .set_attributes(RunsSetAttributesInput {
+            run_id: RunId::from(run.run_id()),
+            changes: vec![AttributeChange {
+                key: "plan".into(),
+                value: Some("pro".into()),
+            }],
+            ..RunsSetAttributesInput::default()
+        })
+        .await
+        .unwrap();
+    let expected = BTreeMap::from([("plan".to_owned(), "pro".to_owned())]);
+    assert_eq!(set, expected);
+    HELD_RELEASED.notify_one();
+    assert_eq!(run.return_value().await.unwrap(), 3);
+    assert_eq!(read_run(&world, run.run_id()).await.attributes, expected);
 }
 
 #[tokio::test(flavor = "multi_thread")]

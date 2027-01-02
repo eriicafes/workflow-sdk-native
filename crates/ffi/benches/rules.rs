@@ -224,7 +224,6 @@ impl World {
             store: StoreConfig {
                 tag: None,
                 limits: start.limits,
-                conditions: false,
             },
         };
         let mut message = Vec::new();

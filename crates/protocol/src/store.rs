@@ -31,10 +31,6 @@ pub struct StoreConfig {
     pub tag: Option<String>,
     /// The World's limits on what the rules decide.
     pub limits: RulesLimits,
-    /// The Store checks a commit's [`StoreCondition`]s, so a delivery may
-    /// decide a write from records it holds instead of reading them again.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub conditions: bool,
 }
 
 /// What a session asks of a Store.
@@ -55,7 +51,7 @@ pub enum StoreRequest {
     },
     /// What to commit, atomically, closing the transaction. The Store
     /// answers [`StoreAnswer::Committed`], or [`StoreAnswer::Conflict`]
-    /// when a record the transaction read, or a condition, changed.
+    /// when a record the transaction read changed.
     Commit {
         /// The commit.
         commit: StoreCommit,
@@ -76,7 +72,7 @@ pub enum StoreAnswer {
     /// The commit committed.
     Committed,
     /// The commit did not commit: a record the transaction read changed
-    /// since, or a condition failed. The session decides the write again.
+    /// since. The session decides the write again.
     Conflict,
     /// The Store failed; the transaction is rolled back.
     Failed {
@@ -87,8 +83,7 @@ pub enum StoreAnswer {
 }
 
 /// One write's commit: the events to append, then the record writes in
-/// order, while every record the transaction read and every condition is
-/// unchanged.
+/// order, while every record the transaction read is unchanged.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -99,10 +94,6 @@ pub struct StoreCommit {
     /// The record writes, applied in order after the events.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub writes: Vec<RulesWrite>,
-    /// What must still hold of records the transaction did not read, which
-    /// the session decided from as it last wrote them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conditions: Vec<StoreCondition>,
     /// When the write ends a run: when `runs.expire` first has something to
     /// do for it, computed as its `nextAt` is. A Store that schedules each
     /// run's expiry, such as with a queue, schedules the first then.
@@ -125,28 +116,6 @@ pub struct RunExpiry {
     pub run_id: RunId,
     /// When.
     pub at: Timestamp,
-}
-
-/// A condition a commit holds on a record it did not read.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Decode)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum StoreCondition {
-    /// The run's log is as the session last wrote it: its event count and
-    /// in-band count are these. Every change to a run, its steps, waits,
-    /// hooks and resumes appends to its log, so they all still hold.
-    Run {
-        /// The run.
-        run_id: RunId,
-        /// Its event count.
-        event_count: u64,
-        /// Its in-band count.
-        seq_in_band: u64,
-    },
 }
 
 /// The start of a call session: one client write decided on a Store, such

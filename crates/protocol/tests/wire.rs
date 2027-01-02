@@ -57,7 +57,6 @@ fn store_round_trip(writes: &[workflow_sdk_rs_protocol::rules::RulesWrite], run_
     let commit: StoreCommit = serde_json::from_value(json!({
         "events": [step_created_event()],
         "writes": writes,
-        "conditions": [{"type": "run", "runId": run_id, "eventCount": 4, "seqInBand": 2}],
         "expire": {"runId": run_id, "at": 1_760_000_065_000_i64},
         "reclaim": run_id
     }))
@@ -83,8 +82,7 @@ fn store_round_trip(writes: &[workflow_sdk_rs_protocol::rules::RulesWrite], run_
         "protocolVersion": 0,
         "call": {"method": "runs.expire", "input": {"runId": run_id}},
         "now": 1_760_000_000_000_i64,
-        "store": {"tag": "blue", "limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0},
-            "conditions": true}
+        "store": {"tag": "blue", "limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0}}
     }))
     .unwrap();
     round_trip(&start);
@@ -333,7 +331,6 @@ fn worker_messages_round_trip() {
             tag: Some("blue".into()),
             limits: serde_json::from_value(json!({"maxEvents": 25_000, "hookRetentionDays": 30.0}))
                 .unwrap(),
-            conditions: true,
         }),
         registry: Registry {
             workflows: vec!["onboard".into()],

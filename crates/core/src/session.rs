@@ -12,9 +12,7 @@
 //! delivery's writes (`events.create`, `events.createBatch`, `locks.tick`)
 //! itself, one at a time before the delivery's other World calls, asking
 //! the host to read and commit them on the Store ([`Action::Read`],
-//! [`Action::Commit`]). Between writes it keeps the run's records its writes
-//! left, and, on a Store that checks conditions, decides the next write from
-//! them without reading them again.
+//! [`Action::Commit`]).
 //!
 //! A [`CallSession`] decides one client write on a Store: a run's
 //! creation, a cancel, a hook resume, or a run's reclaim, data deletion or
@@ -38,8 +36,8 @@ use crate::protocol::worker::{
     Action, ActionId, Answer, Command, CommandReply, DeliveryStart, Feed, Host, ReplayResult,
     StepCommand, StepOutcome, Turn,
 };
-use crate::protocol::world::{WorldCall, WorldResult};
-use crate::store::{Caller, Committed, StoreCall};
+use crate::protocol::world::WorldCall;
+use crate::store::{Caller, StoreCall};
 
 pub use crate::store::{LOCK_TICK_PREFIX, lock_tick_id};
 
@@ -57,8 +55,6 @@ pub struct Session {
     store_asked: bool,
     /// The writes waiting to be decided.
     queue: VecDeque<(ActionId, RulesCall, Caller)>,
-    /// The records the delivery's last write left.
-    held: Option<Committed>,
     /// The delivery's World calls that go out once its Store writes are
     /// answered.
     deferred: Vec<Action>,
@@ -118,7 +114,6 @@ impl Session {
             current: None,
             store_asked: false,
             queue: VecDeque::new(),
-            held: None,
             deferred: Vec::new(),
             returned: Vec::new(),
             wake: None,
@@ -533,14 +528,7 @@ impl Session {
             && let Some((id, call, caller)) = self.queue.pop_front()
         {
             let config = self.store.clone().expect("a Store World");
-            let seed = (caller == Caller::Delivery
-                && matches!(
-                    call,
-                    RulesCall::EventsCreate(_) | RulesCall::EventsCreateBatch(_)
-                ))
-            .then_some(self.held.as_ref())
-            .flatten();
-            let decided = StoreCall::start(caller, config, self.now, call, seed);
+            let decided = StoreCall::start(caller, config, self.now, call);
             self.current = Some(Write {
                 id,
                 call: decided,
@@ -579,19 +567,6 @@ impl Session {
                 self.route_aside(asked, actions);
             }
             return true;
-        }
-        match call.committed() {
-            Some(committed) => self.held = Some(committed.clone()),
-            // A refusal may come from records the session no longer knows.
-            None if result.is_err() => self.held = None,
-            None => {}
-        }
-        if !matches!(
-            result,
-            Ok(WorldResult::Event(_) | WorldResult::EventBatch(_))
-        ) && result.is_err()
-        {
-            self.held = None;
         }
         self.current = None;
         self.delivery
@@ -697,7 +672,6 @@ impl CallSession {
                 start.store,
                 start.now,
                 start.call,
-                None,
             )),
         }
     }
@@ -759,6 +733,7 @@ mod tests {
     use crate::protocol::payload::Payload;
     use crate::protocol::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
     use crate::protocol::worker::DeliveryOutcome;
+    use crate::protocol::world::WorldResult;
 
     fn step_start() -> DeliveryStart {
         DeliveryStart {

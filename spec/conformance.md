@@ -363,7 +363,7 @@ RFC 3339}` for a time, CBOR tag 0 or, in event data, tag 1. A vector is one of:
 - **The Rust core**: a test in `crates/core` runs every vector.
 - **The World rules**: `crates/core/tests/world_rules_vectors.rs` plays
   every World and World Local vector through the core's call sessions
-  (`world-rules.md`) on an in-memory Store that checks conditions, which
+  (`world-rules.md`) on an in-memory Store, which
   answers `runs.get`, `events.list` and `events.get` itself, and every
   Store vector (`vectors/store/`), which pins what a session adds around
   the rules: lock tick IDs, a client's `run_already_started` and an ended

@@ -13,7 +13,7 @@ use workflow_sdk_rs_core::protocol::rules::{
     RulesStart, RulesWrite, RunRecord, StartHookRejection, TokenOwner,
 };
 use workflow_sdk_rs_core::protocol::store::{
-    CallNext, CallStart, StoreAnswer, StoreCommit, StoreCondition, StoreConfig,
+    CallNext, CallStart, StoreAnswer, StoreCommit, StoreConfig,
 };
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::LockHandoff;
@@ -177,7 +177,6 @@ impl Store {
             store: StoreConfig {
                 tag: None,
                 limits: self.limits.clone(),
-                conditions: true,
             },
         });
         loop {
@@ -195,21 +194,8 @@ impl Store {
         }
     }
 
-    /// Commits a session's write: refuses it when a condition fails.
+    /// Commits a session's write.
     pub fn commit_store(&mut self, commit: StoreCommit) -> StoreAnswer {
-        for condition in &commit.conditions {
-            let StoreCondition::Run {
-                run_id,
-                event_count,
-                seq_in_band,
-            } = condition;
-            match self.runs.get(&run_id.0) {
-                Some(record)
-                    if record.event_count == *event_count && record.seq_in_band == *seq_in_band => {
-                }
-                _ => return StoreAnswer::Conflict,
-            }
-        }
         for event in commit.events {
             self.append(event);
         }

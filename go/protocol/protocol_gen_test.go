@@ -1201,12 +1201,6 @@ var protocolTypes = map[string]func() any{
 	"StoreCommit": func() any {
 		return new(StoreCommit)
 	},
-	"StoreCondition": func() any {
-		return new(StoreCondition)
-	},
-	"StoreConditionRun": func() any {
-		return new(StoreConditionRun)
-	},
 	"StoreConfig": func() any {
 		return new(StoreConfig)
 	},

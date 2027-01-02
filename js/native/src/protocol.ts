@@ -7029,8 +7029,7 @@ export type StoreAnswer = {
 
 /**
  * One write's commit: the events to append, then the record writes in
- * order, while every record the transaction read and every condition is
- * unchanged.
+ * order, while every record the transaction read is unchanged.
  */
 export type StoreCommit = {
   /**
@@ -7041,11 +7040,6 @@ export type StoreCommit = {
    * The record writes, applied in order after the events.
    */
   writes?: RulesWrite[];
-  /**
-   * What must still hold of records the transaction did not read, which
-   * the session decided from as it last wrote them.
-   */
-  conditions?: StoreCondition[];
   /**
    * When the write ends a run: when `runs.expire` first has something to
    * do for it, computed as its `nextAt` is. A Store that schedules each
@@ -7062,25 +7056,6 @@ export type StoreCommit = {
 };
 
 /**
- * A condition a commit holds on a record it did not read.
- */
-export type StoreCondition = {
-  type: "run";
-  /**
-   * The run.
-   */
-  runId: RunId;
-  /**
-   * Its event count.
-   */
-  eventCount: number;
-  /**
-   * Its in-band count.
-   */
-  seqInBand: number;
-};
-
-/**
  * How a Store World is configured.
  */
 export type StoreConfig = {
@@ -7093,11 +7068,6 @@ export type StoreConfig = {
    * The World's limits on what the rules decide.
    */
   limits: RulesLimits;
-  /**
-   * The Store checks a commit's [`StoreCondition`]s, so a delivery may
-   * decide a write from records it holds instead of reading them again.
-   */
-  conditions?: boolean;
 };
 
 /**
