@@ -140,11 +140,6 @@ impl ClientCall {
             Self::AnalyticsWaitsList(_) => "analytics.waits.list",
         }
     }
-
-    /// Reports whether the call is one of the `analytics.*` calls.
-    pub fn is_analytics(&self) -> bool {
-        self.method().starts_with("analytics.")
-    }
 }
 
 /// The page of a list to read.
