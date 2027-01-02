@@ -441,7 +441,7 @@ impl Delivery {
     pub(super) async fn run(&self, claimed: Claimed) -> Result<(), String> {
         if claimed.job.task_identifier() == &self.sweep_task {
             return match &self.sweep {
-                Some(storage) => storage.sweep(now(), Some(&self.jobs)).await,
+                Some(storage) => storage.sweep(Some(&self.jobs)).await,
                 None => Ok(()),
             };
         }

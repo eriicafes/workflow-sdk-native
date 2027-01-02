@@ -23,12 +23,12 @@ use workflow_sdk_rs_protocol::client::{
 };
 use workflow_sdk_rs_protocol::payload::Payload;
 
+use super::db::{Db, Fail};
 use super::notify::{Note, Notifications};
 use super::queries::Transaction;
 use super::retention::STREAM_TOPIC;
 use super::sql::Columns;
 use super::statement::Sql;
-use super::store::{Db, Fail};
 use crate::worlds::streamer::WriterPosition;
 
 /// The page size of `streams.getChunks` when the call names none.

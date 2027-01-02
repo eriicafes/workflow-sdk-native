@@ -20,10 +20,11 @@ pub trait World: Storage + Queue + Streamer + 'static {
         Features::default()
     }
 
-    /// The World's Store, when the core decides its writes: a delivery's
-    /// writes are then read and committed on it ([`Store`]). `None` by
-    /// default, for a World that serves its own writes.
-    fn store(&self) -> Option<&dyn Store> {
+    /// The World's transactions, when the SDK decides its writes: a
+    /// delivery's writes are then read and committed in them
+    /// ([`Transactions`]). `None` by default, for a World that serves its
+    /// own writes.
+    fn transactions(&self) -> Option<&dyn Transactions> {
         None
     }
 
@@ -198,8 +199,8 @@ impl<W: World + ?Sized> World for Arc<W> {
         (**self).analytics()
     }
 
-    fn store(&self) -> Option<&dyn Store> {
-        (**self).store()
+    fn transactions(&self) -> Option<&dyn Transactions> {
+        (**self).transactions()
     }
 
     fn record_step_execution(&self, step_id: &str) {

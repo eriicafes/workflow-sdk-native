@@ -2,10 +2,10 @@
 //! behaviour, as the Workflow SDK's `test-support/append-only-world.ts` is
 //! for its runtime's tests.
 //!
-//! [`AppendOnlyWorld`] is a Store World built only on the SDK's public
-//! [`World`] and [`Store`] traits. The core decides every write: the World
-//! keeps the records the World rules read and write, and the run's append-only
-//! event log, in memory, and answers each Store transaction under one lock.
+//! [`AppendOnlyWorld`] is built only on the SDK's public [`World`] and
+//! [`Transactions`] traits. The SDK decides every write: the World keeps the
+//! records the World rules read and write, and the run's append-only event
+//! log, in memory, and has one transaction open at a time.
 //! Its reads (`runs.get`, `events.list`, `hooks.getByToken`, …) answer from
 //! those records, its streams are in memory, and its queue delivers each
 //! message on a task of its own to the executor the World was made with:
@@ -22,19 +22,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tokio::sync::{Notify, watch};
-use workflow::worlds::store::call;
 use workflow::worlds::{
-    BoundExecutor, BoxFuture, Clock, DeleteDataOutcome, DeleteDataSummary, DeleteRunDataResult,
-    DeleteRunsDataResult, Event, EventListResponse, EventResult, Events, EventsCreateInput,
-    EventsGetInput, EventsListByCorrelationIdInput, EventsListInput, Executor, Features, Hook,
-    Hooks, HooksGetByTokenInput, HooksGetInput, HooksListInput, PaginatedResponse,
-    PaginationOptions, Payload, QueueHandlerResult, QueueInput, QueueMeta, QueuePayload,
-    QueueResult, ResolveData, Run, Runs, RunsDeleteDataManyInput, RunsGetInput, RunsListInput,
-    RunsSetAttributesInput, Runtime, SortOrder, Step, Steps, StepsGetInput, StepsListInput,
-    Storage, Store, StoreTransaction, StreamChunksResponse, StreamInfoResponse, Streamer, Streams,
+    BoundExecutor, BoxFuture, Clock, DeleteRunsDataResult, Event, EventListResponse, EventResult,
+    Events, EventsCreateInput, EventsGetInput, EventsListByCorrelationIdInput, EventsListInput,
+    Executor, Features, Hook, Hooks, HooksGetByTokenInput, HooksGetInput, HooksListInput,
+    PaginatedResponse, PaginationOptions, Payload, QueueHandlerResult, QueueInput, QueueMeta,
+    QueuePayload, QueueResult, ResolveData, Run, Runs, RunsDeleteDataManyInput, RunsGetInput,
+    RunsListInput, RunsSetAttributesInput, Runtime, SortOrder, Step, Steps, StepsGetInput,
+    StepsListInput, Storage, StreamChunksResponse, StreamInfoResponse, Streamer, Streams,
     StreamsCloseInput, StreamsGetChunksInput, StreamsGetInfoInput, StreamsListInput,
-    StreamsWriteMultiInput, World, WorldCapabilities, WorldError, WorldErrorCode, WorldResult,
-    world_error,
+    StreamsWriteMultiInput, Transaction, TransactionError, Transactions, World, WorldCapabilities,
+    WorldError, WorldErrorCode, world_error, worldkit,
 };
 use workflow_sdk_rs_core::protocol::client::StreamChunk;
 use workflow_sdk_rs_core::protocol::entities::Wait;
@@ -42,13 +40,10 @@ use workflow_sdk_rs_core::protocol::event::EventKind;
 use workflow_sdk_rs_core::protocol::ids::{EventId, RunId};
 use workflow_sdk_rs_core::protocol::rules::{
     HookDisposal, HookResume, LockCallRecord, LockKeyState, LockTickRecord, Lookup, Match,
-    RateKeyState, RulesCall, RunRecord, RunsDeleteDataParams, StartHookRejection, TokenOwner,
-    TransactionsLimits, Write,
+    RateKeyState, RunRecord, StartHookRejection, TokenOwner, TransactionsLimits, Write,
 };
 use workflow_sdk_rs_core::protocol::time::Timestamp;
-use workflow_sdk_rs_core::protocol::transactions::{
-    Changes, TransactionAnswer, TransactionRequest, TransactionsOptions,
-};
+use workflow_sdk_rs_core::protocol::transactions::{Changes, TransactionsOptions};
 use workflow_sdk_rs_core::protocol::world::{Active, EventLogSnapshot};
 use workflow_sdk_rs_core::pure::route;
 use workflow_sdk_rs_core::rules::{self, errors};
@@ -69,7 +64,7 @@ const MAX_STREAM_WAIT: Duration = Duration::from_secs(30);
 /// The most deliveries of one message, handoffs aside.
 const MAX_DELIVERIES: u32 = 256;
 
-/// An in-memory Store World. Clones share it.
+/// An in-memory World. Clones share it.
 #[derive(Clone)]
 pub struct AppendOnlyWorld {
     inner: Arc<Inner>,
@@ -77,6 +72,8 @@ pub struct AppendOnlyWorld {
 
 struct Inner {
     clock: Clock,
+    /// Held by the one transaction open.
+    writing: tokio::sync::Mutex<()>,
     records: Mutex<Records>,
     streams: Mutex<BTreeMap<String, Stream>>,
     /// Counts the World's writes, which waiters watch.
@@ -109,6 +106,18 @@ impl Gate {
         self.open.send_replace(true);
     }
 
+    /// Waits until the gate opens, for a commit of `events` events.
+    async fn pass(&self, events: usize) -> Result<(), WorldError> {
+        self.commits.fetch_add(1, Ordering::SeqCst);
+        self.largest.fetch_max(events, Ordering::SeqCst);
+        let mut open = self.open.subscribe();
+        let _ = open.wait_for(|open| *open).await;
+        match self.fails.swap(false, Ordering::SeqCst) {
+            true => Err(errors::world_error(500, "", "connection lost".to_owned())),
+            false => Ok(()),
+        }
+    }
+
     /// Lets the commits through but for the first, which fails.
     pub fn fail(&self) {
         self.fails.store(true, Ordering::SeqCst);
@@ -130,6 +139,7 @@ impl AppendOnlyWorld {
         let world = AppendOnlyWorld {
             inner: Arc::new(Inner {
                 clock: Clock::system(),
+                writing: tokio::sync::Mutex::new(()),
                 records: Mutex::new(Records::default()),
                 streams: Mutex::new(BTreeMap::new()),
                 changes: watch::channel(0).0,
@@ -193,11 +203,6 @@ impl AppendOnlyWorld {
     /// Signals the waiters that a write committed.
     fn signal(&self) {
         self.inner.changes.send_modify(|count| *count += 1);
-    }
-
-    /// Decides a client's write through the core.
-    async fn decide(&self, rules_call: RulesCall) -> Result<WorldResult, WorldError> {
-        call(self, self.now(), rules_call).await.0
     }
 
     /// Waits until a write after `changes` was taken, or `deadline`.
@@ -302,7 +307,7 @@ impl World for AppendOnlyWorld {
         }
     }
 
-    fn store(&self) -> Option<&dyn Store> {
+    fn transactions(&self) -> Option<&dyn Transactions> {
         Some(self)
     }
 
@@ -346,99 +351,99 @@ impl Streamer for AppendOnlyWorld {
     }
 }
 
-impl Store for AppendOnlyWorld {
-    fn store_config(&self) -> TransactionsOptions {
+impl Transactions for AppendOnlyWorld {
+    fn options(&self) -> TransactionsOptions {
         TransactionsOptions {
             tag: None,
             limits: limits(),
         }
     }
 
-    /// Answers the transaction's reads and commits its write under the
-    /// World's lock, then signals the waiters.
-    fn serve<'a>(&'a self, tx: &'a mut (dyn StoreTransaction + Send)) -> BoxFuture<'a, ()> {
-        if let Some(gate) = lock(&self.inner.gate).clone() {
-            return Box::pin(self.serve_gated(gate, tx));
-        }
-        let changes = self.inner.changes.subscribe();
-        let mut held = false;
-        let committed = {
-            let mut records = self.records();
-            let mut answer = None;
-            while let Some(request) = tx.request() {
-                match request {
-                    TransactionRequest::Read { lookups } => {
-                        let found = lookups.iter().map(|lookup| records.read(lookup)).collect();
-                        tx.answer(TransactionAnswer::Matches { matches: found });
-                    }
-                    TransactionRequest::Commit { changes } => {
-                        held = self.holds(&records, &changes);
-                        answer = Some(match held {
-                            true => TransactionAnswer::Conflict,
-                            false => records.commit(changes),
-                        });
-                        break;
-                    }
+    fn now(&self) -> Timestamp {
+        AppendOnlyWorld::now(self)
+    }
+
+    fn begin(&self) -> BoxFuture<'_, Result<Box<dyn Transaction + '_>, TransactionError>> {
+        Box::pin(async move {
+            let transaction = MemoryTransaction {
+                world: self,
+                writing: self.inner.writing.lock().await,
+            };
+            Ok(Box::new(transaction) as Box<dyn Transaction>)
+        })
+    }
+}
+
+/// An open transaction, which keeps every other write out. It saves nothing
+/// before its commit, so ending it is its rollback.
+struct MemoryTransaction<'a> {
+    world: &'a AppendOnlyWorld,
+    writing: tokio::sync::MutexGuard<'a, ()>,
+}
+
+impl Transaction for MemoryTransaction<'_> {
+    fn read<'a>(
+        &'a mut self,
+        lookups: &'a [Lookup],
+    ) -> BoxFuture<'a, Result<Vec<Match>, TransactionError>> {
+        let records = self.world.records();
+        let found = lookups.iter().map(|lookup| records.read(lookup)).collect();
+        Box::pin(std::future::ready(Ok(found)))
+    }
+
+    /// Commits the changes and signals the waiters, unless the World holds
+    /// the commit.
+    fn commit<'a>(self: Box<Self>, changes: Changes) -> BoxFuture<'a, Result<(), TransactionError>>
+    where
+        Self: 'a,
+    {
+        Box::pin(async move {
+            let MemoryTransaction { world, mut writing } = *self;
+            let gate = lock(&world.inner.gate).clone();
+            if let Some(gate) = gate
+                && changes
+                    .events
+                    .iter()
+                    .any(|event| matches!(event.kind, EventKind::StepCompleted(_)))
+            {
+                // Other writes go on while the gate is closed. One delivery
+                // writes at a time, so the records this one read stay as
+                // they are.
+                drop(writing);
+                gate.pass(changes.events.len()).await?;
+                writing = world.inner.writing.lock().await;
+            }
+            let written = world.inner.changes.subscribe();
+            let held = {
+                let mut records = world.records();
+                let held = world.holds(&records, &changes);
+                if !held {
+                    records.commit(changes);
                 }
-            }
-            answer
-        };
-        if let Some(answer) = committed {
-            let purged = matches!(answer, TransactionAnswer::Committed);
-            tx.answer(answer);
-            if purged {
-                self.close_purged_streams();
-            }
+                held
+            };
+            drop(writing);
             if held {
-                self.inner.held.send_replace(true);
+                world.inner.held.send_replace(true);
                 let deadline = tokio::time::Instant::now() + MAX_STREAM_WAIT;
-                return Box::pin(self.wait_change(changes, deadline));
+                world.wait_change(written, deadline).await;
+                return Err(TransactionError::Conflict);
             }
-            self.signal();
-        }
-        Box::pin(std::future::ready(()))
+            world.close_purged_streams();
+            world.signal();
+            Ok(())
+        })
+    }
+
+    fn rollback<'a>(self: Box<Self>) -> BoxFuture<'a, Result<(), TransactionError>>
+    where
+        Self: 'a,
+    {
+        Box::pin(std::future::ready(Ok(())))
     }
 }
 
 impl AppendOnlyWorld {
-    /// Answers a transaction whose commit waits for `gate` when it appends a
-    /// step's outcome. One delivery writes at a time, so the records it read
-    /// stay as they are.
-    async fn serve_gated(&self, gate: Arc<Gate>, tx: &mut (dyn StoreTransaction + Send)) {
-        while let Some(request) = tx.request() {
-            let changes = match request {
-                TransactionRequest::Read { lookups } => {
-                    let records = self.records();
-                    let found = lookups.iter().map(|lookup| records.read(lookup)).collect();
-                    drop(records);
-                    tx.answer(TransactionAnswer::Matches { matches: found });
-                    continue;
-                }
-                TransactionRequest::Commit { changes } => changes,
-            };
-            if changes
-                .events
-                .iter()
-                .any(|event| matches!(event.kind, EventKind::StepCompleted(_)))
-            {
-                gate.commits.fetch_add(1, Ordering::SeqCst);
-                gate.largest
-                    .fetch_max(changes.events.len(), Ordering::SeqCst);
-                let mut open = gate.open.subscribe();
-                let _ = open.wait_for(|open| *open).await;
-                if gate.fails.swap(false, Ordering::SeqCst) {
-                    return tx.answer(TransactionAnswer::Failed {
-                        error: Box::new(errors::world_error(500, "", "connection lost".to_owned())),
-                    });
-                }
-            }
-            let answer = self.records().commit(changes);
-            tx.answer(answer);
-            self.signal();
-            return;
-        }
-    }
-
     /// Ends the streams of the runs whose data was deleted.
     fn close_purged_streams(&self) {
         let purged: Vec<String> = self
@@ -510,43 +515,23 @@ impl Runs for AppendOnlyWorld {
         &self,
         input: RunsSetAttributesInput,
     ) -> BoxFuture<'_, Result<BTreeMap<String, String>, WorldError>> {
-        let mut records = self.records();
-        let attributes = match records.runs.get_mut(&input.run_id.0) {
-            Some(record) => {
-                let attributes = &mut record.run.attributes;
-                for change in input.changes {
-                    match change.value {
-                        Some(value) => attributes.insert(change.key, value),
-                        None => attributes.remove(&change.key),
-                    };
-                }
-                Ok(attributes.clone())
-            }
-            None => Err(errors::run_not_found(&input.run_id.0)),
-        };
-        Box::pin(std::future::ready(attributes))
+        Box::pin(async move {
+            let _writing = self.inner.writing.lock().await;
+            let mut records = self.records();
+            let Some(record) = records.runs.get_mut(&input.run_id.0) else {
+                return Err(errors::run_not_found(&input.run_id.0));
+            };
+            let attributes = worldkit::change_attributes(&record.run.attributes, &input)?;
+            record.run.attributes = attributes.clone();
+            Ok(attributes)
+        })
     }
 
     fn delete_data_many(
         &self,
         input: RunsDeleteDataManyInput,
     ) -> BoxFuture<'_, Result<DeleteRunsDataResult, WorldError>> {
-        Box::pin(async move {
-            let mut results = Vec::with_capacity(input.run_ids.len());
-            for run_id in input.run_ids {
-                let rules_call = RulesCall::RunsDeleteData(RunsDeleteDataParams {
-                    run_id: run_id.clone(),
-                });
-                results.push(match self.decide(rules_call).await {
-                    Ok(WorldResult::RunDataDeleted(result)) => result,
-                    _ => DeleteRunDataResult::new(run_id, DeleteDataOutcome::Failed),
-                });
-            }
-            Ok(DeleteRunsDataResult {
-                summary: DeleteDataSummary::of(&results),
-                results,
-            })
-        })
+        Box::pin(worldkit::runs_delete_data_many(self, input))
     }
 }
 
@@ -595,17 +580,7 @@ impl Steps for AppendOnlyWorld {
 
 impl Events for AppendOnlyWorld {
     fn create(&self, input: EventsCreateInput) -> BoxFuture<'_, Result<EventResult, WorldError>> {
-        Box::pin(async move {
-            match self
-                .decide(RulesCall::EventsCreate(Box::new(input)))
-                .await?
-            {
-                WorldResult::Event(result) => Ok(*result),
-                other => Err(errors::internal(format!(
-                    "events.create answered {other:?}"
-                ))),
-            }
-        })
+        Box::pin(worldkit::events_create(self, input))
     }
 
     fn get(&self, input: EventsGetInput) -> BoxFuture<'_, Result<EventResult, WorldError>> {
@@ -943,15 +918,14 @@ impl Records {
             .is_some_and(|record| !record.run.status.is_terminal())
     }
 
-    /// Commits a session's write.
-    fn commit(&mut self, changes: Changes) -> TransactionAnswer {
+    /// Saves a transaction's changes.
+    fn commit(&mut self, changes: Changes) {
         for event in changes.events {
             self.append(event);
         }
         for write in changes.writes {
             self.write(write);
         }
-        TransactionAnswer::Committed
     }
 
     /// Answers one of the rules' reads.

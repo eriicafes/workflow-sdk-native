@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -12,7 +12,6 @@ use workflow_sdk_rs_core::protocol::entities::{Hook, Run};
 use workflow_sdk_rs_core::protocol::event::{Event, EventType};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
-use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::{
     Features, RunsGetEncryptionKeyInput, RunsGetInput, WorldCall, WorldError, WorldErrorCode,
     WorldResult,
@@ -26,7 +25,7 @@ use crate::queue::{FlowRoute, MemoryQueue, QueueConfig, Target};
 use crate::worlds::streamer::deduping_write_session;
 use crate::worlds::urls::{delivery_base_url, localhost_url, public_url};
 use crate::worlds::{
-    BoundExecutor, BoxFuture, Clock, EventFeed, EventsSubscribeInput, Executor, QueueInput,
+    BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, Executor, QueueInput,
     RunsGetManyInput, RunsWaitForTerminalStatusInput, Runtime, StreamWriteSession,
     StreamsCreateWriteSessionInput, World, WorldCapabilities, env, world_error,
 };
@@ -57,10 +56,7 @@ struct Inner {
     analytics: bool,
     public_url: String,
     /// The time the World decides its calls by.
-    clock: Clock,
-    store: Mutex<Storage>,
-    /// Counts the writes this process committed, which waiters watch.
-    changes: watch::Sender<u64>,
+    storage: Storage,
 }
 
 /// What a waiter takes before it reads, so a write made while it reads is
@@ -114,9 +110,8 @@ impl LocalWorld {
             executor.check()?;
         }
         let public_url = public_url(config.public_url.as_deref())?;
-        let clock = config.clock.clone();
-        let mut store = Storage::open(&config).map_err(local_error)?;
-        let spec_version = env::spec_version(store.capabilities().minted_spec_version())?;
+        let storage = Storage::open(&config).map_err(local_error)?;
+        let spec_version = env::spec_version(storage.capabilities().minted_spec_version())?;
         let queue = MemoryQueue::new(QueueConfig {
             concurrency: config
                 .queue_concurrency
@@ -128,7 +123,8 @@ impl LocalWorld {
             .recover_active_runs
             .unwrap_or_else(|| flag("WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS"))
         {
-            for message in store.recovery(clock.timestamp()).map_err(local_error)? {
+            let messages = storage.read(|database| database.recovery(storage.now()));
+            for message in messages.map_err(local_error)? {
                 queue
                     .enqueue(message)
                     .map_err(crate::client::world_failure)?;
@@ -136,21 +132,19 @@ impl LocalWorld {
         }
         let world = LocalWorld {
             inner: Arc::new(Inner {
-                dir: store.config.data_dir.clone(),
+                dir: storage.config.data_dir.clone(),
                 capabilities: WorldCapabilities {
                     // The queue delivers a run's orchestrator messages one
                     // at a time.
                     max_concurrency: true,
-                    ..store.capabilities()
+                    ..storage.capabilities()
                 },
                 spec_version,
                 analytics: config
                     .analytics
                     .unwrap_or_else(|| flag("WORKFLOW_LOCAL_ANALYTICS")),
                 public_url,
-                clock,
-                store: Mutex::new(store),
-                changes: watch::channel(0).0,
+                storage,
             }),
             queue,
             temporary: None,
@@ -174,30 +168,17 @@ impl LocalWorld {
         &self.inner.dir
     }
 
-    /// The time the World decides a call by.
-    fn now(&self) -> Timestamp {
-        self.inner.clock.timestamp()
-    }
-
-    fn storage(&self) -> std::sync::MutexGuard<'_, Storage> {
-        self.inner
-            .store
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// Signals the waiters that a write committed.
-    fn signal(&self) {
-        self.inner.changes.send_modify(|count| *count += 1);
+    fn storage(&self) -> &Storage {
+        &self.inner.storage
     }
 
     /// Takes a waiter's mark, before it reads.
     fn mark(&self) -> Mark {
-        let mut changes = self.inner.changes.subscribe();
+        let mut changes = self.storage().changes();
         changes.borrow_and_update();
         Mark {
             changes,
-            version: self.storage().data_version().ok(),
+            version: self.storage().data_version(),
         }
     }
 
@@ -211,7 +192,7 @@ impl LocalWorld {
                 _ = tokio::time::sleep_until(deadline) => return,
                 _ = mark.changes.changed() => return,
                 _ = poll.tick() => {
-                    if self.storage().data_version().ok() != mark.version {
+                    if self.storage().data_version() != mark.version {
                         return;
                     }
                 }
@@ -235,7 +216,8 @@ impl LocalWorld {
             let mark = self.mark();
             let result = self
                 .storage()
-                .client_call(self.now(), ClientCall::StreamsGetChunks(input.clone()))?;
+                .client_call(ClientCall::StreamsGetChunks(input.clone()))
+                .await?;
             let ClientResult::StreamChunks(page) = &result else {
                 unreachable!("streams.getChunks answers a page of chunks");
             };
@@ -256,7 +238,7 @@ impl LocalWorld {
             let deadline = tokio::time::Instant::now() + input.timeout;
             loop {
                 let mark = self.mark();
-                let mut run = self.read_run(&input.run_id)?;
+                let mut run = self.read_run(&input.run_id).await?;
                 if run.status.is_terminal() || tokio::time::Instant::now() >= deadline {
                     if input.resolve_data.is_none() {
                         run.strip_data();
@@ -268,12 +250,12 @@ impl LocalWorld {
         })
     }
 
-    fn read_run(&self, run_id: &RunId) -> Result<Run, WorldError> {
+    async fn read_run(&self, run_id: &RunId) -> Result<Run, WorldError> {
         let call = WorldCall::RunsGet(RunsGetInput {
             run_id: run_id.clone(),
             ..RunsGetInput::default()
         });
-        match self.storage().call(self.now(), call)? {
+        match self.storage().call(call).await? {
             WorldResult::Run(run) => Ok(*run),
             _ => Err(crate::worlds::unexpected("runs.get")),
         }
@@ -325,10 +307,9 @@ impl Feed {
                 return None;
             }
             let mark = self.world.mark();
-            let read =
-                self.world
-                    .storage()
-                    .events_after(self.run_id.as_str(), self.after, FEED_PAGE);
+            let read = self.world.storage().read(|database| {
+                database.events_after(self.run_id.as_str(), self.after, FEED_PAGE)
+            });
             match read {
                 Ok(events) if events.is_empty() => {
                     let forever = tokio::time::Instant::now() + Duration::from_secs(86_400);
@@ -388,8 +369,8 @@ impl World for LocalWorld {
         })
     }
 
-    fn store(&self) -> Option<&dyn crate::worlds::Store> {
-        Some(self)
+    fn transactions(&self) -> Option<&dyn crate::worlds::Transactions> {
+        Some(self.storage())
     }
 
     crate::worlds::namespace_accessors!();
@@ -404,23 +385,6 @@ impl crate::worlds::Queue for LocalWorld {
     }
 
     crate::worlds::queue_calls!();
-}
-
-impl crate::worlds::Store for LocalWorld {
-    fn store_config(&self) -> workflow_sdk_rs_core::protocol::transactions::TransactionsOptions {
-        self.storage().store_config()
-    }
-
-    /// Runs the write's transaction on the World's database, and signals
-    /// the waiters once it commits.
-    fn serve<'a>(
-        &'a self,
-        tx: &'a mut (dyn crate::worlds::StoreTransaction + Send),
-    ) -> BoxFuture<'a, ()> {
-        self.storage().serve(tx);
-        self.signal();
-        Box::pin(std::future::ready(()))
-    }
 }
 
 impl LocalWorld {
@@ -439,40 +403,28 @@ impl LocalWorld {
         &self,
         call: WorldCall,
     ) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
-        let result = match call {
-            WorldCall::Queue(message) => self.queue.enqueue(*message).map(WorldResult::Queued),
-            WorldCall::QueueBatch(batch) => Ok(WorldResult::QueuedBatch(
-                batch
-                    .items
-                    .into_iter()
-                    .map(|item| {
-                        self.queue.enqueue(QueueInput {
-                            queue_name: batch.queue_name.clone(),
-                            message: item.message,
-                            opts: item.opts,
+        Box::pin(async move {
+            match call {
+                WorldCall::Queue(message) => self.queue.enqueue(*message).map(WorldResult::Queued),
+                WorldCall::QueueBatch(batch) => Ok(WorldResult::QueuedBatch(
+                    batch
+                        .items
+                        .into_iter()
+                        .map(|item| {
+                            self.queue.enqueue(QueueInput {
+                                queue_name: batch.queue_name.clone(),
+                                message: item.message,
+                                opts: item.opts,
+                            })
                         })
-                    })
-                    .collect(),
-            )),
-            WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput { .. }) => {
-                Ok(WorldResult::EncryptionKey(None))
-            }
-            call => {
-                let writes = matches!(
-                    call,
-                    WorldCall::EventsCreate(_)
-                        | WorldCall::EventsCreateBatch(_)
-                        | WorldCall::StreamsWriteMulti(_)
-                );
-                // A refused write may still commit its refusal's record.
-                let result = self.storage().call(self.now(), call);
-                if writes {
-                    self.signal();
+                        .collect(),
+                )),
+                WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput { .. }) => {
+                    Ok(WorldResult::EncryptionKey(None))
                 }
-                result
+                call => self.storage().call(call).await,
             }
-        };
-        Box::pin(std::future::ready(result))
+        })
     }
 
     pub(crate) fn dispatch_client(
@@ -483,19 +435,7 @@ impl LocalWorld {
             ClientCall::StreamsGetChunks(input) if input.wait.is_some() => {
                 Box::pin(self.wait_for_chunks(input))
             }
-            call => {
-                let writes = matches!(
-                    call,
-                    ClientCall::RunsSetAttributes(_)
-                        | ClientCall::RunsDeleteDataMany(_)
-                        | ClientCall::StreamsClose(_)
-                );
-                let result = self.storage().client_call(self.now(), call);
-                if writes {
-                    self.signal();
-                }
-                Box::pin(std::future::ready(result))
-            }
+            call => Box::pin(self.storage().client_call(call)),
         }
     }
 
@@ -507,11 +447,17 @@ impl LocalWorld {
     ) -> Option<Box<dyn StreamWriteSession>> {
         let (world, stream) = (self.clone(), input.clone());
         let write = move |chunk_seq, chunks: Vec<Payload>| -> BoxFuture<'static, _> {
-            let written = world
-                .storage()
-                .write_dedupe(world.now(), &stream, chunk_seq, &chunks);
-            world.signal();
-            Box::pin(std::future::ready(written))
+            let (world, stream) = (world.clone(), stream.clone());
+            Box::pin(async move {
+                let now = world.storage().now();
+                let written = world
+                    .storage()
+                    .writer()
+                    .await
+                    .write_dedupe(now, &stream, chunk_seq, &chunks);
+                world.storage().signal();
+                written
+            })
         };
         Some(deduping_write_session(
             Arc::new(self.clone()),
@@ -525,7 +471,9 @@ impl LocalWorld {
         &self,
         input: RunsGetManyInput,
     ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
-        let runs = self.storage().get_many_runs(&input);
+        let runs = self
+            .storage()
+            .read(|database| database.get_many_runs(&input));
         Box::pin(std::future::ready(runs))
     }
 
@@ -534,7 +482,10 @@ impl LocalWorld {
         input: crate::worlds::HooksGetByTokenInput,
     ) -> BoxFuture<'_, Result<Hook, WorldError>> {
         let token = input.token;
-        let hook = match self.storage().hook_by_token(&token) {
+        let hook = match self
+            .storage()
+            .read(|database| database.hook_by_token(&token))
+        {
             Ok(Some(hook)) => Ok(hook),
             Ok(None) => Err(crate::worlds::errors::hook_token_not_found(&token)),
             Err(error) => Err(world_error(WorldErrorCode::Internal, error.to_string())),

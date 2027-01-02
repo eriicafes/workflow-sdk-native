@@ -2,11 +2,10 @@
 //! `@workflow/world-postgres`, and delivered by Graphile Worker jobs in its
 //! shape. A database belongs to one SDK, whose workflows its runs run.
 //!
-//! [`PostgresWorld`] is a Store ([`crate::worlds::Store`]): the core's
-//! sessions decide every write, each in one Postgres transaction. Each
-//! round of their reads is one round trip that takes the records' advisory
-//! locks and reads them, and the commit is one more. Processes may share
-//! the database.
+//! The SDK decides every write of [`PostgresWorld`], each in one Postgres
+//! transaction ([`crate::worlds::Transactions`]). Each read is one round
+//! trip that takes the records' advisory locks and reads them, and the
+//! commit is one more. Processes may share the database.
 //!
 //! Its queue is Graphile Worker's: each message is a job of the task
 //! `<jobPrefix>flows`, or `<jobPrefix><deploymentId>_flows` with a
@@ -65,6 +64,7 @@ mod analytics;
 mod codec;
 mod config;
 mod connection;
+mod db;
 mod encryption_keys;
 mod events_feed;
 mod handler;
@@ -81,10 +81,10 @@ mod sdk_schema_tests;
 mod sql;
 mod statement;
 mod storage;
-mod store;
 mod streamer;
 #[cfg(test)]
 mod testing;
+mod transactions;
 mod world;
 #[cfg(test)]
 mod world_vectors_tests;

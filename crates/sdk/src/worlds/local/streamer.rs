@@ -1,7 +1,7 @@
 //! Streams, as world-local's streamer keeps them: a row for each chunk and
 //! an end marker.
 
-use super::db::{Storage, store_error};
+use super::db::{Database, store_error};
 use super::records::{Store, StoreResult};
 use super::retention;
 use crate::worlds::StreamsCreateWriteSessionInput;
@@ -18,7 +18,7 @@ use workflow_sdk_rs_protocol::world::WorldError;
 /// The page size of `streams.getChunks` when the call names none.
 const CHUNKS_PAGE_LIMIT: u32 = 100;
 
-impl Storage {
+impl Database {
     /// Appends chunks to a stream, and its end when `eof`, as the streamer's
     /// `append` does: indexes continue from the stream's last row, from 1,
     /// nothing is appended after its end, and the first write to a stream of

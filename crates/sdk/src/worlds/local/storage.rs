@@ -2,29 +2,28 @@
 //! runs, steps, events and hooks, attribute writes and data deletion. The
 //! analytics calls are in `analytics` and the stream calls in `streamer`.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 use rusqlite::{Connection, TransactionBehavior, params_from_iter};
 use workflow_sdk_rs_protocol::client::{
-    ClientCall, ClientResult, DeleteDataOutcome, DeleteDataSummary, DeleteRunDataResult,
-    DeleteRunsDataResult, PaginatedResponse, PaginationOptions, ResolveData, RunsListInput,
-    SortOrder, StreamInfoResponse,
+    ClientCall, ClientResult, PaginatedResponse, PaginationOptions, ResolveData, RunsListInput,
+    RunsSetAttributesInput, SortOrder, StreamInfoResponse,
 };
-use workflow_sdk_rs_protocol::entities::{AttributeChange, Hook, Run, Step};
+use workflow_sdk_rs_protocol::entities::{Hook, Run, Step};
 use workflow_sdk_rs_protocol::event::Event;
-use workflow_sdk_rs_protocol::rules::{RulesCall, RunsDeleteDataParams};
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{
-    EventListResponse, EventLogSnapshot, EventsListInput, WorldError, WorldResult,
+    EventListResponse, EventLogSnapshot, EventsListInput, WorldError,
 };
 
-use workflow_sdk_rs_core::rules::{self, attributes, errors};
+use workflow_sdk_rs_core::rules::{self, errors};
 
-use super::db::{Storage, fail_error, store_error};
+use super::db::{BUSY_TIMEOUT, Database, fail_error, store_error};
 use super::records::{self, Store, StoreResult};
 use super::streamer::stream_info;
-use super::{analytics, codec, store};
-use crate::worlds::RunsGetManyInput;
+use super::{analytics, codec, events};
+use crate::worlds::{RunsGetManyInput, worldkit};
 
 /// The page size of `runs.list` when the call names none.
 const RUNS_PAGE_LIMIT: u32 = 200;
@@ -33,18 +32,13 @@ const RUNS_PAGE_LIMIT: u32 = 200;
 /// `events.listByCorrelationId` when the call names none.
 const DEFAULT_PAGE_LIMIT: u32 = 20;
 
-/// The most runs one `runs.deleteDataMany` takes.
-const DELETE_RUNS_DATA_MAX_RUN_IDS: usize = 100;
-
 /// The fewest hook rows `hooks.list` reads at a time.
 const HOOKS_READ_BATCH: u32 = 100;
 
-impl Storage {
-    /// Answers a client call made when the World's clock reads `now`, as
-    /// world-local's storage, streamer and analytics answer it.
-    /// `streams.getChunks` answers at once; it never waits.
-    pub fn client_call(
-        &mut self,
+impl Database {
+    /// Answers a client call that reads.
+    pub(super) fn client_call(
+        &self,
         now: Timestamp,
         call: ClientCall,
     ) -> Result<ClientResult, WorldError> {
@@ -53,19 +47,6 @@ impl Storage {
         }
         match call {
             ClientCall::RunsList(input) => self.list_runs(input).map(ClientResult::Runs),
-            ClientCall::RunsSetAttributes(input) => self
-                .set_attributes(
-                    now,
-                    &input.run_id.0,
-                    &input.changes,
-                    input.allow_reserved_attributes,
-                )
-                .map(ClientResult::Attributes),
-            ClientCall::RunsDeleteDataMany(input) => {
-                let run_ids: Vec<String> = input.run_ids.into_iter().map(|id| id.0).collect();
-                self.delete_data_many(now, &run_ids)
-                    .map(ClientResult::DeletedData)
-            }
             ClientCall::StepsGet(input) => {
                 check_id("runId", &input.run_id.0)?;
                 check_id("stepId", &input.step_id.0)?;
@@ -113,7 +94,7 @@ impl Storage {
                 check_id("runId", &input.run_id.0)?;
                 check_id("correlationId", &input.correlation_id)?;
                 let pagination = &input.pagination;
-                let (mut data, has_more) = store::page(
+                let (mut data, has_more) = events::page(
                     &self.store(),
                     &input.run_id.0,
                     Some(&input.correlation_id),
@@ -126,7 +107,7 @@ impl Storage {
                 Ok(ClientResult::CorrelatedEvents(PaginatedResponse {
                     cursor: data
                         .last()
-                        .map(|event| store::event_cursor(&event.event_id)),
+                        .map(|event| events::event_cursor(&event.event_id)),
                     data,
                     has_more,
                     page_info: None,
@@ -140,7 +121,7 @@ impl Storage {
                     Some(hook) if is_available(&store, now, &hook).map_err(store_error)? => hook,
                     _ => return Err(errors::hook_not_found()),
                 };
-                let mut hook = store::with_context(&store, hook).map_err(store_error)?;
+                let mut hook = events::with_context(&store, hook).map_err(store_error)?;
                 if input.resolve_data.is_none() {
                     hook.strip_data();
                 }
@@ -156,11 +137,6 @@ impl Storage {
                 )
                 .map(ClientResult::Hooks)
                 .map_err(store_error)
-            }
-            ClientCall::StreamsClose(stream) => {
-                self.close_stream(now, &stream.run_id.0, &stream.name)
-                    .map_err(store_error)?;
-                Ok(ClientResult::Done)
             }
             ClientCall::StreamsGetChunks(input) => self
                 .read_chunks(&input)
@@ -197,15 +173,7 @@ impl Storage {
         &self,
         input: &RunsGetManyInput,
     ) -> Result<Vec<Option<Run>>, WorldError> {
-        // One transaction, so every run is read as of the same moment.
-        let tx = self
-            .db
-            .unchecked_transaction()
-            .map_err(|error| store_error(error.into()))?;
-        let store = Store {
-            db: &tx,
-            tag: self.config.tag.as_deref(),
-        };
+        let store = self.store();
         input
             .run_ids
             .iter()
@@ -246,7 +214,7 @@ impl Storage {
                 .map_or(rules::IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band),
         };
         let pagination = &input.pagination;
-        let (mut data, has_more) = store::page(
+        let (mut data, has_more) = events::page(
             &store,
             &input.run_id.0,
             None,
@@ -259,11 +227,11 @@ impl Storage {
         Ok(EventListResponse {
             cursor: data
                 .last()
-                .map(|event| store::event_cursor(&event.event_id)),
+                .map(|event| events::event_cursor(&event.event_id)),
             data,
             has_more,
             snapshot: Some(snapshot),
-            max_events: row.map(|row| store::max_events_for(&row.run, &self.limits)),
+            max_events: row.map(|row| events::max_events_for(&row.run, &self.limits)),
         })
     }
 
@@ -316,13 +284,12 @@ impl Storage {
 
     /// `experimentalSetAttributes`: validates and applies the changes in
     /// one transaction, and answers the run's attributes after them.
-    fn set_attributes(
+    pub(super) fn set_attributes(
         &mut self,
         now: Timestamp,
-        run_id: &str,
-        changes: &[AttributeChange],
-        allow_reserved: bool,
-    ) -> Result<std::collections::BTreeMap<String, String>, WorldError> {
+        input: &RunsSetAttributesInput,
+    ) -> Result<BTreeMap<String, String>, WorldError> {
+        let run_id = &input.run_id.0;
         check_id("runId", run_id)?;
         let tag = self.config.tag.as_deref();
         let tx = self
@@ -335,66 +302,19 @@ impl Storage {
             .map_err(store_error)?
             .ok_or_else(|| errors::run_not_found(run_id))?
             .run;
-        attributes::validate(changes, Some(&run.attributes), allow_reserved)
-            .map_err(errors::attribute_invalid)?;
-        attributes::apply(&mut run.attributes, changes);
+        run.attributes = worldkit::change_attributes(&run.attributes, input)?;
         run.updated_at = now;
         store.update_run(&run).map_err(store_error)?;
         tx.commit().map_err(|error| store_error(error.into()))?;
         Ok(run.attributes)
     }
 
-    /// `deleteDataMany`: deletes the payloads of each finished run, each in
-    /// its own transaction, as the World rules' `runs.deleteData` decides.
-    fn delete_data_many(
-        &mut self,
-        now: Timestamp,
-        run_ids: &[String],
-    ) -> Result<DeleteRunsDataResult, WorldError> {
-        if run_ids.is_empty() || run_ids.len() > DELETE_RUNS_DATA_MAX_RUN_IDS {
-            return Err(delete_data_invalid(format!(
-                "runIds must hold from 1 to {DELETE_RUNS_DATA_MAX_RUN_IDS} IDs"
-            )));
-        }
-        if run_ids.iter().collect::<BTreeSet<_>>().len() != run_ids.len() {
-            return Err(delete_data_invalid(
-                "runIds must not contain duplicates".into(),
-            ));
-        }
-        let mut results = Vec::with_capacity(run_ids.len());
-        for run_id in run_ids {
-            let id = workflow_sdk_rs_protocol::ids::RunId(run_id.clone());
-            let call = RulesCall::RunsDeleteData(RunsDeleteDataParams { run_id: id.clone() });
-            results.push(match self.decide(now, call) {
-                Ok(WorldResult::RunDataDeleted(result)) => result,
-                _ => DeleteRunDataResult {
-                    code: Some("internal_error".into()),
-                    retryable: Some(true),
-                    ..DeleteRunDataResult::new(id, DeleteDataOutcome::Failed)
-                },
-            });
-        }
-        if results.iter().any(|result| {
-            matches!(
-                result.outcome,
-                DeleteDataOutcome::Deleted | DeleteDataOutcome::AlreadyDeleted
-            )
-        }) {
-            self.checkpoint();
-        }
-        Ok(DeleteRunsDataResult {
-            summary: DeleteDataSummary::of(&results),
-            results,
-        })
-    }
-
     /// `db.checkpoint`: moves the WAL into the database without waiting for
     /// other processes' readers. A checkpoint that fails is left to the next.
-    fn checkpoint(&self) {
-        let _ = self.db.execute_batch(&format!(
-            "PRAGMA busy_timeout = 0; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA busy_timeout = {};",
-            super::db::BUSY_TIMEOUT_MS
-        ));
+    pub(super) fn checkpoint(&self) {
+        let _ = self.db.busy_timeout(Duration::ZERO);
+        let _ = self.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+        let _ = self.db.busy_timeout(BUSY_TIMEOUT);
     }
 
     /// `hooks.list`: available hooks, of one run when given, oldest first
@@ -457,7 +377,7 @@ impl Storage {
         }
         let mut data = data
             .into_iter()
-            .map(|hook| store::with_context(&store, hook))
+            .map(|hook| events::with_context(&store, hook))
             .collect::<StoreResult<Vec<_>>>()?;
         if resolve_data.is_none() {
             data.iter_mut().for_each(Hook::strip_data);
@@ -604,19 +524,11 @@ pub(crate) fn where_clause(clauses: &[String]) -> String {
 
 /// `assertSafeEntityId`, as an error.
 fn check_id(kind: &str, value: &str) -> Result<(), WorldError> {
-    store::check_id(kind, value).map_err(fail_error)
+    events::check_id(kind, value).map_err(fail_error)
 }
 
 fn strip_events(events: &mut [Event], resolve_data: ResolveData) {
     if resolve_data.is_none() {
         events.iter_mut().for_each(Event::strip_data);
-    }
-}
-
-/// The refusal of a malformed `runs.deleteDataMany`.
-fn delete_data_invalid(message: String) -> WorldError {
-    WorldError {
-        sentinel: "delete_data_invalid".into(),
-        ..errors::world_error(400, "", message)
     }
 }

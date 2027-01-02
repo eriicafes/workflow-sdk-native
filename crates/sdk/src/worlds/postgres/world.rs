@@ -13,8 +13,7 @@ use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
-use workflow_sdk_rs_core::protocol::rules::{RulesCall, TransactionsLimits};
-use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::rules::TransactionsLimits;
 use workflow_sdk_rs_core::protocol::world::Active;
 use workflow_sdk_rs_core::protocol::world::{
     EventsGetInput, Features, RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
@@ -24,6 +23,7 @@ use workflow_sdk_rs_core::rules::errors;
 
 use super::config::Settings;
 use super::connection::Connector;
+use super::db::{Db, Fail};
 use super::encryption_keys::Keys;
 use super::leases::{JobLocks, LockPolicy, RunLeases};
 use super::queries::{DatabaseError, Queries};
@@ -31,10 +31,8 @@ use super::queue::{Dedup, Delivery, Jobs, Target};
 use super::retention::Retention;
 use super::runner::{Runner, RunnerOptions};
 use super::statement::{Sql, statement};
-use super::store::Db;
 use super::{
-    Config, analytics, events_feed, loopback, notify, queue, retention, schema, sql, store,
-    streamer,
+    Config, analytics, events_feed, loopback, notify, queue, retention, schema, sql, streamer,
 };
 use crate::Error;
 use crate::handlers::FLOW_PATH;
@@ -43,7 +41,7 @@ use crate::worlds::urls::delivery_base_url;
 use crate::worlds::{
     BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, RunsGetManyInput,
     RunsWaitForTerminalStatusInput, Runtime, StreamWriteSession, StreamsCreateWriteSessionInput,
-    World, WorldCapabilities, flow_route,
+    World, WorldCapabilities, flow_route, worldkit,
 };
 
 /// The World's storage: its database, and the listening connection its
@@ -158,19 +156,15 @@ impl Storage {
                     data_retention_ms: None,
                     metadata_retention_ms: retention.metadata_ms,
                 },
+                clock: config.clock.clone(),
             },
             retention,
             keys,
         })
     }
 
-    /// Answers a World call made when the World's clock reads `now`, other
-    /// than the queue's.
-    pub(super) async fn call(
-        &self,
-        now: Timestamp,
-        call: WorldCall,
-    ) -> Result<WorldResult, WorldError> {
+    /// Answers a World call other than the queue's.
+    pub(super) async fn call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
         match call {
             WorldCall::RunsGet(RunsGetInput {
                 run_id,
@@ -189,14 +183,12 @@ impl Storage {
                 .get_event(EventsGetInput { ..input })
                 .await
                 .map(|result| WorldResult::Event(Box::new(result))),
-            WorldCall::EventsCreate(input) => {
-                self.db.answer(now, RulesCall::EventsCreate(input)).await
-            }
-            WorldCall::EventsCreateBatch(input) => {
-                self.db
-                    .answer(now, RulesCall::EventsCreateBatch(input))
-                    .await
-            }
+            WorldCall::EventsCreate(input) => worldkit::events_create(&self.db, *input)
+                .await
+                .map(|result| WorldResult::Event(Box::new(result))),
+            WorldCall::EventsCreateBatch(input) => worldkit::events_create_batch(&self.db, input)
+                .await
+                .map(WorldResult::EventBatch),
             WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
                 run_id,
                 deployment_id,
@@ -215,29 +207,25 @@ impl Storage {
             }) => {
                 streamer::append(&self.db, &run_id.0, &name, &chunks, false, None)
                     .await
-                    .map_err(store::Fail::into_world)?;
+                    .map_err(Fail::into_world)?;
                 Ok(WorldResult::Done)
             }
             other => Err(errors::unimplemented(other.method())),
         }
     }
 
-    /// Answers a client call made when the World's clock reads `now`.
-    pub(super) async fn client_call(
-        &self,
-        now: Timestamp,
-        call: ClientCall,
-    ) -> Result<ClientResult, WorldError> {
+    /// Answers a client call.
+    pub(super) async fn client_call(&self, call: ClientCall) -> Result<ClientResult, WorldError> {
         if let Some(result) = analytics::call(&self.db, &call).await {
             return result;
         }
-        self.db.client_call(now, &self.notifications, call).await
+        self.db.client_call(&self.notifications, call).await
     }
 
-    /// One pass of the retention sweep at `now`. The runs whose lock slots
+    /// One pass of the retention sweep. The runs whose lock slots
     /// the sweep handed on are woken with `jobs`.
-    pub(super) async fn sweep(&self, now: Timestamp, jobs: Option<&Jobs>) -> Result<(), String> {
-        let handoffs = retention::sweep(&self.db, self.retention, now).await?;
+    pub(super) async fn sweep(&self, jobs: Option<&Jobs>) -> Result<(), String> {
+        let handoffs = retention::sweep(&self.db, self.retention).await?;
         if let Some(jobs) = jobs {
             for handoff in handoffs {
                 let Some(workflow_name) = &handoff.workflow_name else {
@@ -674,7 +662,7 @@ impl PostgresWorld {
     pub async fn sweep(&self) -> Result<(), Error> {
         self.inner
             .storage
-            .sweep(self.inner.config.clock.timestamp(), Some(&self.inner.jobs))
+            .sweep(Some(&self.inner.jobs))
             .await
             .map_err(Error::new)
     }
@@ -738,7 +726,7 @@ impl World for PostgresWorld {
         })
     }
 
-    fn store(&self) -> Option<&dyn crate::worlds::Store> {
+    fn transactions(&self) -> Option<&dyn crate::worlds::Transactions> {
         Some(&self.inner.storage.db)
     }
 
@@ -789,10 +777,7 @@ impl PostgresWorld {
                     }
                     Ok(WorldResult::QueuedBatch(results))
                 }
-                call => {
-                    let now = self.inner.config.clock.timestamp();
-                    self.inner.storage.call(now, call).await
-                }
+                call => self.inner.storage.call(call).await,
             }
         })
     }
@@ -801,11 +786,7 @@ impl PostgresWorld {
         &self,
         call: ClientCall,
     ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
-        Box::pin(
-            self.inner
-                .storage
-                .client_call(self.inner.config.clock.timestamp(), call),
-        )
+        Box::pin(self.inner.storage.client_call(call))
     }
 
     pub(crate) fn hook_by_token(
@@ -845,7 +826,7 @@ impl PostgresWorld {
                     Some(writer),
                 )
                 .await
-                .map_err(store::Fail::into_world)
+                .map_err(Fail::into_world)
             })
         };
         Some(deduping_write_session(

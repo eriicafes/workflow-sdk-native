@@ -2,7 +2,7 @@
 //! core.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -33,7 +33,7 @@ use workflow_sdk_rs_core::session::Session as Machine;
 use crate::error::timestamp;
 use crate::registry::Registry;
 use crate::run_log::RunLog;
-use crate::worlds::{BoxFuture, EventsSubscribeInput, StoreTransaction, World};
+use crate::worlds::{BoxFuture, EventsSubscribeInput, World, transact};
 use crate::{Error, executor, lifecycle, step, telemetry};
 
 /// The spans of a delivery's steps that returned, with their outcomes, open
@@ -244,70 +244,61 @@ impl Watch {
     }
 }
 
-/// A delivery's write as a Store transaction, which runs beside the
-/// delivery: it feeds the session what its reads find, and keeps the answer
-/// to its commit for the delivery to feed.
+/// A delivery's write as a transaction, which runs beside the delivery: it
+/// feeds the session what its reads find, and returns the answer to its
+/// commit for the delivery to feed.
 struct DeliveryWrite {
     delivery: Arc<Mutex<Machine>>,
     watch: Arc<Watch>,
     /// Takes the other actions of the turns the reads' answers made, or the
     /// session's refusal of one.
     turns: mpsc::UnboundedSender<Result<Vec<Action>, String>>,
-    /// What the session asks of the Store next.
-    asked: Option<TransactionRequest>,
+    /// The conflicts of the delivery's current write.
+    conflicts: Arc<AtomicU32>,
     /// The changes to commit.
     changes: Option<Changes>,
     /// The commit's span.
     span: Option<telemetry::CallSpan>,
-    /// The answer that ended the transaction.
-    ended: Option<TransactionAnswer>,
 }
 
 impl DeliveryWrite {
-    /// Runs the transaction on the World's Store and returns its answer. One
-    /// that ends without an answer fails the delivery.
-    async fn run(mut self, world: Arc<dyn World>) -> Answer {
-        if let Some(store) = world.store() {
-            store.serve(&mut self).await;
-        }
-        if let Some(answer) = self.ended {
+    /// Runs the transaction that starts with `request` and returns its
+    /// answer. One that ends without an answer fails the delivery.
+    async fn run(mut self, world: Arc<dyn World>, request: TransactionRequest) -> Answer {
+        self.asks(&request);
+        let conflicts = self.conflicts.clone();
+        let answer = match world.transactions() {
+            Some(transactions) => {
+                transact(transactions, request, &conflicts, |matches| {
+                    self.read(matches)
+                })
+                .await
+            }
+            None => None,
+        };
+        if let Some(answer) = answer {
+            self.end(&answer);
             return Answer::Transaction { answer };
         }
         // The delivery ends with the first failure sent.
-        let _ = self.turns.send(Err(
-            "the Store transaction ended without a commit".to_owned()
-        ));
+        let _ = self
+            .turns
+            .send(Err("the transaction ended without a commit".to_owned()));
         std::future::pending().await
     }
-}
 
-impl StoreTransaction for DeliveryWrite {
-    fn request(&mut self) -> Option<TransactionRequest> {
-        let request = self.asked.take()?;
-        if let TransactionRequest::Commit { changes } = &request {
+    /// Starts the span of a commit.
+    fn asks(&mut self, request: &TransactionRequest) {
+        if let TransactionRequest::Commit { changes } = request {
             self.span = self.watch.trace.commit(changes);
             self.changes = Some(changes.clone());
         }
-        Some(request)
     }
 
-    fn answer(&mut self, answer: TransactionAnswer) {
-        let TransactionAnswer::Matches { matches } = &answer else {
-            if let (TransactionAnswer::Committed, Some(changes)) = (&answer, self.changes.take()) {
-                for result in committed(changes) {
-                    self.watch.observe(&result);
-                }
-            }
-            if let Some(span) = self.span.take() {
-                span.end(&match &answer {
-                    TransactionAnswer::Failed { error } => Err((**error).clone()),
-                    _ => Ok(WorldResult::Queued(QueueResult::default())),
-                });
-            }
-            self.ended = Some(answer);
-            return;
-        };
-        for found in matches {
+    /// Feeds the session what a read found, and returns what it asks for
+    /// next.
+    fn read(&mut self, matches: Vec<Match>) -> Option<TransactionRequest> {
+        for found in &matches {
             if let Match::Events { events } = found
                 && !events.is_empty()
             {
@@ -320,12 +311,15 @@ impl StoreTransaction for DeliveryWrite {
                     }));
             }
         }
+        let mut next = None;
         // The turn is sent under the session's lock, so the delivery takes
         // the turns in the order the session made them.
         let mut session = lock(&self.delivery);
         let turn = session.feed(Feed {
             now: now(),
-            answers: vec![Answer::Transaction { answer }],
+            answers: vec![Answer::Transaction {
+                answer: TransactionAnswer::Matches { matches },
+            }],
         });
         let _ = self.turns.send(match turn {
             Ok(turn) => {
@@ -333,10 +327,10 @@ impl StoreTransaction for DeliveryWrite {
                 for action in turn.actions {
                     match action {
                         Action::Read { lookups } => {
-                            self.asked = Some(TransactionRequest::Read { lookups })
+                            next = Some(TransactionRequest::Read { lookups });
                         }
                         Action::Commit { changes } => {
-                            self.asked = Some(TransactionRequest::Commit { changes });
+                            next = Some(TransactionRequest::Commit { changes });
                         }
                         action => rest.push(action),
                     }
@@ -345,6 +339,26 @@ impl StoreTransaction for DeliveryWrite {
             }
             Err(error) => Err(error.to_string()),
         });
+        drop(session);
+        if let Some(request) = &next {
+            self.asks(request);
+        }
+        next
+    }
+
+    /// Observes what the transaction committed, and ends its commit's span.
+    fn end(&mut self, answer: &TransactionAnswer) {
+        if let (TransactionAnswer::Committed, Some(changes)) = (answer, self.changes.take()) {
+            for result in committed(changes) {
+                self.watch.observe(&result);
+            }
+        }
+        if let Some(span) = self.span.take() {
+            span.end(&match answer {
+                TransactionAnswer::Failed { error } => Err((**error).clone()),
+                _ => Ok(WorldResult::Queued(QueueResult::default())),
+            });
+        }
     }
 }
 
@@ -439,7 +453,10 @@ impl Runtime {
             min_spec_version: Some(crate::worlds::SPEC_VERSION_MIN_SUPPORTED),
             methods: features.methods(),
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
-            transactions: self.world.store().map(|store| store.store_config()),
+            transactions: self
+                .world
+                .transactions()
+                .map(|transactions| transactions.options()),
             registry: registry.protocol(),
         };
         let start = DeliveryStart {
@@ -501,24 +518,24 @@ impl Runtime {
                 answer_tx.clone(),
             );
         };
-        // A Store transaction runs on a task of its own, so the delivery
+        // A write's transaction runs on a task of its own, so the delivery
         // takes the steps that return while it commits, and the workflow
         // runs ahead of it. The session has one open at a time.
+        let conflicts = Arc::new(AtomicU32::new(0));
         let write = |request, calls: &mut FuturesUnordered<LocalCall<'_, Option<Answer>>>| {
             let tx = DeliveryWrite {
                 delivery: delivery.clone(),
                 watch: watch.clone(),
                 turns: turn_tx.clone(),
-                asked: Some(request),
+                conflicts: conflicts.clone(),
                 changes: None,
                 span: None,
-                ended: None,
             };
             // Dropping the set, with the delivery, stops the transaction.
             let mut task = JoinSet::new();
             let world = self.world.clone();
             let watch = watch.clone();
-            task.spawn(async move { watch.trace.instrument(tx.run(world)).await });
+            task.spawn(async move { watch.trace.instrument(tx.run(world, request)).await });
             calls.push(Box::pin(async move {
                 match task.join_next().await? {
                     Ok(answer) => Some(answer),

@@ -2,28 +2,28 @@
 //! as world-postgres's storage lists them, attribute writes, data deletion
 //! and streams.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::Value as Json;
 use tokio_postgres::Row;
-use workflow_sdk_rs_core::rules::{self, attributes, errors};
+use workflow_sdk_rs_core::rules::{self, errors};
 use workflow_sdk_rs_protocol::client::{
-    ClientCall, ClientResult, DeleteDataOutcome, DeleteDataSummary, DeleteRunDataResult,
-    DeleteRunsDataResult, PaginatedResponse, PaginationOptions, RunsListInput, SortOrder,
+    ClientCall, ClientResult, PaginatedResponse, PaginationOptions, RunsListInput,
+    RunsSetAttributesInput, SortOrder,
 };
-use workflow_sdk_rs_protocol::entities::{AttributeChange, Hook, Run, Step};
+use workflow_sdk_rs_protocol::entities::{Hook, Run, Step};
 use workflow_sdk_rs_protocol::event::Event;
-use workflow_sdk_rs_protocol::ids::{EventId, RunId};
-use workflow_sdk_rs_protocol::rules::{RulesCall, RunRecord, RunsDeleteDataParams};
+use workflow_sdk_rs_protocol::ids::EventId;
+use workflow_sdk_rs_protocol::rules::RunRecord;
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{
     EventListResponse, EventLogSnapshot, EventResult, EventsGetInput, EventsListInput, WorldError,
-    WorldResult,
 };
 
+use super::db::{Db, Fail};
 use super::statement::Sql;
-use super::store::{Db, Fail};
 use super::{codec, notify, sql, streamer};
+use crate::worlds::{Transactions, worldkit};
 
 /// The page size of `runs.list` and `steps.list` when the call names none,
 /// as world-postgres's.
@@ -32,9 +32,6 @@ const DEFAULT_PAGE_LIMIT: u32 = 20;
 /// The page size of `hooks.list` and `events.listByCorrelationId` when the
 /// call names none, as world-postgres's.
 const LONG_PAGE_LIMIT: u32 = 100;
-
-/// The most runs one `runs.deleteDataMany` takes.
-const DELETE_RUNS_DATA_MAX_RUN_IDS: usize = 100;
 
 impl Db {
     /// A run's record, with its payloads.
@@ -219,28 +216,20 @@ impl Db {
     /// Answers a client call.
     pub(super) async fn client_call(
         &self,
-        now: Timestamp,
         notifications: &notify::Notifications,
         call: ClientCall,
     ) -> Result<ClientResult, WorldError> {
+        let now = self.now();
         let fail = Fail::into_world;
         match call {
             ClientCall::RunsList(input) => self.list_runs(input).await.map(ClientResult::Runs),
             ClientCall::RunsSetAttributes(input) => self
-                .set_attributes(
-                    now,
-                    &input.run_id.0,
-                    &input.changes,
-                    input.allow_reserved_attributes,
-                )
+                .set_attributes(now, &input)
                 .await
                 .map(ClientResult::Attributes),
-            ClientCall::RunsDeleteDataMany(input) => {
-                let run_ids: Vec<String> = input.run_ids.into_iter().map(|id| id.0).collect();
-                self.delete_data_many(now, &run_ids)
-                    .await
-                    .map(ClientResult::DeletedData)
-            }
+            ClientCall::RunsDeleteDataMany(input) => worldkit::runs_delete_data_many(self, input)
+                .await
+                .map(ClientResult::DeletedData),
             ClientCall::StepsGet(input) => {
                 errors::check_id("runId", &input.run_id.0)?;
                 errors::check_id("stepId", &input.step_id.0)?;
@@ -487,12 +476,10 @@ impl Db {
     async fn set_attributes(
         &self,
         now: Timestamp,
-        run_id: &str,
-        changes: &[AttributeChange],
-        allow_reserved: bool,
+        input: &RunsSetAttributesInput,
     ) -> Result<BTreeMap<String, String>, WorldError> {
-        errors::check_id("runId", run_id)?;
-        self.update_attributes(now, run_id, changes, allow_reserved)
+        errors::check_id("runId", &input.run_id.0)?;
+        self.update_attributes(now, input)
             .await
             .map_err(Fail::into_world)
     }
@@ -500,10 +487,9 @@ impl Db {
     async fn update_attributes(
         &self,
         now: Timestamp,
-        run_id: &str,
-        changes: &[AttributeChange],
-        allow_reserved: bool,
+        input: &RunsSetAttributesInput,
     ) -> Result<BTreeMap<String, String>, Fail> {
+        let run_id = &input.run_id.0;
         let mut session = self.queries.begin().await?;
         let mut sql = self.sql();
         sql.push("SELECT count(pg_advisory_xact_lock(hashtextextended(")
@@ -514,12 +500,9 @@ impl Db {
             Some(row) => sql::last::<Json>(row)
                 .and_then(|stored| codec::from_json(stored, "run's attributes"))
                 .map_err(Fail::from)
-                .and_then(|mut stored: BTreeMap<String, String>| {
-                    attributes::validate(changes, Some(&stored), allow_reserved).map_err(
-                        |error| Fail::Refuse(Box::new(errors::attribute_invalid(error))),
-                    )?;
-                    attributes::apply(&mut stored, changes);
-                    Ok(stored)
+                .and_then(|stored: BTreeMap<String, String>| {
+                    worldkit::change_attributes(&stored, input)
+                        .map_err(|error| Fail::Refuse(Box::new(error)))
                 }),
             None => Err(Fail::Refuse(Box::new(errors::run_not_found(run_id)))),
         };
@@ -539,42 +522,6 @@ impl Db {
             .text(run_id);
         session.commit(sql).await?;
         Ok(attributes)
-    }
-
-    /// `deleteDataMany`: deletes the data of each finished run, each in its
-    /// own transaction, as the World rules' `runs.deleteData` decides.
-    async fn delete_data_many(
-        &self,
-        now: Timestamp,
-        run_ids: &[String],
-    ) -> Result<DeleteRunsDataResult, WorldError> {
-        if run_ids.is_empty() || run_ids.len() > DELETE_RUNS_DATA_MAX_RUN_IDS {
-            return Err(delete_data_invalid(format!(
-                "runIds must hold from 1 to {DELETE_RUNS_DATA_MAX_RUN_IDS} IDs"
-            )));
-        }
-        if run_ids.iter().collect::<BTreeSet<_>>().len() != run_ids.len() {
-            return Err(delete_data_invalid(
-                "runIds must not contain duplicates".into(),
-            ));
-        }
-        let mut results = Vec::with_capacity(run_ids.len());
-        for run_id in run_ids {
-            let id = RunId(run_id.clone());
-            let call = RulesCall::RunsDeleteData(RunsDeleteDataParams { run_id: id.clone() });
-            results.push(match self.answer(now, call).await {
-                Ok(WorldResult::RunDataDeleted(result)) => result,
-                _ => DeleteRunDataResult {
-                    code: Some("internal_error".into()),
-                    retryable: Some(true),
-                    ..DeleteRunDataResult::new(id, DeleteDataOutcome::Failed)
-                },
-            });
-        }
-        Ok(DeleteRunsDataResult {
-            summary: DeleteDataSummary::of(&results),
-            results,
-        })
     }
 }
 
@@ -630,14 +577,6 @@ pub(super) fn event_result(event: Event) -> EventResult {
         max_events: None,
         lock_handoffs: Vec::new(),
         lock_tick: None,
-    }
-}
-
-/// The refusal of a malformed `runs.deleteDataMany`.
-fn delete_data_invalid(message: String) -> WorldError {
-    WorldError {
-        sentinel: "delete_data_invalid".into(),
-        ..errors::world_error(400, "", message)
     }
 }
 

@@ -3,8 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Config, DATABASE_FILE_NAME, Storage};
+use super::{Config, DATABASE_FILE_NAME};
 use crate::worlds::StreamsCreateWriteSessionInput;
+use crate::worlds::local::testing::Blocking;
+use futures_util::FutureExt;
 use serde_json::{Value, json};
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::time::Timestamp;
@@ -15,9 +17,9 @@ const T0: i64 = 1_742_984_105_076;
 #[test]
 fn a_full_lock_queues_and_a_release_hands_its_slot_on() {
     let dir = data_dir("locks");
-    let mut world = open(&dir, None);
-    let a = start(&mut world, 1);
-    let b = start(&mut world, 2);
+    let world = open(&dir, None);
+    let a = start(&world, 1);
+    let b = start(&world, 2);
     let lock = |run: &str, in_band: u64| {
         create(
             run,
@@ -64,9 +66,9 @@ fn a_full_lock_queues_and_a_release_hands_its_slot_on() {
 #[test]
 fn a_run_that_ends_gives_its_locks_back() {
     let dir = data_dir("reclaim");
-    let mut world = open(&dir, None);
-    let a = start(&mut world, 1);
-    let b = start(&mut world, 2);
+    let world = open(&dir, None);
+    let a = start(&world, 1);
+    let b = start(&world, 2);
     for run in [&a, &b] {
         world
             .call(
@@ -94,8 +96,8 @@ fn a_run_that_ends_gives_its_locks_back() {
 #[test]
 fn lock_writes_are_in_band_on_spec_11_runs() {
     let dir = data_dir("lock-in-band");
-    let mut world = open(&dir, None);
-    let run = start(&mut world, 1);
+    let world = open(&dir, None);
+    let run = start(&world, 1);
     let refused = err(world.call(
         Timestamp(T0),
         create(
@@ -114,8 +116,8 @@ fn lock_writes_are_in_band_on_spec_11_runs() {
 #[test]
 fn a_batch_writes_its_events_in_one_transaction() {
     let dir = data_dir("batch");
-    let mut world = open(&dir, None);
-    let run = start(&mut world, 1);
+    let world = open(&dir, None);
+    let run = start(&world, 1);
     let step = |id: &str| {
         json!({"eventType": "step_created", "correlationId": id, "specVersion": 11,
                "data": {"stepName": "charge", "input": "ZGV2bFtbMV0sMTAwXQ=="}})
@@ -156,8 +158,8 @@ fn a_batch_writes_its_events_in_one_transaction() {
 #[test]
 fn a_refused_outcome_refuses_the_rest_of_an_in_band_batch() {
     let dir = data_dir("batch_barrier");
-    let mut world = open(&dir, None);
-    let run = start(&mut world, 1);
+    let world = open(&dir, None);
+    let run = start(&world, 1);
     let event = |event_type: &str, id: &str, data: Value| json!({"eventType": event_type, "correlationId": id, "specVersion": 11, "data": data});
     let batch = |in_band: bool, events: Vec<Value>| -> WorldCall {
         let mut input = json!({"runId": run, "inBand": in_band, "events": events});
@@ -206,9 +208,9 @@ fn a_refused_outcome_refuses_the_rest_of_an_in_band_batch() {
 #[test]
 fn a_rate_limit_reserves_slots_a_period_apart() {
     let dir = data_dir("rates");
-    let mut world = open(&dir, None);
-    let a = start(&mut world, 1);
-    let b = start(&mut world, 2);
+    let world = open(&dir, None);
+    let a = start(&world, 1);
+    let b = start(&world, 2);
     let rate = |run: &str| {
         create(
             run,
@@ -251,9 +253,9 @@ fn a_rate_limit_reserves_slots_a_period_apart() {
 #[test]
 fn a_forced_hook_takes_the_token_from_its_holder() {
     let dir = data_dir("force");
-    let mut world = open(&dir, None);
-    let a = start(&mut world, 1);
-    let b = start(&mut world, 2);
+    let world = open(&dir, None);
+    let a = start(&world, 1);
+    let b = start(&world, 2);
     let hook = |run: &str, hook_id: &str, force: bool| {
         create(
             run,
@@ -311,7 +313,11 @@ fn a_forced_hook_takes_the_token_from_its_holder() {
         Some(Box::new("hook_b".into()))
     );
 
-    let holder = world.hook_by_token("tok_1").unwrap().unwrap();
+    let holder = world
+        .storage
+        .read(|database| database.hook_by_token("tok_1"))
+        .unwrap()
+        .unwrap();
     assert_eq!(holder.hook_id.0, "hook_b");
     assert_eq!(holder.resume_context.workflow_name, "order");
 }
@@ -319,8 +325,8 @@ fn a_forced_hook_takes_the_token_from_its_holder() {
 #[test]
 fn a_run_retained_for_zero_loses_its_data_when_it_ends() {
     let dir = data_dir("retention");
-    let mut world = open(&dir, None);
-    let run = start(&mut world, 1);
+    let world = open(&dir, None);
+    let run = start(&world, 1);
     world
         .call(
             Timestamp(T0),
@@ -375,9 +381,9 @@ fn a_run_retained_for_zero_loses_its_data_when_it_ends() {
 #[test]
 fn delete_data_many_deletes_each_finished_runs_data() {
     let dir = data_dir("delete-data");
-    let mut world = open(&dir, None);
-    let running = start(&mut world, 1);
-    let ended = start(&mut world, 2);
+    let world = open(&dir, None);
+    let running = start(&world, 1);
+    let ended = start(&world, 2);
     ok(world.call(
         Timestamp(T0 + 10),
         create(
@@ -392,20 +398,21 @@ fn delete_data_many_deletes_each_finished_runs_data() {
         writer_id: "wrtr_1".into(),
     };
     let chunks = [b"a".to_vec().into()];
-    let write = |world: &mut Storage| {
-        world
+    let write = |world: &Blocking| {
+        let mut database = world.storage.writer().now_or_never().unwrap();
+        database
             .write_dedupe(Timestamp(T0), &writer, 0, &chunks)
             .unwrap()
     };
-    assert!(!write(&mut world));
-    assert!(write(&mut world));
-    let delete = |world: &mut Storage, at: i64| {
+    assert!(!write(&world));
+    assert!(write(&world));
+    let delete = |world: &Blocking, at: i64| {
         let call = serde_json::from_value(json!({"method": "runs.deleteDataMany", "input": {
             "runIds": [running, ended, "wrun_a/b"]}}))
         .unwrap();
         serde_json::to_value(world.client_call(Timestamp(at), call).unwrap()).unwrap()
     };
-    let first = delete(&mut world, T0 + 20);
+    let first = delete(&world, T0 + 20);
     assert_eq!(
         first["deletedData"],
         json!({
@@ -438,12 +445,9 @@ fn delete_data_many_deletes_each_finished_runs_data() {
         .query_row("SELECT count(*) FROM stream_writers", [], |row| row.get(0))
         .unwrap();
     assert_eq!(writers, 0);
-    assert!(
-        !write(&mut world),
-        "a deleted run's stream drops its writes"
-    );
+    assert!(!write(&world), "a deleted run's stream drops its writes");
 
-    let again = delete(&mut world, T0 + 40);
+    let again = delete(&world, T0 + 40);
     assert_eq!(
         again["deletedData"]["results"][1],
         json!({"runId": ended, "outcome": "already_deleted"})
@@ -458,16 +462,25 @@ fn delete_data_many_deletes_each_finished_runs_data() {
 #[test]
 fn tagged_worlds_keep_to_their_runs() {
     let dir = data_dir("tags");
-    let mut tagged = open(&dir, Some("test"));
-    let run = start(&mut tagged, 1);
-    let mut untagged = open(&dir, None);
+    let tagged = open(&dir, Some("test"));
+    let run = start(&tagged, 1);
+    let untagged = open(&dir, None);
     let missing = err(untagged.call(
         Timestamp(T0),
         serde_json::from_value(json!({"method": "runs.get", "input": {"runId": run}})).unwrap(),
     ));
     assert_eq!(missing.sentinel, "run_not_found");
-    assert!(untagged.recovery(Timestamp(T0)).unwrap().is_empty());
-    let recovered = open(&dir, Some("test")).recovery(Timestamp(T0)).unwrap();
+    assert!(
+        untagged
+            .storage
+            .read(|database| database.recovery(Timestamp(T0)))
+            .unwrap()
+            .is_empty()
+    );
+    let recovered = open(&dir, Some("test"))
+        .storage
+        .read(|database| database.recovery(Timestamp(T0)))
+        .unwrap();
     assert_eq!(recovered.len(), 1);
     assert_eq!(recovered[0].message.invoke().unwrap().run_id.0, run);
 }
@@ -475,8 +488,8 @@ fn tagged_worlds_keep_to_their_runs() {
 #[test]
 fn reopening_wakes_runs_and_their_open_waits() {
     let dir = data_dir("recovery");
-    let mut world = open(&dir, None);
-    let run = start(&mut world, 1);
+    let world = open(&dir, None);
+    let run = start(&world, 1);
     world
         .call(
             Timestamp(T0),
@@ -501,8 +514,11 @@ fn reopening_wakes_runs_and_their_open_waits() {
         .unwrap();
     drop(world);
 
-    let mut world = open(&dir, None);
-    let messages = world.recovery(Timestamp(T0 + 1_000)).unwrap();
+    let world = open(&dir, None);
+    let messages = world
+        .storage
+        .read(|database| database.recovery(Timestamp(T0 + 1_000)))
+        .unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0].queue_name, "__wkf_workflow_order");
     assert!(messages[0].message.invoke().unwrap().recovery);
@@ -528,7 +544,7 @@ fn a_database_from_a_newer_release_is_refused() {
     let db = rusqlite::Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
     db.execute_batch("PRAGMA user_version = 999").unwrap();
     drop(db);
-    let refused = Storage::open(&Config {
+    let refused = Blocking::open(&Config {
         data_dir: Some(dir),
         ..Config::default()
     })
@@ -552,7 +568,7 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
     };
 
     let dir = data_dir("core");
-    let mut world = open(&dir, None);
+    let world = open(&dir, None);
     let mut host: Host = serde_json::from_value(serde_json::json!({
         "registry": { "workflows": ["order"], "steps": [{ "name": "charge" }] }
     }))
@@ -572,7 +588,7 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
         "limits": { "maxInlineSteps": 0 }
     }))
     .unwrap();
-    host.capabilities = Some(world.capabilities().into());
+    host.capabilities = Some(world.storage.capabilities().into());
     let run_id = start.invoke().unwrap().run_id.clone();
     let now = start.now;
     let created: EventsCreateInput = serde_json::from_value(serde_json::json!({
@@ -679,7 +695,7 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
 }
 
 /// Creates and starts a run, `wrun_` and a ULID of `T0` ending in `n`.
-fn start(world: &mut Storage, n: u8) -> String {
+fn start(world: &Blocking, n: u8) -> String {
     let run = format!("wrun_{}{:0>16}", ulid_time(T0), n);
     world
         .call(
@@ -732,13 +748,13 @@ fn err(result: Result<WorldResult, WorldError>) -> WorldError {
     }
 }
 
-fn open(dir: &Path, tag: Option<&str>) -> Storage {
+fn open(dir: &Path, tag: Option<&str>) -> Blocking {
     let config = Config {
         tag: tag.map(Into::into),
         data_dir: Some(dir.to_owned()),
         ..Config::default()
     };
-    Storage::open(&config).unwrap()
+    Blocking::open(&config).unwrap()
 }
 
 fn data_dir(name: &str) -> PathBuf {

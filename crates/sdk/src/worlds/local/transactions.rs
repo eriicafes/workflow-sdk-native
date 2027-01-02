@@ -1,91 +1,150 @@
-//! `events.create` and the event-log reads.
-//!
-//! The core's sessions decide each create on the World as a Store:
-//! [`serve`] answers the reads they ask for from the database, and writes
-//! what they commit, in one SQLite transaction. All of it commits or none
-//! of it does, and SQLite's write lock serializes writers in any process.
+//! The World's [`Transactions`]: each is one SQLite transaction on the
+//! connection every write goes through, which answers the reads a write is
+//! decided from and saves its changes. All of them commit or none does, and
+//! SQLite's write lock serializes writers in any process.
 
-use workflow_sdk_rs_core::protocol::transactions::{TransactionAnswer, TransactionRequest};
-use workflow_sdk_rs_core::rules::{self, errors};
-use workflow_sdk_rs_protocol::entities::{Hook, Run};
+use std::time::{Duration, Instant};
+
+use tokio::sync::MutexGuard;
 use workflow_sdk_rs_protocol::event::Event;
-use workflow_sdk_rs_protocol::ids::EventId;
-use workflow_sdk_rs_protocol::rules::{Lookup, Match, Write};
-use workflow_sdk_rs_protocol::world::WorldError;
+use workflow_sdk_rs_protocol::rules::{Lookup, Match, TransactionsLimits, Write};
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::transactions::{Changes, TransactionsOptions};
 
-use super::records::{Store, StoreError, StoreResult};
+use super::db::{BUSY_TIMEOUT, Database, Storage, store_error};
+use super::records::{Store, StoreResult};
 use super::retention;
-use crate::worlds::StoreTransaction;
+use crate::worlds::{BoxFuture, Transaction, TransactionError, Transactions};
 
-/// The most bytes of stored events an events page holds, unless one event
-/// is larger.
-const MAX_EVENT_PAGE_BYTES: usize = 8 * 1024 * 1024;
-/// How many events a page reads at a time.
-const EVENT_READ_BATCH: u64 = 64;
+/// How long a write waits before it asks again for the lock another
+/// process's write holds.
+const BUSY_PAUSE: Duration = Duration::from_millis(5);
 
-/// What the World is configured with.
-#[derive(Clone, Debug)]
-pub(crate) struct Limits {
-    /// The most events a run records.
-    pub(crate) max_events: u32,
-    /// The longest a hook's token is kept past its run, in days.
-    pub(crate) hook_retention_days: f64,
-}
-
-/// Why a read did not answer.
-pub(crate) enum Fail {
-    /// Refused.
-    Refuse(WorldError),
-    /// The database failed.
-    Store(StoreError),
-}
-
-impl From<StoreError> for Fail {
-    fn from(error: StoreError) -> Self {
-        Fail::Store(error)
-    }
-}
-
-impl From<WorldError> for Fail {
-    fn from(error: WorldError) -> Self {
-        Fail::Refuse(error)
-    }
-}
-
-/// Answers a session's requests in the store's transaction until its
-/// commit: each read from the database, then the commit's events and
-/// writes, which the caller commits. Returns whether the session asked for
-/// a commit.
-pub(crate) fn serve(
-    store: &Store<'_>,
-    tx: &mut (dyn StoreTransaction + Send),
-) -> StoreResult<bool> {
-    while let Some(request) = tx.request() {
-        match request {
-            TransactionRequest::Read { lookups } => {
-                let matches = lookups
-                    .iter()
-                    .map(|read| self::read(store, read))
-                    .collect::<StoreResult<_>>()?;
-                tx.answer(TransactionAnswer::Matches { matches });
-            }
-            TransactionRequest::Commit { changes } => {
-                for event in &changes.events {
-                    store.insert_event(event)?;
-                }
-                for write in &changes.writes {
-                    apply(store, write)?;
-                }
-                return Ok(true);
-            }
+impl Transactions for Storage {
+    fn options(&self) -> TransactionsOptions {
+        TransactionsOptions {
+            tag: self.config.tag.clone(),
+            limits: TransactionsLimits {
+                max_events: self.limits.max_events,
+                hook_retention_days: self.limits.hook_retention_days,
+                max_lock_waiters: None,
+                max_lock_concurrency: None,
+                max_run_end_records: None,
+                data_retention_ms: None,
+                metadata_retention_ms: None,
+            },
         }
     }
-    Ok(false)
+
+    fn now(&self) -> Timestamp {
+        Storage::now(self)
+    }
+
+    /// Takes the World's write connection, then SQLite's write lock, which
+    /// another process may hold: the wait for it leaves the thread free.
+    fn begin(&self) -> BoxFuture<'_, Result<Box<dyn Transaction + '_>, TransactionError>> {
+        Box::pin(async move {
+            let writer = self.writer().await;
+            let deadline = Instant::now() + BUSY_TIMEOUT;
+            loop {
+                let begun = writer.begin();
+                match begun {
+                    Ok(()) => break,
+                    Err(error) if is_busy(&error) && Instant::now() < deadline => {}
+                    Err(error) => return Err(store_error(error.into()).into()),
+                }
+                tokio::time::sleep(BUSY_PAUSE).await;
+            }
+            let transaction = LocalTransaction {
+                storage: self,
+                writer,
+                open: true,
+            };
+            Ok(Box::new(transaction) as Box<dyn Transaction>)
+        })
+    }
 }
 
-/// Answers one of the rules' reads.
-fn read(store: &Store<'_>, read: &Lookup) -> StoreResult<Match> {
-    let record = match read {
+/// An open transaction, which holds the World's write connection.
+struct LocalTransaction<'a> {
+    storage: &'a Storage,
+    writer: MutexGuard<'a, Database>,
+    open: bool,
+}
+
+impl LocalTransaction<'_> {
+    fn save(&mut self, changes: &Changes) -> StoreResult<()> {
+        let store = self.writer.store();
+        for event in &changes.events {
+            store.insert_event(event)?;
+        }
+        for write in &changes.writes {
+            apply(&store, write)?;
+        }
+        self.writer.db.execute_batch("COMMIT")?;
+        self.open = false;
+        Ok(())
+    }
+}
+
+impl Transaction for LocalTransaction<'_> {
+    fn read<'a>(
+        &'a mut self,
+        lookups: &'a [Lookup],
+    ) -> BoxFuture<'a, Result<Vec<Match>, TransactionError>> {
+        let store = self.writer.store();
+        let matches: StoreResult<_> = lookups.iter().map(|lookup| read(&store, lookup)).collect();
+        Box::pin(std::future::ready(
+            matches.map_err(|error| store_error(error).into()),
+        ))
+    }
+
+    /// Saves the changes, and signals the World's waiters once they commit.
+    fn commit<'a>(
+        mut self: Box<Self>,
+        changes: Changes,
+    ) -> BoxFuture<'a, Result<(), TransactionError>>
+    where
+        Self: 'a,
+    {
+        let saved = self.save(&changes);
+        if saved.is_ok() {
+            self.storage.signal();
+        }
+        Box::pin(std::future::ready(
+            saved.map_err(|error| store_error(error).into()),
+        ))
+    }
+
+    fn rollback<'a>(self: Box<Self>) -> BoxFuture<'a, Result<(), TransactionError>>
+    where
+        Self: 'a,
+    {
+        drop(self);
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+/// Rolls back a transaction that did not commit, before the next write gets
+/// the connection.
+impl Drop for LocalTransaction<'_> {
+    fn drop(&mut self) {
+        if self.open
+            && let Err(error) = self.writer.db.execute_batch("ROLLBACK")
+        {
+            tracing::warn!(%error, "[world-local] failed to roll a write back");
+        }
+    }
+}
+
+/// Whether another connection holds SQLite's write lock.
+fn is_busy(error: &rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+}
+
+/// Reads one record.
+fn read(store: &Store<'_>, lookup: &Lookup) -> StoreResult<Match> {
+    let record = match lookup {
         Lookup::Run { run_id } => store.get_run(&run_id.0)?.map(|record| Match::Run {
             record: Box::new(record),
         }),
@@ -172,7 +231,7 @@ fn read(store: &Store<'_>, read: &Lookup) -> StoreResult<Match> {
     Ok(record.unwrap_or(Match::None))
 }
 
-/// Applies one of a decision's writes.
+/// Applies one write.
 fn apply(store: &Store<'_>, write: &Write) -> StoreResult<()> {
     match write {
         Write::PutRun { record } => store.put_run(record),
@@ -213,78 +272,12 @@ fn apply(store: &Store<'_>, write: &Write) -> StoreResult<()> {
     }
 }
 
-/// `Store.listEvents` with its byte cap: up to `limit` events after the
-/// cursor, of one correlation ID when given, ending early once the page
-/// holds [`MAX_EVENT_PAGE_BYTES`]. Returns the events and whether more
-/// follow.
-pub(crate) fn page(
-    store: &Store<'_>,
-    run_id: &str,
-    correlation_id: Option<&str>,
-    cursor: Option<&str>,
-    limit: u32,
-    descending: bool,
-) -> Result<(Vec<Event>, bool), Fail> {
-    let limit = u64::from(limit.max(1));
-    let mut from = parse_event_cursor(cursor);
-    let mut data = Vec::new();
-    let mut bytes = 0;
-    loop {
-        let take = EVENT_READ_BATCH.min(limit - data.len() as u64 + 1);
-        let rows = store.events_page(run_id, correlation_id, from, descending, take)?;
-        let read = rows.len() as u64;
-        for (seq, size, event) in rows {
-            if data.len() as u64 == limit
-                || (!data.is_empty() && bytes + size > MAX_EVENT_PAGE_BYTES)
-            {
-                return Ok((data, true));
-            }
-            bytes += size;
-            data.push(event);
-            from = Some(seq);
-        }
-        if read < take {
-            return Ok((data, false));
-        }
-    }
-}
-
-/// An events cursor: `key:<eventId>`.
-pub(crate) fn event_cursor(event_id: &EventId) -> String {
-    format!("key:{event_id}")
-}
-
-/// A run's hook as a reader sees it, with its run's resume context.
-pub(crate) fn with_context(store: &Store<'_>, mut hook: Hook) -> StoreResult<Hook> {
-    if let Some(record) = store.get_run_any_tag(&hook.run_id.0)? {
-        hook.resume_context = rules::resume_context(&record.run);
-    }
-    Ok(hook)
-}
-
-/// `getMaxEventsForRun`: the most events a run records.
-pub(crate) fn max_events_for(run: &Run, limits: &Limits) -> u32 {
-    rules::max_events_for(run, limits.max_events)
-}
-
-/// `assertSafeEntityId`.
-pub(crate) fn check_id(kind: &str, value: &str) -> Result<(), Fail> {
-    errors::check_id(kind, value).map_err(Fail::Refuse)
-}
-
-/// The position an events cursor stands for: `key:<eventId>`, a bare event
-/// ID, or `<iso>|<eventId>`.
-pub(crate) fn parse_event_cursor(cursor: Option<&str>) -> Option<u64> {
-    let cursor = cursor.filter(|cursor| !cursor.is_empty())?;
-    let id = match cursor.strip_prefix("key:") {
-        Some(id) => id,
-        None => cursor.split_once('|').map_or(cursor, |(_, id)| id),
-    };
-    EventId::from(id).slot()
-}
-
 fn event_record(event: Event) -> Match {
     Match::Event {
         event: Box::new(event),
     }
 }
+
+#[cfg(test)]
+#[path = "transactions_tests.rs"]
+mod tests;

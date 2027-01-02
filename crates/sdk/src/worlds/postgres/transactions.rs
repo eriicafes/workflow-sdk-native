@@ -1,18 +1,17 @@
-//! The World as a [`Store`](crate::worlds::Store): the core's sessions
-//! decide `events.create`, `events.createBatch`,
-//! `runs.deleteData` and `runs.expire`, each write in one Postgres
-//! transaction.
+//! The World's [`Transactions`]: the SDK decides `events.create`,
+//! `events.createBatch`, `runs.deleteData` and `runs.expire`, each write in
+//! one Postgres transaction.
 //!
-//! Each round of the rules' reads is one round trip: a statement that takes
-//! the transaction-scoped advisory lock of every record the round reads
+//! Each read is one round trip: a statement that takes
+//! the transaction-scoped advisory lock of every record it reads
 //! that the transaction doesn't hold yet, and one for each record. The lock
 //! comes first, so the reads' snapshots see every write committed by a
 //! transaction that held it. Each write takes the locks of the records it
 //! writes, so the records a decision read stay as it read them until it
 //! commits. The decision's events and writes then go in one more round trip
 //! with the `COMMIT`. A transaction that deadlocks on the locks, or loses a
-//! race on a unique index, answers a conflict, and the session decides the
-//! write again.
+//! race on a unique index, answers a conflict, and the SDK decides the write
+//! again.
 //!
 //! The locks are keyed by record kind: a run's (`r`) covers its record,
 //! events, steps, waits, resumes, start hook admission and lock calls; a
@@ -27,203 +26,113 @@ use workflow_sdk_rs_protocol::entities::{Hook, Step};
 use workflow_sdk_rs_protocol::event::{Event, EventKind, EventType};
 use workflow_sdk_rs_protocol::ids::{HookId, RunId, StepId};
 use workflow_sdk_rs_protocol::rules::{
-    HookDisposal, HookResume, Lookup, Match, RateKeyState, RulesCall, RunRecord,
-    StartHookRejection, TokenOwner, TransactionsLimits, Write,
+    HookDisposal, HookResume, Lookup, Match, RateKeyState, RunRecord, StartHookRejection,
+    TokenOwner, Write,
 };
 use workflow_sdk_rs_protocol::time::Timestamp;
-use workflow_sdk_rs_protocol::transactions::{
-    Changes, TransactionAnswer, TransactionRequest, TransactionsOptions,
-};
-use workflow_sdk_rs_protocol::world::{LockHandoff, WorldError, WorldResult};
+use workflow_sdk_rs_protocol::transactions::{Changes, TransactionsOptions};
 
 use super::codec;
+use super::db::{Db, Fail};
 use super::notify::{RUN_EVENTS_TOPIC, RUN_STATUS_TOPIC};
-use super::queries::{DatabaseError, Queries, Transaction};
+use super::queries::Transaction;
 use super::sql::{self, Columns};
 use super::statement::Sql;
-use crate::worlds::{BoxFuture, StoreTransaction};
+use crate::worlds::{self, BoxFuture, TransactionError, Transactions};
 
-/// The database the World stores runs in.
-#[derive(Clone)]
-pub(super) struct Db {
-    pub(super) queries: Queries,
-    /// The World's schema.
-    pub(super) schema: String,
-    /// The scope of rate limit and lock keys: world-postgres's base job
-    /// prefix, which runs record as their `app_prefix`.
-    pub(super) scope: String,
-    /// The effective job prefix runs record as their `job_prefix`: the
-    /// base prefix, and the deployment's ID when the World has one.
-    pub(super) job_prefix: String,
-    pub(super) limits: TransactionsLimits,
-}
-
-/// A failure of the database, or a refusal that ends a call.
-pub(super) enum Fail {
-    Db(DatabaseError),
-    Refuse(Box<WorldError>),
-    Store(String),
-}
-
-impl From<DatabaseError> for Fail {
-    fn from(error: DatabaseError) -> Self {
-        // The World rules take an `attr_set` from a step or another writer
-        // whatever its correlation ID; the index refuses a repeated one.
-        if let Some(refused) = error.server()
-            && refused.constraint() == Some("workflow_events_entity_creation_unique")
-        {
-            return Fail::Refuse(Box::new(errors::entity_conflict(
-                refused.message().to_owned(),
-            )));
-        }
-        Fail::Db(error)
-    }
-}
-
-impl From<String> for Fail {
-    fn from(error: String) -> Self {
-        Fail::Store(error)
-    }
-}
-
-impl Fail {
-    /// Whether a new attempt may succeed.
-    fn retryable(&self) -> bool {
-        let Fail::Db(error) = self else {
-            return false;
-        };
-        if error.is_stale_plan() {
-            return true;
-        }
-        let code = error.server().map(|error| error.code().code());
-        matches!(code, Some("40P01" | "40001" | "23505"))
-    }
-
-    /// The error a World call answers.
-    pub(super) fn into_world(self) -> WorldError {
-        match self {
-            Fail::Refuse(error) => *error,
-            Fail::Db(error) => errors::internal(error.to_string()),
-            Fail::Store(error) => errors::internal(error),
-        }
-    }
-}
-
-impl Db {
-    /// No statements, for the World's schema.
-    pub(super) fn sql(&self) -> Sql {
-        Sql::new(&self.schema)
-    }
-
-    /// Runs the one statement of `sql` and returns its rows.
-    pub(super) async fn fetch(&self, sql: Sql) -> Result<Vec<Row>, Fail> {
-        Ok(self.queries.fetch(sql).await?)
-    }
-
-    /// The key of an advisory lock.
-    fn lock_key(&self, kind: char, key: &str) -> String {
-        format!("{}:{kind}:{key}", self.schema)
-    }
-
-    /// Decides a write in a call session on the World, and returns its
-    /// answer with the slots its releases handed on that it doesn't hold.
-    pub(super) async fn call(
-        &self,
-        now: Timestamp,
-        call: RulesCall,
-    ) -> (Result<WorldResult, WorldError>, Vec<LockHandoff>) {
-        crate::worlds::store::call(self, now, call).await
-    }
-
-    /// Decides a write in a call session on the World, and returns its
-    /// answer.
-    pub(super) async fn answer(
-        &self,
-        now: Timestamp,
-        call: RulesCall,
-    ) -> Result<WorldResult, WorldError> {
-        self.call(now, call).await.0
-    }
-
-    /// How the World serves as a Store: untagged, with its limits.
-    pub(super) fn store_config(&self) -> TransactionsOptions {
+impl Transactions for Db {
+    fn options(&self) -> TransactionsOptions {
         TransactionsOptions {
             tag: None,
             limits: self.limits.clone(),
         }
     }
 
-    /// Runs one write's transaction: answers the session's reads, then
-    /// commits what it asks to commit. A deadlock, a serialization failure
-    /// or a unique violation answers a conflict, after a short pause.
-    async fn serve_tx(&self, tx: &mut (dyn StoreTransaction + Send)) {
-        let mut session = match self.queries.begin().await {
-            Ok(session) => session,
-            Err(error) => {
-                return tx.answer(TransactionAnswer::Failed {
-                    error: Box::new(Fail::from(error).into_world()),
-                });
-            }
-        };
-        let mut store = Store {
-            db: self,
-            locked: BTreeSet::new(),
-            hook_runs: HashMap::new(),
-        };
-        let result = async {
-            while let Some(request) = tx.request() {
-                match request {
-                    TransactionRequest::Read { lookups } => {
-                        let matches = store.read(&mut session, &lookups).await?;
-                        tx.answer(TransactionAnswer::Matches { matches });
-                    }
-                    TransactionRequest::Commit { changes } => return Ok(Some(changes)),
-                }
-            }
-            Ok(None)
-        }
-        .await;
-        let result = match result {
-            Ok(Some(commit)) if commit.events.is_empty() && commit.writes.is_empty() => {
-                session.abort().await;
-                Ok(true)
-            }
-            Ok(Some(commit)) => match store.commit(&mut session, &commit).await {
-                Ok(sql) => match session.commit(sql).await {
-                    Ok(()) => {
-                        self.announce(&commit).await;
-                        Ok(true)
-                    }
-                    Err(error) => Err(error.into()),
-                },
-                Err(fail) => {
-                    session.abort().await;
-                    Err(fail)
-                }
-            },
-            Ok(None) => {
-                session.abort().await;
-                Ok(false)
-            }
-            Err(fail) => {
-                session.abort().await;
-                Err(fail)
-            }
-        };
-        match result {
-            Ok(true) => tx.answer(TransactionAnswer::Committed),
-            Ok(false) => {}
-            Err(fail) if fail.retryable() => {
-                let jitter = u64::from(getrandom::u32().unwrap_or(0) % 20);
-                tokio::time::sleep(std::time::Duration::from_millis(5 + jitter)).await;
-                tx.answer(TransactionAnswer::Conflict);
-            }
-            Err(fail) => tx.answer(TransactionAnswer::Failed {
-                error: Box::new(fail.into_world()),
-            }),
-        }
+    fn now(&self) -> Timestamp {
+        self.clock.timestamp()
     }
 
+    /// Takes a connection. Its first read or commit starts the transaction
+    /// on the server, in the same round trip.
+    fn begin(&self) -> BoxFuture<'_, Result<Box<dyn worlds::Transaction + '_>, TransactionError>> {
+        Box::pin(async move {
+            let transaction = PostgresTransaction {
+                session: self.queries.begin().await.map_err(Fail::from)?,
+                records: Records {
+                    db: self,
+                    locked: BTreeSet::new(),
+                    hook_runs: HashMap::new(),
+                },
+            };
+            Ok(Box::new(transaction) as Box<dyn worlds::Transaction>)
+        })
+    }
+}
+
+/// One write's transaction. Dropped before it ends, it closes its
+/// connection, which rolls it back.
+struct PostgresTransaction<'a> {
+    session: Transaction,
+    records: Records<'a>,
+}
+
+impl worlds::Transaction for PostgresTransaction<'_> {
+    fn read<'a>(
+        &'a mut self,
+        lookups: &'a [Lookup],
+    ) -> BoxFuture<'a, Result<Vec<Match>, TransactionError>> {
+        Box::pin(async move { Ok(self.records.read(&mut self.session, lookups).await?) })
+    }
+
+    /// Saves the changes in one round trip with the `COMMIT`, then
+    /// announces them.
+    fn commit<'a>(self: Box<Self>, changes: Changes) -> BoxFuture<'a, Result<(), TransactionError>>
+    where
+        Self: 'a,
+    {
+        let PostgresTransaction {
+            mut session,
+            mut records,
+        } = *self;
+        Box::pin(async move {
+            if changes.events.is_empty() && changes.writes.is_empty() {
+                session.abort().await;
+                return Ok(());
+            }
+            match records.commit(&mut session, &changes).await {
+                Ok(sql) => session.commit(sql).await.map_err(Fail::from)?,
+                Err(fail) => {
+                    session.abort().await;
+                    return Err(fail.into());
+                }
+            }
+            records.db.announce(&changes).await;
+            Ok(())
+        })
+    }
+
+    fn rollback<'a>(self: Box<Self>) -> BoxFuture<'a, Result<(), TransactionError>>
+    where
+        Self: 'a,
+    {
+        Box::pin(async move {
+            self.session.abort().await;
+            Ok(())
+        })
+    }
+}
+
+/// A deadlock, a serialization failure or a unique violation is a conflict.
+impl From<Fail> for TransactionError {
+    fn from(fail: Fail) -> Self {
+        match fail.retryable() {
+            true => TransactionError::Conflict,
+            false => fail.into_world().into(),
+        }
+    }
+}
+
+impl Db {
     /// Announces what a committed decision did: each run of spec 9 or later
     /// it wrote events of, on [`RUN_EVENTS_TOPIC`], and each run it ended, on
     /// [`RUN_STATUS_TOPIC`]. Announcements are best effort, as
@@ -274,18 +183,8 @@ impl Db {
     }
 }
 
-impl crate::worlds::Store for Db {
-    fn store_config(&self) -> TransactionsOptions {
-        Db::store_config(self)
-    }
-
-    fn serve<'a>(&'a self, tx: &'a mut (dyn StoreTransaction + Send)) -> BoxFuture<'a, ()> {
-        Box::pin(self.serve_tx(tx))
-    }
-}
-
-/// The records of one decision's transaction.
-struct Store<'a> {
+/// The records of one transaction.
+struct Records<'a> {
     db: &'a Db,
     /// The advisory locks the transaction holds.
     locked: BTreeSet<String>,
@@ -294,7 +193,7 @@ struct Store<'a> {
     hook_runs: HashMap<String, String>,
 }
 
-impl Store<'_> {
+impl Records<'_> {
     /// Answers a round of reads: locks the records, then reads them, in one
     /// round trip.
     async fn read(
@@ -1183,5 +1082,5 @@ fn insert_step(sql: &mut Sql, step: &Step) {
 }
 
 #[cfg(test)]
-#[path = "store_tests.rs"]
+#[path = "transactions_tests.rs"]
 mod tests;

@@ -7,8 +7,9 @@ use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::WorldCall;
 
 use crate::worlds::postgres::Config;
-use crate::worlds::postgres::testing::{database_url, drop_storage, execute, open, texts};
-use crate::worlds::postgres::world::Storage;
+use crate::worlds::postgres::testing::{
+    TestStorage, database_url, drop_storage, execute, open, texts,
+};
 
 const NOW: i64 = 1_742_984_105_076;
 
@@ -227,7 +228,7 @@ async fn steps_are_listed_by_id_as_world_postgres_lists_them() {
 /// rows of `filter` after the cursor, ordered by ID, each page's cursor its
 /// last ID.
 async fn lists_as(
-    world: &Storage,
+    world: &TestStorage,
     method: &str,
     input: Value,
     table: &str,
@@ -280,7 +281,11 @@ async fn lists_as(
 }
 
 /// A page's IDs and cursor, and whether more follow.
-async fn page(world: &Storage, method: &str, input: Value) -> (Vec<String>, Option<String>, bool) {
+async fn page(
+    world: &TestStorage,
+    method: &str,
+    input: Value,
+) -> (Vec<String>, Option<String>, bool) {
     let call = serde_json::from_value(json!({"method": method, "input": input})).unwrap();
     match world.client_call(Timestamp(NOW + 100), call).await.unwrap() {
         ClientResult::Runs(page) => (
@@ -304,7 +309,7 @@ async fn page(world: &Storage, method: &str, input: Value) -> (Vec<String>, Opti
 
 /// Gives an ID column another collation, or answers false when the server
 /// lacks it.
-async fn collate(world: &Storage, table: &str, id: &str, collation: &str) -> bool {
+async fn collate(world: &TestStorage, table: &str, id: &str, collation: &str) -> bool {
     let known = format!("SELECT collname::text FROM pg_collation WHERE collname = '{collation}'");
     if texts(world, &known).await.is_empty() {
         return false;
@@ -316,13 +321,13 @@ async fn collate(world: &Storage, table: &str, id: &str, collation: &str) -> boo
     true
 }
 
-async fn create_run(world: &Storage, now: i64, run: &str, name: &str) {
+async fn create_run(world: &TestStorage, now: i64, run: &str, name: &str) {
     let data = json!({"deploymentId": "d", "workflowName": name, "input": "AQID"});
     let event = json!({"eventType": "run_created", "specVersion": 9, "data": data});
     create(world, now, run, event).await;
 }
 
-async fn create(world: &Storage, now: i64, run: &str, event: Value) {
+async fn create(world: &TestStorage, now: i64, run: &str, event: Value) {
     let input = json!({"runId": run, "event": event, "options": {}});
     let call: WorldCall =
         serde_json::from_value(json!({"method": "events.create", "input": input})).unwrap();

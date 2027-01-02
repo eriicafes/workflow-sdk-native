@@ -23,9 +23,9 @@ use workflow_sdk_rs_protocol::status::WaitStatus;
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::WorldError;
 
+use super::db::{Db, Fail};
 use super::sql::{self, Columns};
 use super::statement::Sql;
-use super::store::{Db, Fail};
 
 /// `pagination.limit` when the call gives none.
 const DEFAULT_PAGE_LIMIT: u32 = 40;
