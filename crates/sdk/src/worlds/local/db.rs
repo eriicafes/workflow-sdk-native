@@ -18,12 +18,14 @@
 //! does: listings, attribute writes, data deletion, stream reads and
 //! analytics.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use workflow_sdk_rs_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
 use rusqlite::Connection;
+use rusqlite::config::DbConfig;
 use tokio::sync::watch;
 use workflow_sdk_rs_protocol::client::{ClientCall, ClientResult, DeleteDataOutcome};
 use workflow_sdk_rs_protocol::entities::Hook;
@@ -177,8 +179,10 @@ pub struct Storage {
     pub(super) limits: Limits,
     /// The time writes are decided by.
     clock: Clock,
-    /// Counts the writes this process committed, which waiters watch.
-    changes: watch::Sender<u64>,
+    /// Counts the writes this process committed, which waiters watch. Each
+    /// counter is shared by the runs and streams whose names hash to it, so
+    /// a write wakes few of the waiters of others.
+    changes: [watch::Sender<u64>; 64],
 }
 
 /// One connection to a data directory's database.
@@ -208,7 +212,7 @@ impl Storage {
             writer: tokio::sync::Mutex::new(writer),
             config,
             clock,
-            changes: watch::channel(0).0,
+            changes: std::array::from_fn(|_| watch::channel(0).0),
         })
     }
 
@@ -248,7 +252,8 @@ impl Storage {
     pub(super) fn data_version(&self) -> Option<i64> {
         self.reader()
             .db
-            .query_row("PRAGMA data_version", [], |row| row.get(0))
+            .prepare_cached("PRAGMA data_version")
+            .and_then(|mut select| select.query_row([], |row| row.get(0)))
             .ok()
     }
 
@@ -265,19 +270,26 @@ impl Storage {
         self.writer.lock().await
     }
 
-    /// Signals the waiters that a write committed.
-    pub(super) fn signal(&self) {
-        self.changes.send_modify(|count| *count += 1);
+    /// Signals the waiters for the run or stream `name` that a write to it
+    /// committed.
+    pub(super) fn signal(&self, name: &str) {
+        self.changes_of(name).send_modify(|count| *count += 1);
     }
 
-    /// The writes this process commits from now on.
-    pub(super) fn changes(&self) -> watch::Receiver<u64> {
-        self.changes.subscribe()
+    /// The writes this process commits to the run or stream `name` from now
+    /// on, and to those that share its counter.
+    pub(super) fn changes(&self, name: &str) -> watch::Receiver<u64> {
+        self.changes_of(name).subscribe()
     }
 
-    /// Answers a World call. Queue
-    /// calls and `runs.getEncryptionKey` are the host's: the Local World holds
-    /// no queue and encrypts nothing.
+    fn changes_of(&self, name: &str) -> &watch::Sender<u64> {
+        let mut hasher = DefaultHasher::new();
+        name.hash(&mut hasher);
+        &self.changes[hasher.finish() as usize % self.changes.len()]
+    }
+
+    /// Answers a World call. Queue calls and `runs.getEncryptionKey` are the
+    /// host's: the Local World holds no queue and encrypts nothing.
     pub async fn call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
         match call {
             WorldCall::EventsCreate(input) => worldkit::events_create(self, *input)
@@ -297,7 +309,7 @@ impl Storage {
                         .await
                         .append_stream(now, &run_id.0, &name, &chunks, false, None)
                         .map_err(store_error)?;
-                    self.signal();
+                    self.signal(&name);
                 }
                 Ok(WorldResult::Done)
             }
@@ -312,7 +324,7 @@ impl Storage {
         match call {
             ClientCall::RunsSetAttributes(input) => {
                 let attributes = self.writer().await.set_attributes(now, &input)?;
-                self.signal();
+                self.signal(&input.run_id.0);
                 Ok(ClientResult::Attributes(attributes))
             }
             ClientCall::RunsDeleteDataMany(input) => {
@@ -332,7 +344,7 @@ impl Storage {
                     .await
                     .close_stream(now, &stream.run_id.0, &stream.name)
                     .map_err(store_error)?;
-                self.signal();
+                self.signal(&stream.name);
                 Ok(ClientResult::Done)
             }
             // It creates its index the first time.
@@ -349,6 +361,9 @@ impl Database {
     fn connect(config: &Arc<Settings>) -> Result<Self, Error> {
         let db = Connection::open(config.data_dir.join(DATABASE_FILE_NAME))?;
         db.busy_timeout(BUSY_TIMEOUT)?;
+        // Otherwise SQLite compiles some cached statements again for each
+        // use, to plan them by the values bound to them.
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         db.execute_batch(
             "PRAGMA auto_vacuum = INCREMENTAL;
              PRAGMA journal_size_limit = 67108864;

@@ -99,7 +99,7 @@ impl Transaction for LocalTransaction<'_> {
         ))
     }
 
-    /// Saves the changes, and signals the World's waiters once they commit.
+    /// Saves the changes, and signals their runs' waiters once they commit.
     fn commit<'a>(
         mut self: Box<Self>,
         changes: Changes,
@@ -109,7 +109,14 @@ impl Transaction for LocalTransaction<'_> {
     {
         let saved = self.save(&changes);
         if saved.is_ok() {
-            self.storage.signal();
+            for event in &changes.events {
+                self.storage.signal(event.run_id.as_str());
+            }
+            for write in &changes.writes {
+                if let Write::PutRun { record } = write {
+                    self.storage.signal(record.run.run_id.as_str());
+                }
+            }
         }
         Box::pin(std::future::ready(
             saved.map_err(|error| store_error(error).into()),

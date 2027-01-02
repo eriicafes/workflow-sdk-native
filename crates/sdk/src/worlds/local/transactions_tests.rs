@@ -17,6 +17,7 @@ use crate::worlds::local::db::{Config, DATABASE_FILE_NAME, Storage};
 use crate::worlds::local::records::{StoreError, StoreResult};
 use crate::worlds::local::streamer::stream_info;
 
+const RUN: &str = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
 const NOW: Timestamp = Timestamp(1_742_984_105_076);
 
 /// How long a test checks that a write still waits.
@@ -83,6 +84,28 @@ async fn a_read_sees_one_snapshot() {
     assert!(page.data.len() == 1 && page.done, "{page:?}");
 }
 
+#[tokio::test]
+async fn a_write_signals_the_waiters_of_its_run_or_stream() {
+    let (_, storage) = open("signals");
+    let run = storage.changes(RUN);
+    let other = storage.changes("wrun_other");
+    storage.call(create()).await.unwrap();
+    assert!(run.has_changed().unwrap());
+
+    let stream = storage.changes("out");
+    let write = json!({"method": "streams.writeMulti", "input": {"runId": RUN, "name": "out", "chunks": ["AQ=="]}});
+    let write = serde_json::from_value(write).unwrap();
+    storage.call(write).await.unwrap();
+    assert!(stream.has_changed().unwrap());
+
+    let stream = storage.changes("out");
+    let close = json!({"method": "streams.close", "input": {"runId": RUN, "name": "out"}});
+    let close = serde_json::from_value(close).unwrap();
+    storage.client_call(close).await.unwrap();
+    assert!(stream.has_changed().unwrap());
+    assert!(!other.has_changed().unwrap());
+}
+
 fn open(name: &str) -> (PathBuf, Storage) {
     let dir = std::env::temp_dir().join(format!("world-local-tx-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -96,7 +119,7 @@ fn open(name: &str) -> (PathBuf, Storage) {
 
 fn create() -> WorldCall {
     serde_json::from_value(json!({"method": "events.create", "input": {
-        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+        "runId": RUN,
         "event": {"eventType": "run_created", "specVersion": 9, "data": {
             "workflowName": "order", "deploymentId": "dpl_1", "input": "ZGV2bFtbMV0sMTAwXQ=="}}}}))
     .unwrap()
@@ -104,6 +127,6 @@ fn create() -> WorldCall {
 
 fn get() -> WorldCall {
     serde_json::from_value(json!({"method": "runs.get", "input": {
-        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"}}))
+        "runId": RUN}}))
     .unwrap()
 }

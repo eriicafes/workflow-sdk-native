@@ -172,9 +172,10 @@ impl LocalWorld {
         &self.inner.storage
     }
 
-    /// Takes a waiter's mark, before it reads.
-    fn mark(&self) -> Mark {
-        let mut changes = self.storage().changes();
+    /// Takes the mark of a waiter for the run or stream `name`, before it
+    /// reads.
+    fn mark(&self, name: &str) -> Mark {
+        let mut changes = self.storage().changes(name);
         changes.borrow_and_update();
         Mark {
             changes,
@@ -182,8 +183,8 @@ impl LocalWorld {
         }
     }
 
-    /// Waits until a write commits after `mark`, in this process or
-    /// another, or `deadline` passes.
+    /// Waits until this process writes to `mark`'s run or stream after it, a
+    /// poll finds any other write, or `deadline` passes.
     async fn wait_change(&self, mut mark: Mark, deadline: tokio::time::Instant) {
         let mut poll = tokio::time::interval(POLL_INTERVAL);
         poll.tick().await;
@@ -213,7 +214,7 @@ impl LocalWorld {
             .min(MAX_STREAM_WAIT);
         let deadline = tokio::time::Instant::now() + wait;
         loop {
-            let mark = self.mark();
+            let mark = self.mark(&input.name);
             let result = self
                 .storage()
                 .client_call(ClientCall::StreamsGetChunks(input.clone()))
@@ -237,7 +238,7 @@ impl LocalWorld {
         Box::pin(async move {
             let deadline = tokio::time::Instant::now() + input.timeout;
             loop {
-                let mark = self.mark();
+                let mark = self.mark(input.run_id.as_str());
                 let mut run = self.read_run(&input.run_id).await?;
                 if run.status.is_terminal() || tokio::time::Instant::now() >= deadline {
                     if input.resolve_data.is_none() {
@@ -306,7 +307,7 @@ impl Feed {
             if self.ended {
                 return None;
             }
-            let mark = self.world.mark();
+            let mark = self.world.mark(self.run_id.as_str());
             let read = self.world.storage().read(|database| {
                 database.events_after(self.run_id.as_str(), self.after, FEED_PAGE)
             });
@@ -455,7 +456,7 @@ impl LocalWorld {
                     .writer()
                     .await
                     .write_dedupe(now, &stream, chunk_seq, &chunks);
-                world.storage().signal();
+                world.storage().signal(&stream.name);
                 written
             })
         };
