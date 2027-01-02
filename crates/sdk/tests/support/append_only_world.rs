@@ -339,6 +339,12 @@ impl Storage for AppendOnlyWorld {
 }
 
 impl workflow::worlds::Queue for AppendOnlyWorld {
+    /// A `run_started` creates a run whose message arrives before its
+    /// `run_created` only when the run names a deployment.
+    fn get_deployment_id(&self) -> String {
+        "dpl_test".to_owned()
+    }
+
     fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
         let result = self.inner.queue.enqueue(input, self.now());
         Box::pin(std::future::ready(result))
