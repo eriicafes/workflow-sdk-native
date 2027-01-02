@@ -9,13 +9,13 @@ use workflow_sdk_rs_core::protocol::event::{Event, EventKind};
 use workflow_sdk_rs_core::protocol::ids::EventId;
 use workflow_sdk_rs_core::protocol::rules::{
     HookDisposal, HookResume, LockCallRecord, LockKeyState, LockTickRecord, Lookup, Match,
-    RateKeyState, RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesStart,
-    RunRecord, StartHookRejection, TokenOwner, Write,
-};
-use workflow_sdk_rs_core::protocol::store::{
-    CallNext, CallStart, Changes, StoreAnswer, StoreConfig,
+    RateKeyState, RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesStart, RunRecord,
+    StartHookRejection, TokenOwner, TransactionsLimits, Write,
 };
 use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::transactions::{
+    CallNext, CallStart, Changes, TransactionAnswer, TransactionsOptions,
+};
 use workflow_sdk_rs_core::protocol::world::LockHandoff;
 use workflow_sdk_rs_core::protocol::world::{
     EventListResponse, EventLogSnapshot, WorldCall, WorldError, WorldResult,
@@ -30,7 +30,7 @@ pub const MAX_EVENTS: u32 = 25_000;
 /// event log.
 pub struct Store {
     /// What the World is configured with.
-    pub limits: RulesLimits,
+    pub limits: TransactionsLimits,
     /// The lock ticks the World named, by ID.
     pub lock_ticks: BTreeMap<String, LockTickRecord>,
     pub runs: BTreeMap<String, RunRecord>,
@@ -50,7 +50,7 @@ pub struct Store {
 impl Default for Store {
     fn default() -> Self {
         Store {
-            limits: RulesLimits {
+            limits: TransactionsLimits {
                 max_events: MAX_EVENTS,
                 hook_retention_days: 30.0,
                 max_lock_waiters: None,
@@ -174,17 +174,17 @@ impl Store {
             protocol_version: workflow_sdk_rs_core::PROTOCOL_VERSION,
             call,
             now,
-            store: StoreConfig {
+            transactions: TransactionsOptions {
                 tag: None,
                 limits: self.limits.clone(),
             },
         });
         loop {
             let answer = match session.next() {
-                CallNext::Read { reads } => StoreAnswer::Records {
-                    records: reads.iter().map(|read| self.read(read)).collect(),
+                CallNext::Read { lookups } => TransactionAnswer::Matches {
+                    matches: lookups.iter().map(|lookup| self.read(lookup)).collect(),
                 },
-                CallNext::Commit { commit } => self.commit_store(commit),
+                CallNext::Commit { changes } => self.commit_store(changes),
                 CallNext::Done {
                     result,
                     lock_handoffs,
@@ -195,14 +195,14 @@ impl Store {
     }
 
     /// Commits a session's write.
-    pub fn commit_store(&mut self, commit: Changes) -> StoreAnswer {
-        for event in commit.events {
+    pub fn commit_store(&mut self, changes: Changes) -> TransactionAnswer {
+        for event in changes.events {
             self.append(event);
         }
-        for write in commit.writes {
+        for write in changes.writes {
             self.write(write);
         }
-        StoreAnswer::Committed
+        TransactionAnswer::Committed
     }
 
     /// Runs the machine for a call and commits its decision.

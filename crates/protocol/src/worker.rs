@@ -26,9 +26,9 @@
 //! loop {
 //!     for action in turn.actions {
 //!         WorldCall(id, call)  => make the call;     later WorldResult(id, result)
-//!         Read(reads)          => (Store Worlds) read in the write's
-//!                                 transaction, opening it; Store(records)
-//!         Commit(commit)       => (Store Worlds) commit, closing it; Store(answer)
+//!         Read(lookups)        => (Store Worlds) read in the write's
+//!                                 transaction, opening it; Transaction(matches)
+//!         Commit(changes)      => (Store Worlds) commit, closing it; Transaction(answer)
 //!         Replay(jobs)         => SDK applies the jobs to the workflow it holds,
 //!                                 or to a new one when the first job is
 //!                                 StartWorkflow, and runs workflow code until
@@ -80,8 +80,8 @@ use crate::pure::Codec;
 use crate::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
 use crate::rules::Lookup;
 use crate::sandbox::{SandboxResult, WorkflowVm};
-use crate::store::{Changes, StoreAnswer, StoreConfig};
 use crate::time::{Millis, Timestamp};
+use crate::transactions::{Changes, TransactionAnswer, TransactionsOptions};
 use crate::world::{Capabilities, DeclaredCapabilities, WorldCall, WorldError, WorldResult};
 
 #[cfg(doc)]
@@ -129,13 +129,13 @@ pub struct Host {
     /// queue takes a message due any time ahead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_queue_delay_ms: Option<Millis>,
-    /// When the World is a Store World: how it is configured. The core then
-    /// decides the delivery's writes (`events.create`, `events.createBatch`,
-    /// `locks.tick`) itself, asking the host to read and commit them on the
-    /// Store with [`Action::Read`] and [`Action::Commit`], instead of making
-    /// them as World calls.
+    /// When the World is a Store World: how it serves transactions. The
+    /// core then decides the delivery's writes (`events.create`,
+    /// `events.createBatch`, `locks.tick`) itself, asking the host to read
+    /// and commit them on the Store with [`Action::Read`] and
+    /// [`Action::Commit`], instead of making them as World calls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub store: Option<StoreConfig>,
+    pub transactions: Option<TransactionsOptions>,
     /// What the SDK has registered, so the core fails a run or step that
     /// names something unknown without activating the SDK.
     pub registry: Registry,
@@ -666,16 +666,16 @@ pub enum Action {
     },
     /// Records to read on the Store, in the transaction of the write the
     /// core decides, which the first read of it opens. The host answers
-    /// with [`Answer::Store`].
+    /// with [`Answer::Transaction`].
     Read {
-        /// The reads.
-        reads: Vec<Lookup>,
+        /// The lookups.
+        lookups: Vec<Lookup>,
     },
     /// A write to commit on the Store, closing its transaction. The host
-    /// answers with [`Answer::Store`].
+    /// answers with [`Answer::Transaction`].
     Commit {
-        /// The commit.
-        commit: Changes,
+        /// The changes.
+        changes: Changes,
     },
     /// Workflow code to run: jobs to apply, in order, before running the
     /// workflow until it can make no more progress. The host answers with
@@ -1050,9 +1050,9 @@ pub enum Answer {
         result: Result<WorldResult, WorldError>,
     },
     /// The Store's answer to [`Action::Read`] or [`Action::Commit`].
-    Store {
+    Transaction {
         /// The answer.
-        answer: StoreAnswer,
+        answer: TransactionAnswer,
     },
     /// Where the workflow stopped after an [`Action::Replay`].
     Replayed {

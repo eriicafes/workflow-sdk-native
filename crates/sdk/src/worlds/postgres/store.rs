@@ -27,11 +27,13 @@ use workflow_sdk_rs_protocol::entities::{Hook, Step};
 use workflow_sdk_rs_protocol::event::{Event, EventKind, EventType};
 use workflow_sdk_rs_protocol::ids::{HookId, RunId, StepId};
 use workflow_sdk_rs_protocol::rules::{
-    HookDisposal, HookResume, Lookup, Match, RateKeyState, RulesCall, RulesLimits, RunRecord,
-    StartHookRejection, TokenOwner, Write,
+    HookDisposal, HookResume, Lookup, Match, RateKeyState, RulesCall, RunRecord,
+    StartHookRejection, TokenOwner, TransactionsLimits, Write,
 };
-use workflow_sdk_rs_protocol::store::{Changes, StoreAnswer, StoreConfig, StoreRequest};
 use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::transactions::{
+    Changes, TransactionAnswer, TransactionRequest, TransactionsOptions,
+};
 use workflow_sdk_rs_protocol::world::{LockHandoff, WorldError, WorldResult};
 
 use super::codec;
@@ -53,7 +55,7 @@ pub(super) struct Db {
     /// The effective job prefix runs record as their `job_prefix`: the
     /// base prefix, and the deployment's ID when the World has one.
     pub(super) job_prefix: String,
-    pub(super) limits: RulesLimits,
+    pub(super) limits: TransactionsLimits,
 }
 
 /// A failure of the database, or a refusal that ends a call.
@@ -144,8 +146,8 @@ impl Db {
     }
 
     /// How the World serves as a Store: untagged, with its limits.
-    pub(super) fn store_config(&self) -> StoreConfig {
-        StoreConfig {
+    pub(super) fn store_config(&self) -> TransactionsOptions {
+        TransactionsOptions {
             tag: None,
             limits: self.limits.clone(),
         }
@@ -158,7 +160,7 @@ impl Db {
         let mut session = match self.queries.begin().await {
             Ok(session) => session,
             Err(error) => {
-                return tx.answer(StoreAnswer::Failed {
+                return tx.answer(TransactionAnswer::Failed {
                     error: Box::new(Fail::from(error).into_world()),
                 });
             }
@@ -171,11 +173,11 @@ impl Db {
         let result = async {
             while let Some(request) = tx.request() {
                 match request {
-                    StoreRequest::Read { reads } => {
-                        let records = store.read(&mut session, &reads).await?;
-                        tx.answer(StoreAnswer::Records { records });
+                    TransactionRequest::Read { lookups } => {
+                        let matches = store.read(&mut session, &lookups).await?;
+                        tx.answer(TransactionAnswer::Matches { matches });
                     }
-                    StoreRequest::Commit { commit } => return Ok(Some(commit)),
+                    TransactionRequest::Commit { changes } => return Ok(Some(changes)),
                 }
             }
             Ok(None)
@@ -209,14 +211,14 @@ impl Db {
             }
         };
         match result {
-            Ok(true) => tx.answer(StoreAnswer::Committed),
+            Ok(true) => tx.answer(TransactionAnswer::Committed),
             Ok(false) => {}
             Err(fail) if fail.retryable() => {
                 let jitter = u64::from(getrandom::u32().unwrap_or(0) % 20);
                 tokio::time::sleep(std::time::Duration::from_millis(5 + jitter)).await;
-                tx.answer(StoreAnswer::Conflict);
+                tx.answer(TransactionAnswer::Conflict);
             }
-            Err(fail) => tx.answer(StoreAnswer::Failed {
+            Err(fail) => tx.answer(TransactionAnswer::Failed {
                 error: Box::new(fail.into_world()),
             }),
         }
@@ -273,7 +275,7 @@ impl Db {
 }
 
 impl crate::worlds::Store for Db {
-    fn store_config(&self) -> StoreConfig {
+    fn store_config(&self) -> TransactionsOptions {
         Db::store_config(self)
     }
 

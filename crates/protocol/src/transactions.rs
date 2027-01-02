@@ -5,8 +5,8 @@
 //! else. The core's sessions decide every write on it: a delivery's own
 //! writes ([`crate::worker::Action::Read`] and [`crate::worker::Action::Commit`]),
 //! and a client's in a call session ([`CallStart`], [`CallNext`]). Each write
-//! is one transaction: the first [`StoreRequest::Read`] of it opens one,
-//! more reads follow in it, and its [`StoreRequest::Commit`] commits and
+//! is one transaction: the first [`TransactionRequest::Read`] of it opens one,
+//! more reads follow in it, and its [`TransactionRequest::Commit`] commits and
 //! closes it. Every transaction ends with a commit, which may hold nothing.
 //! `spec/world-rules.md` describes the records, the writes and the session.
 
@@ -16,21 +16,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::event::Event;
 use crate::ids::RunId;
-use crate::rules::{Lookup, Match, RulesCall, RulesLimits, Write};
+use crate::rules::{Lookup, Match, RulesCall, TransactionsLimits, Write};
 use crate::time::Timestamp;
 use crate::world::{LockHandoff, WorldError, WorldResult};
 
-/// How a Store World is configured.
+/// How a Store World serves transactions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct StoreConfig {
+pub struct TransactionsOptions {
     /// The World's tag, which partitions its lock keys and the runs it
     /// serves. `None` for an untagged World.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     /// The World's limits on what the rules decide.
-    pub limits: RulesLimits,
+    pub limits: TransactionsLimits,
 }
 
 /// What a session asks of a Store.
@@ -41,34 +41,35 @@ pub struct StoreConfig {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum StoreRequest {
+pub enum TransactionRequest {
     /// Records to read, in the transaction the first read of a write opens.
-    /// The Store answers [`StoreAnswer::Records`], one record per read, in
-    /// order, or [`StoreAnswer::Conflict`] when another transaction kept it
-    /// from reading them.
+    /// The Store answers [`TransactionAnswer::Matches`], one match per
+    /// lookup, in order, or [`TransactionAnswer::Conflict`] when another
+    /// transaction kept it from reading them.
     Read {
-        /// The reads.
-        reads: Vec<Lookup>,
+        /// The lookups.
+        lookups: Vec<Lookup>,
     },
     /// What to commit, atomically, closing the transaction. The Store
-    /// answers [`StoreAnswer::Committed`], or [`StoreAnswer::Conflict`]
-    /// when a record the transaction read changed.
+    /// answers [`TransactionAnswer::Committed`], or
+    /// [`TransactionAnswer::Conflict`] when a record the transaction read
+    /// changed.
     Commit {
-        /// The commit.
-        commit: Changes,
+        /// The changes.
+        changes: Changes,
     },
 }
 
 tagged! {
-"StoreAnswer":
-/// A Store's answer to a [`StoreRequest`].
+"TransactionAnswer":
+/// A Store's answer to a [`TransactionRequest`].
 #[derive(Clone, Debug, PartialEq)]
-pub enum StoreAnswer {
-    /// The records a read asked for, one per read in order;
+pub enum TransactionAnswer {
+    /// The records a read asked for, one match per lookup in order;
     /// [`Match::None`] for a record the Store doesn't hold.
-    Records {
-        /// The records.
-        records: Vec<Match>,
+    Matches {
+        /// The matches.
+        matches: Vec<Match>,
     },
     /// The commit committed.
     Committed,
@@ -135,8 +136,8 @@ pub struct CallStart {
     pub call: RulesCall,
     /// The World's clock.
     pub now: Timestamp,
-    /// The Store's configuration.
-    pub store: StoreConfig,
+    /// How the World serves transactions.
+    pub transactions: TransactionsOptions,
 }
 
 /// What a call session needs next.
@@ -148,15 +149,15 @@ pub struct CallStart {
     rename_all_fields = "camelCase"
 )]
 pub enum CallNext {
-    /// Records to read; see [`StoreRequest::Read`].
+    /// Records to read; see [`TransactionRequest::Read`].
     Read {
-        /// The reads.
-        reads: Vec<Lookup>,
+        /// The lookups.
+        lookups: Vec<Lookup>,
     },
-    /// What to commit; see [`StoreRequest::Commit`].
+    /// What to commit; see [`TransactionRequest::Commit`].
     Commit {
-        /// The commit.
-        commit: Changes,
+        /// The changes.
+        changes: Changes,
     },
     /// The call is answered.
     Done {
@@ -175,11 +176,11 @@ pub enum CallNext {
     },
 }
 
-impl From<StoreRequest> for CallNext {
-    fn from(request: StoreRequest) -> Self {
+impl From<TransactionRequest> for CallNext {
+    fn from(request: TransactionRequest) -> Self {
         match request {
-            StoreRequest::Read { reads } => CallNext::Read { reads },
-            StoreRequest::Commit { commit } => CallNext::Commit { commit },
+            TransactionRequest::Read { lookups } => CallNext::Read { lookups },
+            TransactionRequest::Commit { changes } => CallNext::Commit { changes },
         }
     }
 }

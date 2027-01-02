@@ -422,7 +422,7 @@ type CallSession struct {
 	handle   uint32
 }
 
-// Send answers the session's read or commit with an encoded StoreAnswer
+// Send answers the session's read or commit with an encoded TransactionAnswer
 // and returns the encoded CallNext.
 func (s *CallSession) Send(ctx context.Context, answer []byte) ([]byte, error) {
 	return s.call(ctx, s.instance.fns.callSend, answer)

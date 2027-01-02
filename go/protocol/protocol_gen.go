@@ -8,10 +8,10 @@ type Action struct {
 	WorldCall *ActionWorldCall `cbor:"-"`
 	// Records to read on the Store, in the transaction of the write the
 	// core decides, which the first read of it opens. The host answers
-	// with Answer::Store.
+	// with Answer::Transaction.
 	Read *ActionRead `cbor:"-"`
 	// A write to commit on the Store, closing its transaction. The host
-	// answers with Answer::Store.
+	// answers with Answer::Transaction.
 	Commit *ActionCommit `cbor:"-"`
 	// Workflow code to run: jobs to apply, in order, before running the
 	// workflow until it can make no more progress. The host answers with
@@ -93,13 +93,13 @@ type ActionWorldCall struct {
 }
 
 type ActionRead struct {
-	// The reads.
-	Reads []Lookup `cbor:"reads"`
+	// The lookups.
+	Lookups []Lookup `cbor:"lookups"`
 }
 
 type ActionCommit struct {
-	// The commit.
-	Commit Changes `cbor:"commit"`
+	// The changes.
+	Changes Changes `cbor:"changes"`
 }
 
 type ActionReplay struct {
@@ -630,7 +630,7 @@ type Answer struct {
 	// The result of an Action::WorldCall.
 	WorldResult *AnswerWorldResult `cbor:"-"`
 	// The Store's answer to Action::Read or Action::Commit.
-	Store *AnswerStore `cbor:"-"`
+	Transaction *AnswerTransaction `cbor:"-"`
 	// Where the workflow stopped after an Action::Replay.
 	Replayed *AnswerReplayed `cbor:"-"`
 	// Where the workflow stopped after an Action::SandboxReplay.
@@ -657,9 +657,9 @@ type AnswerWorldResult struct {
 	Result ResultWorldResultOrWorldError `cbor:"result"`
 }
 
-type AnswerStore struct {
+type AnswerTransaction struct {
 	// The answer.
-	Answer StoreAnswer `cbor:"answer"`
+	Answer TransactionAnswer `cbor:"answer"`
 }
 
 type AnswerReplayed struct {
@@ -737,22 +737,22 @@ type AttributeWriter struct {
 
 // CallNext is what a call session needs next.
 type CallNext struct {
-	// Records to read; see StoreRequest::Read.
+	// Records to read; see TransactionRequest::Read.
 	Read *CallNextRead `cbor:"-"`
-	// What to commit; see StoreRequest::Commit.
+	// What to commit; see TransactionRequest::Commit.
 	Commit *CallNextCommit `cbor:"-"`
 	// The call is answered.
 	Done *CallNextDone `cbor:"-"`
 }
 
 type CallNextRead struct {
-	// The reads.
-	Reads []Lookup `cbor:"reads"`
+	// The lookups.
+	Lookups []Lookup `cbor:"lookups"`
 }
 
 type CallNextCommit struct {
-	// The commit.
-	Commit Changes `cbor:"commit"`
+	// The changes.
+	Changes Changes `cbor:"changes"`
 }
 
 type CallNextDone struct {
@@ -775,8 +775,8 @@ type CallStart struct {
 	Call RulesCall `cbor:"call"`
 	// The World's clock.
 	Now Timestamp `cbor:"now"`
-	// The Store's configuration.
-	Store StoreConfig `cbor:"store"`
+	// How the World serves transactions.
+	Transactions TransactionsOptions `cbor:"transactions"`
 }
 
 // Capabilities is the World behavior the core adapts to, as the Workflow SDK's
@@ -2433,12 +2433,12 @@ type Host struct {
 	// SPEC_VERSION_CURRENT(crate::SPEC_VERSION_CURRENT), as the SDK
 	// does.
 	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
-	// When the World is a Store World: how it is configured. The core then
-	// decides the delivery's writes (`events.create`, `events.createBatch`,
-	// `locks.tick`) itself, asking the host to read and commit them on the
-	// Store with Action::Read and Action::Commit, instead of making
-	// them as World calls.
-	Store *StoreConfig `cbor:"store,omitempty"`
+	// When the World is a Store World: how it serves transactions. The
+	// core then decides the delivery's writes (`events.create`,
+	// `events.createBatch`, `locks.tick`) itself, asking the host to read
+	// and commit them on the Store with Action::Read and
+	// Action::Commit, instead of making them as World calls.
+	Transactions *TransactionsOptions `cbor:"transactions,omitempty"`
 }
 
 // HttpHeader is an HTTP header.
@@ -4163,42 +4163,6 @@ type RulesCallRunsExpire struct {
 	Input RunsExpireParams `cbor:"input"`
 }
 
-// RulesLimits is what a World is configured with.
-type RulesLimits struct {
-	// The most events a run records, reported as `maxEvents`.
-	MaxEvents uint32 `cbor:"maxEvents"`
-	// The longest a hook's token is kept past its run, in days. Read from
-	// an integer or a float.
-	HookRetentionDays float64 `cbor:"hookRetentionDays"`
-	// How long after a run ends its data is deleted, in milliseconds: the
-	// write that ends a run sets its `expiredAt` that long after its end,
-	// and `runs.expire` deletes its data once that has passed. `None`
-	// keeps a run's data.
-	DataRetentionMs *uint64 `cbor:"dataRetentionMs,omitempty"`
-	// The most concurrency a lock call may ask for. A call asking for more
-	// fails with `lock_failed` reason `concurrency_too_high`, carrying
-	// `maxConcurrency`. `None` for no maximum.
-	MaxLockConcurrency *uint64 `cbor:"maxLockConcurrency,omitempty"`
-	// The most calls that may wait on one lock key. A call that would wait
-	// beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
-	// the Workflow SDK's 100,000.
-	MaxLockWaiters *uint64 `cbor:"maxLockWaiters,omitempty"`
-	// The most record writes the release of an ended run adds to one
-	// decision: its lock calls closed with their keys' states, and its
-	// hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
-	// and the decision names the run in `reclaimPending`. A lock tick
-	// closes ended runs' calls within it too, at least one, and names its
-	// next tick at now while some are left. `None` releases everything
-	// with the run's end, and a tick closes every ended run's call.
-	MaxRunEndRecords *uint32 `cbor:"maxRunEndRecords,omitempty"`
-	// How long after a run ends the run and every record of it are
-	// deleted, in milliseconds, by `runs.expire`. A hook's token retention
-	// that ends later holds the deletion until then, and so does the run
-	// ID's window, until run creation refuses the ID as too old. `None`
-	// keeps runs.
-	MetadataRetentionMs *uint64 `cbor:"metadataRetentionMs,omitempty"`
-}
-
 // Run is the view of a run.
 type Run struct {
 	// The run's ID.
@@ -5062,47 +5026,6 @@ type StepsListInput struct {
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
 
-// StoreAnswer is a Store's answer to a StoreRequest.
-type StoreAnswer struct {
-	// The records a read asked for, one per read in order;
-	// Match::None for a record the Store doesn't hold.
-	Records *StoreAnswerRecords `cbor:"-"`
-	// The commit committed.
-	Committed *StoreAnswerCommitted `cbor:"-"`
-	// The transaction is rolled back: a record it read changed before its
-	// commit, or another transaction kept it from reading or committing,
-	// such as by a deadlock. The session decides the write again from fresh
-	// reads, in a new transaction.
-	Conflict *StoreAnswerConflict `cbor:"-"`
-	// The Store failed; the transaction is rolled back.
-	Failed *StoreAnswerFailed `cbor:"-"`
-}
-
-type StoreAnswerRecords struct {
-	// The records.
-	Records []Match `cbor:"records"`
-}
-
-type StoreAnswerCommitted struct {
-}
-
-type StoreAnswerConflict struct {
-}
-
-type StoreAnswerFailed struct {
-	// The failure.
-	Error WorldError `cbor:"error"`
-}
-
-// StoreConfig is how a Store World is configured.
-type StoreConfig struct {
-	// The World's limits on what the rules decide.
-	Limits RulesLimits `cbor:"limits"`
-	// The World's tag, which partitions its lock keys and the runs it
-	// serves. `None` for an untagged World.
-	Tag *string `cbor:"tag,omitempty"`
-}
-
 // StreamChunk is a chunk of a stream.
 type StreamChunk struct {
 	// The chunk's index, from 0.
@@ -5205,6 +5128,83 @@ type TokenOwner struct {
 	RunID RunID `cbor:"runId"`
 	// When the token is released after its run ends, if it is kept.
 	RetentionUntil *Timestamp `cbor:"retentionUntil,omitempty"`
+}
+
+// TransactionAnswer is a Store's answer to a TransactionRequest.
+type TransactionAnswer struct {
+	// The records a read asked for, one match per lookup in order;
+	// Match::None for a record the Store doesn't hold.
+	Matches *TransactionAnswerMatches `cbor:"-"`
+	// The commit committed.
+	Committed *TransactionAnswerCommitted `cbor:"-"`
+	// The transaction is rolled back: a record it read changed before its
+	// commit, or another transaction kept it from reading or committing,
+	// such as by a deadlock. The session decides the write again from fresh
+	// reads, in a new transaction.
+	Conflict *TransactionAnswerConflict `cbor:"-"`
+	// The Store failed; the transaction is rolled back.
+	Failed *TransactionAnswerFailed `cbor:"-"`
+}
+
+type TransactionAnswerMatches struct {
+	// The matches.
+	Matches []Match `cbor:"matches"`
+}
+
+type TransactionAnswerCommitted struct {
+}
+
+type TransactionAnswerConflict struct {
+}
+
+type TransactionAnswerFailed struct {
+	// The failure.
+	Error WorldError `cbor:"error"`
+}
+
+// TransactionsLimits is what a World is configured with.
+type TransactionsLimits struct {
+	// The most events a run records, reported as `maxEvents`.
+	MaxEvents uint32 `cbor:"maxEvents"`
+	// The longest a hook's token is kept past its run, in days. Read from
+	// an integer or a float.
+	HookRetentionDays float64 `cbor:"hookRetentionDays"`
+	// How long after a run ends its data is deleted, in milliseconds: the
+	// write that ends a run sets its `expiredAt` that long after its end,
+	// and `runs.expire` deletes its data once that has passed. `None`
+	// keeps a run's data.
+	DataRetentionMs *uint64 `cbor:"dataRetentionMs,omitempty"`
+	// The most concurrency a lock call may ask for. A call asking for more
+	// fails with `lock_failed` reason `concurrency_too_high`, carrying
+	// `maxConcurrency`. `None` for no maximum.
+	MaxLockConcurrency *uint64 `cbor:"maxLockConcurrency,omitempty"`
+	// The most calls that may wait on one lock key. A call that would wait
+	// beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
+	// the Workflow SDK's 100,000.
+	MaxLockWaiters *uint64 `cbor:"maxLockWaiters,omitempty"`
+	// The most record writes the release of an ended run adds to one
+	// decision: its lock calls closed with their keys' states, and its
+	// hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
+	// and the decision names the run in `reclaimPending`. A lock tick
+	// closes ended runs' calls within it too, at least one, and names its
+	// next tick at now while some are left. `None` releases everything
+	// with the run's end, and a tick closes every ended run's call.
+	MaxRunEndRecords *uint32 `cbor:"maxRunEndRecords,omitempty"`
+	// How long after a run ends the run and every record of it are
+	// deleted, in milliseconds, by `runs.expire`. A hook's token retention
+	// that ends later holds the deletion until then, and so does the run
+	// ID's window, until run creation refuses the ID as too old. `None`
+	// keeps runs.
+	MetadataRetentionMs *uint64 `cbor:"metadataRetentionMs,omitempty"`
+}
+
+// TransactionsOptions is how a Store World serves transactions.
+type TransactionsOptions struct {
+	// The World's limits on what the rules decide.
+	Limits TransactionsLimits `cbor:"limits"`
+	// The World's tag, which partitions its lock keys and the runs it
+	// serves. `None` for an untagged World.
+	Tag *string `cbor:"tag,omitempty"`
 }
 
 // Turn is what the host does next: the actions of a session's start or of a
@@ -5709,7 +5709,7 @@ type WritePutLockTick struct {
 // FieldKinds names, per type, the fields that carry bytes, times or
 // objects: "bytes", "time", "object:Type", or "array:" or "map:" and a kind.
 var FieldKinds = map[string]map[string]string{
-	"ActionCommit":                                 {"commit": "object:Changes"},
+	"ActionCommit":                                 {"changes": "object:Changes"},
 	"ActionDone":                                   {"checkpoint": "object:CheckpointDone", "lingered": "object:LingerTimes", "logs": "array:object:LogRecord", "memory": "object:RunMemory", "runEnded": "array:object:RunEnded"},
 	"ActionLoadCheckpoint":                         {"run": "object:Run"},
 	"ActionLog":                                    {"records": "array:object:LogRecord"},
@@ -5737,9 +5737,9 @@ var FieldKinds = map[string]map[string]string{
 	"AnswerEvents":                                 {"events": "array:object:PushedEvent"},
 	"AnswerStepDone":                               {"codeStartedAt": "time"},
 	"AttrSetData":                                  {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
-	"CallNextCommit":                               {"commit": "object:Changes"},
+	"CallNextCommit":                               {"changes": "object:Changes"},
 	"CallNextDone":                                 {"lockHandoffs": "array:object:LockHandoff"},
-	"CallStart":                                    {"now": "time", "store": "object:StoreConfig"},
+	"CallStart":                                    {"now": "time", "transactions": "object:TransactionsOptions"},
 	"Capabilities":                                 {"atomicStartHook": "object:Active", "hookRetention": "object:Active"},
 	"Changes":                                      {"events": "array:object:Event", "expiry": "object:RunExpiry"},
 	"CheckpointDone":                               {"capture": "object:CheckpointCapture", "telemetry": "object:CheckpointTelemetry"},
@@ -5800,7 +5800,7 @@ var FieldKinds = map[string]map[string]string{
 	"HookReceivedData":                             {"payload": "bytes"},
 	"HookResumeInput":                              {"payload": "bytes"},
 	"HooksListInput":                               {"pagination": "object:PaginationOptions"},
-	"Host":                                         {"capabilities": "object:Capabilities", "registry": "object:Registry", "store": "object:StoreConfig"},
+	"Host":                                         {"capabilities": "object:Capabilities", "registry": "object:Registry", "transactions": "object:TransactionsOptions"},
 	"HttpResponse":                                 {"headers": "array:object:HttpHeader"},
 	"InvocationResends":                            {"startedAt": "time"},
 	"JobAborted":                                   {"at": "time", "reason": "bytes"},
@@ -5910,12 +5910,12 @@ var FieldKinds = map[string]map[string]string{
 	"StepResultData":                               {"error": "bytes", "result": "bytes", "retryAfter": "time"},
 	"StepStartedData":                              {"input": "bytes"},
 	"StepsListInput":                               {"pagination": "object:PaginationOptions"},
-	"StoreAnswerFailed":                            {"error": "object:WorldError"},
-	"StoreConfig":                                  {"limits": "object:RulesLimits"},
 	"StreamChunk":                                  {"data": "bytes"},
 	"StreamChunksResponse":                         {"data": "array:object:StreamChunk"},
 	"StreamsWriteMultiInput":                       {"chunks": "array:bytes"},
 	"TokenOwner":                                   {"retentionUntil": "time"},
+	"TransactionAnswerFailed":                      {"error": "object:WorldError"},
+	"TransactionsOptions":                          {"limits": "object:TransactionsLimits"},
 	"Wait":                                         {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"WaitCompletedData":                            {"resumeAt": "time"},
 	"WaitCreatedData":                              {"resumeAt": "time"},
@@ -6201,10 +6201,10 @@ func (v *ActionRead) fieldCount() int {
 }
 
 func (v *ActionRead) encodeFields(e *encoder) {
-	e.text("reads")
-	e.arrayHeader(len(v.Reads))
-	for i0 := range v.Reads {
-		v.Reads[i0].encodeCBOR(e)
+	e.text("lookups")
+	e.arrayHeader(len(v.Lookups))
+	for i0 := range v.Lookups {
+		v.Lookups[i0].encodeCBOR(e)
 	}
 }
 
@@ -6217,16 +6217,16 @@ func (v *ActionRead) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "reads":
+		case "lookups":
 			if n0, ok := d.arrayHeader(); ok {
 				list0 := make([]Lookup, 0, capacity(n0))
 				for d.more(&n0) {
 					list0 = append(list0, Lookup{})
 					list0[len(list0)-1].decodeCBOR(d)
 				}
-				v.Reads = list0
+				v.Lookups = list0
 			} else {
-				v.Reads = nil
+				v.Lookups = nil
 			}
 		default:
 			d.skip()
@@ -6249,8 +6249,8 @@ func (v *ActionCommit) fieldCount() int {
 }
 
 func (v *ActionCommit) encodeFields(e *encoder) {
-	e.text("commit")
-	v.Commit.encodeCBOR(e)
+	e.text("changes")
+	v.Changes.encodeCBOR(e)
 }
 
 func (v *ActionCommit) decodeCBOR(d *decoder) {
@@ -6262,8 +6262,8 @@ func (v *ActionCommit) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "commit":
-			v.Commit.decodeCBOR(d)
+		case "changes":
+			v.Changes.decodeCBOR(d)
 		default:
 			d.skip()
 		}
@@ -9191,11 +9191,11 @@ func (u *Answer) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("worldResult")
 		u.WorldResult.encodeFields(e)
-	case u.Store != nil:
-		e.mapHeader(1 + u.Store.fieldCount())
+	case u.Transaction != nil:
+		e.mapHeader(1 + u.Transaction.fieldCount())
 		e.text("type")
-		e.text("store")
-		u.Store.encodeFields(e)
+		e.text("transaction")
+		u.Transaction.encodeFields(e)
 	case u.Replayed != nil:
 		e.mapHeader(1 + u.Replayed.fieldCount())
 		e.text("type")
@@ -9242,9 +9242,9 @@ func (u *Answer) decodeCBOR(d *decoder) {
 	case "worldResult":
 		u.WorldResult = new(AnswerWorldResult)
 		u.WorldResult.decodeCBOR(d)
-	case "store":
-		u.Store = new(AnswerStore)
-		u.Store.decodeCBOR(d)
+	case "transaction":
+		u.Transaction = new(AnswerTransaction)
+		u.Transaction.decodeCBOR(d)
 	case "replayed":
 		u.Replayed = new(AnswerReplayed)
 		u.Replayed.decodeCBOR(d)
@@ -9313,23 +9313,23 @@ func (v *AnswerWorldResult) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *AnswerStore) encodeCBOR(e *encoder) {
+func (v *AnswerTransaction) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *AnswerStore) fieldCount() int {
+func (v *AnswerTransaction) fieldCount() int {
 	n := 1
 	return n
 }
 
-func (v *AnswerStore) encodeFields(e *encoder) {
+func (v *AnswerTransaction) encodeFields(e *encoder) {
 	e.text("answer")
 	v.Answer.encodeCBOR(e)
 }
 
-func (v *AnswerStore) decodeCBOR(d *decoder) {
-	*v = AnswerStore{}
+func (v *AnswerTransaction) decodeCBOR(d *decoder) {
+	*v = AnswerTransaction{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -9343,7 +9343,7 @@ func (v *AnswerStore) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("AnswerStore", key)
+			d.err = d.fieldError("AnswerTransaction", key)
 			return
 		}
 	}
@@ -9870,10 +9870,10 @@ func (v *CallNextRead) fieldCount() int {
 }
 
 func (v *CallNextRead) encodeFields(e *encoder) {
-	e.text("reads")
-	e.arrayHeader(len(v.Reads))
-	for i0 := range v.Reads {
-		v.Reads[i0].encodeCBOR(e)
+	e.text("lookups")
+	e.arrayHeader(len(v.Lookups))
+	for i0 := range v.Lookups {
+		v.Lookups[i0].encodeCBOR(e)
 	}
 }
 
@@ -9886,16 +9886,16 @@ func (v *CallNextRead) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "reads":
+		case "lookups":
 			if n0, ok := d.arrayHeader(); ok {
 				list0 := make([]Lookup, 0, capacity(n0))
 				for d.more(&n0) {
 					list0 = append(list0, Lookup{})
 					list0[len(list0)-1].decodeCBOR(d)
 				}
-				v.Reads = list0
+				v.Lookups = list0
 			} else {
-				v.Reads = nil
+				v.Lookups = nil
 			}
 		default:
 			d.skip()
@@ -9918,8 +9918,8 @@ func (v *CallNextCommit) fieldCount() int {
 }
 
 func (v *CallNextCommit) encodeFields(e *encoder) {
-	e.text("commit")
-	v.Commit.encodeCBOR(e)
+	e.text("changes")
+	v.Changes.encodeCBOR(e)
 }
 
 func (v *CallNextCommit) decodeCBOR(d *decoder) {
@@ -9931,8 +9931,8 @@ func (v *CallNextCommit) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "commit":
-			v.Commit.decodeCBOR(d)
+		case "changes":
+			v.Changes.decodeCBOR(d)
 		default:
 			d.skip()
 		}
@@ -10017,8 +10017,8 @@ func (v *CallStart) encodeFields(e *encoder) {
 	v.Call.encodeCBOR(e)
 	e.text("now")
 	e.time(int64(v.Now))
-	e.text("store")
-	v.Store.encodeCBOR(e)
+	e.text("transactions")
+	v.Transactions.encodeCBOR(e)
 }
 
 func (v *CallStart) decodeCBOR(d *decoder) {
@@ -10036,8 +10036,8 @@ func (v *CallStart) decodeCBOR(d *decoder) {
 			v.Call.decodeCBOR(d)
 		case "now":
 			v.Now = Timestamp(d.time())
-		case "store":
-			v.Store.decodeCBOR(d)
+		case "transactions":
+			v.Transactions.decodeCBOR(d)
 		default:
 			d.skip()
 		}
@@ -17726,7 +17726,7 @@ func (v *Host) fieldCount() int {
 	if v.MaxQueueDelayMs != nil {
 		n++
 	}
-	if v.Store != nil {
+	if v.Transactions != nil {
 		n++
 	}
 	return n
@@ -17762,12 +17762,12 @@ func (v *Host) encodeFields(e *encoder) {
 		e.text("maxQueueDelayMs")
 		e.int(int64((*v.MaxQueueDelayMs)))
 	}
-	if v.Store != nil {
-		e.text("store")
-		if v.Store == nil {
+	if v.Transactions != nil {
+		e.text("transactions")
+		if v.Transactions == nil {
 			e.null()
 		} else {
-			v.Store.encodeCBOR(e)
+			v.Transactions.encodeCBOR(e)
 		}
 	}
 	e.text("registry")
@@ -17829,13 +17829,13 @@ func (v *Host) decodeCBOR(d *decoder) {
 				(*p0) = Millis(d.millis())
 				v.MaxQueueDelayMs = p0
 			}
-		case "store":
+		case "transactions":
 			if d.null() {
-				v.Store = nil
+				v.Transactions = nil
 			} else {
-				p0 := new(StoreConfig)
+				p0 := new(TransactionsOptions)
 				p0.decodeCBOR(d)
-				v.Store = p0
+				v.Transactions = p0
 			}
 		case "registry":
 			v.Registry.decodeCBOR(d)
@@ -26317,121 +26317,6 @@ func (v *RulesCallRunsExpire) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *RulesLimits) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesLimits) fieldCount() int {
-	n := 2
-	if v.MaxLockWaiters != nil {
-		n++
-	}
-	if v.MaxLockConcurrency != nil {
-		n++
-	}
-	if v.MaxRunEndRecords != nil {
-		n++
-	}
-	if v.DataRetentionMs != nil {
-		n++
-	}
-	if v.MetadataRetentionMs != nil {
-		n++
-	}
-	return n
-}
-
-func (v *RulesLimits) encodeFields(e *encoder) {
-	e.text("maxEvents")
-	e.uint(uint64(v.MaxEvents))
-	e.text("hookRetentionDays")
-	e.float(float64(v.HookRetentionDays))
-	if v.MaxLockWaiters != nil {
-		e.text("maxLockWaiters")
-		e.uint(uint64((*v.MaxLockWaiters)))
-	}
-	if v.MaxLockConcurrency != nil {
-		e.text("maxLockConcurrency")
-		e.uint(uint64((*v.MaxLockConcurrency)))
-	}
-	if v.MaxRunEndRecords != nil {
-		e.text("maxRunEndRecords")
-		e.uint(uint64((*v.MaxRunEndRecords)))
-	}
-	if v.DataRetentionMs != nil {
-		e.text("dataRetentionMs")
-		e.uint(uint64((*v.DataRetentionMs)))
-	}
-	if v.MetadataRetentionMs != nil {
-		e.text("metadataRetentionMs")
-		e.uint(uint64((*v.MetadataRetentionMs)))
-	}
-}
-
-func (v *RulesLimits) decodeCBOR(d *decoder) {
-	*v = RulesLimits{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "maxEvents":
-			v.MaxEvents = uint32(d.uint32())
-		case "hookRetentionDays":
-			v.HookRetentionDays = float64(d.float())
-		case "maxLockWaiters":
-			if d.null() {
-				v.MaxLockWaiters = nil
-			} else {
-				p0 := new(uint64)
-				(*p0) = uint64(d.uint64())
-				v.MaxLockWaiters = p0
-			}
-		case "maxLockConcurrency":
-			if d.null() {
-				v.MaxLockConcurrency = nil
-			} else {
-				p0 := new(uint64)
-				(*p0) = uint64(d.uint64())
-				v.MaxLockConcurrency = p0
-			}
-		case "maxRunEndRecords":
-			if d.null() {
-				v.MaxRunEndRecords = nil
-			} else {
-				p0 := new(uint32)
-				(*p0) = uint32(d.uint32())
-				v.MaxRunEndRecords = p0
-			}
-		case "dataRetentionMs":
-			if d.null() {
-				v.DataRetentionMs = nil
-			} else {
-				p0 := new(uint64)
-				(*p0) = uint64(d.uint64())
-				v.DataRetentionMs = p0
-			}
-		case "metadataRetentionMs":
-			if d.null() {
-				v.MetadataRetentionMs = nil
-			} else {
-				p0 := new(uint64)
-				(*p0) = uint64(d.uint64())
-				v.MetadataRetentionMs = p0
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesLimits", key)
-			return
-		}
-	}
-}
-
 func (v *Run) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -30500,254 +30385,6 @@ func (v *StepsListInput) decodeCBOR(d *decoder) {
 	}
 }
 
-func (u *StoreAnswer) encodeCBOR(e *encoder) {
-	switch {
-	case u.Records != nil:
-		e.mapHeader(1 + u.Records.fieldCount())
-		e.text("type")
-		e.text("records")
-		u.Records.encodeFields(e)
-	case u.Committed != nil:
-		e.mapHeader(1 + u.Committed.fieldCount())
-		e.text("type")
-		e.text("committed")
-		u.Committed.encodeFields(e)
-	case u.Conflict != nil:
-		e.mapHeader(1 + u.Conflict.fieldCount())
-		e.text("type")
-		e.text("conflict")
-		u.Conflict.encodeFields(e)
-	case u.Failed != nil:
-		e.mapHeader(1 + u.Failed.fieldCount())
-		e.text("type")
-		e.text("failed")
-		u.Failed.encodeFields(e)
-	default:
-		e.fail(errNoVariant("StoreAnswer"))
-	}
-}
-
-func (u *StoreAnswer) decodeCBOR(d *decoder) {
-	*u = StoreAnswer{}
-	switch tag := d.tag("type"); tag {
-	case "records":
-		u.Records = new(StoreAnswerRecords)
-		u.Records.decodeCBOR(d)
-	case "committed":
-		u.Committed = new(StoreAnswerCommitted)
-		u.Committed.decodeCBOR(d)
-	case "conflict":
-		u.Conflict = new(StoreAnswerConflict)
-		u.Conflict.decodeCBOR(d)
-	case "failed":
-		u.Failed = new(StoreAnswerFailed)
-		u.Failed.decodeCBOR(d)
-	default:
-		if d.err == nil {
-			d.fail(errUnknownVariant("StoreAnswer", tag))
-		}
-	}
-}
-
-func (v *StoreAnswerRecords) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreAnswerRecords) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *StoreAnswerRecords) encodeFields(e *encoder) {
-	e.text("records")
-	e.arrayHeader(len(v.Records))
-	for i0 := range v.Records {
-		v.Records[i0].encodeCBOR(e)
-	}
-}
-
-func (v *StoreAnswerRecords) decodeCBOR(d *decoder) {
-	*v = StoreAnswerRecords{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "records":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]Match, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, Match{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Records = list0
-			} else {
-				v.Records = nil
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreAnswerRecords", key)
-			return
-		}
-	}
-}
-
-func (v *StoreAnswerCommitted) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreAnswerCommitted) fieldCount() int {
-	n := 0
-	return n
-}
-
-func (v *StoreAnswerCommitted) encodeFields(e *encoder) {
-}
-
-func (v *StoreAnswerCommitted) decodeCBOR(d *decoder) {
-	*v = StoreAnswerCommitted{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreAnswerCommitted", key)
-			return
-		}
-	}
-}
-
-func (v *StoreAnswerConflict) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreAnswerConflict) fieldCount() int {
-	n := 0
-	return n
-}
-
-func (v *StoreAnswerConflict) encodeFields(e *encoder) {
-}
-
-func (v *StoreAnswerConflict) decodeCBOR(d *decoder) {
-	*v = StoreAnswerConflict{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreAnswerConflict", key)
-			return
-		}
-	}
-}
-
-func (v *StoreAnswerFailed) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreAnswerFailed) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *StoreAnswerFailed) encodeFields(e *encoder) {
-	e.text("error")
-	v.Error.encodeCBOR(e)
-}
-
-func (v *StoreAnswerFailed) decodeCBOR(d *decoder) {
-	*v = StoreAnswerFailed{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "error":
-			v.Error.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreAnswerFailed", key)
-			return
-		}
-	}
-}
-
-func (v *StoreConfig) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreConfig) fieldCount() int {
-	n := 1
-	if v.Tag != nil {
-		n++
-	}
-	return n
-}
-
-func (v *StoreConfig) encodeFields(e *encoder) {
-	if v.Tag != nil {
-		e.text("tag")
-		e.text((*v.Tag))
-	}
-	e.text("limits")
-	v.Limits.encodeCBOR(e)
-}
-
-func (v *StoreConfig) decodeCBOR(d *decoder) {
-	*v = StoreConfig{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "tag":
-			if d.null() {
-				v.Tag = nil
-			} else {
-				p0 := new(string)
-				(*p0) = d.text()
-				v.Tag = p0
-			}
-		case "limits":
-			v.Limits.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreConfig", key)
-			return
-		}
-	}
-}
-
 func (v *StreamChunk) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -31292,6 +30929,369 @@ func (v *TokenOwner) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("TokenOwner", key)
+			return
+		}
+	}
+}
+
+func (u *TransactionAnswer) encodeCBOR(e *encoder) {
+	switch {
+	case u.Matches != nil:
+		e.mapHeader(1 + u.Matches.fieldCount())
+		e.text("type")
+		e.text("matches")
+		u.Matches.encodeFields(e)
+	case u.Committed != nil:
+		e.mapHeader(1 + u.Committed.fieldCount())
+		e.text("type")
+		e.text("committed")
+		u.Committed.encodeFields(e)
+	case u.Conflict != nil:
+		e.mapHeader(1 + u.Conflict.fieldCount())
+		e.text("type")
+		e.text("conflict")
+		u.Conflict.encodeFields(e)
+	case u.Failed != nil:
+		e.mapHeader(1 + u.Failed.fieldCount())
+		e.text("type")
+		e.text("failed")
+		u.Failed.encodeFields(e)
+	default:
+		e.fail(errNoVariant("TransactionAnswer"))
+	}
+}
+
+func (u *TransactionAnswer) decodeCBOR(d *decoder) {
+	*u = TransactionAnswer{}
+	switch tag := d.tag("type"); tag {
+	case "matches":
+		u.Matches = new(TransactionAnswerMatches)
+		u.Matches.decodeCBOR(d)
+	case "committed":
+		u.Committed = new(TransactionAnswerCommitted)
+		u.Committed.decodeCBOR(d)
+	case "conflict":
+		u.Conflict = new(TransactionAnswerConflict)
+		u.Conflict.decodeCBOR(d)
+	case "failed":
+		u.Failed = new(TransactionAnswerFailed)
+		u.Failed.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("TransactionAnswer", tag))
+		}
+	}
+}
+
+func (v *TransactionAnswerMatches) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionAnswerMatches) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *TransactionAnswerMatches) encodeFields(e *encoder) {
+	e.text("matches")
+	e.arrayHeader(len(v.Matches))
+	for i0 := range v.Matches {
+		v.Matches[i0].encodeCBOR(e)
+	}
+}
+
+func (v *TransactionAnswerMatches) decodeCBOR(d *decoder) {
+	*v = TransactionAnswerMatches{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "matches":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Match, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Match{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Matches = list0
+			} else {
+				v.Matches = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionAnswerMatches", key)
+			return
+		}
+	}
+}
+
+func (v *TransactionAnswerCommitted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionAnswerCommitted) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *TransactionAnswerCommitted) encodeFields(e *encoder) {
+}
+
+func (v *TransactionAnswerCommitted) decodeCBOR(d *decoder) {
+	*v = TransactionAnswerCommitted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionAnswerCommitted", key)
+			return
+		}
+	}
+}
+
+func (v *TransactionAnswerConflict) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionAnswerConflict) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *TransactionAnswerConflict) encodeFields(e *encoder) {
+}
+
+func (v *TransactionAnswerConflict) decodeCBOR(d *decoder) {
+	*v = TransactionAnswerConflict{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionAnswerConflict", key)
+			return
+		}
+	}
+}
+
+func (v *TransactionAnswerFailed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionAnswerFailed) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *TransactionAnswerFailed) encodeFields(e *encoder) {
+	e.text("error")
+	v.Error.encodeCBOR(e)
+}
+
+func (v *TransactionAnswerFailed) decodeCBOR(d *decoder) {
+	*v = TransactionAnswerFailed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "error":
+			v.Error.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionAnswerFailed", key)
+			return
+		}
+	}
+}
+
+func (v *TransactionsLimits) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionsLimits) fieldCount() int {
+	n := 2
+	if v.MaxLockWaiters != nil {
+		n++
+	}
+	if v.MaxLockConcurrency != nil {
+		n++
+	}
+	if v.MaxRunEndRecords != nil {
+		n++
+	}
+	if v.DataRetentionMs != nil {
+		n++
+	}
+	if v.MetadataRetentionMs != nil {
+		n++
+	}
+	return n
+}
+
+func (v *TransactionsLimits) encodeFields(e *encoder) {
+	e.text("maxEvents")
+	e.uint(uint64(v.MaxEvents))
+	e.text("hookRetentionDays")
+	e.float(float64(v.HookRetentionDays))
+	if v.MaxLockWaiters != nil {
+		e.text("maxLockWaiters")
+		e.uint(uint64((*v.MaxLockWaiters)))
+	}
+	if v.MaxLockConcurrency != nil {
+		e.text("maxLockConcurrency")
+		e.uint(uint64((*v.MaxLockConcurrency)))
+	}
+	if v.MaxRunEndRecords != nil {
+		e.text("maxRunEndRecords")
+		e.uint(uint64((*v.MaxRunEndRecords)))
+	}
+	if v.DataRetentionMs != nil {
+		e.text("dataRetentionMs")
+		e.uint(uint64((*v.DataRetentionMs)))
+	}
+	if v.MetadataRetentionMs != nil {
+		e.text("metadataRetentionMs")
+		e.uint(uint64((*v.MetadataRetentionMs)))
+	}
+}
+
+func (v *TransactionsLimits) decodeCBOR(d *decoder) {
+	*v = TransactionsLimits{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "maxEvents":
+			v.MaxEvents = uint32(d.uint32())
+		case "hookRetentionDays":
+			v.HookRetentionDays = float64(d.float())
+		case "maxLockWaiters":
+			if d.null() {
+				v.MaxLockWaiters = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MaxLockWaiters = p0
+			}
+		case "maxLockConcurrency":
+			if d.null() {
+				v.MaxLockConcurrency = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MaxLockConcurrency = p0
+			}
+		case "maxRunEndRecords":
+			if d.null() {
+				v.MaxRunEndRecords = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.MaxRunEndRecords = p0
+			}
+		case "dataRetentionMs":
+			if d.null() {
+				v.DataRetentionMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.DataRetentionMs = p0
+			}
+		case "metadataRetentionMs":
+			if d.null() {
+				v.MetadataRetentionMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MetadataRetentionMs = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionsLimits", key)
+			return
+		}
+	}
+}
+
+func (v *TransactionsOptions) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionsOptions) fieldCount() int {
+	n := 1
+	if v.Tag != nil {
+		n++
+	}
+	return n
+}
+
+func (v *TransactionsOptions) encodeFields(e *encoder) {
+	if v.Tag != nil {
+		e.text("tag")
+		e.text((*v.Tag))
+	}
+	e.text("limits")
+	v.Limits.encodeCBOR(e)
+}
+
+func (v *TransactionsOptions) decodeCBOR(d *decoder) {
+	*v = TransactionsOptions{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "tag":
+			if d.null() {
+				v.Tag = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Tag = p0
+			}
+		case "limits":
+			v.Limits.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionsOptions", key)
 			return
 		}
 	}
@@ -34228,9 +34228,9 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case AnswerStore:
+	case AnswerTransaction:
 		v.encodeCBOR(e)
-	case *AnswerStore:
+	case *AnswerTransaction:
 		if v == nil {
 			e.null()
 		} else {
@@ -36432,14 +36432,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case RulesLimits:
-		v.encodeCBOR(e)
-	case *RulesLimits:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case Run:
 		v.encodeCBOR(e)
 	case *Run:
@@ -36896,54 +36888,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case StoreAnswer:
-		v.encodeCBOR(e)
-	case *StoreAnswer:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreAnswerCommitted:
-		v.encodeCBOR(e)
-	case *StoreAnswerCommitted:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreAnswerConflict:
-		v.encodeCBOR(e)
-	case *StoreAnswerConflict:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreAnswerFailed:
-		v.encodeCBOR(e)
-	case *StoreAnswerFailed:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreAnswerRecords:
-		v.encodeCBOR(e)
-	case *StoreAnswerRecords:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreConfig:
-		v.encodeCBOR(e)
-	case *StoreConfig:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case StreamChunk:
 		v.encodeCBOR(e)
 	case *StreamChunk:
@@ -37021,6 +36965,62 @@ func encodeGenerated(e *encoder, value any) bool {
 	case TokenOwner:
 		v.encodeCBOR(e)
 	case *TokenOwner:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionAnswer:
+		v.encodeCBOR(e)
+	case *TransactionAnswer:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionAnswerCommitted:
+		v.encodeCBOR(e)
+	case *TransactionAnswerCommitted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionAnswerConflict:
+		v.encodeCBOR(e)
+	case *TransactionAnswerConflict:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionAnswerFailed:
+		v.encodeCBOR(e)
+	case *TransactionAnswerFailed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionAnswerMatches:
+		v.encodeCBOR(e)
+	case *TransactionAnswerMatches:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionsLimits:
+		v.encodeCBOR(e)
+	case *TransactionsLimits:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionsOptions:
+		v.encodeCBOR(e)
+	case *TransactionsOptions:
 		if v == nil {
 			e.null()
 		} else {
@@ -37470,7 +37470,7 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *AnswerStepDone:
 		v.decodeCBOR(d)
-	case *AnswerStore:
+	case *AnswerTransaction:
 		v.decodeCBOR(d)
 	case *AnswerWatched:
 		v.decodeCBOR(d)
@@ -38050,8 +38050,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *RulesCallRunsReclaim:
 		v.decodeCBOR(d)
-	case *RulesLimits:
-		v.decodeCBOR(d)
 	case *Run:
 		v.decodeCBOR(d)
 	case *RunCancelledData:
@@ -38172,18 +38170,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *StepsListInput:
 		v.decodeCBOR(d)
-	case *StoreAnswer:
-		v.decodeCBOR(d)
-	case *StoreAnswerCommitted:
-		v.decodeCBOR(d)
-	case *StoreAnswerConflict:
-		v.decodeCBOR(d)
-	case *StoreAnswerFailed:
-		v.decodeCBOR(d)
-	case *StoreAnswerRecords:
-		v.decodeCBOR(d)
-	case *StoreConfig:
-		v.decodeCBOR(d)
 	case *StreamChunk:
 		v.decodeCBOR(d)
 	case *StreamChunksResponse:
@@ -38205,6 +38191,20 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *Timestamp:
 		*v = Timestamp(d.time())
 	case *TokenOwner:
+		v.decodeCBOR(d)
+	case *TransactionAnswer:
+		v.decodeCBOR(d)
+	case *TransactionAnswerCommitted:
+		v.decodeCBOR(d)
+	case *TransactionAnswerConflict:
+		v.decodeCBOR(d)
+	case *TransactionAnswerFailed:
+		v.decodeCBOR(d)
+	case *TransactionAnswerMatches:
+		v.decodeCBOR(d)
+	case *TransactionsLimits:
+		v.decodeCBOR(d)
+	case *TransactionsOptions:
 		v.decodeCBOR(d)
 	case *Turn:
 		v.decodeCBOR(d)
@@ -38807,14 +38807,14 @@ func (v *AnswerWorldResult) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v AnswerStore) MarshalCBOR() ([]byte, error) {
+func (v AnswerTransaction) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *AnswerStore) UnmarshalCBOR(data []byte) error {
+func (v *AnswerTransaction) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -42119,18 +42119,6 @@ func (v *RulesCallRunsExpire) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesLimits) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesLimits) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v Run) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -42803,78 +42791,6 @@ func (v *StepsListInput) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreAnswer) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreAnswer) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreAnswerRecords) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreAnswerRecords) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreAnswerCommitted) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreAnswerCommitted) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreAnswerConflict) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreAnswerConflict) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreAnswerFailed) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreAnswerFailed) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreConfig) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreConfig) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v StreamChunk) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -42991,6 +42907,90 @@ func (v TokenOwner) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *TokenOwner) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionAnswer) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionAnswer) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionAnswerMatches) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionAnswerMatches) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionAnswerCommitted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionAnswerCommitted) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionAnswerConflict) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionAnswerConflict) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionAnswerFailed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionAnswerFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionsLimits) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionsLimits) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionsOptions) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionsOptions) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

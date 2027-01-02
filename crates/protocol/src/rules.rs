@@ -32,7 +32,7 @@ pub struct RulesStart {
     /// The World's clock when it takes the call.
     pub now: Timestamp,
     /// What the World is configured with.
-    pub limits: RulesLimits,
+    pub limits: TransactionsLimits,
     /// The World's tag, which partitions its lock keys: lock calls record
     /// it, so a run's end reclaims them under it. `None` for an untagged
     /// World.
@@ -142,7 +142,7 @@ pub struct RunExpireResult {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct RulesLimits {
+pub struct TransactionsLimits {
     /// The most events a run records, reported as `maxEvents`.
     pub max_events: u32,
     /// The longest a hook's token is kept past its run, in days. Read from

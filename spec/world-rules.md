@@ -1,7 +1,7 @@
 # World rules
 
 How a World decides its writes. Types are in
-`crates/protocol/src/rules.rs` and `crates/protocol/src/store.rs`; the
+`crates/protocol/src/rules.rs` and `crates/protocol/src/transactions.rs`; the
 machine is `crates/core/src/rules/`, and the sessions that run it on a
 Store are `crates/core/src/session.rs` and `crates/core/src/store.rs`.
 
@@ -99,12 +99,12 @@ A Store World runs no rules itself. The core decides each of its writes in
 a session, and the World serves the session's requests from its records:
 
 ```text
-session = CallSession::start(CallStart{call, now, store})   # a client's write
+session = CallSession::start(CallStart{call, now, transactions})   # a client's write
 loop:
   match session.next():
-    Read{reads}      -> store.answer(Records{[read(read) for read in reads]}),
+    Read{lookups}    -> store.answer(Matches{[read(lookup) for lookup in lookups]}),
                         or Conflict when the transaction can't go on
-    Commit{commit}   -> append commit.events, apply commit.writes,
+    Commit{changes}  -> append changes.events, apply changes.writes,
                         commit: Committed, or Conflict when a record read
                         changed
     Done{result, lockHandoffs} -> answer the call
@@ -118,16 +118,16 @@ loop:
   hold. It rolls the transaction back, and the session decides the write
   again from fresh reads in a new one, at most 64 times;
   `Failed` ends the write with the Store's error.
-- **`StoreConfig`.** `tag` and `limits` are what the rules decide by.
+- **`TransactionsOptions`.** `tag` and `limits` are what the rules decide by.
 - **A delivery's writes.** A delivery on a Store World
-  (`Host.store`) decides its `events.create`,
+  (`Host.transactions`) decides its `events.create`,
   `events.createBatch` and `locks.tick` itself, one at a time, before its
   other World calls: it asks with `Action::Read` and `Action::Commit`, and
-  the host answers with `Answer::Store`.
+  the host answers with `Answer::Transaction`.
 - **A client's writes.** A client's `events.create` and
   `events.createBatch` (a run's creation, a cancel, a hook resume), and a
   World's own `locks.tick`, `runs.deleteData` and `runs.expire`, go through
-  a call session: `CallStart` starts it, `CallNext` asks, `StoreAnswer`
+  a call session: `CallStart` starts it, `CallNext` asks, `TransactionAnswer`
   answers. `CallNext::Done` carries the answer and, in `lockHandoffs`, the
   slots its releases handed on that no result holds; the World wakes their
   runs.
@@ -569,8 +569,8 @@ run read for any other call reads as `none`.
 
 A call session is a session like a delivery's: `wdk_call_new` creates it,
 `wdk_call_start` takes a `CallStart`, `wdk_call_send` takes a
-`StoreAnswer`, and each returns its status and the next `CallNext` in one
-output, as a delivery's calls do; `wdk_call_free` frees it. Messages are
+`TransactionAnswer`, and each returns its status and the next `CallNext`
+in one output, as a delivery's calls do; `wdk_call_free` frees it. Messages are
 CBOR, as the worker protocol's are. Go drives it with
 `(*core.Instance).StartCall` and `(*core.CallSession).Send`, and
 JavaScript with `Instance.startCall` and `CallSession.send`. A delivery's

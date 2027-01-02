@@ -2,9 +2,9 @@
 //! the Store reads, and everything a World does around them.
 //!
 //! A [`StoreCall`] decides a call with a [`Rules`] machine, asking the host
-//! to read the records it needs ([`StoreRequest::Read`]) and then to commit
-//! what it decided ([`StoreRequest::Commit`]), one Store transaction per
-//! decision. Around the rules it:
+//! to read the records it needs ([`TransactionRequest::Read`]) and then to
+//! commit what it decided ([`TransactionRequest::Commit`]), one Store
+//! transaction per decision. Around the rules it:
 //!
 //! - refuses a batch with an event refused because its run does not exist
 //!   whole, committing nothing, and a write to a run retention deleted
@@ -36,8 +36,10 @@ use crate::protocol::rules::{
     RunRecord, RunsReclaimParams, Write,
 };
 use crate::protocol::status::Status;
-use crate::protocol::store::{Changes, RunExpiry, StoreAnswer, StoreConfig, StoreRequest};
 use crate::protocol::time::Timestamp;
+use crate::protocol::transactions::{
+    Changes, RunExpiry, TransactionAnswer, TransactionRequest, TransactionsOptions,
+};
 use crate::protocol::world::{
     EventBatchResult, EventResult, LockHandoff, LockTickRef, WorldError, WorldResult,
 };
@@ -77,7 +79,7 @@ pub(crate) struct Answered {
 /// One call decided on a Store.
 pub(crate) struct StoreCall {
     caller: Caller,
-    config: StoreConfig,
+    config: TransactionsOptions,
     now: Timestamp,
     call: RulesCall,
     conflicts: u32,
@@ -130,7 +132,7 @@ impl StoreCall {
     /// Starts deciding `call`.
     pub(crate) fn start(
         caller: Caller,
-        config: StoreConfig,
+        config: TransactionsOptions,
         now: Timestamp,
         call: RulesCall,
     ) -> Self {
@@ -155,19 +157,19 @@ impl StoreCall {
 
     /// What the Store is asked for next, or `None` once the call is
     /// answered.
-    pub(crate) fn request(&self) -> Option<StoreRequest> {
+    pub(crate) fn request(&self) -> Option<TransactionRequest> {
         match &self.stage {
             Stage::Decide { rules, .. } => match rules.next() {
-                RulesNext::Read { reads } => Some(StoreRequest::Read {
-                    reads: reads.clone(),
+                RulesNext::Read { reads } => Some(TransactionRequest::Read {
+                    lookups: reads.clone(),
                 }),
                 RulesNext::Done { .. } => unreachable!("a decided machine is finished at once"),
             },
-            Stage::Finish { reads, .. } => Some(StoreRequest::Read {
-                reads: reads.clone(),
+            Stage::Finish { reads, .. } => Some(TransactionRequest::Read {
+                lookups: reads.clone(),
             }),
-            Stage::Commit { prepared } => Some(StoreRequest::Commit {
-                commit: prepared.commit.clone(),
+            Stage::Commit { prepared } => Some(TransactionRequest::Commit {
+                changes: prepared.commit.clone(),
             }),
             Stage::Done(_) => None,
         }
@@ -182,7 +184,7 @@ impl StoreCall {
     }
 
     /// Takes the Store's answer to [`StoreCall::request`].
-    pub(crate) fn send(&mut self, answer: StoreAnswer) -> Result<(), String> {
+    pub(crate) fn send(&mut self, answer: TransactionAnswer) -> Result<(), String> {
         let stage = std::mem::replace(
             &mut self.stage,
             Stage::Done(Box::new(Answered {
@@ -191,12 +193,12 @@ impl StoreCall {
             })),
         );
         match (stage, answer) {
-            (_, StoreAnswer::Failed { error }) => {
+            (_, TransactionAnswer::Failed { error }) => {
                 self.fail(*error);
                 Ok(())
             }
-            (Stage::Decide { mut rules }, StoreAnswer::Records { records }) => {
-                if let Some(error) = self.swept(&rules, &records) {
+            (Stage::Decide { mut rules }, TransactionAnswer::Matches { matches }) => {
+                if let Some(error) = self.swept(&rules, &matches) {
                     let prepared = Prepared {
                         commit: Changes::default(),
                         answer: Err(error),
@@ -209,7 +211,7 @@ impl StoreCall {
                     };
                     return Ok(());
                 }
-                let answers = records
+                let answers = matches
                     .into_iter()
                     .map(|record| match record {
                         Match::Swept => Match::None,
@@ -227,26 +229,26 @@ impl StoreCall {
                     reads,
                     mut prepared,
                 },
-                StoreAnswer::Records { records },
+                TransactionAnswer::Matches { matches },
             ) => {
-                if records.len() != reads.len() {
+                if matches.len() != reads.len() {
                     return Err(format!(
-                        "{} reads were answered with {} records",
+                        "{} lookups were answered with {} matches",
                         reads.len(),
-                        records.len()
+                        matches.len()
                     ));
                 }
-                self.finish(&mut prepared, &reads, records);
+                self.finish(&mut prepared, &reads, matches);
                 self.stage = Stage::Commit { prepared };
                 Ok(())
             }
-            (Stage::Commit { prepared }, StoreAnswer::Committed) => {
+            (Stage::Commit { prepared }, TransactionAnswer::Committed) => {
                 self.after_commit(*prepared);
                 Ok(())
             }
             (
                 Stage::Decide { .. } | Stage::Finish { .. } | Stage::Commit { .. },
-                StoreAnswer::Conflict,
+                TransactionAnswer::Conflict,
             ) => {
                 self.conflicts += 1;
                 if self.conflicts > MAX_CONFLICTS {

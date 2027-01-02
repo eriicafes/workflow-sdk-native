@@ -17,8 +17,10 @@ use workflow_sdk_rs_core::protocol::queue::{
     QueueHandlerResult, QueueMeta, QueuePayload, QueueResult,
 };
 use workflow_sdk_rs_core::protocol::rules::{Match, Write};
-use workflow_sdk_rs_core::protocol::store::{Changes, StoreAnswer, StoreRequest};
 use workflow_sdk_rs_core::protocol::time::{Millis, Timestamp};
+use workflow_sdk_rs_core::protocol::transactions::{
+    Changes, TransactionAnswer, TransactionRequest,
+};
 use workflow_sdk_rs_core::protocol::worker::{
     Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Host, Job, LogLevel, LogRecord,
     PushedEvent, ReplayResult, RunEnded, RunMemory, StepInvocation, StepOutcome,
@@ -252,13 +254,13 @@ struct DeliveryWrite {
     /// session's refusal of one.
     turns: mpsc::UnboundedSender<Result<Vec<Action>, String>>,
     /// What the session asks of the Store next.
-    asked: Option<StoreRequest>,
-    /// The commit asked for.
-    commit: Option<Changes>,
+    asked: Option<TransactionRequest>,
+    /// The changes to commit.
+    changes: Option<Changes>,
     /// The commit's span.
     span: Option<telemetry::CallSpan>,
     /// The answer that ended the transaction.
-    ended: Option<StoreAnswer>,
+    ended: Option<TransactionAnswer>,
 }
 
 impl DeliveryWrite {
@@ -269,7 +271,7 @@ impl DeliveryWrite {
             store.serve(&mut self).await;
         }
         if let Some(answer) = self.ended {
-            return Answer::Store { answer };
+            return Answer::Transaction { answer };
         }
         // The delivery ends with the first failure sent.
         let _ = self.turns.send(Err(
@@ -280,33 +282,33 @@ impl DeliveryWrite {
 }
 
 impl StoreTransaction for DeliveryWrite {
-    fn request(&mut self) -> Option<StoreRequest> {
+    fn request(&mut self) -> Option<TransactionRequest> {
         let request = self.asked.take()?;
-        if let StoreRequest::Commit { commit } = &request {
-            self.span = self.watch.trace.commit(commit);
-            self.commit = Some(commit.clone());
+        if let TransactionRequest::Commit { changes } = &request {
+            self.span = self.watch.trace.commit(changes);
+            self.changes = Some(changes.clone());
         }
         Some(request)
     }
 
-    fn answer(&mut self, answer: StoreAnswer) {
-        let StoreAnswer::Records { records } = &answer else {
-            if let (StoreAnswer::Committed, Some(commit)) = (&answer, self.commit.take()) {
-                for result in committed(commit) {
+    fn answer(&mut self, answer: TransactionAnswer) {
+        let TransactionAnswer::Matches { matches } = &answer else {
+            if let (TransactionAnswer::Committed, Some(changes)) = (&answer, self.changes.take()) {
+                for result in committed(changes) {
                     self.watch.observe(&result);
                 }
             }
             if let Some(span) = self.span.take() {
                 span.end(&match &answer {
-                    StoreAnswer::Failed { error } => Err((**error).clone()),
+                    TransactionAnswer::Failed { error } => Err((**error).clone()),
                     _ => Ok(WorldResult::Queued(QueueResult::default())),
                 });
             }
             self.ended = Some(answer);
             return;
         };
-        for record in records {
-            if let Match::Events { events } = record
+        for found in matches {
+            if let Match::Events { events } = found
                 && !events.is_empty()
             {
                 self.watch
@@ -323,16 +325,18 @@ impl StoreTransaction for DeliveryWrite {
         let mut session = lock(&self.delivery);
         let turn = session.feed(Feed {
             now: now(),
-            answers: vec![Answer::Store { answer }],
+            answers: vec![Answer::Transaction { answer }],
         });
         let _ = self.turns.send(match turn {
             Ok(turn) => {
                 let mut rest = Vec::new();
                 for action in turn.actions {
                     match action {
-                        Action::Read { reads } => self.asked = Some(StoreRequest::Read { reads }),
-                        Action::Commit { commit } => {
-                            self.asked = Some(StoreRequest::Commit { commit });
+                        Action::Read { lookups } => {
+                            self.asked = Some(TransactionRequest::Read { lookups })
+                        }
+                        Action::Commit { changes } => {
+                            self.asked = Some(TransactionRequest::Commit { changes });
                         }
                         action => rest.push(action),
                     }
@@ -435,7 +439,7 @@ impl Runtime {
             min_spec_version: Some(crate::worlds::SPEC_VERSION_MIN_SUPPORTED),
             methods: features.methods(),
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
-            store: self.world.store().map(|store| store.store_config()),
+            transactions: self.world.store().map(|store| store.store_config()),
             registry: registry.protocol(),
         };
         let start = DeliveryStart {
@@ -506,7 +510,7 @@ impl Runtime {
                 watch: watch.clone(),
                 turns: turn_tx.clone(),
                 asked: Some(request),
-                commit: None,
+                changes: None,
                 span: None,
                 ended: None,
             };
@@ -544,9 +548,11 @@ impl Runtime {
                             cancel.abort();
                         }
                     }
-                    Action::Read { reads } => write(StoreRequest::Read { reads }, &mut calls),
-                    Action::Commit { commit } => {
-                        write(StoreRequest::Commit { commit }, &mut calls);
+                    Action::Read { lookups } => {
+                        write(TransactionRequest::Read { lookups }, &mut calls)
+                    }
+                    Action::Commit { changes } => {
+                        write(TransactionRequest::Commit { changes }, &mut calls);
                     }
                     Action::Replay { jobs } => {
                         if let Some(Job::StartWorkflow { run, .. }) = jobs.first() {

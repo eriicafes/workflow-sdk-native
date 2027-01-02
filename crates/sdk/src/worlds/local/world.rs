@@ -407,7 +407,7 @@ impl crate::worlds::Queue for LocalWorld {
 }
 
 impl crate::worlds::Store for LocalWorld {
-    fn store_config(&self) -> workflow_sdk_rs_core::protocol::store::StoreConfig {
+    fn store_config(&self) -> workflow_sdk_rs_core::protocol::transactions::TransactionsOptions {
         self.storage().store_config()
     }
 

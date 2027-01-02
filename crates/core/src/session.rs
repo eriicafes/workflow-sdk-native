@@ -8,7 +8,7 @@
 //! them, ends the machine's waits when their time passes or the run's live
 //! feed brings another writer's event, and runs that feed itself.
 //!
-//! On a Store World ([`Host::store`]) the session decides the
+//! On a Store World ([`Host::transactions`]) the session decides the
 //! delivery's writes (`events.create`, `events.createBatch`, `locks.tick`)
 //! itself, one at a time before the delivery's other World calls, asking
 //! the host to read and commit them on the Store ([`Action::Read`],
@@ -30,8 +30,10 @@ use crate::protocol::payload::EncodedValue;
 use crate::protocol::queue::{QueuePayload, WORKFLOW_QUEUE_PREFIX, queue_prefix};
 use crate::protocol::rules::RulesCall;
 use crate::protocol::sandbox::SandboxResult;
-use crate::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig, StoreRequest};
 use crate::protocol::time::Timestamp;
+use crate::protocol::transactions::{
+    CallNext, CallStart, TransactionAnswer, TransactionRequest, TransactionsOptions,
+};
 use crate::protocol::worker::{
     Action, ActionId, Answer, Command, CommandReply, DeliveryStart, Feed, Host, ReplayResult,
     StepCommand, StepOutcome, Turn,
@@ -47,7 +49,7 @@ const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 /// One delivery's session.
 pub struct Session {
     delivery: Delivery,
-    store: Option<StoreConfig>,
+    store: Option<TransactionsOptions>,
     now: Timestamp,
     /// The write being decided on the Store, and its World call.
     current: Option<Write>,
@@ -89,7 +91,7 @@ impl Session {
             delivery: start,
         };
         let now = start.now;
-        let store = start.host.store.clone();
+        let store = start.host.transactions.clone();
         let push = start
             .host
             .methods
@@ -241,19 +243,22 @@ impl Session {
                 }
                 self.delivery.world_result(now, id, result)
             }
-            Answer::Store { answer } => {
+            Answer::Transaction { answer } => {
                 let Some(Write { call, caller, .. }) =
                     self.current.as_mut().filter(|_| self.store_asked)
                 else {
                     return Err(ProtocolError(
-                        "store answer without a pending Store request".into(),
+                        "transaction answer without a pending Store request".into(),
                     ));
                 };
                 if let Some(watch) = self.watch.as_mut().filter(|_| *caller == Caller::Delivery) {
                     match (&answer, call.request()) {
-                        (StoreAnswer::Records { records }, _) => watch.know_records(records),
-                        (StoreAnswer::Committed, Some(StoreRequest::Commit { commit })) => {
-                            actions.extend(watch.know_commit(now, &commit, &mut new_id));
+                        (TransactionAnswer::Matches { matches }, _) => watch.know_records(matches),
+                        (
+                            TransactionAnswer::Committed,
+                            Some(TransactionRequest::Commit { changes }),
+                        ) => {
+                            actions.extend(watch.know_commit(now, &changes, &mut new_id));
                         }
                         _ => {}
                     }
@@ -550,8 +555,8 @@ impl Session {
                         .request()
                         .expect("an unanswered write asks for something")
                     {
-                        StoreRequest::Read { reads } => Action::Read { reads },
-                        StoreRequest::Commit { commit } => Action::Commit { commit },
+                        TransactionRequest::Read { lookups } => Action::Read { lookups },
+                        TransactionRequest::Commit { changes } => Action::Commit { changes },
                     },
                 );
             }
@@ -669,7 +674,7 @@ impl CallSession {
         CallSession {
             call: Ok(StoreCall::start(
                 Caller::Client,
-                start.store,
+                start.transactions,
                 start.now,
                 start.call,
             )),
@@ -696,7 +701,7 @@ impl CallSession {
     /// Answers what [`CallSession::next`] asked for.
     pub fn send(
         &mut self,
-        answer: crate::protocol::store::StoreAnswer,
+        answer: crate::protocol::transactions::TransactionAnswer,
     ) -> Result<(), ProtocolError> {
         match &mut self.call {
             Ok(call) if call.request().is_some() => call.send(answer).map_err(ProtocolError),

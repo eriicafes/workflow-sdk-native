@@ -12,7 +12,7 @@ use workflow_sdk_rs_protocol::entities::Step;
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::queue::{QueueInput, QueueOptions, QueuePayload};
 use workflow_sdk_rs_protocol::rules::{Lookup, Match, Write};
-use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreRequest};
+use workflow_sdk_rs_protocol::transactions::{TransactionAnswer, TransactionRequest};
 use workflow_sdk_rs_protocol::world::WorldCall;
 
 use crate::worlds::postgres::config::Settings;
@@ -226,33 +226,38 @@ async fn steps_are_read_and_written_together() {
     drop_storage(world).await;
 }
 
-/// Answers `reads` and commits `writes` in one transaction of the Store.
-async fn transact(world: &Storage, reads: Vec<Lookup>, writes: Vec<Write>) -> Vec<Match> {
+/// Answers `lookups` and commits `writes` in one transaction of the Store.
+async fn transact(world: &Storage, lookups: Vec<Lookup>, writes: Vec<Write>) -> Vec<Match> {
     struct Transaction {
-        requests: VecDeque<StoreRequest>,
-        answers: Vec<StoreAnswer>,
+        requests: VecDeque<TransactionRequest>,
+        answers: Vec<TransactionAnswer>,
     }
     impl StoreTransaction for Transaction {
-        fn request(&mut self) -> Option<StoreRequest> {
+        fn request(&mut self) -> Option<TransactionRequest> {
             self.requests.pop_front()
         }
 
-        fn answer(&mut self, answer: StoreAnswer) {
+        fn answer(&mut self, answer: TransactionAnswer) {
             self.answers.push(answer);
         }
     }
-    let commit = serde_json::from_value(json!({ "writes": writes })).unwrap();
+    let changes = serde_json::from_value(json!({ "writes": writes })).unwrap();
     let mut tx = Transaction {
         requests: [
-            StoreRequest::Read { reads },
-            StoreRequest::Commit { commit },
+            TransactionRequest::Read { lookups },
+            TransactionRequest::Commit { changes },
         ]
         .into(),
         answers: Vec::new(),
     };
     Store::serve(&world.db, &mut tx).await;
-    match <[StoreAnswer; 2]>::try_from(tx.answers) {
-        Ok([StoreAnswer::Records { records }, StoreAnswer::Committed]) => records,
+    match <[TransactionAnswer; 2]>::try_from(tx.answers) {
+        Ok(
+            [
+                TransactionAnswer::Matches { matches },
+                TransactionAnswer::Committed,
+            ],
+        ) => matches,
         answers => panic!("the transaction did not commit: {answers:?}"),
     }
 }

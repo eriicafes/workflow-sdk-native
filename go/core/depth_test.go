@@ -75,8 +75,8 @@ func decideRunCreated(ctx context.Context, instance *core.Instance, value any) (
 				Data:        data,
 			}},
 		}},
-		Now:   1742984105076,
-		Store: protocol.StoreConfig{Limits: protocol.RulesLimits{MaxEvents: 25000, HookRetentionDays: 30}},
+		Now:          1742984105076,
+		Transactions: protocol.TransactionsOptions{Limits: protocol.TransactionsLimits{MaxEvents: 25000, HookRetentionDays: 30}},
 	})
 	if err != nil {
 		return nil, err
@@ -94,11 +94,11 @@ func decideRunCreated(ctx context.Context, instance *core.Instance, value any) (
 		if next.Read == nil {
 			return output, nil
 		}
-		records := make([]protocol.Match, len(next.Read.Reads))
-		for i := range records {
-			records[i] = protocol.Match{None: &protocol.MatchNone{}}
+		matches := make([]protocol.Match, len(next.Read.Lookups))
+		for i := range matches {
+			matches[i] = protocol.Match{None: &protocol.MatchNone{}}
 		}
-		message, err := protocol.Marshal(protocol.StoreAnswer{Records: &protocol.StoreAnswerRecords{Records: records}})
+		message, err := protocol.Marshal(protocol.TransactionAnswer{Matches: &protocol.TransactionAnswerMatches{Matches: matches}})
 		if err != nil {
 			return nil, err
 		}
@@ -143,9 +143,9 @@ func TestRulesNestedEventData(t *testing.T) {
 	if next.Commit == nil {
 		t.Fatalf("no commit: %+v", next)
 	}
-	events := next.Commit.Commit.Events
+	events := next.Commit.Changes.Events
 	if len(events) != 1 || events[0].EventType != "run_created" {
-		t.Fatalf("commit: %+v", next.Commit.Commit)
+		t.Fatalf("commit: %+v", next.Commit.Changes)
 	}
 	t.Logf("event data nested %d deep is decided, %d deep refused: %s", deepest, deepest+1, status.Message)
 }

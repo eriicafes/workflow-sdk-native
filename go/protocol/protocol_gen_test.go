@@ -145,8 +145,8 @@ var protocolTypes = map[string]func() any{
 	"AnswerStepDone": func() any {
 		return new(AnswerStepDone)
 	},
-	"AnswerStore": func() any {
-		return new(AnswerStore)
+	"AnswerTransaction": func() any {
+		return new(AnswerTransaction)
 	},
 	"AnswerWatched": func() any {
 		return new(AnswerWatched)
@@ -958,9 +958,6 @@ var protocolTypes = map[string]func() any{
 	"RulesCallRunsReclaim": func() any {
 		return new(RulesCallRunsReclaim)
 	},
-	"RulesLimits": func() any {
-		return new(RulesLimits)
-	},
 	"Run": func() any {
 		return new(Run)
 	},
@@ -1129,24 +1126,6 @@ var protocolTypes = map[string]func() any{
 	"StepsListInput": func() any {
 		return new(StepsListInput)
 	},
-	"StoreAnswer": func() any {
-		return new(StoreAnswer)
-	},
-	"StoreAnswerCommitted": func() any {
-		return new(StoreAnswerCommitted)
-	},
-	"StoreAnswerConflict": func() any {
-		return new(StoreAnswerConflict)
-	},
-	"StoreAnswerFailed": func() any {
-		return new(StoreAnswerFailed)
-	},
-	"StoreAnswerRecords": func() any {
-		return new(StoreAnswerRecords)
-	},
-	"StoreConfig": func() any {
-		return new(StoreConfig)
-	},
 	"StreamChunk": func() any {
 		return new(StreamChunk)
 	},
@@ -1176,6 +1155,27 @@ var protocolTypes = map[string]func() any{
 	},
 	"TokenOwner": func() any {
 		return new(TokenOwner)
+	},
+	"TransactionAnswer": func() any {
+		return new(TransactionAnswer)
+	},
+	"TransactionAnswerCommitted": func() any {
+		return new(TransactionAnswerCommitted)
+	},
+	"TransactionAnswerConflict": func() any {
+		return new(TransactionAnswerConflict)
+	},
+	"TransactionAnswerFailed": func() any {
+		return new(TransactionAnswerFailed)
+	},
+	"TransactionAnswerMatches": func() any {
+		return new(TransactionAnswerMatches)
+	},
+	"TransactionsLimits": func() any {
+		return new(TransactionsLimits)
+	},
+	"TransactionsOptions": func() any {
+		return new(TransactionsOptions)
 	},
 	"Turn": func() any {
 		return new(Turn)

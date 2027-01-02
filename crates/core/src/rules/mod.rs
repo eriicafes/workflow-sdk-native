@@ -37,8 +37,8 @@ use crate::protocol::entities::{HookResumeContext, Run};
 use crate::protocol::event::{CreateEventRequest, EventKind, EventType, JsonValue};
 use crate::protocol::ids::{HookId, RunId, StepId};
 use crate::protocol::rules::{
-    Lookup, Match, RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesStart,
-    RunsDeleteDataParams, RunsExpireParams, RunsReclaimParams,
+    Lookup, Match, RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesStart,
+    RunsDeleteDataParams, RunsExpireParams, RunsReclaimParams, TransactionsLimits,
 };
 use crate::protocol::time::Timestamp;
 use crate::protocol::world::{
@@ -501,7 +501,7 @@ fn is_batch_outcome(event_type: EventType) -> bool {
 /// and the lock calls and hooks the end of a run releases. For a lock tick:
 /// the tick. For a reclaim: the run, its lock calls and its hooks. For a
 /// data deletion: the run. For an expiry: the run and its hooks.
-fn prefetch(call: &RulesCall, limits: &RulesLimits) -> Vec<Lookup> {
+fn prefetch(call: &RulesCall, limits: &TransactionsLimits) -> Vec<Lookup> {
     let (run_id, events): (&RunId, Vec<(&CreateEventRequest, Option<&str>)>) = match call {
         RulesCall::LocksTick(input) => {
             return vec![Lookup::LockTick {

@@ -18,8 +18,10 @@ use serde_json::{Value, json};
 use workflow_sdk_rs_core::protocol::cbor;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
 use workflow_sdk_rs_core::protocol::rules::RulesCall;
-use workflow_sdk_rs_core::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
 use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::transactions::{
+    CallNext, CallStart, TransactionAnswer, TransactionsOptions,
+};
 use workflow_sdk_rs_core::protocol::worker::{
     Command, CommandReply, DeliveryStart, Feed, Host, StepCommand, Turn,
 };
@@ -173,7 +175,7 @@ impl Wire {
             protocol_version: workflow_sdk_rs_core::PROTOCOL_VERSION,
             call,
             now,
-            store: StoreConfig {
+            transactions: TransactionsOptions {
                 tag: None,
                 limits: store.limits.clone(),
             },
@@ -184,10 +186,10 @@ impl Wire {
             let next = session.next();
             self.keep(&next);
             let answer = match next {
-                CallNext::Read { reads } => StoreAnswer::Records {
-                    records: reads.iter().map(|read| store.read(read)).collect(),
+                CallNext::Read { lookups } => TransactionAnswer::Matches {
+                    matches: lookups.iter().map(|lookup| store.read(lookup)).collect(),
                 },
-                CallNext::Commit { commit } => store.commit_store(commit),
+                CallNext::Commit { changes } => store.commit_store(changes),
                 CallNext::Done { .. } => return true,
             };
             self.keep(&answer);

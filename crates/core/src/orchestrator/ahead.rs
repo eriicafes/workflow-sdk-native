@@ -722,7 +722,8 @@ impl OrchestratorDelivery {
     /// Whether the World commits nothing of a batch behind an outcome it
     /// refuses, so writes decided from an outcome may share its batch.
     fn outcome_barrier(&self) -> bool {
-        self.start.host.capabilities().batch_outcome_barrier || self.start.host.store.is_some()
+        self.start.host.capabilities().batch_outcome_barrier
+            || self.start.host.transactions.is_some()
     }
 
     /// Whether a rate limit call's write may go out behind the outcome that

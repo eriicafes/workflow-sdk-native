@@ -3,16 +3,16 @@
 //! A [`Store`] answers keyed reads and commits atomically, and nothing else.
 //! The core's sessions decide every write on it: a delivery's own
 //! `events.create`, `events.createBatch` and `locks.tick`
-//! ([`Host::store`](workflow_sdk_rs_core::protocol::worker::Host::store)),
+//! ([`Host::transactions`](workflow_sdk_rs_core::protocol::worker::Host::transactions)),
 //! and a client's in a call session ([`call`]). Each write is one Store
 //! transaction, which [`Store::serve`] runs: the session's first read opens
 //! it, its commit closes it.
 
 use workflow_sdk_rs_core::protocol::rules::RulesCall;
-use workflow_sdk_rs_core::protocol::store::{
-    CallNext, CallStart, StoreAnswer, StoreConfig, StoreRequest,
-};
 use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::transactions::{
+    CallNext, CallStart, TransactionAnswer, TransactionRequest, TransactionsOptions,
+};
 use workflow_sdk_rs_core::protocol::world::{LockHandoff, WorldError, WorldResult};
 use workflow_sdk_rs_core::rules::errors;
 use workflow_sdk_rs_core::session::CallSession;
@@ -23,7 +23,7 @@ use super::BoxFuture;
 /// the core decides.
 pub trait Store: Send + Sync {
     /// How the Store is configured: its tag and its limits.
-    fn store_config(&self) -> StoreConfig;
+    fn store_config(&self) -> TransactionsOptions;
 
     /// Runs one write's transaction: answers each request `tx` makes, its
     /// reads in one transaction, until its commit closes it, or until `tx`
@@ -35,10 +35,10 @@ pub trait Store: Send + Sync {
 pub trait StoreTransaction {
     /// What the session asks of the Store next, or `None` when it asks
     /// nothing more.
-    fn request(&mut self) -> Option<StoreRequest>;
+    fn request(&mut self) -> Option<TransactionRequest>;
 
     /// Answers the last request.
-    fn answer(&mut self, answer: StoreAnswer);
+    fn answer(&mut self, answer: TransactionAnswer);
 }
 
 /// Decides a client's write on `store` in a call session, and returns its
@@ -53,7 +53,7 @@ pub async fn call(
             protocol_version: workflow_sdk_rs_core::PROTOCOL_VERSION,
             call,
             now,
-            store: store.store_config(),
+            transactions: store.store_config(),
         }),
         failed: None,
     };
@@ -100,18 +100,18 @@ struct Call {
 }
 
 impl StoreTransaction for Call {
-    fn request(&mut self) -> Option<StoreRequest> {
+    fn request(&mut self) -> Option<TransactionRequest> {
         if self.failed.is_some() {
             return None;
         }
         match self.session.next() {
-            CallNext::Read { reads } => Some(StoreRequest::Read { reads }),
-            CallNext::Commit { commit } => Some(StoreRequest::Commit { commit }),
+            CallNext::Read { lookups } => Some(TransactionRequest::Read { lookups }),
+            CallNext::Commit { changes } => Some(TransactionRequest::Commit { changes }),
             CallNext::Done { .. } => None,
         }
     }
 
-    fn answer(&mut self, answer: StoreAnswer) {
+    fn answer(&mut self, answer: TransactionAnswer) {
         if let Err(error) = self.session.send(answer) {
             self.failed = Some(errors::internal(error.to_string()));
         }

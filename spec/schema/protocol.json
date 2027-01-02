@@ -57,8 +57,8 @@
     "CallNext": {
       "$ref": "#/$defs/CallNext"
     },
-    "StoreAnswer": {
-      "$ref": "#/$defs/StoreAnswer"
+    "TransactionAnswer": {
+      "$ref": "#/$defs/TransactionAnswer"
     },
     "PureCall": {
       "$ref": "#/$defs/PureCall"
@@ -107,19 +107,19 @@
               "type": "string",
               "const": "read"
             },
-            "reads": {
+            "lookups": {
               "type": "array",
               "items": {
                 "$ref": "#/$defs/Lookup"
               },
-              "description": "The reads."
+              "description": "The lookups."
             }
           },
           "required": [
             "type",
-            "reads"
+            "lookups"
           ],
-          "description": "Records to read on the Store, in the transaction of the write the\ncore decides, which the first read of it opens. The host answers\nwith [`Answer::Store`]."
+          "description": "Records to read on the Store, in the transaction of the write the\ncore decides, which the first read of it opens. The host answers\nwith [`Answer::Transaction`]."
         },
         {
           "type": "object",
@@ -128,16 +128,16 @@
               "type": "string",
               "const": "commit"
             },
-            "commit": {
+            "changes": {
               "$ref": "#/$defs/Changes",
-              "description": "The commit."
+              "description": "The changes."
             }
           },
           "required": [
             "type",
-            "commit"
+            "changes"
           ],
-          "description": "A write to commit on the Store, closing its transaction. The host\nanswers with [`Answer::Store`]."
+          "description": "A write to commit on the Store, closing its transaction. The host\nanswers with [`Answer::Transaction`]."
         },
         {
           "type": "object",
@@ -1671,10 +1671,10 @@
           "properties": {
             "type": {
               "type": "string",
-              "const": "store"
+              "const": "transaction"
             },
             "answer": {
-              "$ref": "#/$defs/StoreAnswer",
+              "$ref": "#/$defs/TransactionAnswer",
               "description": "The answer."
             }
           },
@@ -1924,19 +1924,19 @@
               "type": "string",
               "const": "read"
             },
-            "reads": {
+            "lookups": {
               "type": "array",
               "items": {
                 "$ref": "#/$defs/Lookup"
               },
-              "description": "The reads."
+              "description": "The lookups."
             }
           },
           "required": [
             "type",
-            "reads"
+            "lookups"
           ],
-          "description": "Records to read; see [`StoreRequest::Read`]."
+          "description": "Records to read; see [`TransactionRequest::Read`]."
         },
         {
           "type": "object",
@@ -1945,16 +1945,16 @@
               "type": "string",
               "const": "commit"
             },
-            "commit": {
+            "changes": {
               "$ref": "#/$defs/Changes",
-              "description": "The commit."
+              "description": "The changes."
             }
           },
           "required": [
             "type",
-            "commit"
+            "changes"
           ],
-          "description": "What to commit; see [`StoreRequest::Commit`]."
+          "description": "What to commit; see [`TransactionRequest::Commit`]."
         },
         {
           "type": "object",
@@ -2001,16 +2001,16 @@
           "$ref": "#/$defs/Timestamp",
           "description": "The World's clock."
         },
-        "store": {
-          "$ref": "#/$defs/StoreConfig",
-          "description": "The Store's configuration."
+        "transactions": {
+          "$ref": "#/$defs/TransactionsOptions",
+          "description": "How the World serves transactions."
         }
       },
       "required": [
         "protocolVersion",
         "call",
         "now",
-        "store"
+        "transactions"
       ],
       "description": "The start of a call session: one client write decided on a Store, such\nas a run's creation, a cancel, a hook resume, or a run's reclaim, data\ndeletion or expiry."
     },
@@ -6813,16 +6813,16 @@
           ],
           "description": "The furthest ahead the World's queue takes a message, when it has a\nlimit, which caps the hops a wait's timer takes. Unset, the World's\nqueue takes a message due any time ahead."
         },
-        "store": {
+        "transactions": {
           "anyOf": [
             {
-              "$ref": "#/$defs/StoreConfig"
+              "$ref": "#/$defs/TransactionsOptions"
             },
             {
               "type": "null"
             }
           ],
-          "description": "When the World is a Store World: how it is configured. The core then\ndecides the delivery's writes (`events.create`, `events.createBatch`,\n`locks.tick`) itself, asking the host to read and commit them on the\nStore with [`Action::Read`] and [`Action::Commit`], instead of making\nthem as World calls."
+          "description": "When the World is a Store World: how it serves transactions. The\ncore then decides the delivery's writes (`events.create`,\n`events.createBatch`, `locks.tick`) itself, asking the host to read\nand commit them on the Store with [`Action::Read`] and\n[`Action::Commit`], instead of making them as World calls."
         },
         "registry": {
           "$ref": "#/$defs/Registry",
@@ -10958,72 +10958,6 @@
       ],
       "description": "A World call the rules decide."
     },
-    "RulesLimits": {
-      "type": "object",
-      "properties": {
-        "maxEvents": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "description": "The most events a run records, reported as `maxEvents`."
-        },
-        "hookRetentionDays": {
-          "type": "number",
-          "format": "double",
-          "description": "The longest a hook's token is kept past its run, in days. Read from\nan integer or a float."
-        },
-        "maxLockWaiters": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0,
-          "description": "The most calls that may wait on one lock key. A call that would wait\nbeyond it fails with `lock_failed` reason `waitlist_full`. `None` for\nthe Workflow SDK's 100,000."
-        },
-        "maxLockConcurrency": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0,
-          "description": "The most concurrency a lock call may ask for. A call asking for more\nfails with `lock_failed` reason `concurrency_too_high`, carrying\n`maxConcurrency`. `None` for no maximum."
-        },
-        "maxRunEndRecords": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0,
-          "description": "The most record writes the release of an ended run adds to one\ndecision: its lock calls closed with their keys' states, and its\nhooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,\nand the decision names the run in `reclaimPending`. A lock tick\ncloses ended runs' calls within it too, at least one, and names its\nnext tick at now while some are left. `None` releases everything\nwith the run's end, and a tick closes every ended run's call."
-        },
-        "dataRetentionMs": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0,
-          "description": "How long after a run ends its data is deleted, in milliseconds: the\nwrite that ends a run sets its `expiredAt` that long after its end,\nand `runs.expire` deletes its data once that has passed. `None`\nkeeps a run's data."
-        },
-        "metadataRetentionMs": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0,
-          "description": "How long after a run ends the run and every record of it are\ndeleted, in milliseconds, by `runs.expire`. A hook's token retention\nthat ends later holds the deletion until then, and so does the run\nID's window, until run creation refuses the ID as too old. `None`\nkeeps runs."
-        }
-      },
-      "required": [
-        "maxEvents",
-        "hookRetentionDays"
-      ],
-      "description": "What a World is configured with."
-    },
     "Run": {
       "type": "object",
       "properties": {
@@ -13205,96 +13139,6 @@
       ],
       "description": "The arguments of `steps.list`."
     },
-    "StoreAnswer": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "records"
-            },
-            "records": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/Match"
-              },
-              "description": "The records."
-            }
-          },
-          "required": [
-            "type",
-            "records"
-          ],
-          "description": "The records a read asked for, one per read in order;\n[`Match::None`] for a record the Store doesn't hold."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "committed"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "description": "The commit committed."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "conflict"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "description": "The transaction is rolled back: a record it read changed before its\ncommit, or another transaction kept it from reading or committing,\nsuch as by a deadlock. The session decides the write again from fresh\nreads, in a new transaction."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "failed"
-            },
-            "error": {
-              "$ref": "#/$defs/WorldError",
-              "description": "The failure."
-            }
-          },
-          "required": [
-            "type",
-            "error"
-          ],
-          "description": "The Store failed; the transaction is rolled back."
-        }
-      ],
-      "description": "A Store's answer to a [`StoreRequest`]."
-    },
-    "StoreConfig": {
-      "type": "object",
-      "properties": {
-        "tag": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The World's tag, which partitions its lock keys and the runs it\nserves. `None` for an untagged World."
-        },
-        "limits": {
-          "$ref": "#/$defs/RulesLimits",
-          "description": "The World's limits on what the rules decide."
-        }
-      },
-      "required": [
-        "limits"
-      ],
-      "description": "How a Store World is configured."
-    },
     "StreamChunk": {
       "type": "object",
       "properties": {
@@ -13560,6 +13404,162 @@
         "runId"
       ],
       "description": "The hook holding a token."
+    },
+    "TransactionAnswer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "matches"
+            },
+            "matches": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Match"
+              },
+              "description": "The matches."
+            }
+          },
+          "required": [
+            "type",
+            "matches"
+          ],
+          "description": "The records a read asked for, one match per lookup in order;\n[`Match::None`] for a record the Store doesn't hold."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "committed"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The commit committed."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "conflict"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The transaction is rolled back: a record it read changed before its\ncommit, or another transaction kept it from reading or committing,\nsuch as by a deadlock. The session decides the write again from fresh\nreads, in a new transaction."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "$ref": "#/$defs/WorldError",
+              "description": "The failure."
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ],
+          "description": "The Store failed; the transaction is rolled back."
+        }
+      ],
+      "description": "A Store's answer to a [`TransactionRequest`]."
+    },
+    "TransactionsLimits": {
+      "type": "object",
+      "properties": {
+        "maxEvents": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The most events a run records, reported as `maxEvents`."
+        },
+        "hookRetentionDays": {
+          "type": "number",
+          "format": "double",
+          "description": "The longest a hook's token is kept past its run, in days. Read from\nan integer or a float."
+        },
+        "maxLockWaiters": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The most calls that may wait on one lock key. A call that would wait\nbeyond it fails with `lock_failed` reason `waitlist_full`. `None` for\nthe Workflow SDK's 100,000."
+        },
+        "maxLockConcurrency": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The most concurrency a lock call may ask for. A call asking for more\nfails with `lock_failed` reason `concurrency_too_high`, carrying\n`maxConcurrency`. `None` for no maximum."
+        },
+        "maxRunEndRecords": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The most record writes the release of an ended run adds to one\ndecision: its lock calls closed with their keys' states, and its\nhooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,\nand the decision names the run in `reclaimPending`. A lock tick\ncloses ended runs' calls within it too, at least one, and names its\nnext tick at now while some are left. `None` releases everything\nwith the run's end, and a tick closes every ended run's call."
+        },
+        "dataRetentionMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "How long after a run ends its data is deleted, in milliseconds: the\nwrite that ends a run sets its `expiredAt` that long after its end,\nand `runs.expire` deletes its data once that has passed. `None`\nkeeps a run's data."
+        },
+        "metadataRetentionMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "How long after a run ends the run and every record of it are\ndeleted, in milliseconds, by `runs.expire`. A hook's token retention\nthat ends later holds the deletion until then, and so does the run\nID's window, until run creation refuses the ID as too old. `None`\nkeeps runs."
+        }
+      },
+      "required": [
+        "maxEvents",
+        "hookRetentionDays"
+      ],
+      "description": "What a World is configured with."
+    },
+    "TransactionsOptions": {
+      "type": "object",
+      "properties": {
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The World's tag, which partitions its lock keys and the runs it\nserves. `None` for an untagged World."
+        },
+        "limits": {
+          "$ref": "#/$defs/TransactionsLimits",
+          "description": "The World's limits on what the rules decide."
+        }
+      },
+      "required": [
+        "limits"
+      ],
+      "description": "How a Store World serves transactions."
     },
     "Turn": {
       "type": "object",

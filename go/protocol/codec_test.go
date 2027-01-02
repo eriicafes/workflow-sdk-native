@@ -308,7 +308,7 @@ func FuzzValues(f *testing.F) {
 }
 
 // fuzzTypes are the messages FuzzUnmarshal decodes.
-var fuzzTypes = []string{"Host", "DeliveryStart", "Turn", "Feed", "Command", "CommandReply", "StepCommand", "CallStart", "CallNext", "StoreAnswer", "WorldCall", "WorldResult", "WorldError", "ClientCall", "ClientResult", "Event"}
+var fuzzTypes = []string{"Host", "DeliveryStart", "Turn", "Feed", "Command", "CommandReply", "StepCommand", "CallStart", "CallNext", "TransactionAnswer", "WorldCall", "WorldResult", "WorldError", "ClientCall", "ClientResult", "Event"}
 
 func newValue(tb testing.TB, typ string) any {
 	make, ok := protocolTypes[typ]

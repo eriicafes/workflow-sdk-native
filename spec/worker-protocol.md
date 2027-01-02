@@ -40,10 +40,10 @@ loop:
     WorldCall{id, call, once}
                          -> make the call, at most once
                             per process under `once`;    later WorldResult{id, result}
-    Read{reads}          -> (Store Worlds) read in the write's transaction,
-                            opening it;                  Store{records}
-    Commit{commit}       -> (Store Worlds) commit, closing it;
-                                                         Store{answer}
+    Read{lookups}        -> (Store Worlds) read in the write's transaction,
+                            opening it;                  Transaction{matches}
+    Commit{changes}      -> (Store Worlds) commit, closing it;
+                                                         Transaction{answer}
     Replay{jobs}         -> sdk.replay(jobs)             // may call machine.command(..)
                                                          Replayed{result}
                                                          // a suspended workflow stays
@@ -104,11 +104,11 @@ loop:
   the nonces and ephemeral keys of the payloads it encrypts from it, which
   keeps it free of randomness of its own. Workflow code's randomness comes
   from the run's seed instead, the same on every replay.
-- On a Store World, `Host.store` holds the Store's configuration,
+- On a Store World, `Host.transactions` holds how it serves transactions,
   and the core decides the delivery's `events.create`,
   `events.createBatch` and `locks.tick` itself, one at a time, asking the
   host to read records and commit them on the Store (`Read`, `Commit`,
-  answered with `Store`); its `WorldCall`s are then only the other World
+  answered with `Transaction`); its `WorldCall`s are then only the other World
   calls. A World that serves its own writes leaves it out, and its writes
   are World calls. `spec/world-rules.md` describes Stores.
 - The core does a delivery's work beside its machine the same way, with

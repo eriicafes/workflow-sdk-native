@@ -24,15 +24,15 @@ export type Action = {
 } | {
   type: "read";
   /**
-   * The reads.
+   * The lookups.
    */
-  reads: Lookup[];
+  lookups: Lookup[];
 } | {
   type: "commit";
   /**
-   * The commit.
+   * The changes.
    */
-  commit: Changes;
+  changes: Changes;
 } | {
   type: "replay";
   /**
@@ -933,11 +933,11 @@ export type Answer = {
    */
   result: Result_WorldResult_or_WorldError;
 } | {
-  type: "store";
+  type: "transaction";
   /**
    * The answer.
    */
-  answer: StoreAnswer;
+  answer: TransactionAnswer;
 } | {
   type: "replayed";
   /**
@@ -1054,15 +1054,15 @@ export type AttributeWriter = {
 export type CallNext = {
   type: "read";
   /**
-   * The reads.
+   * The lookups.
    */
-  reads: Lookup[];
+  lookups: Lookup[];
 } | {
   type: "commit";
   /**
-   * The commit.
+   * The changes.
    */
-  commit: Changes;
+  changes: Changes;
 } | {
   type: "done";
   /**
@@ -1097,9 +1097,9 @@ export type CallStart = {
    */
   now: Timestamp;
   /**
-   * The Store's configuration.
+   * How the World serves transactions.
    */
-  store: StoreConfig;
+  transactions: TransactionsOptions;
 };
 
 /**
@@ -3267,13 +3267,13 @@ export type Host = {
    */
   maxQueueDelayMs?: Millis | null;
   /**
-   * When the World is a Store World: how it is configured. The core then
-   * decides the delivery's writes (`events.create`, `events.createBatch`,
-   * `locks.tick`) itself, asking the host to read and commit them on the
-   * Store with [`Action::Read`] and [`Action::Commit`], instead of making
-   * them as World calls.
+   * When the World is a Store World: how it serves transactions. The
+   * core then decides the delivery's writes (`events.create`,
+   * `events.createBatch`, `locks.tick`) itself, asking the host to read
+   * and commit them on the Store with [`Action::Read`] and
+   * [`Action::Commit`], instead of making them as World calls.
    */
-  store?: StoreConfig | null;
+  transactions?: TransactionsOptions | null;
   /**
    * What the SDK has registered, so the core fails a run or step that
    * names something unknown without activating the SDK.
@@ -5440,58 +5440,6 @@ export type RulesCall = {
 };
 
 /**
- * What a World is configured with.
- */
-export type RulesLimits = {
-  /**
-   * The most events a run records, reported as `maxEvents`.
-   */
-  maxEvents: number;
-  /**
-   * The longest a hook's token is kept past its run, in days. Read from
-   * an integer or a float.
-   */
-  hookRetentionDays: number;
-  /**
-   * The most calls that may wait on one lock key. A call that would wait
-   * beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
-   * the Workflow SDK's 100,000.
-   */
-  maxLockWaiters?: number | null;
-  /**
-   * The most concurrency a lock call may ask for. A call asking for more
-   * fails with `lock_failed` reason `concurrency_too_high`, carrying
-   * `maxConcurrency`. `None` for no maximum.
-   */
-  maxLockConcurrency?: number | null;
-  /**
-   * The most record writes the release of an ended run adds to one
-   * decision: its lock calls closed with their keys' states, and its
-   * hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
-   * and the decision names the run in `reclaimPending`. A lock tick
-   * closes ended runs' calls within it too, at least one, and names its
-   * next tick at now while some are left. `None` releases everything
-   * with the run's end, and a tick closes every ended run's call.
-   */
-  maxRunEndRecords?: number | null;
-  /**
-   * How long after a run ends its data is deleted, in milliseconds: the
-   * write that ends a run sets its `expiredAt` that long after its end,
-   * and `runs.expire` deletes its data once that has passed. `None`
-   * keeps a run's data.
-   */
-  dataRetentionMs?: number | null;
-  /**
-   * How long after a run ends the run and every record of it are
-   * deleted, in milliseconds, by `runs.expire`. A hook's token retention
-   * that ends later holds the deletion until then, and so does the run
-   * ID's window, until run creation refuses the ID as too old. `None`
-   * keeps runs.
-   */
-  metadataRetentionMs?: number | null;
-};
-
-/**
  * The view of a run.
  */
 export type Run = {
@@ -6860,42 +6808,6 @@ export type StepsListInput = {
 };
 
 /**
- * A Store's answer to a [`StoreRequest`].
- */
-export type StoreAnswer = {
-  type: "records";
-  /**
-   * The records.
-   */
-  records: Match[];
-} | {
-  type: "committed";
-} | {
-  type: "conflict";
-} | {
-  type: "failed";
-  /**
-   * The failure.
-   */
-  error: WorldError;
-};
-
-/**
- * How a Store World is configured.
- */
-export type StoreConfig = {
-  /**
-   * The World's tag, which partitions its lock keys and the runs it
-   * serves. `None` for an untagged World.
-   */
-  tag?: string | null;
-  /**
-   * The World's limits on what the rules decide.
-   */
-  limits: RulesLimits;
-};
-
-/**
  * A chunk of a stream.
  */
 export type StreamChunk = {
@@ -7077,6 +6989,94 @@ export type TokenOwner = {
    * When the token is released after its run ends, if it is kept.
    */
   retentionUntil?: Timestamp | null;
+};
+
+/**
+ * A Store's answer to a [`TransactionRequest`].
+ */
+export type TransactionAnswer = {
+  type: "matches";
+  /**
+   * The matches.
+   */
+  matches: Match[];
+} | {
+  type: "committed";
+} | {
+  type: "conflict";
+} | {
+  type: "failed";
+  /**
+   * The failure.
+   */
+  error: WorldError;
+};
+
+/**
+ * What a World is configured with.
+ */
+export type TransactionsLimits = {
+  /**
+   * The most events a run records, reported as `maxEvents`.
+   */
+  maxEvents: number;
+  /**
+   * The longest a hook's token is kept past its run, in days. Read from
+   * an integer or a float.
+   */
+  hookRetentionDays: number;
+  /**
+   * The most calls that may wait on one lock key. A call that would wait
+   * beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
+   * the Workflow SDK's 100,000.
+   */
+  maxLockWaiters?: number | null;
+  /**
+   * The most concurrency a lock call may ask for. A call asking for more
+   * fails with `lock_failed` reason `concurrency_too_high`, carrying
+   * `maxConcurrency`. `None` for no maximum.
+   */
+  maxLockConcurrency?: number | null;
+  /**
+   * The most record writes the release of an ended run adds to one
+   * decision: its lock calls closed with their keys' states, and its
+   * hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
+   * and the decision names the run in `reclaimPending`. A lock tick
+   * closes ended runs' calls within it too, at least one, and names its
+   * next tick at now while some are left. `None` releases everything
+   * with the run's end, and a tick closes every ended run's call.
+   */
+  maxRunEndRecords?: number | null;
+  /**
+   * How long after a run ends its data is deleted, in milliseconds: the
+   * write that ends a run sets its `expiredAt` that long after its end,
+   * and `runs.expire` deletes its data once that has passed. `None`
+   * keeps a run's data.
+   */
+  dataRetentionMs?: number | null;
+  /**
+   * How long after a run ends the run and every record of it are
+   * deleted, in milliseconds, by `runs.expire`. A hook's token retention
+   * that ends later holds the deletion until then, and so does the run
+   * ID's window, until run creation refuses the ID as too old. `None`
+   * keeps runs.
+   */
+  metadataRetentionMs?: number | null;
+};
+
+/**
+ * How a Store World serves transactions.
+ */
+export type TransactionsOptions = {
+  /**
+   * The World's tag, which partitions its lock keys and the runs it
+   * serves. `None` for an untagged World.
+   */
+  tag?: string | null;
+  /**
+   * The World's limits on what the rules decide.
+   */
+  limits: TransactionsLimits;
 };
 
 /**

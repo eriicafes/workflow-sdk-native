@@ -20,7 +20,7 @@ use crate::protocol::ids::{EventId, HookId, RunId, StepId};
 use crate::protocol::payload::Payload;
 use crate::protocol::rules::{
     HookDisposal, HookResume, LockCallClosed, LockCallRecord, LockClosedReason, LockKeyState,
-    LockWake, Lookup, RulesLimits, RunRecord, StartHookRejection, TokenOwner, Write,
+    LockWake, Lookup, RunRecord, StartHookRejection, TokenOwner, TransactionsLimits, Write,
 };
 use crate::protocol::status::{Status, WaitStatus};
 use crate::protocol::time::Timestamp;
@@ -1044,7 +1044,7 @@ pub(crate) fn preload_cursor(events: &[Event]) -> Option<String> {
 
 /// The read of a `run_started`'s preload: the run's first `maxEvents`
 /// slots, which the rules prefetch with the run.
-pub(crate) fn preload_read(run_id: &RunId, limits: &RulesLimits) -> Lookup {
+pub(crate) fn preload_read(run_id: &RunId, limits: &TransactionsLimits) -> Lookup {
     Lookup::Events {
         run_id: run_id.clone(),
         after: 0,

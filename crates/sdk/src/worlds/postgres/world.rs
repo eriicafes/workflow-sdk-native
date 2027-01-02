@@ -13,7 +13,7 @@ use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
-use workflow_sdk_rs_core::protocol::rules::{RulesCall, RulesLimits};
+use workflow_sdk_rs_core::protocol::rules::{RulesCall, TransactionsLimits};
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::Active;
 use workflow_sdk_rs_core::protocol::world::{
@@ -145,7 +145,7 @@ impl Storage {
                 schema: config.schema.clone(),
                 scope: config.job_prefix.clone(),
                 job_prefix,
-                limits: RulesLimits {
+                limits: TransactionsLimits {
                     max_events: config.max_events,
                     hook_retention_days: config.hook_retention_limit.as_secs_f64() / 86_400.0,
                     max_lock_waiters: config.max_lock_waiters,

@@ -18,7 +18,7 @@ use crate::protocol::event::{Event, EventType};
 use crate::protocol::ids::{EventId, HookId, RunId, StepId};
 use crate::protocol::rules::{
     HookDisposal, HookResume, LockCallRecord, LockKeyState, LockTickRecord, Lookup, Match,
-    RateKeyState, RulesLimits, RunRecord, StartHookRejection, TokenOwner, Write,
+    RateKeyState, RunRecord, StartHookRejection, TokenOwner, TransactionsLimits, Write,
 };
 use crate::protocol::time::Timestamp;
 use crate::protocol::world::WorldError;
@@ -266,7 +266,7 @@ pub(crate) struct Tx<'a> {
     /// The World's clock.
     pub(crate) now: Timestamp,
     /// What the World is configured with.
-    pub(crate) limits: &'a RulesLimits,
+    pub(crate) limits: &'a TransactionsLimits,
     /// The World's tag, empty for none.
     pub(crate) tag: &'a str,
 }
@@ -276,7 +276,7 @@ impl<'a> Tx<'a> {
         cache: &'a Map<Lookup, Match>,
         overlay: Overlay,
         now: Timestamp,
-        limits: &'a RulesLimits,
+        limits: &'a TransactionsLimits,
         tag: &'a str,
     ) -> Self {
         Tx {

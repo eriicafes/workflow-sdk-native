@@ -359,7 +359,7 @@ export class CallSession {
     this.handle = handle;
   }
 
-  /** Answers a read or a commit with an encoded StoreAnswer; returns the encoded CallNext. */
+  /** Answers a read or a commit with an encoded TransactionAnswer; returns the encoded CallNext. */
   send(bytes: Uint8Array): Uint8Array {
     return this.call(this.instance.exports.wdk_call_send, bytes);
   }

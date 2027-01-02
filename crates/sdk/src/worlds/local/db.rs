@@ -24,9 +24,9 @@ use workflow_sdk_rs_protocol::world::{EventsGetInput, RunsGetInput, StreamsWrite
 use rusqlite::{Connection, TransactionBehavior};
 use workflow_sdk_rs_protocol::entities::Hook;
 use workflow_sdk_rs_protocol::event::Event;
-use workflow_sdk_rs_protocol::rules::{RulesCall, RulesLimits};
-use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreConfig};
+use workflow_sdk_rs_protocol::rules::{RulesCall, TransactionsLimits};
 use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::transactions::{TransactionAnswer, TransactionsOptions};
 use workflow_sdk_rs_protocol::world::{Active, EventResult, WorldCall, WorldError, WorldResult};
 
 use workflow_sdk_rs_core::rules::errors;
@@ -314,10 +314,10 @@ impl Storage {
 
     /// How the World serves as a Store: untagged or of its tag, with its
     /// limits.
-    pub fn store_config(&self) -> StoreConfig {
-        StoreConfig {
+    pub fn store_config(&self) -> TransactionsOptions {
+        TransactionsOptions {
             tag: self.config.tag.clone(),
-            limits: RulesLimits {
+            limits: TransactionsLimits {
                 max_events: self.limits.max_events,
                 hook_retention_days: self.limits.hook_retention_days,
                 max_lock_waiters: None,
@@ -348,9 +348,9 @@ impl Storage {
             Ok(commit)
         })();
         match result {
-            Ok(true) => tx.answer(StoreAnswer::Committed),
+            Ok(true) => tx.answer(TransactionAnswer::Committed),
             Ok(false) => {}
-            Err(error) => tx.answer(StoreAnswer::Failed {
+            Err(error) => tx.answer(TransactionAnswer::Failed {
                 error: Box::new(store_error(error)),
             }),
         }
@@ -425,7 +425,7 @@ pub(super) fn fail_error(fail: Fail) -> WorldError {
 struct StorageStore<'a>(std::sync::Mutex<&'a mut Storage>);
 
 impl crate::worlds::Store for StorageStore<'_> {
-    fn store_config(&self) -> StoreConfig {
+    fn store_config(&self) -> TransactionsOptions {
         lock(&self.0).store_config()
     }
 

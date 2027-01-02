@@ -10,8 +10,10 @@ use serde_json::json;
 use workflow_sdk_rs_core::protocol::event::EventType;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::rules::{Lookup, Match, RulesCall};
-use workflow_sdk_rs_core::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
 use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::transactions::{
+    CallNext, CallStart, TransactionAnswer, TransactionsOptions,
+};
 use workflow_sdk_rs_core::protocol::worker::{Action, Answer, DeliveryStart, Feed, Host};
 use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldResult};
 use workflow_sdk_rs_core::session::{CallSession, Session};
@@ -32,10 +34,10 @@ struct Conflicting {
 }
 
 impl Conflicting {
-    fn read(&mut self, reads: &[Lookup]) -> StoreAnswer {
+    fn read(&mut self, reads: &[Lookup]) -> TransactionAnswer {
         if !self.conflicted.iter().any(|seen| seen == reads) {
             self.conflicted.push(reads.to_vec());
-            return StoreAnswer::Conflict;
+            return TransactionAnswer::Conflict;
         }
         let record = |read: &Lookup| {
             let mut record = self.store.read(read);
@@ -44,8 +46,8 @@ impl Conflicting {
             }
             record
         };
-        StoreAnswer::Records {
-            records: reads.iter().map(record).collect(),
+        TransactionAnswer::Matches {
+            matches: reads.iter().map(record).collect(),
         }
     }
 
@@ -97,12 +99,12 @@ fn cancel(world: &Conflicting) -> CallSession {
         protocol_version: workflow_sdk_rs_core::PROTOCOL_VERSION,
         call: create(json!({"eventType": "run_cancelled", "specVersion": 11})),
         now: NOW,
-        store: config(world),
+        transactions: config(world),
     })
 }
 
-fn config(world: &Conflicting) -> StoreConfig {
-    StoreConfig {
+fn config(world: &Conflicting) -> TransactionsOptions {
+    TransactionsOptions {
         tag: None,
         limits: world.store.limits.clone(),
     }
@@ -114,8 +116,8 @@ fn a_clients_write_is_decided_again_when_a_read_conflicts() {
     let mut session = cancel(&world);
     let result = loop {
         let answer = match session.next() {
-            CallNext::Read { reads } => world.read(&reads),
-            CallNext::Commit { commit } => world.store.commit_store(commit),
+            CallNext::Read { lookups } => world.read(&lookups),
+            CallNext::Commit { changes } => world.store.commit_store(changes),
             CallNext::Done { result, .. } => break result,
         };
         session.send(answer).unwrap();
@@ -135,7 +137,7 @@ fn a_write_whose_reads_keep_conflicting_fails() {
     let result = loop {
         match session.next() {
             CallNext::Done { result, .. } => break result,
-            _ => session.send(StoreAnswer::Conflict).unwrap(),
+            _ => session.send(TransactionAnswer::Conflict).unwrap(),
         }
         conflicts += 1;
     };
@@ -153,7 +155,7 @@ fn a_deliverys_write_is_decided_again_when_a_read_conflicts() {
         "methods": ["events.createBatch"]
     }))
     .unwrap();
-    host.store = Some(config(&world));
+    host.transactions = Some(config(&world));
     let mut start: DeliveryStart = serde_json::from_value(json!({
         "protocolVersion": workflow_sdk_rs_core::PROTOCOL_VERSION,
         "message": {"runId": RUN},
@@ -176,11 +178,11 @@ fn a_deliverys_write_is_decided_again_when_a_read_conflicts() {
                         call => world.store.call(NOW, call),
                     },
                 },
-                Action::Read { reads } => Answer::Store {
-                    answer: world.read(&reads),
+                Action::Read { lookups } => Answer::Transaction {
+                    answer: world.read(&lookups),
                 },
-                Action::Commit { commit } => Answer::Store {
-                    answer: world.store.commit_store(commit),
+                Action::Commit { changes } => Answer::Transaction {
+                    answer: world.store.commit_store(changes),
                 },
                 Action::Done { outcome, .. } => panic!("the delivery ended: {outcome:?}"),
                 _ => continue,

@@ -22,11 +22,13 @@ use workflow_sdk_rs_protocol::event::{
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::payload::Payload;
 use workflow_sdk_rs_protocol::rules::{
-    Lookup, Match, RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesStart,
-    RunRecord, Write,
+    Lookup, Match, RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesStart, RunRecord,
+    TransactionsLimits, Write,
 };
-use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
 use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::transactions::{
+    CallNext, CallStart, TransactionAnswer, TransactionsOptions,
+};
 use workflow_sdk_rs_protocol::world::{
     EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
 };
@@ -200,7 +202,7 @@ impl World {
         RulesStart {
             call,
             now: NOW,
-            limits: RulesLimits {
+            limits: TransactionsLimits {
                 max_events: 25_000,
                 hook_retention_days: 30.0,
                 max_lock_waiters: None,
@@ -221,7 +223,7 @@ impl World {
             protocol_version: workflow_sdk_rs_protocol::PROTOCOL_VERSION,
             call: start.call,
             now: start.now,
-            store: StoreConfig {
+            transactions: TransactionsOptions {
                 tag: None,
                 limits: start.limits,
             },
@@ -236,12 +238,12 @@ impl World {
             let next: CallNext =
                 workflow_sdk_rs_protocol::cbor::from_slice(session.reply()).unwrap();
             let answer = match next {
-                CallNext::Read { reads } => StoreAnswer::Records {
-                    records: self.answer(&reads).answers,
+                CallNext::Read { lookups } => TransactionAnswer::Matches {
+                    matches: self.answer(&lookups).answers,
                 },
-                CallNext::Commit { commit } => {
-                    self.commit(commit.events.len(), black_box(commit.writes));
-                    StoreAnswer::Committed
+                CallNext::Commit { changes } => {
+                    self.commit(changes.events.len(), black_box(changes.writes));
+                    TransactionAnswer::Committed
                 }
                 CallNext::Done { result, .. } => {
                     assert!(result.is_ok(), "{result:?}");

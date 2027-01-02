@@ -87,7 +87,7 @@ mod imp {
     use workflow_sdk_rs_core::protocol::queue::{
         QueueMeta, QueuePayload, WorkflowInvokePayload, queue_workflow_name,
     };
-    use workflow_sdk_rs_core::protocol::store::Changes;
+    use workflow_sdk_rs_core::protocol::transactions::Changes;
     use workflow_sdk_rs_core::protocol::worker::{
         DeliveryOutcome, LingerTimes, ReplayResult, RunInfo, StepInvocation, StepOutcome,
     };
@@ -951,7 +951,7 @@ mod imp {
     use workflow_sdk_rs_core::protocol::entities::Hook;
     use workflow_sdk_rs_core::protocol::ids::RunId;
     use workflow_sdk_rs_core::protocol::queue::{QueueMeta, QueuePayload};
-    use workflow_sdk_rs_core::protocol::store::Changes;
+    use workflow_sdk_rs_core::protocol::transactions::Changes;
     use workflow_sdk_rs_core::protocol::worker::{
         DeliveryOutcome, LingerTimes, ReplayResult, RunInfo, StepInvocation, StepOutcome,
     };

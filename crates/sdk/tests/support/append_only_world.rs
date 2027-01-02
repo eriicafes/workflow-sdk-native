@@ -42,11 +42,13 @@ use workflow_sdk_rs_core::protocol::event::EventKind;
 use workflow_sdk_rs_core::protocol::ids::{EventId, RunId};
 use workflow_sdk_rs_core::protocol::rules::{
     HookDisposal, HookResume, LockCallRecord, LockKeyState, LockTickRecord, Lookup, Match,
-    RateKeyState, RulesCall, RulesLimits, RunRecord, RunsDeleteDataParams, StartHookRejection,
-    TokenOwner, Write,
+    RateKeyState, RulesCall, RunRecord, RunsDeleteDataParams, StartHookRejection, TokenOwner,
+    TransactionsLimits, Write,
 };
-use workflow_sdk_rs_core::protocol::store::{Changes, StoreAnswer, StoreConfig, StoreRequest};
 use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::transactions::{
+    Changes, TransactionAnswer, TransactionRequest, TransactionsOptions,
+};
 use workflow_sdk_rs_core::protocol::world::{Active, EventLogSnapshot};
 use workflow_sdk_rs_core::pure::route;
 use workflow_sdk_rs_core::rules::{self, errors};
@@ -345,8 +347,8 @@ impl Streamer for AppendOnlyWorld {
 }
 
 impl Store for AppendOnlyWorld {
-    fn store_config(&self) -> StoreConfig {
-        StoreConfig {
+    fn store_config(&self) -> TransactionsOptions {
+        TransactionsOptions {
             tag: None,
             limits: limits(),
         }
@@ -365,15 +367,15 @@ impl Store for AppendOnlyWorld {
             let mut answer = None;
             while let Some(request) = tx.request() {
                 match request {
-                    StoreRequest::Read { reads } => {
-                        let found = reads.iter().map(|read| records.read(read)).collect();
-                        tx.answer(StoreAnswer::Records { records: found });
+                    TransactionRequest::Read { lookups } => {
+                        let found = lookups.iter().map(|lookup| records.read(lookup)).collect();
+                        tx.answer(TransactionAnswer::Matches { matches: found });
                     }
-                    StoreRequest::Commit { commit } => {
-                        held = self.holds(&records, &commit);
+                    TransactionRequest::Commit { changes } => {
+                        held = self.holds(&records, &changes);
                         answer = Some(match held {
-                            true => StoreAnswer::Conflict,
-                            false => records.commit(commit),
+                            true => TransactionAnswer::Conflict,
+                            false => records.commit(changes),
                         });
                         break;
                     }
@@ -382,7 +384,7 @@ impl Store for AppendOnlyWorld {
             answer
         };
         if let Some(answer) = committed {
-            let purged = matches!(answer, StoreAnswer::Committed);
+            let purged = matches!(answer, TransactionAnswer::Committed);
             tx.answer(answer);
             if purged {
                 self.close_purged_streams();
@@ -404,33 +406,33 @@ impl AppendOnlyWorld {
     /// stay as they are.
     async fn serve_gated(&self, gate: Arc<Gate>, tx: &mut (dyn StoreTransaction + Send)) {
         while let Some(request) = tx.request() {
-            let commit = match request {
-                StoreRequest::Read { reads } => {
+            let changes = match request {
+                TransactionRequest::Read { lookups } => {
                     let records = self.records();
-                    let found = reads.iter().map(|read| records.read(read)).collect();
+                    let found = lookups.iter().map(|lookup| records.read(lookup)).collect();
                     drop(records);
-                    tx.answer(StoreAnswer::Records { records: found });
+                    tx.answer(TransactionAnswer::Matches { matches: found });
                     continue;
                 }
-                StoreRequest::Commit { commit } => commit,
+                TransactionRequest::Commit { changes } => changes,
             };
-            if commit
+            if changes
                 .events
                 .iter()
                 .any(|event| matches!(event.kind, EventKind::StepCompleted(_)))
             {
                 gate.commits.fetch_add(1, Ordering::SeqCst);
                 gate.largest
-                    .fetch_max(commit.events.len(), Ordering::SeqCst);
+                    .fetch_max(changes.events.len(), Ordering::SeqCst);
                 let mut open = gate.open.subscribe();
                 let _ = open.wait_for(|open| *open).await;
                 if gate.fails.swap(false, Ordering::SeqCst) {
-                    return tx.answer(StoreAnswer::Failed {
+                    return tx.answer(TransactionAnswer::Failed {
                         error: Box::new(errors::world_error(500, "", "connection lost".to_owned())),
                     });
                 }
             }
-            let answer = self.records().commit(commit);
+            let answer = self.records().commit(changes);
             tx.answer(answer);
             self.signal();
             return;
@@ -807,8 +809,8 @@ impl Streams for AppendOnlyWorld {
 }
 
 /// The World's limits.
-fn limits() -> RulesLimits {
-    RulesLimits {
+fn limits() -> TransactionsLimits {
+    TransactionsLimits {
         max_events: MAX_EVENTS,
         hook_retention_days: 30.0,
         max_lock_waiters: None,
@@ -942,14 +944,14 @@ impl Records {
     }
 
     /// Commits a session's write.
-    fn commit(&mut self, commit: Changes) -> StoreAnswer {
-        for event in commit.events {
+    fn commit(&mut self, changes: Changes) -> TransactionAnswer {
+        for event in changes.events {
             self.append(event);
         }
-        for write in commit.writes {
+        for write in changes.writes {
             self.write(write);
         }
-        StoreAnswer::Committed
+        TransactionAnswer::Committed
     }
 
     /// Answers one of the rules' reads.

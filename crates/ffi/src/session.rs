@@ -10,7 +10,7 @@
 //!
 //! A [`CallSession`] does the same for one [`core::CallSession`]: its
 //! output is the session's
-//! [`CallNext`](workflow_sdk_rs_core::protocol::store::CallNext).
+//! [`CallNext`](workflow_sdk_rs_core::protocol::transactions::CallNext).
 //!
 //! A [`PureSession`] answers the core's pure calls.
 
@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use workflow_sdk_rs_core::protocol::store::{CallStart, StoreAnswer};
+use workflow_sdk_rs_core::protocol::transactions::{CallStart, TransactionAnswer};
 use workflow_sdk_rs_core::protocol::worker::{
     Command, DeliveryStart, Feed, Host as Description, StepCommand, Turn,
 };
@@ -258,10 +258,10 @@ impl CallSession {
         })
     }
 
-    /// Answers the session's request with an encoded [`StoreAnswer`].
+    /// Answers the session's request with an encoded [`TransactionAnswer`].
     pub fn send(&mut self, input: &[u8]) -> Status {
         self.guard(|session| {
-            let answer: StoreAnswer =
+            let answer: TransactionAnswer =
                 decode(session.format, input).map_err(|error| (Status::Decode, error))?;
             let call = session.call.as_mut().ok_or_else(call_not_started)?;
             call.send(answer)

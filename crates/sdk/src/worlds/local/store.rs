@@ -5,7 +5,7 @@
 //! what they commit, in one SQLite transaction. All of it commits or none
 //! of it does, and SQLite's write lock serializes writers in any process.
 
-use workflow_sdk_rs_core::protocol::store::{StoreAnswer, StoreRequest};
+use workflow_sdk_rs_core::protocol::transactions::{TransactionAnswer, TransactionRequest};
 use workflow_sdk_rs_core::rules::{self, errors};
 use workflow_sdk_rs_protocol::entities::{Hook, Run};
 use workflow_sdk_rs_protocol::event::Event;
@@ -62,18 +62,18 @@ pub(crate) fn serve(
 ) -> StoreResult<bool> {
     while let Some(request) = tx.request() {
         match request {
-            StoreRequest::Read { reads } => {
-                let records = reads
+            TransactionRequest::Read { lookups } => {
+                let matches = lookups
                     .iter()
                     .map(|read| self::read(store, read))
                     .collect::<StoreResult<_>>()?;
-                tx.answer(StoreAnswer::Records { records });
+                tx.answer(TransactionAnswer::Matches { matches });
             }
-            StoreRequest::Commit { commit } => {
-                for event in &commit.events {
+            TransactionRequest::Commit { changes } => {
+                for event in &changes.events {
                     store.insert_event(event)?;
                 }
-                for write in &commit.writes {
+                for write in &changes.writes {
                     apply(store, write)?;
                 }
                 return Ok(true);

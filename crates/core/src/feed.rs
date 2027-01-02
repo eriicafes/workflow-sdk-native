@@ -34,8 +34,8 @@ use crate::protocol::client::{PaginationOptions, ResolveData};
 use crate::protocol::event::Event;
 use crate::protocol::ids::{EventId, RunId};
 use crate::protocol::rules::Match;
-use crate::protocol::store::Changes;
 use crate::protocol::time::Timestamp;
+use crate::protocol::transactions::Changes;
 use crate::protocol::worker::{Action, ActionId, Limits, LogRecord, PushedEvent};
 use crate::protocol::world::{EventsListInput, WorldCall, WorldError, WorldResult};
 

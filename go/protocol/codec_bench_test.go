@@ -21,7 +21,7 @@ func BenchmarkCodec(b *testing.B) {
 		{"CallStart", "call-start", "", func() any { return new(CallStart) }},
 		{"CallRead", "call-next", "read", func() any { return new(CallNext) }},
 		{"CallCommit", "call-next", "commit", func() any { return new(CallNext) }},
-		{"StoreAnswer", "store-answer", "records", func() any { return new(StoreAnswer) }},
+		{"TransactionAnswer", "transaction-answer", "matches", func() any { return new(TransactionAnswer) }},
 	} {
 		data := largestMessage(b, bench.file, bench.tag)
 		b.Run(bench.name+"/decode", func(b *testing.B) {
