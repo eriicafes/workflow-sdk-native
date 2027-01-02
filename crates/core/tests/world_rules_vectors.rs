@@ -8,7 +8,7 @@
 //! answers otherwise, as the Rust SDK's Local World plays them.
 
 #[allow(dead_code)]
-mod rules_store;
+mod memory_world;
 
 use std::fs;
 
@@ -17,7 +17,7 @@ use serde_json::Value;
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldResult};
 
-use rules_store::Store;
+use memory_world::MemoryWorld;
 
 #[derive(Deserialize)]
 struct Vector {
@@ -51,19 +51,22 @@ fn world_local_vectors() {
     );
 }
 
-/// The Store-session vectors in `spec/vectors/store`: what a session does
+/// The vectors in `spec/vectors/transactions`: what a session does
 /// around the rules, such as naming lock ticks, answering a started run,
 /// and continuing a run's release. Run with `UPDATE_VECTORS=1` to fill in
 /// the results of entries that have none.
 #[test]
 fn store_vectors() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/vectors/store");
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/transactions"
+    );
     let update = std::env::var_os("UPDATE_VECTORS").is_some();
     let mut count = 0;
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let mut vector: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        let mut store = Store::default();
+        let mut store = MemoryWorld::default();
         if let Some(limits) = vector.get("limits") {
             let mut merged = serde_json::to_value(&store.limits).unwrap();
             for (key, value) in limits.as_object().unwrap() {
@@ -106,7 +109,7 @@ fn store_vectors() {
 fn a_batch_sees_its_own_writes() {
     use workflow_sdk_rs_core::protocol::world::EventsCreateBatchInput;
 
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     let run_id = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
     let now = Timestamp(1742984105076);
     let create = |event: Value| -> WorldCall {
@@ -188,7 +191,7 @@ fn play(dir: &str, reference: Reference) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let vector: Vector = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        let mut store = Store::default();
+        let mut store = MemoryWorld::default();
         for (i, entry) in vector.script.into_iter().enumerate() {
             let mut answer = match store.call(entry.now, entry.call) {
                 Ok(result) => serde_json::json!({ "ok": result }),
@@ -313,7 +316,7 @@ fn is_default(value: &Value) -> bool {
 /// run's creation.
 #[test]
 fn a_run_never_starts_before_it_was_created() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     let run_id = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
     let created_at = 1742984105076_i64;
     let call = |event: Value, options: Value| -> WorldCall {

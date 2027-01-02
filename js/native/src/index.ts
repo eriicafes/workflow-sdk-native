@@ -195,7 +195,7 @@ export class Instance {
   }
 
   /**
-   * Starts a call session, a client's write decided on a Store, from an
+   * Starts a call session, a client's write the core decides, from an
    * encoded CallStart; returns its session and the encoded first CallNext.
    */
   startCall(start: Uint8Array): [CallSession, Uint8Array] {
@@ -344,7 +344,7 @@ export class Session {
   }
 }
 
-/** One call session: a client's write decided on a Store. */
+/** One call session: a client's write the core decides. */
 export class CallSession {
   /** @internal */
   readonly instance: Instance;
@@ -359,7 +359,7 @@ export class CallSession {
     this.handle = handle;
   }
 
-  /** Answers a read or a commit with an encoded StoreAnswer; returns the encoded CallNext. */
+  /** Answers a read or a commit with an encoded TransactionAnswer; returns the encoded CallNext. */
   send(bytes: Uint8Array): Uint8Array {
     return this.call(this.instance.exports.wdk_call_send, bytes);
   }

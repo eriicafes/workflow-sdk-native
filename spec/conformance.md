@@ -57,12 +57,12 @@ their first source.
 - **World client vectors** (`vectors/world-client/`): the same, with the
   client calls (`ClientCall`s) that read runs, steps, events, hooks and
   streams. They pin what a World answers tools and clients.
-- **Store vectors** (`vectors/store/`): World calls a Store World makes
-  through call sessions, each with its time and answer, and optional
-  `limits` for the Store. They pin what a session adds around the World
-  rules (`world-rules.md`, "Stores and sessions"): the lock tick a waiting
-  lock call is answered with, a client's `run_started` of a started run,
-  and an ended run's release over several `runs.reclaim`s.
+- **Transaction vectors** (`vectors/transactions/`): World calls a World with
+  transactions decides through call sessions, each with its time and answer, and
+  optional `limits` for the World. They pin what a session adds around the World
+  rules (`world-rules.md`, "Transactions and sessions"): the lock tick a waiting
+  lock call is answered with, a client's `run_started` of a started run, and an
+  ended run's release over several `runs.reclaim`s.
 - **World Remote vectors** (`vectors/world-remote/`): the World Remote
   protocol's encodings, errors, stream reads and deliveries, and scripts of
   RPC calls a server answers (`world-remote.md`).
@@ -361,19 +361,18 @@ RFC 3339}` for a time, CBOR tag 0 or, in event data, tag 1. A vector is one of:
 ## Running them
 
 - **The Rust core**: a test in `crates/core` runs every vector.
-- **The World rules**: `crates/core/tests/world_rules_vectors.rs` plays
-  every World and World Local vector through the core's call sessions
-  (`world-rules.md`) on an in-memory Store that checks conditions, which
-  answers `runs.get`, `events.list` and `events.get` itself, and every
-  Store vector (`vectors/store/`), which pins what a session adds around
-  the rules: lock tick IDs, a client's `run_already_started` and an ended
-  run's release. It plays the World
-  vectors up to the same calls the Rust SDK's Local World does, since the
-  rules are world-local's. `crates/core/tests/world_rules_locks.rs` plays
-  what the vectors don't hold, with the same store: `locks.tick`, the
+- **The World rules**: `crates/core/tests/world_rules_vectors.rs` plays every
+  World and World Local vector through the core's call sessions
+  (`world-rules.md`) on an in-memory World, which answers `runs.get`,
+  `events.list` and `events.get` itself, and every transaction vector
+  (`vectors/transactions/`), which pins what a session adds around the rules:
+  lock tick IDs, a client's `run_already_started` and an ended run's release. It
+  plays the World vectors up to the same calls the Rust SDK's Local World does,
+  since the rules are world-local's. `crates/core/tests/world_rules_locks.rs`
+  plays what the vectors don't hold, with the same store: `locks.tick`, the
   per-World limits and `runs.reclaim`, and
-  `crates/core/tests/world_rules_retention.rs` plays `runs.deleteData`
-  and `runs.expire`.
+  `crates/core/tests/world_rules_retention.rs` plays `runs.deleteData` and
+  `runs.expire`.
 - **The protocol**: a test in `crates/protocol` decodes every World, World
   Local and World client vector and encodes it back.
 - **World implementations**: each SDK's Worlds run the vectors against

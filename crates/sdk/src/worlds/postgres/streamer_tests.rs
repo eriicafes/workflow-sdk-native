@@ -15,8 +15,7 @@ use crate::worlds::postgres::retention::{delete_run_sql, purge_run_sql};
 use crate::worlds::postgres::schema::ident;
 use crate::worlds::postgres::statement::{Sql, statement};
 use crate::worlds::postgres::streamer::{Append, append, append_in};
-use crate::worlds::postgres::testing::{database_url, drop_storage, open};
-use crate::worlds::postgres::world::Storage;
+use crate::worlds::postgres::testing::{TestStorage, database_url, drop_storage, open};
 use crate::worlds::streamer::WriterPosition;
 
 const POSITION: WriterPosition<'static> = WriterPosition {
@@ -222,7 +221,7 @@ enum Deletion {
 }
 
 impl Deletion {
-    fn sql(self, world: &Storage, run_id: &str) -> Sql {
+    fn sql(self, world: &TestStorage, run_id: &str) -> Sql {
         let mut sql = world.db.sql();
         match self {
             Deletion::Data => {
@@ -301,7 +300,7 @@ async fn a_stream_write_that_waits_for_a_deletion_is_dropped() {
 }
 
 /// Storage with a run, and the name of a stream of it.
-async fn world_with_run() -> Option<(Storage, String, String)> {
+async fn world_with_run() -> Option<(TestStorage, String, String)> {
     let world = open(&database_url()?, "purge", Config::default()).await;
     let run_id = format!("wrun_{}", crate::client::ulid());
     let call: WorldCall = serde_json::from_value(serde_json::json!({
@@ -324,7 +323,7 @@ async fn world_with_run() -> Option<(Storage, String, String)> {
 }
 
 /// Waits until a statement on the storage's schema waits for a lock.
-async fn waiting(world: &Storage) {
+async fn waiting(world: &TestStorage) {
     let sql = format!(
         "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%{}%'",
         world.db.schema
@@ -340,7 +339,7 @@ async fn waiting(world: &Storage) {
 
 /// How many of a run's chunks with data, and of its stream writers, are
 /// stored.
-async fn left(world: &Storage, run_id: &str) -> (i64, i64) {
+async fn left(world: &TestStorage, run_id: &str) -> (i64, i64) {
     let schema = ident(&world.db.schema);
     let chunks = format!(
         "SELECT count(*) FROM {schema}.workflow_stream_chunks WHERE run_id = '{run_id}' AND data <> ''"
@@ -350,7 +349,7 @@ async fn left(world: &Storage, run_id: &str) -> (i64, i64) {
     (count(world, &chunks).await, count(world, &writers).await)
 }
 
-async fn count(world: &Storage, sql: &str) -> i64 {
+async fn count(world: &TestStorage, sql: &str) -> i64 {
     world
         .db
         .queries

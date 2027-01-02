@@ -7,7 +7,8 @@ use std::fs;
 use std::path::PathBuf;
 use workflow_sdk_rs_protocol::world::StreamsWriteMultiInput;
 
-use crate::worlds::local::db::{Config, DATABASE_FILE_NAME, Storage};
+use crate::worlds::local::db::{Config, DATABASE_FILE_NAME};
+use crate::worlds::local::testing::Blocking;
 use serde::Deserialize;
 use serde_json::Value;
 use workflow_sdk_rs_protocol::time::Timestamp;
@@ -54,7 +55,7 @@ fn stream_chunks_number_from_one() {
     use workflow_sdk_rs_protocol::ids::RunId;
 
     let data_dir = data_dir("streams");
-    let mut world = open(&data_dir);
+    let world = open(&data_dir);
     let run_id = RunId("wrun_1".into());
     let name = "wrun_1-out".to_owned();
     for chunks in [vec![b"a".to_vec(), b"b".to_vec()], vec![b"c".to_vec()]] {
@@ -91,7 +92,7 @@ fn stream_chunks_number_from_one() {
     );
 
     // Readers number chunks from 0, and page with `{"i":N}` cursors.
-    let read = |world: &mut Storage, input| match world
+    let read = |world: &Blocking, input| match world
         .client_call(Timestamp(0), ClientCall::StreamsGetChunks(input))
         .unwrap()
     {
@@ -99,7 +100,7 @@ fn stream_chunks_number_from_one() {
         other => panic!("{other:?}"),
     };
     let first = read(
-        &mut world,
+        &world,
         StreamsGetChunksInput {
             run_id: run_id.clone(),
             name: name.clone(),
@@ -111,7 +112,7 @@ fn stream_chunks_number_from_one() {
     assert_eq!(indexes, [0, 1]);
     assert!(first.has_more && !first.done);
     let second = read(
-        &mut world,
+        &world,
         StreamsGetChunksInput {
             run_id: run_id.clone(),
             name: name.clone(),
@@ -124,7 +125,7 @@ fn stream_chunks_number_from_one() {
     assert_eq!(second.data[0].index, 2);
     assert!(!second.has_more && second.done && second.cursor.is_none());
     let tail = read(
-        &mut world,
+        &world,
         StreamsGetChunksInput {
             run_id: run_id.clone(),
             name: name.clone(),
@@ -178,7 +179,7 @@ fn play(dir: &str, reference: Reference) {
         let vector: Vector = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         let data_dir = data_dir(&vector.name);
         for (i, entry) in vector.script.into_iter().enumerate() {
-            let mut world = open(&data_dir);
+            let world = open(&data_dir);
             let mut answer = match world.call(entry.now, entry.call) {
                 Ok(result) => serde_json::json!({ "ok": result }),
                 Err(error) => serde_json::json!({ "err": error }),
@@ -276,12 +277,12 @@ fn data_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn open(data_dir: &std::path::Path) -> Storage {
+fn open(data_dir: &std::path::Path) -> Blocking {
     let config = Config {
         data_dir: Some(data_dir.to_owned()),
         ..Config::default()
     };
-    Storage::open(&config).unwrap()
+    Blocking::open(&config).unwrap()
 }
 
 // Reports where `got` differs from `want`, other than in fields one of them

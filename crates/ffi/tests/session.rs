@@ -121,8 +121,8 @@ fn vectors_over_the_c_abi() {
 /// the event.
 #[test]
 fn a_call_over_the_c_abi() {
-    use workflow_sdk_rs_protocol::rules::{RulesRecord, RulesWrite};
-    use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer};
+    use workflow_sdk_rs_protocol::rules::{Match, Write};
+    use workflow_sdk_rs_protocol::transactions::{CallNext, CallStart, TransactionAnswer};
     use workflow_sdk_rs_protocol::world::WorldResult;
 
     let run_id = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
@@ -133,7 +133,7 @@ fn a_call_over_the_c_abi() {
             "data": {"deploymentId": "dpl_1", "workflowName": "order", "input": "ZGV2bFsxXQ=="}
         }}},
         "now": 1_742_984_105_076_i64,
-        "store": {"limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0}}
+        "transactions": {"limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0}}
     }))
     .unwrap();
     // As the core's own encoder writes it: whole floats stay floats.
@@ -148,12 +148,12 @@ fn a_call_over_the_c_abi() {
         assert_eq!(status(output), 0, "{}", message(output));
         let result = loop {
             let answer = match reply(output) {
-                CallNext::Read { reads } => StoreAnswer::Records {
-                    records: reads.iter().map(|_| RulesRecord::None).collect(),
+                CallNext::Read { lookups } => TransactionAnswer::Matches {
+                    matches: lookups.iter().map(|_| Match::None).collect(),
                 },
-                CallNext::Commit { commit } => {
-                    committed = Some(commit);
-                    StoreAnswer::Committed
+                CallNext::Commit { changes } => {
+                    committed = Some(changes);
+                    TransactionAnswer::Committed
                 }
                 CallNext::Done { result, .. } => break result,
             };
@@ -162,15 +162,15 @@ fn a_call_over_the_c_abi() {
             assert_eq!(status(output), 0, "{}", message(output));
         };
         wdk_call_free(session);
-        let commit = committed.expect("a commit");
-        assert_eq!(commit.events.len(), 1);
+        let changes = committed.expect("a commit");
+        assert_eq!(changes.events.len(), 1);
         assert_eq!(
-            commit.events[0].event_id.to_string(),
+            changes.events[0].event_id.to_string(),
             "evnt_00000000000000000000000001"
         );
         assert!(matches!(
-            commit.writes.as_slice(),
-            [RulesWrite::PutRun { record }] if record.event_count == 1 && record.seq_in_band == 1
+            changes.writes.as_slice(),
+            [Write::PutRun { record }] if record.event_count == 1 && record.seq_in_band == 1
         ));
         assert!(matches!(result, Ok(WorldResult::Event(result)) if result.event.is_some()));
     }

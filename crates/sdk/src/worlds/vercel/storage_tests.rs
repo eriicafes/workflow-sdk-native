@@ -4,9 +4,9 @@
 use ciborium::value::Value;
 use serde_json::json;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
-use workflow_sdk_rs_protocol::world::{WorldCall, WorldErrorCode, WorldResult};
+use workflow_sdk_rs_protocol::world::{WorldErrorCode, WorldResult};
 
-use super::{Operation, RequestConfig};
+use super::{Call, CreateEvent, GetRun, Operation, RequestConfig};
 use crate::worlds::vercel::backend::{Method, find};
 use crate::worlds::vercel::errors::refusal;
 use crate::worlds::vercel::testing::{
@@ -135,7 +135,7 @@ async fn reads_retry_server_failures() {
     assert!(api.call(runs_get()).await.is_ok());
     assert_eq!(api.requests().len(), 3);
 
-    let mut operation = operation(runs_get());
+    let mut operation = operation(GetRun(input(runs_get())));
     let fault = operation.refused(refusal(&json_response(502, json!({})), "GET /v2/runs", NOW));
     for wait in [500, 1000, 2000, 4000, 8000] {
         assert_eq!(operation.decide(NOW, &fault), Some(wait));
@@ -350,7 +350,7 @@ async fn writes_retry_transient_failures_out_of_band_only() {
 
 #[test]
 fn writes_wait_out_throttling() {
-    let mut operation = operation(step_created(Some(3)));
+    let mut operation = operation(CreateEvent(input(step_created(Some(3)))));
     let mut throttled = json_response(429, json!({}));
     throttled.headers.push(("retry-after".into(), "20".into()));
     let fault = operation.refused(refusal(&throttled, "v4 createEvent", NOW));
@@ -607,21 +607,7 @@ async fn hooks_by_token() {
     assert_eq!(missing.code, WorldErrorCode::NotFound);
 }
 
-#[tokio::test]
-async fn other_calls_are_unimplemented() {
-    let api = Api::start().await;
-    let error = api
-        .call(
-            json!({"method": "runs.getEncryptionKey", "input": {"runId": RUN, "deploymentId": "dpl_1"}}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, WorldErrorCode::Unimplemented);
-    assert!(api.requests().is_empty());
-}
-
-fn operation(call: serde_json::Value) -> Operation {
-    let call: WorldCall = serde_json::from_value(call).expect("a World call");
+fn operation<C: Call>(call: C) -> Operation<C> {
     let project = super::ProjectConfig {
         project_id: "prj_1".into(),
         team_id: "team_1".into(),
@@ -632,6 +618,11 @@ fn operation(call: serde_json::Value) -> Operation {
         call,
         NOW,
     )
+}
+
+/// The input of a call by its protocol form.
+fn input<T: serde::de::DeserializeOwned>(mut call: serde_json::Value) -> T {
+    serde_json::from_value(call["input"].take()).expect("the call's input")
 }
 
 fn runs_get() -> serde_json::Value {

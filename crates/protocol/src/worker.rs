@@ -9,7 +9,7 @@
 //!   event is another writer's, fencing writes, and wrapping values in
 //!   payload envelopes. It does no I/O and calls no user code.
 //! - The **host**, the language binding's driver loop. It carries out the
-//!   actions the core asks for: World calls, Store reads and commits,
+//!   actions the core asks for: World calls, transactions' reads and commits,
 //!   timers and the run's live event feed. It passes replays and step
 //!   functions to the SDK.
 //! - The **SDK**, the language-facing library. It runs workflow code and step
@@ -26,9 +26,9 @@
 //! loop {
 //!     for action in turn.actions {
 //!         WorldCall(id, call)  => make the call;     later WorldResult(id, result)
-//!         Read(reads)          => (Store Worlds) read in the write's
-//!                                 transaction, opening it; Store(records)
-//!         Commit(commit)       => (Store Worlds) commit, closing it; Store(answer)
+//!         Read(lookups)        => read in the write's transaction,
+//!                                 opening it;              Transaction(matches)
+//!         Commit(changes)      => commit, closing it;      Transaction(answer)
 //!         Replay(jobs)         => SDK applies the jobs to the workflow it holds,
 //!                                 or to a new one when the first job is
 //!                                 StartWorkflow, and runs workflow code until
@@ -51,12 +51,11 @@
 //!
 //! A turn holds any number of actions, which are independent: the host may
 //! carry them out concurrently and in any order, and feeds their answers as
-//! they come, any number at a time and in any order. While a Store
-//! transaction is open, the turns that answer its reads hold only its next
-//! read or its commit. The core decides everything else: it keeps the steps
-//! that returned until it takes them, compares the events the feed brings
-//! with those it knows, polls the run's log itself, and replays when it
-//! decides.
+//! they come, any number at a time and in any order. While a transaction is
+//! open, the turns that answer its reads hold only its next read or its
+//! commit. The core decides everything else: it keeps the steps that returned
+//! until it takes them, compares the events the feed brings with those it
+//! knows, polls the run's log itself, and replays when it decides.
 //!
 //! [`Command`]s are synchronous because workflow code needs their answers at
 //! once: a step's correlation ID, a hook's token, random bytes. Everything
@@ -78,10 +77,10 @@ use crate::ids::{EventId, HookId, RunId, StepId, WaitId};
 use crate::payload::{EncodedValue, Payload};
 use crate::pure::Codec;
 use crate::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
-use crate::rules::RulesRead;
+use crate::rules::Lookup;
 use crate::sandbox::{SandboxResult, WorkflowVm};
-use crate::store::{StoreAnswer, StoreCommit, StoreConfig};
 use crate::time::{Millis, Timestamp};
+use crate::transactions::{Changes, TransactionAnswer, TransactionsOptions};
 use crate::world::{Capabilities, DeclaredCapabilities, WorldCall, WorldError, WorldResult};
 
 #[cfg(doc)]
@@ -129,13 +128,13 @@ pub struct Host {
     /// queue takes a message due any time ahead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_queue_delay_ms: Option<Millis>,
-    /// When the World is a Store World: how it is configured. The core then
+    /// How the World serves transactions, when it has them. The core then
     /// decides the delivery's writes (`events.create`, `events.createBatch`,
-    /// `locks.tick`) itself, asking the host to read and commit them on the
-    /// Store with [`Action::Read`] and [`Action::Commit`], instead of making
-    /// them as World calls.
+    /// `locks.tick`) itself, asking the host to read and commit them with
+    /// [`Action::Read`] and [`Action::Commit`], instead of making them as
+    /// World calls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub store: Option<StoreConfig>,
+    pub transactions: Option<TransactionsOptions>,
     /// What the SDK has registered, so the core fails a run or step that
     /// names something unknown without activating the SDK.
     pub registry: Registry,
@@ -664,18 +663,18 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         once: Option<String>,
     },
-    /// Records to read on the Store, in the transaction of the write the
-    /// core decides, which the first read of it opens. The host answers
-    /// with [`Answer::Store`].
+    /// Records to read, in the transaction of the write the core decides,
+    /// which the first read of it opens. The host answers with
+    /// [`Answer::Transaction`].
     Read {
-        /// The reads.
-        reads: Vec<RulesRead>,
+        /// The lookups.
+        lookups: Vec<Lookup>,
     },
-    /// A write to commit on the Store, closing its transaction. The host
-    /// answers with [`Answer::Store`].
+    /// A write to commit, closing its transaction. The host answers with
+    /// [`Answer::Transaction`].
     Commit {
-        /// The commit.
-        commit: StoreCommit,
+        /// The changes.
+        changes: Changes,
     },
     /// Workflow code to run: jobs to apply, in order, before running the
     /// workflow until it can make no more progress. The host answers with
@@ -1049,10 +1048,10 @@ pub enum Answer {
         )]
         result: Result<WorldResult, WorldError>,
     },
-    /// The Store's answer to [`Action::Read`] or [`Action::Commit`].
-    Store {
+    /// The World's answer to [`Action::Read`] or [`Action::Commit`].
+    Transaction {
         /// The answer.
-        answer: StoreAnswer,
+        answer: TransactionAnswer,
     },
     /// Where the workflow stopped after an [`Action::Replay`].
     Replayed {

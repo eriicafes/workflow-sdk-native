@@ -100,11 +100,16 @@
 //! ```ignore
 //! world_streams(&MyWorld::open().await).await.unwrap();
 //! ```
+//!
+//! [`world_transactions`] checks the [`Transactions`](crate::worlds::Transactions)
+//! of a World whose writes the SDK decides, in the same way.
 
 mod streams;
+mod transactions;
 mod vectors;
 
 pub use streams::world_streams;
+pub use transactions::world_transactions;
 pub use vectors::{Divergences, Failures, VECTORS_ENV, Vectors, world_vectors};
 
 use std::collections::HashSet;

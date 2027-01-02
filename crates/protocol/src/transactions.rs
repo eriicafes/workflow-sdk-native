@@ -1,12 +1,11 @@
-//! The Store contract: how a World whose writes the core decides serves
-//! them.
+//! The transactions of a World whose writes the core decides.
 //!
-//! A Store World answers keyed reads and commits atomically, and nothing
+//! Such a World answers keyed reads and commits atomically, and nothing
 //! else. The core's sessions decide every write on it: a delivery's own
 //! writes ([`crate::worker::Action::Read`] and [`crate::worker::Action::Commit`]),
 //! and a client's in a call session ([`CallStart`], [`CallNext`]). Each write
-//! is one transaction: the first [`StoreRequest::Read`] of it opens one,
-//! more reads follow in it, and its [`StoreRequest::Commit`] commits and
+//! is one transaction: the first [`TransactionRequest::Read`] of it opens one,
+//! more reads follow in it, and its [`TransactionRequest::Commit`] commits and
 //! closes it. Every transaction ends with a commit, which may hold nothing.
 //! `spec/world-rules.md` describes the records, the writes and the session.
 
@@ -16,28 +15,24 @@ use serde::{Deserialize, Serialize};
 
 use crate::event::Event;
 use crate::ids::RunId;
-use crate::rules::{RulesCall, RulesLimits, RulesRead, RulesRecord, RulesWrite};
+use crate::rules::{Lookup, Match, RulesCall, TransactionsLimits, Write};
 use crate::time::Timestamp;
 use crate::world::{LockHandoff, WorldError, WorldResult};
 
-/// How a Store World is configured.
+/// How a World serves transactions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct StoreConfig {
+pub struct TransactionsOptions {
     /// The World's tag, which partitions its lock keys and the runs it
     /// serves. `None` for an untagged World.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     /// The World's limits on what the rules decide.
-    pub limits: RulesLimits,
-    /// The Store checks a commit's [`StoreCondition`]s, so a delivery may
-    /// decide a write from records it holds instead of reading them again.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub conditions: bool,
+    pub limits: TransactionsLimits,
 }
 
-/// What a session asks of a Store.
+/// What a session asks of a transaction.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -45,40 +40,44 @@ pub struct StoreConfig {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum StoreRequest {
+pub enum TransactionRequest {
     /// Records to read, in the transaction the first read of a write opens.
-    /// The Store answers [`StoreAnswer::Records`], one record per read, in
-    /// order.
+    /// The World answers [`TransactionAnswer::Matches`], one match per
+    /// lookup, in order, or [`TransactionAnswer::Conflict`] when another
+    /// transaction kept it from reading them.
     Read {
-        /// The reads.
-        reads: Vec<RulesRead>,
+        /// The lookups.
+        lookups: Vec<Lookup>,
     },
-    /// What to commit, atomically, closing the transaction. The Store
-    /// answers [`StoreAnswer::Committed`], or [`StoreAnswer::Conflict`]
-    /// when a record the transaction read, or a condition, changed.
+    /// What to commit, atomically, closing the transaction. The World
+    /// answers [`TransactionAnswer::Committed`], or
+    /// [`TransactionAnswer::Conflict`] when a record the transaction read
+    /// changed.
     Commit {
-        /// The commit.
-        commit: StoreCommit,
+        /// The changes.
+        changes: Changes,
     },
 }
 
 tagged! {
-"StoreAnswer":
-/// A Store's answer to a [`StoreRequest`].
+"TransactionAnswer":
+/// A World's answer to a [`TransactionRequest`].
 #[derive(Clone, Debug, PartialEq)]
-pub enum StoreAnswer {
-    /// The records a read asked for, one per read in order;
-    /// [`RulesRecord::None`] for a record the Store doesn't hold.
-    Records {
-        /// The records.
-        records: Vec<RulesRecord>,
+pub enum TransactionAnswer {
+    /// The records a read asked for, one match per lookup in order;
+    /// [`Match::None`] for a record the World doesn't hold.
+    Matches {
+        /// The matches.
+        matches: Vec<Match>,
     },
     /// The commit committed.
     Committed,
-    /// The commit did not commit: a record the transaction read changed
-    /// since, or a condition failed. The session decides the write again.
+    /// The transaction is rolled back: a record it read changed before its
+    /// commit, or another transaction kept it from reading or committing,
+    /// such as by a deadlock. The session decides the write again from fresh
+    /// reads, in a new transaction.
     Conflict,
-    /// The Store failed; the transaction is rolled back.
+    /// The World failed; the transaction is rolled back.
     Failed {
         /// The failure.
         error: Box<WorldError>,
@@ -86,34 +85,29 @@ pub enum StoreAnswer {
 }
 }
 
-/// One write's commit: the events to append, then the record writes in
-/// order, while every record the transaction read and every condition is
-/// unchanged.
+/// What one write commits: the events to append, then the record writes in
+/// order, while every record the transaction read is unchanged.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct StoreCommit {
+pub struct Changes {
     /// The events to append, in order, each with its event ID.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<Event>,
     /// The record writes, applied in order after the events.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub writes: Vec<RulesWrite>,
-    /// What must still hold of records the transaction did not read, which
-    /// the session decided from as it last wrote them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conditions: Vec<StoreCondition>,
+    pub writes: Vec<Write>,
     /// When the write ends a run: when `runs.expire` first has something to
-    /// do for it, computed as its `nextAt` is. A Store that schedules each
+    /// do for it, computed as its `nextAt` is. A World that schedules each
     /// run's expiry, such as with a queue, schedules the first then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expire: Option<RunExpiry>,
+    pub expiry: Option<RunExpiry>,
     /// When the write ends a run whose release it left to `runs.reclaim`:
-    /// the run. The session reclaims it once the commit committed; a Store
+    /// the run. The session reclaims it once the commit committed; a World
     /// that recovers a release a stopped process left, such as by queueing
     /// a delivery that reclaims the run, records it with the commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reclaim: Option<RunId>,
+    pub release_pending: Option<RunId>,
 }
 
 /// When `runs.expire` first has something to do for a run.
@@ -124,32 +118,10 @@ pub struct RunExpiry {
     /// The run.
     pub run_id: RunId,
     /// When.
-    pub at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
-/// A condition a commit holds on a record it did not read.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Decode)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum StoreCondition {
-    /// The run's log is as the session last wrote it: its event count and
-    /// in-band count are these. Every change to a run, its steps, waits,
-    /// hooks and resumes appends to its log, so they all still hold.
-    Run {
-        /// The run.
-        run_id: RunId,
-        /// Its event count.
-        event_count: u64,
-        /// Its in-band count.
-        seq_in_band: u64,
-    },
-}
-
-/// The start of a call session: one client write decided on a Store, such
+/// The start of a call session: one client write the core decides, such
 /// as a run's creation, a cancel, a hook resume, or a run's reclaim, data
 /// deletion or expiry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
@@ -163,8 +135,8 @@ pub struct CallStart {
     pub call: RulesCall,
     /// The World's clock.
     pub now: Timestamp,
-    /// The Store's configuration.
-    pub store: StoreConfig,
+    /// How the World serves transactions.
+    pub transactions: TransactionsOptions,
 }
 
 /// What a call session needs next.
@@ -176,15 +148,15 @@ pub struct CallStart {
     rename_all_fields = "camelCase"
 )]
 pub enum CallNext {
-    /// Records to read; see [`StoreRequest::Read`].
+    /// Records to read; see [`TransactionRequest::Read`].
     Read {
-        /// The reads.
-        reads: Vec<RulesRead>,
+        /// The lookups.
+        lookups: Vec<Lookup>,
     },
-    /// What to commit; see [`StoreRequest::Commit`].
+    /// What to commit; see [`TransactionRequest::Commit`].
     Commit {
-        /// The commit.
-        commit: StoreCommit,
+        /// The changes.
+        changes: Changes,
     },
     /// The call is answered.
     Done {
@@ -203,11 +175,11 @@ pub enum CallNext {
     },
 }
 
-impl From<StoreRequest> for CallNext {
-    fn from(request: StoreRequest) -> Self {
+impl From<TransactionRequest> for CallNext {
+    fn from(request: TransactionRequest) -> Self {
         match request {
-            StoreRequest::Read { reads } => CallNext::Read { reads },
-            StoreRequest::Commit { commit } => CallNext::Commit { commit },
+            TransactionRequest::Read { lookups } => CallNext::Read { lookups },
+            TransactionRequest::Commit { changes } => CallNext::Commit { changes },
         }
     }
 }

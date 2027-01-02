@@ -93,10 +93,6 @@ impl<K: Ord, V> Map<K, V> {
         self.0.retain(|(key, value)| keep(key, value));
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.0.clear();
-    }
-
     pub(crate) fn keys(&self) -> impl ExactSizeIterator<Item = &K> {
         self.0.iter().map(|(key, _)| key)
     }

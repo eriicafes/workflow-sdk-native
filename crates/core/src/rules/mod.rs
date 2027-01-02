@@ -37,8 +37,8 @@ use crate::protocol::entities::{HookResumeContext, Run};
 use crate::protocol::event::{CreateEventRequest, EventKind, EventType, JsonValue};
 use crate::protocol::ids::{HookId, RunId, StepId};
 use crate::protocol::rules::{
-    RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesRead, RulesRecord,
-    RulesStart, RunsDeleteDataParams, RunsExpireParams, RunsReclaimParams,
+    Lookup, Match, RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesStart,
+    RunsDeleteDataParams, RunsExpireParams, RunsReclaimParams, TransactionsLimits,
 };
 use crate::protocol::time::Timestamp;
 use crate::protocol::world::{
@@ -77,7 +77,7 @@ impl std::error::Error for RulesError {}
 pub struct Rules {
     start: RulesStart,
     /// Every record read so far, by its read.
-    cache: Map<RulesRead, RulesRecord>,
+    cache: Map<Lookup, Match>,
     /// Whether the machine has asked for its first round of reads.
     asked: bool,
     /// A batch's progress: the outcomes of the events decided so far and
@@ -112,15 +112,9 @@ struct Batch {
 impl Rules {
     /// Starts deciding a call.
     pub fn start(start: RulesStart) -> Self {
-        Rules::seeded(start, Map::default())
-    }
-
-    /// Starts deciding a call from records already known, which the
-    /// machine reads as though the World had answered them.
-    pub(crate) fn seeded(start: RulesStart, records: Map<RulesRead, RulesRecord>) -> Self {
         let mut rules = Rules {
             start,
-            cache: records,
+            cache: Map::default(),
             asked: false,
             batch: Batch::default(),
             next: RulesNext::Read { reads: Vec::new() },
@@ -135,7 +129,7 @@ impl Rules {
     }
 
     /// Every record the machine has read, by its read.
-    pub(crate) fn records(&self) -> &Map<RulesRead, RulesRecord> {
+    pub(crate) fn records(&self) -> &Map<Lookup, Match> {
         &self.cache
     }
 
@@ -221,7 +215,7 @@ impl Rules {
 /// call's start.
 #[derive(Clone, Copy)]
 struct Seen<'a> {
-    cache: &'a Map<RulesRead, RulesRecord>,
+    cache: &'a Map<Lookup, Match>,
     start: &'a RulesStart,
 }
 
@@ -507,37 +501,37 @@ fn is_batch_outcome(event_type: EventType) -> bool {
 /// and the lock calls and hooks the end of a run releases. For a lock tick:
 /// the tick. For a reclaim: the run, its lock calls and its hooks. For a
 /// data deletion: the run. For an expiry: the run and its hooks.
-fn prefetch(call: &RulesCall, limits: &RulesLimits) -> Vec<RulesRead> {
+fn prefetch(call: &RulesCall, limits: &TransactionsLimits) -> Vec<Lookup> {
     let (run_id, events): (&RunId, Vec<(&CreateEventRequest, Option<&str>)>) = match call {
         RulesCall::LocksTick(input) => {
-            return vec![RulesRead::LockTick {
+            return vec![Lookup::LockTick {
                 id: input.id.clone(),
             }];
         }
         RulesCall::RunsReclaim(input) => {
             let run_id = input.run_id.clone();
             return vec![
-                RulesRead::Run {
+                Lookup::Run {
                     run_id: run_id.clone(),
                 },
-                RulesRead::RunLockCalls {
+                Lookup::RunLockCalls {
                     run_id: run_id.clone(),
                 },
-                RulesRead::RunHooks { run_id },
+                Lookup::RunHooks { run_id },
             ];
         }
         RulesCall::RunsDeleteData(input) => {
-            return vec![RulesRead::Run {
+            return vec![Lookup::Run {
                 run_id: input.run_id.clone(),
             }];
         }
         RulesCall::RunsExpire(input) => {
             let run_id = input.run_id.clone();
             return vec![
-                RulesRead::Run {
+                Lookup::Run {
                     run_id: run_id.clone(),
                 },
-                RulesRead::RunHooks { run_id },
+                Lookup::RunHooks { run_id },
             ];
         }
         RulesCall::EventsCreate(input) => (
@@ -561,7 +555,7 @@ fn prefetch(call: &RulesCall, limits: &RulesLimits) -> Vec<RulesRead> {
             | EventKind::StepRetrying(_)
                 if !correlation_id.is_empty() =>
             {
-                reads.push(RulesRead::Step {
+                reads.push(Lookup::Step {
                     run_id: run_id.clone(),
                     step_id: StepId(correlation_id.clone()),
                 });
@@ -569,7 +563,7 @@ fn prefetch(call: &RulesCall, limits: &RulesLimits) -> Vec<RulesRead> {
             EventKind::WaitCreated(_) | EventKind::WaitCompleted(_)
                 if !correlation_id.is_empty() =>
             {
-                reads.push(RulesRead::Wait {
+                reads.push(Lookup::Wait {
                     run_id: run_id.clone(),
                     correlation_id: correlation_id.clone(),
                 });
@@ -578,43 +572,43 @@ fn prefetch(call: &RulesCall, limits: &RulesLimits) -> Vec<RulesRead> {
                 if !correlation_id.is_empty() =>
             {
                 if let (EventKind::HookReceived(_), Some(resume_id)) = (&event.kind, resume_id) {
-                    reads.push(RulesRead::Resume {
+                    reads.push(Lookup::Resume {
                         run_id: run_id.clone(),
                         resume_id: resume_id.to_owned(),
                     });
                 }
                 let hook_id = HookId(correlation_id.clone());
-                reads.push(RulesRead::Disposal {
+                reads.push(Lookup::Disposal {
                     hook_id: hook_id.clone(),
                 });
-                reads.push(RulesRead::Hook { hook_id });
+                reads.push(Lookup::Hook { hook_id });
             }
             EventKind::HookCreated(data) if !correlation_id.is_empty() => {
                 if !data.token.is_empty() {
-                    reads.push(RulesRead::Token {
+                    reads.push(Lookup::Token {
                         token: data.token.clone(),
                     });
                 }
-                reads.push(RulesRead::Disposal {
+                reads.push(Lookup::Disposal {
                     hook_id: HookId(correlation_id.clone()),
                 });
-                reads.push(RulesRead::FindEvent {
+                reads.push(Lookup::FindEvent {
                     run_id: run_id.clone(),
                     correlation_id: correlation_id.clone(),
                     event_type: EventType::HookCreated,
                 });
             }
             EventKind::RunCompleted(_) | EventKind::RunFailed(_) | EventKind::RunCancelled(_) => {
-                reads.push(RulesRead::RunLockCalls {
+                reads.push(Lookup::RunLockCalls {
                     run_id: run_id.clone(),
                 });
-                reads.push(RulesRead::RunHooks {
+                reads.push(Lookup::RunHooks {
                     run_id: run_id.clone(),
                 });
             }
             _ => {}
         }
-        let run = RulesRead::Run {
+        let run = Lookup::Run {
             run_id: run_id.clone(),
         };
         if !reads.contains(&run) {
@@ -634,42 +628,39 @@ fn prefetch(call: &RulesCall, limits: &RulesLimits) -> Vec<RulesRead> {
 }
 
 /// Whether a record answers a read: of the read's kind, or none.
-fn answers(read: &RulesRead, record: &RulesRecord) -> bool {
+fn answers(read: &Lookup, record: &Match) -> bool {
     matches!(
         (read, record),
-        (_, RulesRecord::None)
+        (_, Match::None)
             | (
-                RulesRead::Run { .. } | RulesRead::RunAnyTag { .. },
-                RulesRecord::Run { .. }
+                Lookup::Run { .. } | Lookup::RunAnyTag { .. },
+                Match::Run { .. }
             )
             | (
-                RulesRead::LastSlot { .. } | RulesRead::CorrelationAfter { .. },
-                RulesRecord::Slot { .. }
+                Lookup::LastSlot { .. } | Lookup::CorrelationAfter { .. },
+                Match::Slot { .. }
             )
-            | (RulesRead::Step { .. }, RulesRecord::Step { .. })
-            | (RulesRead::Wait { .. }, RulesRecord::Wait { .. })
-            | (RulesRead::Hook { .. }, RulesRecord::Hook { .. })
-            | (RulesRead::RunHooks { .. }, RulesRecord::Hooks { .. })
-            | (RulesRead::Token { .. }, RulesRecord::Token { .. })
-            | (RulesRead::Disposal { .. }, RulesRecord::Disposal { .. })
-            | (RulesRead::Resume { .. }, RulesRecord::Resume { .. })
+            | (Lookup::Step { .. }, Match::Step { .. })
+            | (Lookup::Wait { .. }, Match::Wait { .. })
+            | (Lookup::Hook { .. }, Match::Hook { .. })
+            | (Lookup::RunHooks { .. }, Match::Hooks { .. })
+            | (Lookup::Token { .. }, Match::Token { .. })
+            | (Lookup::Disposal { .. }, Match::Disposal { .. })
+            | (Lookup::Resume { .. }, Match::Resume { .. })
             | (
-                RulesRead::StartHookRejection { .. },
-                RulesRecord::StartHookRejection { .. }
+                Lookup::StartHookRejection { .. },
+                Match::StartHookRejection { .. }
             )
             | (
-                RulesRead::EventAt { .. } | RulesRead::FindEvent { .. },
-                RulesRecord::Event { .. }
+                Lookup::EventAt { .. } | Lookup::FindEvent { .. },
+                Match::Event { .. }
             )
-            | (RulesRead::Events { .. }, RulesRecord::Events { .. })
-            | (RulesRead::LockKey { .. }, RulesRecord::LockKey { .. })
-            | (RulesRead::LockCall { .. }, RulesRecord::LockCall { .. })
-            | (
-                RulesRead::RunLockCalls { .. },
-                RulesRecord::LockCalls { .. }
-            )
-            | (RulesRead::RateKey { .. }, RulesRecord::RateKey { .. })
-            | (RulesRead::LockTick { .. }, RulesRecord::LockTick { .. })
+            | (Lookup::Events { .. }, Match::Events { .. })
+            | (Lookup::LockKey { .. }, Match::LockKey { .. })
+            | (Lookup::LockCall { .. }, Match::LockCall { .. })
+            | (Lookup::RunLockCalls { .. }, Match::LockCalls { .. })
+            | (Lookup::RateKey { .. }, Match::RateKey { .. })
+            | (Lookup::LockTick { .. }, Match::LockTick { .. })
     )
 }
 

@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-// One client write decided on a Store, driven over bytes.
+// One client write the core decides, driven over bytes.
 typedef struct CallSession CallSession;
 
 // A host that deliveries start on, described over bytes once.
@@ -131,7 +131,7 @@ CallSession *wdk_call_new(uint32_t format);
 // thread at a time. `input` points to `len` readable bytes, or `len` is 0.
 WfnOutput wdk_call_start(CallSession *session, const uint8_t *input, size_t len);
 
-// Answers the session's request with the encoded `StoreAnswer` at
+// Answers the session's request with the encoded `TransactionAnswer` at
 // `input`, `len` bytes long, and returns the next `CallNext`.
 //
 // # Safety

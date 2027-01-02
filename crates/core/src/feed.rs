@@ -1,7 +1,7 @@
 //! What an orchestrator delivery knows of its run's log, and the live feed
 //! that tells it of other writers' events.
 //!
-//! The delivery knows the events its World calls and Store reads returned
+//! The delivery knows the events its World calls and transactions' reads returned
 //! and those its writes appended. While it waits on the steps it runs
 //! inline, it watches the run's log as the Workflow SDK's `LiveLogFeed`
 //! does: through the World's push (`events.subscribe`), when the World has
@@ -33,9 +33,9 @@ use crate::orchestrator::warnings::read_timed_out;
 use crate::protocol::client::{PaginationOptions, ResolveData};
 use crate::protocol::event::Event;
 use crate::protocol::ids::{EventId, RunId};
-use crate::protocol::rules::RulesRecord;
-use crate::protocol::store::StoreCommit;
+use crate::protocol::rules::Match;
 use crate::protocol::time::Timestamp;
+use crate::protocol::transactions::Changes;
 use crate::protocol::worker::{Action, ActionId, Limits, LogRecord, PushedEvent};
 use crate::protocol::world::{EventsListInput, WorldCall, WorldError, WorldResult};
 
@@ -170,10 +170,10 @@ impl LogWatch {
         }
     }
 
-    /// Records the events of the run among Store records the delivery read.
-    pub(crate) fn know_records(&mut self, records: &[RulesRecord]) {
+    /// Records the events of the run among the records a transaction read.
+    pub(crate) fn know_records(&mut self, records: &[Match]) {
         for record in records {
-            if let RulesRecord::Events { events } = record {
+            if let Match::Events { events } = record {
                 self.know(events);
             }
         }
@@ -183,7 +183,7 @@ impl LogWatch {
     pub(crate) fn know_commit(
         &mut self,
         now: Timestamp,
-        commit: &StoreCommit,
+        commit: &Changes,
         new_id: &mut dyn FnMut() -> ActionId,
     ) -> Vec<Action> {
         let before = self.known.len();

@@ -38,7 +38,7 @@ pub mod seed;
 pub mod session;
 pub mod state;
 pub mod step;
-mod store;
+mod transactions;
 
 pub use workflow_sdk_rs_protocol as protocol;
 

@@ -11,16 +11,15 @@
 
 use ciborium::value::Value;
 use workflow_sdk_rs_protocol::ids::RunId;
-use workflow_sdk_rs_protocol::rules::{RulesCall, RunsDeleteDataParams, RunsExpireParams};
-use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::LockHandoff;
 
 use super::codec;
 use super::config::UNPINNED_DEPLOYMENT_ID;
+use super::db::{Db, Fail};
 use super::sql::Columns;
 use super::statement::Sql;
-use super::store::{Db, Fail};
 use crate::wire::cbor_x;
+use crate::worlds::{Transactions, worldkit};
 
 /// The runs one pass of the sweep handles at a time.
 const SWEEP_BATCH: i64 = 100;
@@ -138,13 +137,10 @@ pub(super) struct Retention {
 }
 
 /// One pass of the retention sweep: the data deletions, then the expiries
-/// that are due at `now`. Returns the lock slots the expiries handed on,
+/// that are due. Returns the lock slots the expiries handed on,
 /// for their runs to be woken.
-pub(super) async fn sweep(
-    db: &Db,
-    retention: Retention,
-    now: Timestamp,
-) -> Result<Vec<LockHandoff>, String> {
+pub(super) async fn sweep(db: &Db, retention: Retention) -> Result<Vec<LockHandoff>, String> {
+    let now = db.now();
     let mut handoffs = Vec::new();
     let started = std::time::Instant::now();
     if let Some(data_ms) = retention.data_ms {
@@ -157,10 +153,8 @@ pub(super) async fn sweep(
             sql.push(" ORDER BY r.completed_at LIMIT ").int(SWEEP_BATCH);
             let ids = ids(db, sql).await?;
             for run_id in &ids {
-                let call = RulesCall::RunsDeleteData(RunsDeleteDataParams {
-                    run_id: RunId(run_id.clone()),
-                });
-                if let Err(error) = db.answer(now, call).await {
+                let id = RunId(run_id.clone());
+                if let Err(error) = worldkit::delete_run_data(db, id).await {
                     tracing::warn!(
                         run_id,
                         error = %error.message,
@@ -191,12 +185,9 @@ pub(super) async fn sweep(
     due.sort();
     due.dedup();
     for run_id in due {
-        let call = RulesCall::RunsExpire(RunsExpireParams {
-            run_id: RunId(run_id.clone()),
-        });
-        match db.call(now, call).await {
-            (Ok(_), released) => handoffs.extend(released),
-            (Err(error), _) => {
+        match worldkit::expire_run(db, RunId(run_id.clone())).await {
+            Ok(expired) => handoffs.extend(expired.lock_handoffs),
+            Err(error) => {
                 tracing::warn!(run_id, error = %error.message, "[world-postgres] failed to expire a run")
             }
         }

@@ -1,9 +1,9 @@
 // Package core runs the Workflow SDK native core's WebAssembly module on
 // wazero. A session is one delivery: the host starts it on a Host with a
-// DeliveryStart, carries out each Turn's actions and feeds their answers
-// back, in the CBOR of the protocol package. A call session is one client write a Store World makes:
-// the World starts it with a CallStart and answers the reads and the commit
-// it asks for.
+// DeliveryStart, carries out each Turn's actions and feeds their answers back,
+// in the CBOR of the protocol package. A call session is one client write the
+// core decides: the World starts it with a CallStart and answers the reads and
+// the commit it asks for.
 //
 // New loads the embedded module, and Load loads another build. Both cache
 // the compiled module on disk (Load). The module compresses payloads with
@@ -311,7 +311,7 @@ func (i *Instance) Start(ctx context.Context, host *Host, start []byte) (*Sessio
 	return session, next, nil
 }
 
-// StartCall starts a call session, a client's write decided on a Store,
+// StartCall starts a call session, a client's write the core decides,
 // from an encoded CallStart and returns the encoded first CallNext. Free
 // the session when the call is done.
 func (i *Instance) StartCall(ctx context.Context, start []byte) (*CallSession, []byte, error) {
@@ -416,13 +416,13 @@ func (s *Session) call(ctx context.Context, fn api.Function, input []byte) ([]by
 	return s.instance.call(ctx, s.handle, fn, input)
 }
 
-// CallSession is one client write in an instance, decided on a Store.
+// CallSession is one client write in an instance, which the core decides.
 type CallSession struct {
 	instance *Instance
 	handle   uint32
 }
 
-// Send answers the session's read or commit with an encoded StoreAnswer
+// Send answers the session's read or commit with an encoded TransactionAnswer
 // and returns the encoded CallNext.
 func (s *CallSession) Send(ctx context.Context, answer []byte) ([]byte, error) {
 	return s.call(ctx, s.instance.fns.callSend, answer)

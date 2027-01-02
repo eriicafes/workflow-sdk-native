@@ -13,6 +13,7 @@
 //! kept in `workflow_stream_writers`, so a write sent again stores nothing
 //! twice.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
@@ -23,13 +24,19 @@ use workflow_sdk_rs_protocol::client::{
 };
 use workflow_sdk_rs_protocol::payload::Payload;
 
+use super::db::{Db, Fail};
 use super::notify::{Note, Notifications};
 use super::queries::Transaction;
 use super::retention::STREAM_TOPIC;
 use super::sql::Columns;
 use super::statement::Sql;
-use super::store::{Db, Fail};
-use crate::worlds::streamer::WriterPosition;
+use super::world::Storage;
+use crate::worlds::streamer::{WriterPosition, deduping_write_session};
+use crate::worlds::{
+    BoxFuture, StreamWriteSession, Streamer, Streams, StreamsCloseInput,
+    StreamsCreateWriteSessionInput, StreamsGetInfoInput, StreamsListInput, StreamsWriteMultiInput,
+    WorldError,
+};
 
 /// The page size of `streams.getChunks` when the call names none.
 const CHUNKS_PAGE_LIMIT: u32 = 100;
@@ -40,6 +47,102 @@ pub(super) const MAX_STREAM_WAIT: Duration = Duration::from_secs(30);
 /// How often a waiting read reads again without a notification, in case
 /// the listening connection missed one.
 const STREAM_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+impl Streamer for Storage {
+    fn streams(&self) -> &dyn Streams {
+        self
+    }
+}
+
+impl Streams for Storage {
+    fn write_multi(&self, input: StreamsWriteMultiInput) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(async move {
+            append(
+                &self.db,
+                &input.run_id.0,
+                &input.name,
+                &input.chunks,
+                false,
+                None,
+            )
+            .await
+            .map_err(Fail::into_world)?;
+            Ok(())
+        })
+    }
+
+    fn close(&self, input: StreamsCloseInput) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(async move {
+            append(&self.db, &input.run_id.0, &input.name, &[], true, None)
+                .await
+                .map_err(Fail::into_world)?;
+            Ok(())
+        })
+    }
+
+    fn get_chunks(
+        &self,
+        input: StreamsGetChunksInput,
+    ) -> BoxFuture<'_, Result<StreamChunksResponse, WorldError>> {
+        Box::pin(async move {
+            let page = if input.wait.is_some() {
+                read_waiting(&self.db, &self.notifications, &input).await
+            } else {
+                read(&self.db, &input).await
+            };
+            page.map_err(Fail::into_world)
+        })
+    }
+
+    fn get_info(
+        &self,
+        input: StreamsGetInfoInput,
+    ) -> BoxFuture<'_, Result<StreamInfoResponse, WorldError>> {
+        Box::pin(async move { info(&self.db, &input.name).await.map_err(Fail::into_world) })
+    }
+
+    fn list(&self, input: StreamsListInput) -> BoxFuture<'_, Result<Vec<String>, WorldError>> {
+        Box::pin(async move {
+            list(&self.db, &input.run_id.0)
+                .await
+                .map_err(Fail::into_world)
+        })
+    }
+
+    /// A writer whose writes sent again store nothing twice.
+    fn create_write_session(
+        &self,
+        input: StreamsCreateWriteSessionInput,
+    ) -> BoxFuture<'_, Result<Option<Box<dyn StreamWriteSession>>, WorldError>> {
+        Box::pin(async move {
+            let (db, stream) = (self.db.clone(), input.clone());
+            let write = move |chunk_seq, chunks: Vec<Payload>| -> BoxFuture<'static, _> {
+                let (db, stream) = (db.clone(), stream.clone());
+                Box::pin(async move {
+                    let writer = WriterPosition {
+                        writer_id: &stream.writer_id,
+                        chunk_seq,
+                    };
+                    append(
+                        &db,
+                        &stream.run_id.0,
+                        &stream.name,
+                        &chunks,
+                        false,
+                        Some(writer),
+                    )
+                    .await
+                    .map_err(Fail::into_world)
+                })
+            };
+            Ok(Some(deduping_write_session(
+                Arc::new(self.clone()),
+                input,
+                Box::new(write),
+            )))
+        })
+    }
+}
 
 /// Appends chunks to a stream, and its end when `eof`. Of a writer's
 /// chunks, only those it has not stored are appended. Reports whether it had
@@ -110,10 +213,10 @@ async fn append_in(
         .push(")");
     let rows = session.run(sql).await?;
     let [_, row, swept] = rows.as_slice() else {
-        return Err(Fail::Store("the stream's head was not read".into()));
+        return Err(Fail::Data("the stream's head was not read".into()));
     };
     let (Some(row), Some(swept)) = (row.first(), swept.first()) else {
-        return Err(Fail::Store("the stream's head was not read".into()));
+        return Err(Fail::Data("the stream's head was not read".into()));
     };
     let mut row = Columns::new(row);
     let head: Option<String> = row.read()?;
@@ -224,7 +327,7 @@ const END: &str =
 
 /// `streams.getInfo`: the index of the stream's last chunk and whether it
 /// ended.
-pub(super) async fn info(db: &Db, name: &str) -> Result<StreamInfoResponse, Fail> {
+async fn info(db: &Db, name: &str) -> Result<StreamInfoResponse, Fail> {
     let mut sql = db.sql();
     sql.push("SELECT (SELECT count(*) FROM workflow.workflow_stream_chunks WHERE stream_id = ")
         .text(name)
@@ -233,7 +336,7 @@ pub(super) async fn info(db: &Db, name: &str) -> Result<StreamInfoResponse, Fail
         ));
     let rows = db.fetch(sql).await?;
     let Some(row) = rows.first() else {
-        return Err(Fail::Store("the stream's end was not read".into()));
+        return Err(Fail::Data("the stream's end was not read".into()));
     };
     let mut row = Columns::new(row);
     Ok(StreamInfoResponse {
@@ -244,10 +347,7 @@ pub(super) async fn info(db: &Db, name: &str) -> Result<StreamInfoResponse, Fail
 
 /// `streams.getChunks`: the chunks after the cursor, or from `startIndex`
 /// without one, a negative index counting from the stream's end.
-pub(super) async fn read(
-    db: &Db,
-    input: &StreamsGetChunksInput,
-) -> Result<StreamChunksResponse, Fail> {
+async fn read(db: &Db, input: &StreamsGetChunksInput) -> Result<StreamChunksResponse, Fail> {
     let limit = i64::from(input.limit.unwrap_or(CHUNKS_PAGE_LIMIT).max(1));
     let cursor = input
         .cursor
@@ -323,7 +423,7 @@ pub(super) async fn read(
 /// `streams.getChunks` that waits up to the call's `wait` while the stream
 /// has no chunk past the cursor and hasn't ended, woken by its chunks'
 /// notifications.
-pub(super) async fn read_waiting(
+async fn read_waiting(
     db: &Db,
     notifications: &Notifications,
     input: &StreamsGetChunksInput,
@@ -357,7 +457,7 @@ pub(super) async fn read_waiting(
 }
 
 /// `streams.list`: the names of a run's streams.
-pub(super) async fn list(db: &Db, run_id: &str) -> Result<Vec<String>, Fail> {
+async fn list(db: &Db, run_id: &str) -> Result<Vec<String>, Fail> {
     let mut sql = db.sql();
     sql.push("SELECT DISTINCT stream_id FROM workflow.workflow_stream_chunks WHERE run_id = ")
         .text(run_id)

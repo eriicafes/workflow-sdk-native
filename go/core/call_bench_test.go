@@ -10,7 +10,7 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// memoryStore is a Store that keeps its records in memory, whose writes
+// memoryStore is a World that keeps its records in memory, whose writes
 // call sessions decide, counting the rounds of reads and the reads they
 // take.
 type memoryStore struct {
@@ -61,8 +61,8 @@ func (s *memoryStore) create(event protocol.CreateEventRequest, options *protoco
 		Call: protocol.RulesCall{EventsCreate: &protocol.RulesCallEventsCreate{
 			Input: protocol.EventsCreateInput{RunID: benchRunID, Event: event, Options: options},
 		}},
-		Now:   s.now,
-		Store: protocol.StoreConfig{Limits: protocol.RulesLimits{MaxEvents: 25000, HookRetentionDays: 30}},
+		Now:          s.now,
+		Transactions: protocol.TransactionsOptions{Limits: protocol.TransactionsLimits{MaxEvents: 25000, HookRetentionDays: 30}},
 	})
 	if err != nil {
 		s.tb.Fatal(err)
@@ -77,7 +77,7 @@ func (s *memoryStore) create(event protocol.CreateEventRequest, options *protoco
 		if err := protocol.Unmarshal(output, &next); err != nil {
 			s.tb.Fatal(err)
 		}
-		var answer protocol.StoreAnswer
+		var answer protocol.TransactionAnswer
 		switch {
 		case next.Done != nil:
 			if next.Done.Result.Err != nil {
@@ -86,15 +86,15 @@ func (s *memoryStore) create(event protocol.CreateEventRequest, options *protoco
 			return *next.Done
 		case next.Read != nil:
 			s.rounds++
-			s.reads += len(next.Read.Reads)
-			records := &protocol.StoreAnswerRecords{}
-			for _, read := range next.Read.Reads {
-				records.Records = append(records.Records, s.read(read))
+			s.reads += len(next.Read.Lookups)
+			matches := &protocol.TransactionAnswerMatches{}
+			for _, read := range next.Read.Lookups {
+				matches.Matches = append(matches.Matches, s.read(read))
 			}
-			answer.Records = records
+			answer.Matches = matches
 		default:
-			s.commit(next.Commit.Commit)
-			answer.Committed = &protocol.StoreAnswerCommitted{}
+			s.commit(next.Commit.Changes)
+			answer.Committed = &protocol.TransactionAnswerCommitted{}
 		}
 		message, err := protocol.Marshal(answer)
 		if err != nil {
@@ -106,17 +106,17 @@ func (s *memoryStore) create(event protocol.CreateEventRequest, options *protoco
 	}
 }
 
-func (s *memoryStore) read(read protocol.RulesRead) protocol.RulesRecord {
-	none := protocol.RulesRecord{None: &protocol.RulesRecordNone{}}
-	run := func(id protocol.RunID) protocol.RulesRecord {
+func (s *memoryStore) read(read protocol.Lookup) protocol.Match {
+	none := protocol.Match{None: &protocol.MatchNone{}}
+	run := func(id protocol.RunID) protocol.Match {
 		if run, ok := s.runs[id]; ok {
-			return protocol.RulesRecord{Run: &protocol.RulesRecordRun{Record: run}}
+			return protocol.Match{Run: &protocol.MatchRun{Record: run}}
 		}
 		return none
 	}
-	step := func(id protocol.StepID) protocol.RulesRecord {
+	step := func(id protocol.StepID) protocol.Match {
 		if step, ok := s.steps[id]; ok {
-			return protocol.RulesRecord{Step: &protocol.RulesRecordStep{Step: step}}
+			return protocol.Match{Step: &protocol.MatchStep{Step: step}}
 		}
 		return none
 	}
@@ -129,19 +129,19 @@ func (s *memoryStore) read(read protocol.RulesRead) protocol.RulesRecord {
 		return run(read.RunPayloads.RunID)
 	case read.LastSlot != nil:
 		if len(s.log) > 0 {
-			return protocol.RulesRecord{Slot: &protocol.RulesRecordSlot{Slot: uint64(len(s.log))}}
+			return protocol.Match{Slot: &protocol.MatchSlot{Slot: uint64(len(s.log))}}
 		}
 	case read.Step != nil:
 		return step(read.Step.StepID)
 	case read.StepPayloads != nil:
 		return step(read.StepPayloads.StepID)
 	case read.Events != nil:
-		return protocol.RulesRecord{Events: &protocol.RulesRecordEvents{}}
+		return protocol.Match{Events: &protocol.MatchEvents{}}
 	}
 	return none
 }
 
-func (s *memoryStore) commit(commit protocol.StoreCommit) {
+func (s *memoryStore) commit(commit protocol.Changes) {
 	s.tb.Helper()
 	s.log = append(s.log, commit.Events...)
 	for _, write := range commit.Writes {

@@ -9,12 +9,12 @@
 //! (`runtime/spec9/run-ahead.ts`, `in-band-writer.ts`).
 //!
 //! The delivery's run-ahead writes go out through a [`Channel`], one on the
-//! wire at a time, since each carries the fence the one before it moved. On
-//! a World whose batches stop at a refused outcome (one that declares
-//! `batchOutcomeBarrier`, and every Store World, whose writes the core
-//! decides), those waiting behind the one on the wire join one batch. Every
-//! other in-band write of the delivery, a full read of its log and its end
-//! wait until the channel is empty.
+//! wire at a time, since each carries the fence the one before it moved. On a
+//! World whose batches stop at a refused outcome (one that declares
+//! `batchOutcomeBarrier`, and every World whose writes the core decides), those
+//! waiting behind the one on the wire join one batch. Every other in-band write
+//! of the delivery, a full read of its log and its end wait until the channel
+//! is empty.
 //!
 //! A read of the log's tail goes out beside the channel's writes, as the SDK's
 //! `loadAfter`, and an attempt that returns while it is out is written at
@@ -722,7 +722,8 @@ impl OrchestratorDelivery {
     /// Whether the World commits nothing of a batch behind an outcome it
     /// refuses, so writes decided from an outcome may share its batch.
     fn outcome_barrier(&self) -> bool {
-        self.start.host.capabilities().batch_outcome_barrier || self.start.host.store.is_some()
+        self.start.host.capabilities().batch_outcome_barrier
+            || self.start.host.transactions.is_some()
     }
 
     /// Whether a rate limit call's write may go out behind the outcome that

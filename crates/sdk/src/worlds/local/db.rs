@@ -3,40 +3,41 @@
 //! can't open it.
 //!
 //! [`Storage`] answers the protocol's World calls the way world-local's
-//! storage does. It is a Store ([`crate::worlds::Store`]): the core's
-//! sessions decide each write, and each is one SQLite transaction that
-//! answers their reads from its rows, appends the events they commit and
-//! updates the run, step, wait, hook, rate limit and lock rows they write.
-//! SQLite's write lock serializes writers, so several processes may share a
-//! data directory. It holds no
-//! queue: the host delivers its messages, and after a restart re-enqueues
-//! the messages [`Storage::recovery`] lists.
+//! storage does. The SDK decides its writes: each is one SQLite transaction
+//! ([`crate::worlds::Transactions`]) that reads the rows it is decided from,
+//! appends its events and updates the run, step, wait, hook, rate limit and
+//! lock rows it writes. SQLite's write lock serializes writers, so several
+//! processes may share a data directory. It holds no queue: the host
+//! delivers its messages, and after a restart re-enqueues the messages
+//! [`Database::recovery`] lists.
+//!
+//! Reads have a connection of their own, so they never wait for a
+//! transaction in this process to end.
 //!
 //! [`Storage::client_call`] answers the calls tools make as world-local
 //! does: listings, attribute writes, data deletion, stream reads and
 //! analytics.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use workflow_sdk_rs_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::Connection;
+use rusqlite::config::DbConfig;
+use tokio::sync::watch;
 use workflow_sdk_rs_protocol::entities::Hook;
 use workflow_sdk_rs_protocol::event::Event;
-use workflow_sdk_rs_protocol::rules::{RulesCall, RulesLimits};
-use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreConfig};
 use workflow_sdk_rs_protocol::time::Timestamp;
-use workflow_sdk_rs_protocol::world::{Active, EventResult, WorldCall, WorldError, WorldResult};
+use workflow_sdk_rs_protocol::world::{Active, WorldError};
 
 use workflow_sdk_rs_core::rules::errors;
 
-use super::records::{Store, StoreError, StoreResult};
+use super::events::{self, Fail, Limits};
+use super::records::{Store, StoreError};
 use super::schema::{MIGRATIONS, SCHEMA_VERSION};
-use super::store;
-use super::store::{Fail, Limits};
 use crate::clock::Clock;
-use crate::worlds::{Executor, StoreTransaction, WorldCapabilities, env};
+use crate::worlds::{Executor, WorldCapabilities, env};
 
 /// The data directory world-local uses when none is set.
 pub const DEFAULT_DATA_DIR: &str = ".workflow-data";
@@ -52,8 +53,8 @@ pub const DEFAULT_MAX_EVENTS: u32 = 25_000;
 /// `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS` says otherwise.
 pub const DEFAULT_HOOK_RETENTION_LIMIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// How long a write waits for another connection's lock, in milliseconds.
-pub(super) const BUSY_TIMEOUT_MS: u32 = 30_000;
+/// How long a write waits for another connection's lock.
+pub(super) const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The deliveries the queue runs at once unless
 /// `WORKFLOW_LOCAL_QUEUE_CONCURRENCY` says otherwise.
@@ -167,10 +168,38 @@ impl From<StoreError> for Error {
     }
 }
 
-/// The Local World: one connection to a data directory's database.
+/// The Local World's storage: a connection for reads, and one every write
+/// goes through, one at a time. Clones share them.
+#[derive(Clone)]
 pub struct Storage {
+    reader: Arc<std::sync::Mutex<Database>>,
+    writer: Arc<tokio::sync::Mutex<Database>>,
+    pub(super) config: Arc<Settings>,
+    pub(super) limits: Limits,
+    /// The time writes are decided by.
+    clock: Clock,
+    /// Counts the writes this process committed, which waiters watch. Each
+    /// counter is shared by the runs and streams whose names hash to it, so
+    /// a write wakes few of the waiters of others.
+    changes: Arc<[watch::Sender<u64>; 64]>,
+    /// The data directory of a temporary World, which whatever uses the
+    /// storage keeps.
+    pub(super) temporary: Option<Arc<TempDir>>,
+}
+
+/// A directory removed when dropped.
+pub(super) struct TempDir(pub(super) PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// One connection to a data directory's database.
+pub struct Database {
     pub(super) db: Connection,
-    pub(super) config: Settings,
+    pub(super) config: Arc<Settings>,
     pub(super) limits: Limits,
 }
 
@@ -178,29 +207,25 @@ impl Storage {
     /// Opens a data directory, creating it and its database when missing,
     /// and brings the database's schema up to date.
     pub fn open(config: &Config) -> Result<Self, Error> {
-        let config = Settings::from(config);
+        let clock = config.clock.clone();
+        let config = Arc::new(Settings::from(config));
         std::fs::create_dir_all(&config.data_dir).map_err(|error| {
             Error(format!(
                 "cannot create the data directory {}: {error}",
                 config.data_dir.display()
             ))
         })?;
-        let db = Connection::open(config.data_dir.join(DATABASE_FILE_NAME))?;
-        db.execute_batch(&format!(
-            "PRAGMA busy_timeout = {BUSY_TIMEOUT_MS};
-             PRAGMA auto_vacuum = INCREMENTAL;
-             PRAGMA journal_size_limit = 67108864;
-             PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA secure_delete = ON;
-             PRAGMA foreign_keys = ON;"
-        ))?;
-        migrate(&db)?;
-        let limits = Limits {
-            max_events: config.max_events,
-            hook_retention_days: config.hook_retention_limit.as_secs_f64() / 86_400.0,
-        };
-        Ok(Storage { db, config, limits })
+        let writer = Database::connect(&config)?;
+        migrate(&writer.db)?;
+        Ok(Storage {
+            reader: Arc::new(std::sync::Mutex::new(Database::connect(&config)?)),
+            limits: writer.limits.clone(),
+            writer: Arc::new(tokio::sync::Mutex::new(writer)),
+            config,
+            clock,
+            changes: Arc::new(std::array::from_fn(|_| watch::channel(0).0)),
+            temporary: None,
+        })
     }
 
     /// The capabilities world-local declares for its storage. The queue's,
@@ -220,58 +245,107 @@ impl Storage {
         }
     }
 
-    /// Answers a World call made when the World's clock reads `now`. Queue
-    /// calls and `runs.getEncryptionKey` are the host's: the Local World holds
-    /// no queue and encrypts nothing.
-    pub fn call(&mut self, now: Timestamp, call: WorldCall) -> Result<WorldResult, WorldError> {
-        match call {
-            WorldCall::RunsGet(RunsGetInput {
-                run_id,
-                resolve_data,
-            }) => {
-                let mut row = self
-                    .store()
-                    .get_run(&run_id.0)
-                    .map_err(store_error)?
-                    .ok_or_else(|| errors::run_not_found(&run_id.0))?;
-                if resolve_data.is_none() {
-                    row.run.strip_data();
-                }
-                Ok(WorldResult::Run(Box::new(row.run)))
-            }
-            WorldCall::EventsList(input) => self.list_events(input).map(WorldResult::Events),
-            WorldCall::EventsGet(EventsGetInput { run_id, event_id }) => {
-                let store = self.store();
-                let event = match event_id.slot() {
-                    Some(seq) => store.get_event_at(&run_id.0, seq).map_err(store_error)?,
-                    None => None,
-                };
-                let event = event.ok_or_else(|| {
-                    errors::world_error(
-                        404,
-                        "",
-                        format!("Event {event_id} in run {run_id} not found"),
-                    )
-                })?;
-                Ok(WorldResult::Event(Box::new(event_result(event))))
-            }
-            WorldCall::EventsCreate(input) => self.decide(now, RulesCall::EventsCreate(input)),
-            WorldCall::EventsCreateBatch(input) => {
-                self.decide(now, RulesCall::EventsCreateBatch(input))
-            }
-            WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
-                run_id,
-                name,
-                chunks,
-            }) => {
-                if !chunks.is_empty() {
-                    self.append_stream(now, &run_id.0, &name, &chunks, false, None)
-                        .map_err(store_error)?;
-                }
-                Ok(WorldResult::Done)
-            }
-            other => Err(errors::unimplemented(other.method())),
-        }
+    /// The time a call made now is decided by.
+    pub(super) fn now(&self) -> Timestamp {
+        self.clock.timestamp()
+    }
+
+    /// Reads from one snapshot of the database, whatever commits meanwhile.
+    pub(super) fn read<T, E: From<StoreError>>(
+        &self,
+        read: impl FnOnce(&Database) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.reader().snapshot(read)
+    }
+
+    /// The database's data version, which changes when another connection
+    /// commits a write: how a waiter learns of another process's writes
+    /// without reading what they changed.
+    pub(super) fn data_version(&self) -> Option<i64> {
+        self.reader()
+            .db
+            .prepare_cached("PRAGMA data_version")
+            .and_then(|mut select| select.query_row([], |row| row.get(0)))
+            .ok()
+    }
+
+    /// The connection for reads. It is held only while one reads, never
+    /// across an await.
+    fn reader(&self) -> std::sync::MutexGuard<'_, Database> {
+        self.reader
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The connection for writes, once every write before this one ended.
+    pub(super) async fn writer(&self) -> tokio::sync::MutexGuard<'_, Database> {
+        self.writer.lock().await
+    }
+
+    /// Signals the waiters for the run or stream `name` that a write to it
+    /// committed.
+    pub(super) fn signal(&self, name: &str) {
+        self.changes_of(name).send_modify(|count| *count += 1);
+    }
+
+    /// The writes this process commits to the run or stream `name` from now
+    /// on, and to those that share its counter.
+    pub(super) fn changes(&self, name: &str) -> watch::Receiver<u64> {
+        self.changes_of(name).subscribe()
+    }
+
+    fn changes_of(&self, name: &str) -> &watch::Sender<u64> {
+        let mut hasher = DefaultHasher::new();
+        name.hash(&mut hasher);
+        &self.changes[hasher.finish() as usize % self.changes.len()]
+    }
+}
+
+impl Database {
+    fn connect(config: &Arc<Settings>) -> Result<Self, Error> {
+        let db = Connection::open(config.data_dir.join(DATABASE_FILE_NAME))?;
+        db.busy_timeout(BUSY_TIMEOUT)?;
+        // Otherwise SQLite compiles some cached statements again for each
+        // use, to plan them by the values bound to them.
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
+        db.execute_batch(
+            "PRAGMA auto_vacuum = INCREMENTAL;
+             PRAGMA journal_size_limit = 67108864;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA secure_delete = ON;
+             PRAGMA foreign_keys = ON;",
+        )?;
+        Ok(Database {
+            db,
+            config: config.clone(),
+            limits: Limits {
+                max_events: config.max_events,
+                hook_retention_days: config.hook_retention_limit.as_secs_f64() / 86_400.0,
+            },
+        })
+    }
+
+    /// Starts a write transaction, or fails at once while another
+    /// connection holds SQLite's write lock.
+    pub(super) fn begin(&self) -> rusqlite::Result<()> {
+        self.db.busy_timeout(Duration::ZERO)?;
+        let begun = self.db.execute_batch("BEGIN IMMEDIATE");
+        self.db.busy_timeout(BUSY_TIMEOUT)?;
+        begun
+    }
+
+    /// Runs `read` in one transaction, so all its statements see the
+    /// database as of its first.
+    pub(super) fn snapshot<T, E: From<StoreError>>(
+        &self,
+        read: impl FnOnce(&Database) -> Result<T, E>,
+    ) -> Result<T, E> {
+        // Dropped before its commit, it rolls back.
+        let transaction = self.db.unchecked_transaction().map_err(StoreError::from)?;
+        let result = read(self)?;
+        transaction.commit().map_err(StoreError::from)?;
+        Ok(result)
     }
 
     /// Up to `limit` of a run's events after the slot `after`, in log order
@@ -283,79 +357,13 @@ impl Storage {
         Ok(events.into_iter().map(|(_, _, event)| event).collect())
     }
 
-    /// The database's data version, which changes when another connection
-    /// commits a write: how a waiter learns of another process's writes
-    /// without reading what they changed.
-    pub fn data_version(&self) -> Result<i64, Error> {
-        Ok(self
-            .db
-            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
-    }
-
     /// The live hook that holds `token`, with its run's resume context.
     pub fn hook_by_token(&self, token: &str) -> Result<Option<Hook>, Error> {
         let store = self.store();
         let Some(hook) = store.hook_by_token(token)? else {
             return Ok(None);
         };
-        Ok(Some(store::with_context(&store, hook)?))
-    }
-
-    /// Decides a write in a call session on the World's database, a
-    /// transaction per write it commits: a write refused after recording
-    /// its refusal commits the record.
-    pub(super) fn decide(
-        &mut self,
-        now: Timestamp,
-        call: RulesCall,
-    ) -> Result<WorldResult, WorldError> {
-        crate::worlds::store::call_now(&StorageStore(std::sync::Mutex::new(self)), now, call).0
-    }
-
-    /// How the World serves as a Store: untagged or of its tag, with its
-    /// limits, and without conditions, since every write reads in an
-    /// immediate transaction that no other write runs beside.
-    pub fn store_config(&self) -> StoreConfig {
-        StoreConfig {
-            tag: self.config.tag.clone(),
-            limits: RulesLimits {
-                max_events: self.limits.max_events,
-                hook_retention_days: self.limits.hook_retention_days,
-                max_lock_waiters: None,
-                max_lock_concurrency: None,
-                max_run_end_records: None,
-                data_retention_ms: None,
-                metadata_retention_ms: None,
-            },
-            conditions: false,
-        }
-    }
-
-    /// Runs one write's Store transaction: an immediate SQLite transaction
-    /// that answers the session's reads and commits what it asks to
-    /// commit. A failure answers the session with it, rolled back.
-    pub fn serve(&mut self, tx: &mut (dyn StoreTransaction + Send)) {
-        let result = (|| -> StoreResult<bool> {
-            let sqlite = self
-                .db
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let store = Store {
-                db: &sqlite,
-                tag: self.config.tag.as_deref(),
-            };
-            let commit = store::serve(&store, tx)?;
-            if commit {
-                sqlite.commit()?;
-            }
-            Ok(commit)
-        })();
-        match result {
-            Ok(true) => tx.answer(StoreAnswer::Committed),
-            Ok(false) => {}
-            Err(error) => tx.answer(StoreAnswer::Failed {
-                error: Box::new(store_error(error)),
-            }),
-        }
+        Ok(Some(events::with_context(&store, hook)?))
     }
 
     pub(super) fn store(&self) -> Store<'_> {
@@ -393,26 +401,14 @@ fn migrate(db: &Connection) -> Result<(), Error> {
     }
 }
 
-fn event_result(event: Event) -> EventResult {
-    EventResult {
-        event: Some(event),
-        events: Vec::new(),
-        has_more: false,
-        cursor: None,
-        run: None,
-        step: None,
-        hook: None,
-        wait: None,
-        step_created: false,
-        allocated: None,
-        max_events: None,
-        lock_handoffs: Vec::new(),
-        lock_tick: None,
-    }
-}
-
 pub(super) fn store_error(error: StoreError) -> WorldError {
     errors::internal(format!("world-local: {error}"))
+}
+
+impl From<StoreError> for WorldError {
+    fn from(error: StoreError) -> Self {
+        store_error(error)
+    }
 }
 
 pub(super) fn fail_error(fail: Fail) -> WorldError {
@@ -420,30 +416,6 @@ pub(super) fn fail_error(fail: Fail) -> WorldError {
         Fail::Refuse(error) => error,
         Fail::Store(error) => store_error(error),
     }
-}
-
-/// The Local World's storage as a [`crate::worlds::Store`], for a call
-/// session run while the storage is held.
-struct StorageStore<'a>(std::sync::Mutex<&'a mut Storage>);
-
-impl crate::worlds::Store for StorageStore<'_> {
-    fn store_config(&self) -> StoreConfig {
-        lock(&self.0).store_config()
-    }
-
-    fn serve<'b>(
-        &'b self,
-        tx: &'b mut (dyn StoreTransaction + Send),
-    ) -> crate::worlds::BoxFuture<'b, ()> {
-        lock(&self.0).serve(tx);
-        Box::pin(std::future::ready(()))
-    }
-}
-
-fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]

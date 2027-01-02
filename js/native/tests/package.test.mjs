@@ -135,20 +135,20 @@ test("a run_created is decided through a call session", async () => {
       protocolVersion: instance.protocolVersion(),
       call: { method: "events.create", input: { runId, event } },
       now: 1742984105076,
-      store: { limits: { maxEvents: 25000, hookRetentionDays: 30 } },
+      transactions: { limits: { maxEvents: 25000, hookRetentionDays: 30 } },
     }),
   );
   let next = decode(first);
   while (next.type === "read") {
-    next = decode(session.send(encode({ type: "records", records: next.reads.map(() => ({ type: "none" })) })));
+    next = decode(session.send(encode({ type: "matches", matches: next.lookups.map(() => ({ type: "none" })) })));
   }
   assert.equal(next.type, "commit");
-  const { commit } = next;
+  const { changes } = next;
   next = decode(session.send(encode({ type: "committed" })));
   session.free();
-  assert.equal(commit.events[0].eventId, "evnt_00000000000000000000000001");
-  assert.equal(commit.writes[0].type, "putRun");
-  assert.equal(commit.writes[0].record.run.status, "pending");
+  assert.equal(changes.events[0].eventId, "evnt_00000000000000000000000001");
+  assert.equal(changes.writes[0].type, "putRun");
+  assert.equal(changes.writes[0].record.run.status, "pending");
   assert.equal(next.type, "done");
   assert.equal(next.result.ok.event.event.eventId, "evnt_00000000000000000000000001");
 });

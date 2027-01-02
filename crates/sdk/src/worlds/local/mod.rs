@@ -41,6 +41,8 @@
 mod analytics;
 mod codec;
 mod db;
+mod events;
+mod events_feed;
 mod handler;
 mod queue_auth;
 mod records;
@@ -50,8 +52,10 @@ mod schema;
 #[cfg(test)]
 mod sdk_schema_tests;
 mod storage;
-mod store;
 mod streamer;
+#[cfg(test)]
+mod testing;
+mod transactions;
 mod world;
 #[cfg(test)]
 mod world_vectors_tests;

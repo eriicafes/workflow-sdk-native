@@ -6,12 +6,12 @@ package protocol
 type Action struct {
 	// A World call to make, answered with Answer::WorldResult.
 	WorldCall *ActionWorldCall `cbor:"-"`
-	// Records to read on the Store, in the transaction of the write the
-	// core decides, which the first read of it opens. The host answers
-	// with Answer::Store.
+	// Records to read, in the transaction of the write the core decides,
+	// which the first read of it opens. The host answers with
+	// Answer::Transaction.
 	Read *ActionRead `cbor:"-"`
-	// A write to commit on the Store, closing its transaction. The host
-	// answers with Answer::Store.
+	// A write to commit, closing its transaction. The host answers with
+	// Answer::Transaction.
 	Commit *ActionCommit `cbor:"-"`
 	// Workflow code to run: jobs to apply, in order, before running the
 	// workflow until it can make no more progress. The host answers with
@@ -93,13 +93,13 @@ type ActionWorldCall struct {
 }
 
 type ActionRead struct {
-	// The reads.
-	Reads []RulesRead `cbor:"reads"`
+	// The lookups.
+	Lookups []Lookup `cbor:"lookups"`
 }
 
 type ActionCommit struct {
-	// The commit.
-	Commit StoreCommit `cbor:"commit"`
+	// The changes.
+	Changes Changes `cbor:"changes"`
 }
 
 type ActionReplay struct {
@@ -629,8 +629,8 @@ type AnalyticsWaitsListInput struct {
 type Answer struct {
 	// The result of an Action::WorldCall.
 	WorldResult *AnswerWorldResult `cbor:"-"`
-	// The Store's answer to Action::Read or Action::Commit.
-	Store *AnswerStore `cbor:"-"`
+	// The World's answer to Action::Read or Action::Commit.
+	Transaction *AnswerTransaction `cbor:"-"`
 	// Where the workflow stopped after an Action::Replay.
 	Replayed *AnswerReplayed `cbor:"-"`
 	// Where the workflow stopped after an Action::SandboxReplay.
@@ -657,9 +657,9 @@ type AnswerWorldResult struct {
 	Result ResultWorldResultOrWorldError `cbor:"result"`
 }
 
-type AnswerStore struct {
+type AnswerTransaction struct {
 	// The answer.
-	Answer StoreAnswer `cbor:"answer"`
+	Answer TransactionAnswer `cbor:"answer"`
 }
 
 type AnswerReplayed struct {
@@ -737,22 +737,22 @@ type AttributeWriter struct {
 
 // CallNext is what a call session needs next.
 type CallNext struct {
-	// Records to read; see StoreRequest::Read.
+	// Records to read; see TransactionRequest::Read.
 	Read *CallNextRead `cbor:"-"`
-	// What to commit; see StoreRequest::Commit.
+	// What to commit; see TransactionRequest::Commit.
 	Commit *CallNextCommit `cbor:"-"`
 	// The call is answered.
 	Done *CallNextDone `cbor:"-"`
 }
 
 type CallNextRead struct {
-	// The reads.
-	Reads []RulesRead `cbor:"reads"`
+	// The lookups.
+	Lookups []Lookup `cbor:"lookups"`
 }
 
 type CallNextCommit struct {
-	// The commit.
-	Commit StoreCommit `cbor:"commit"`
+	// The changes.
+	Changes Changes `cbor:"changes"`
 }
 
 type CallNextDone struct {
@@ -764,7 +764,7 @@ type CallNextDone struct {
 	LockHandoffs []LockHandoff `cbor:"lockHandoffs,omitempty"`
 }
 
-// CallStart is the start of a call session: one client write decided on a Store, such
+// CallStart is the start of a call session: one client write the core decides, such
 // as a run's creation, a cancel, a hook resume, or a run's reclaim, data
 // deletion or expiry.
 type CallStart struct {
@@ -775,8 +775,8 @@ type CallStart struct {
 	Call RulesCall `cbor:"call"`
 	// The World's clock.
 	Now Timestamp `cbor:"now"`
-	// The Store's configuration.
-	Store StoreConfig `cbor:"store"`
+	// How the World serves transactions.
+	Transactions TransactionsOptions `cbor:"transactions"`
 }
 
 // Capabilities is the World behavior the core adapts to, as the Workflow SDK's
@@ -833,6 +833,24 @@ type Capabilities struct {
 	RateLimits bool `cbor:"rateLimits,omitempty"`
 	// A hook resume returns the hook it resolved.
 	ResolvedHookResume bool `cbor:"resolvedHookResume,omitempty"`
+}
+
+// Changes is what one write commits: the events to append, then the record writes in
+// order, while every record the transaction read is unchanged.
+type Changes struct {
+	// The events to append, in order, each with its event ID.
+	Events []Event `cbor:"events,omitempty"`
+	// When the write ends a run: when `runs.expire` first has something to
+	// do for it, computed as its `nextAt` is. A World that schedules each
+	// run's expiry, such as with a queue, schedules the first then.
+	Expiry *RunExpiry `cbor:"expiry,omitempty"`
+	// When the write ends a run whose release it left to `runs.reclaim`:
+	// the run. The session reclaims it once the commit committed; a World
+	// that recovers a release a stopped process left, such as by queueing
+	// a delivery that reclaims the run, records it with the commit.
+	ReleasePending *RunID `cbor:"releasePending,omitempty"`
+	// The record writes, applied in order after the events.
+	Writes []Write `cbor:"writes,omitempty"`
 }
 
 // CheckpointCapture is a capture of a suspended workflow's heap, to store, to park, or both.
@@ -2415,12 +2433,12 @@ type Host struct {
 	// SPEC_VERSION_CURRENT(crate::SPEC_VERSION_CURRENT), as the SDK
 	// does.
 	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
-	// When the World is a Store World: how it is configured. The core then
+	// How the World serves transactions, when it has them. The core then
 	// decides the delivery's writes (`events.create`, `events.createBatch`,
-	// `locks.tick`) itself, asking the host to read and commit them on the
-	// Store with Action::Read and Action::Commit, instead of making
-	// them as World calls.
-	Store *StoreConfig `cbor:"store,omitempty"`
+	// `locks.tick`) itself, asking the host to read and commit them with
+	// Action::Read and Action::Commit, instead of making them as
+	// World calls.
+	Transactions *TransactionsOptions `cbor:"transactions,omitempty"`
 }
 
 // HttpHeader is an HTTP header.
@@ -3083,8 +3101,346 @@ type LogRecord struct {
 	Once *string `cbor:"once,omitempty"`
 }
 
+// Lookup is a record the machine reads, named by its key.
+type Lookup struct {
+	// A run the World serves: Match::Run.
+	Run *LookupRun `cbor:"-"`
+	// A run stored under any of the World's tags, such as a hook token's
+	// owner: Match::Run.
+	RunAnyTag *LookupRunAnyTag `cbor:"-"`
+	// The highest slot of a run's log, for a run the World doesn't serve:
+	// Match::Slot, or none for an empty log.
+	LastSlot *LookupLastSlot `cbor:"-"`
+	// A step: Match::Step.
+	Step *LookupStep `cbor:"-"`
+	// A wait: Match::Wait.
+	Wait *LookupWait `cbor:"-"`
+	// A live or retained hook: Match::Hook.
+	Hook *LookupHook `cbor:"-"`
+	// A run's live and retained hooks: Match::Hooks.
+	RunHooks *LookupRunHooks `cbor:"-"`
+	// The owner of a hook token: Match::Token.
+	Token *LookupToken `cbor:"-"`
+	// A hook's disposal: Match::Disposal.
+	Disposal *LookupDisposal `cbor:"-"`
+	// A committed hook resume: Match::Resume.
+	Resume *LookupResume `cbor:"-"`
+	// A refused start hook admission: Match::StartHookRejection.
+	StartHookRejection *LookupStartHookRejection `cbor:"-"`
+	// The event at a slot of a run's log: Match::Event.
+	EventAt *LookupEventAt `cbor:"-"`
+	// An event of a type and correlation ID in a run's log:
+	// Match::Event.
+	FindEvent *LookupFindEvent `cbor:"-"`
+	// The first slot after `after` that holds an event of a correlation
+	// ID: Match::Slot.
+	CorrelationAfter *LookupCorrelationAfter `cbor:"-"`
+	// The events of a run's log strictly between two slots, with their
+	// payloads: Match::Events.
+	Events *LookupEvents `cbor:"-"`
+	// A lock key's state: Match::LockKey.
+	LockKey *LookupLockKey `cbor:"-"`
+	// A run's lock call: Match::LockCall.
+	LockCall *LookupLockCall `cbor:"-"`
+	// Every lock call a run made, by correlation ID:
+	// Match::LockCalls.
+	RunLockCalls *LookupRunLockCalls `cbor:"-"`
+	// A rate limit key's state, in the World's tag:
+	// Match::RateKey.
+	RateKey *LookupRateKey `cbor:"-"`
+	// The lock key a lock tick the World named serves:
+	// Match::LockTick.
+	LockTick *LookupLockTick `cbor:"-"`
+	// A run with its payloads, its input, output and error and its start
+	// hook's metadata, which the session reads for a client's answer:
+	// Match::Run. The rules never read it.
+	RunPayloads *LookupRunPayloads `cbor:"-"`
+	// A step with its input, output and error, for a client's answer:
+	// Match::Step.
+	StepPayloads *LookupStepPayloads `cbor:"-"`
+	// A hook with its metadata, for a client's answer:
+	// Match::Hook.
+	HookPayloads *LookupHookPayloads `cbor:"-"`
+}
+
+type LookupRun struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type LookupRunAnyTag struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type LookupLastSlot struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type LookupStep struct {
+	// The step's run.
+	RunID RunID `cbor:"runId"`
+	// The step.
+	StepID StepID `cbor:"stepId"`
+}
+
+type LookupWait struct {
+	// The wait's run.
+	RunID RunID `cbor:"runId"`
+	// The wait's correlation ID.
+	CorrelationID string `cbor:"correlationId"`
+}
+
+type LookupHook struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+}
+
+type LookupRunHooks struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type LookupToken struct {
+	// The token.
+	Token string `cbor:"token"`
+}
+
+type LookupDisposal struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+}
+
+type LookupResume struct {
+	// The resumed hook's run.
+	RunID RunID `cbor:"runId"`
+	// The resume's ID.
+	ResumeID string `cbor:"resumeId"`
+}
+
+type LookupStartHookRejection struct {
+	// The refused run.
+	RunID RunID `cbor:"runId"`
+}
+
+type LookupEventAt struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The slot.
+	Slot uint64 `cbor:"slot"`
+}
+
+type LookupFindEvent struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The correlation ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The event type.
+	EventType EventType `cbor:"eventType"`
+}
+
+type LookupCorrelationAfter struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The correlation ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The slot the search starts after.
+	After uint64 `cbor:"after"`
+}
+
+type LookupEvents struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The slot before the first.
+	After uint64 `cbor:"after"`
+	// The slot after the last.
+	Before uint64 `cbor:"before"`
+}
+
+type LookupLockKey struct {
+	// The key.
+	Key string `cbor:"key"`
+	// The tag the key is partitioned by, empty for none.
+	Tag string `cbor:"tag"`
+}
+
+type LookupLockCall struct {
+	// The call's run.
+	RunID RunID `cbor:"runId"`
+	// The call.
+	CorrelationID string `cbor:"correlationId"`
+}
+
+type LookupRunLockCalls struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type LookupRateKey struct {
+	// The key.
+	Key string `cbor:"key"`
+}
+
+type LookupLockTick struct {
+	// The tick's ID.
+	ID string `cbor:"id"`
+}
+
+type LookupRunPayloads struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type LookupStepPayloads struct {
+	// The step's run.
+	RunID RunID `cbor:"runId"`
+	// The step.
+	StepID StepID `cbor:"stepId"`
+}
+
+type LookupHookPayloads struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+}
+
 // Marker is generated from the protocol's Marker.
 type Marker bool
+
+// Match is a record the World answers a read with.
+type Match struct {
+	// The World holds no such record.
+	None *MatchNone `cbor:"-"`
+	// A run the World deleted under its retention and keeps the ID of, for
+	// a `run` read: a write to it is refused as one to a finished run.
+	// Otherwise as Match::None.
+	Swept *MatchSwept `cbor:"-"`
+	// A run.
+	Run *MatchRun `cbor:"-"`
+	// A slot of a run's log.
+	Slot *MatchSlot `cbor:"-"`
+	// A step.
+	Step *MatchStep `cbor:"-"`
+	// A wait.
+	Wait *MatchWait `cbor:"-"`
+	// A hook.
+	Hook *MatchHook `cbor:"-"`
+	// Hooks, in the order the World lists them.
+	Hooks *MatchHooks `cbor:"-"`
+	// A hook token's owner.
+	Token *MatchToken `cbor:"-"`
+	// A hook's disposal.
+	Disposal *MatchDisposal `cbor:"-"`
+	// A committed hook resume.
+	Resume *MatchResume `cbor:"-"`
+	// A refused start hook admission.
+	StartHookRejection *MatchStartHookRejection `cbor:"-"`
+	// An event.
+	Event *MatchEvent `cbor:"-"`
+	// Events, in log order.
+	Events *MatchEvents `cbor:"-"`
+	// A lock key's state.
+	LockKey *MatchLockKey `cbor:"-"`
+	// A lock call.
+	LockCall *MatchLockCall `cbor:"-"`
+	// Lock calls, by correlation ID.
+	LockCalls *MatchLockCalls `cbor:"-"`
+	// A rate limit key's state.
+	RateKey *MatchRateKey `cbor:"-"`
+	// The lock key a lock tick serves.
+	LockTick *MatchLockTick `cbor:"-"`
+}
+
+type MatchNone struct {
+}
+
+type MatchSwept struct {
+}
+
+type MatchRun struct {
+	// The run's record.
+	Record RunRecord `cbor:"record"`
+}
+
+type MatchSlot struct {
+	// The slot.
+	Slot uint64 `cbor:"slot"`
+}
+
+type MatchStep struct {
+	// The step.
+	Step Step `cbor:"step"`
+}
+
+type MatchWait struct {
+	// The wait.
+	Wait Wait `cbor:"wait"`
+}
+
+type MatchHook struct {
+	// The hook.
+	Hook Hook `cbor:"hook"`
+}
+
+type MatchHooks struct {
+	// The hooks.
+	Hooks []Hook `cbor:"hooks"`
+}
+
+type MatchToken struct {
+	// The owner.
+	Owner TokenOwner `cbor:"owner"`
+}
+
+type MatchDisposal struct {
+	// The disposal.
+	Disposal HookDisposal `cbor:"disposal"`
+}
+
+type MatchResume struct {
+	// The resume.
+	Resume HookResume `cbor:"resume"`
+}
+
+type MatchStartHookRejection struct {
+	// The refusal.
+	Rejection StartHookRejection `cbor:"rejection"`
+}
+
+type MatchEvent struct {
+	// The event.
+	Event Event `cbor:"event"`
+}
+
+type MatchEvents struct {
+	// The events.
+	Events []Event `cbor:"events"`
+}
+
+type MatchLockKey struct {
+	// The state.
+	State LockKeyState `cbor:"state"`
+}
+
+type MatchLockCall struct {
+	// The call.
+	Call LockCallRecord `cbor:"call"`
+}
+
+type MatchLockCalls struct {
+	// The calls.
+	Calls []LockCallRecord `cbor:"calls"`
+}
+
+type MatchRateKey struct {
+	// The state.
+	State RateKeyState `cbor:"state"`
+}
+
+type MatchLockTick struct {
+	// The tick.
+	Tick LockTickRecord `cbor:"tick"`
+}
 
 // Millis is a span of milliseconds.
 type Millis int64
@@ -3807,553 +4163,6 @@ type RulesCallRunsExpire struct {
 	Input RunsExpireParams `cbor:"input"`
 }
 
-// RulesLimits is what a World is configured with.
-type RulesLimits struct {
-	// The most events a run records, reported as `maxEvents`.
-	MaxEvents uint32 `cbor:"maxEvents"`
-	// The longest a hook's token is kept past its run, in days. Read from
-	// an integer or a float.
-	HookRetentionDays float64 `cbor:"hookRetentionDays"`
-	// How long after a run ends its data is deleted, in milliseconds: the
-	// write that ends a run sets its `expiredAt` that long after its end,
-	// and `runs.expire` deletes its data once that has passed. `None`
-	// keeps a run's data.
-	DataRetentionMs *uint64 `cbor:"dataRetentionMs,omitempty"`
-	// The most concurrency a lock call may ask for. A call asking for more
-	// fails with `lock_failed` reason `concurrency_too_high`, carrying
-	// `maxConcurrency`. `None` for no maximum.
-	MaxLockConcurrency *uint64 `cbor:"maxLockConcurrency,omitempty"`
-	// The most calls that may wait on one lock key. A call that would wait
-	// beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
-	// the Workflow SDK's 100,000.
-	MaxLockWaiters *uint64 `cbor:"maxLockWaiters,omitempty"`
-	// The most record writes the release of an ended run adds to one
-	// decision: its lock calls closed with their keys' states, and its
-	// hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
-	// and the decision names the run in `reclaimPending`. A lock tick
-	// closes ended runs' calls within it too, at least one, and names its
-	// next tick at now while some are left. `None` releases everything
-	// with the run's end, and a tick closes every ended run's call.
-	MaxRunEndRecords *uint32 `cbor:"maxRunEndRecords,omitempty"`
-	// How long after a run ends the run and every record of it are
-	// deleted, in milliseconds, by `runs.expire`. A hook's token retention
-	// that ends later holds the deletion until then, and so does the run
-	// ID's window, until run creation refuses the ID as too old. `None`
-	// keeps runs.
-	MetadataRetentionMs *uint64 `cbor:"metadataRetentionMs,omitempty"`
-}
-
-// RulesRead is a record the machine reads, named by its key.
-type RulesRead struct {
-	// A run the World serves: RulesRecord::Run.
-	Run *RulesReadRun `cbor:"-"`
-	// A run stored under any of the World's tags, such as a hook token's
-	// owner: RulesRecord::Run.
-	RunAnyTag *RulesReadRunAnyTag `cbor:"-"`
-	// The highest slot of a run's log, for a run the World doesn't serve:
-	// RulesRecord::Slot, or none for an empty log.
-	LastSlot *RulesReadLastSlot `cbor:"-"`
-	// A step: RulesRecord::Step.
-	Step *RulesReadStep `cbor:"-"`
-	// A wait: RulesRecord::Wait.
-	Wait *RulesReadWait `cbor:"-"`
-	// A live or retained hook: RulesRecord::Hook.
-	Hook *RulesReadHook `cbor:"-"`
-	// A run's live and retained hooks: RulesRecord::Hooks.
-	RunHooks *RulesReadRunHooks `cbor:"-"`
-	// The owner of a hook token: RulesRecord::Token.
-	Token *RulesReadToken `cbor:"-"`
-	// A hook's disposal: RulesRecord::Disposal.
-	Disposal *RulesReadDisposal `cbor:"-"`
-	// A committed hook resume: RulesRecord::Resume.
-	Resume *RulesReadResume `cbor:"-"`
-	// A refused start hook admission: RulesRecord::StartHookRejection.
-	StartHookRejection *RulesReadStartHookRejection `cbor:"-"`
-	// The event at a slot of a run's log: RulesRecord::Event.
-	EventAt *RulesReadEventAt `cbor:"-"`
-	// An event of a type and correlation ID in a run's log:
-	// RulesRecord::Event.
-	FindEvent *RulesReadFindEvent `cbor:"-"`
-	// The first slot after `after` that holds an event of a correlation
-	// ID: RulesRecord::Slot.
-	CorrelationAfter *RulesReadCorrelationAfter `cbor:"-"`
-	// The events of a run's log strictly between two slots, with their
-	// payloads: RulesRecord::Events.
-	Events *RulesReadEvents `cbor:"-"`
-	// A lock key's state: RulesRecord::LockKey.
-	LockKey *RulesReadLockKey `cbor:"-"`
-	// A run's lock call: RulesRecord::LockCall.
-	LockCall *RulesReadLockCall `cbor:"-"`
-	// Every lock call a run made, by correlation ID:
-	// RulesRecord::LockCalls.
-	RunLockCalls *RulesReadRunLockCalls `cbor:"-"`
-	// A rate limit key's state, in the World's tag:
-	// RulesRecord::RateKey.
-	RateKey *RulesReadRateKey `cbor:"-"`
-	// The lock key a lock tick the World named serves:
-	// RulesRecord::LockTick.
-	LockTick *RulesReadLockTick `cbor:"-"`
-	// A run with its payloads, its input, output and error and its start
-	// hook's metadata, which the session reads for a client's answer:
-	// RulesRecord::Run. The rules never read it.
-	RunPayloads *RulesReadRunPayloads `cbor:"-"`
-	// A step with its input, output and error, for a client's answer:
-	// RulesRecord::Step.
-	StepPayloads *RulesReadStepPayloads `cbor:"-"`
-	// A hook with its metadata, for a client's answer:
-	// RulesRecord::Hook.
-	HookPayloads *RulesReadHookPayloads `cbor:"-"`
-}
-
-type RulesReadRun struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-}
-
-type RulesReadRunAnyTag struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-}
-
-type RulesReadLastSlot struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-}
-
-type RulesReadStep struct {
-	// The step's run.
-	RunID RunID `cbor:"runId"`
-	// The step.
-	StepID StepID `cbor:"stepId"`
-}
-
-type RulesReadWait struct {
-	// The wait's run.
-	RunID RunID `cbor:"runId"`
-	// The wait's correlation ID.
-	CorrelationID string `cbor:"correlationId"`
-}
-
-type RulesReadHook struct {
-	// The hook.
-	HookID HookID `cbor:"hookId"`
-}
-
-type RulesReadRunHooks struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-}
-
-type RulesReadToken struct {
-	// The token.
-	Token string `cbor:"token"`
-}
-
-type RulesReadDisposal struct {
-	// The hook.
-	HookID HookID `cbor:"hookId"`
-}
-
-type RulesReadResume struct {
-	// The resumed hook's run.
-	RunID RunID `cbor:"runId"`
-	// The resume's ID.
-	ResumeID string `cbor:"resumeId"`
-}
-
-type RulesReadStartHookRejection struct {
-	// The refused run.
-	RunID RunID `cbor:"runId"`
-}
-
-type RulesReadEventAt struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-	// The slot.
-	Slot uint64 `cbor:"slot"`
-}
-
-type RulesReadFindEvent struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-	// The correlation ID.
-	CorrelationID string `cbor:"correlationId"`
-	// The event type.
-	EventType EventType `cbor:"eventType"`
-}
-
-type RulesReadCorrelationAfter struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-	// The correlation ID.
-	CorrelationID string `cbor:"correlationId"`
-	// The slot the search starts after.
-	After uint64 `cbor:"after"`
-}
-
-type RulesReadEvents struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-	// The slot before the first.
-	After uint64 `cbor:"after"`
-	// The slot after the last.
-	Before uint64 `cbor:"before"`
-}
-
-type RulesReadLockKey struct {
-	// The key.
-	Key string `cbor:"key"`
-	// The tag the key is partitioned by, empty for none.
-	Tag string `cbor:"tag"`
-}
-
-type RulesReadLockCall struct {
-	// The call's run.
-	RunID RunID `cbor:"runId"`
-	// The call.
-	CorrelationID string `cbor:"correlationId"`
-}
-
-type RulesReadRunLockCalls struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-}
-
-type RulesReadRateKey struct {
-	// The key.
-	Key string `cbor:"key"`
-}
-
-type RulesReadLockTick struct {
-	// The tick's ID.
-	ID string `cbor:"id"`
-}
-
-type RulesReadRunPayloads struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-}
-
-type RulesReadStepPayloads struct {
-	// The step's run.
-	RunID RunID `cbor:"runId"`
-	// The step.
-	StepID StepID `cbor:"stepId"`
-}
-
-type RulesReadHookPayloads struct {
-	// The hook.
-	HookID HookID `cbor:"hookId"`
-}
-
-// RulesRecord is a record the World answers a read with.
-type RulesRecord struct {
-	// The World holds no such record.
-	None *RulesRecordNone `cbor:"-"`
-	// A run the World deleted under its retention and keeps the ID of, for
-	// a `run` read: a write to it is refused as one to a finished run.
-	// Otherwise as RulesRecord::None.
-	Swept *RulesRecordSwept `cbor:"-"`
-	// A run.
-	Run *RulesRecordRun `cbor:"-"`
-	// A slot of a run's log.
-	Slot *RulesRecordSlot `cbor:"-"`
-	// A step.
-	Step *RulesRecordStep `cbor:"-"`
-	// A wait.
-	Wait *RulesRecordWait `cbor:"-"`
-	// A hook.
-	Hook *RulesRecordHook `cbor:"-"`
-	// Hooks, in the order the World lists them.
-	Hooks *RulesRecordHooks `cbor:"-"`
-	// A hook token's owner.
-	Token *RulesRecordToken `cbor:"-"`
-	// A hook's disposal.
-	Disposal *RulesRecordDisposal `cbor:"-"`
-	// A committed hook resume.
-	Resume *RulesRecordResume `cbor:"-"`
-	// A refused start hook admission.
-	StartHookRejection *RulesRecordStartHookRejection `cbor:"-"`
-	// An event.
-	Event *RulesRecordEvent `cbor:"-"`
-	// Events, in log order.
-	Events *RulesRecordEvents `cbor:"-"`
-	// A lock key's state.
-	LockKey *RulesRecordLockKey `cbor:"-"`
-	// A lock call.
-	LockCall *RulesRecordLockCall `cbor:"-"`
-	// Lock calls, by correlation ID.
-	LockCalls *RulesRecordLockCalls `cbor:"-"`
-	// A rate limit key's state.
-	RateKey *RulesRecordRateKey `cbor:"-"`
-	// The lock key a lock tick serves.
-	LockTick *RulesRecordLockTick `cbor:"-"`
-}
-
-type RulesRecordNone struct {
-}
-
-type RulesRecordSwept struct {
-}
-
-type RulesRecordRun struct {
-	// The run's record.
-	Record RunRecord `cbor:"record"`
-}
-
-type RulesRecordSlot struct {
-	// The slot.
-	Slot uint64 `cbor:"slot"`
-}
-
-type RulesRecordStep struct {
-	// The step.
-	Step Step `cbor:"step"`
-}
-
-type RulesRecordWait struct {
-	// The wait.
-	Wait Wait `cbor:"wait"`
-}
-
-type RulesRecordHook struct {
-	// The hook.
-	Hook Hook `cbor:"hook"`
-}
-
-type RulesRecordHooks struct {
-	// The hooks.
-	Hooks []Hook `cbor:"hooks"`
-}
-
-type RulesRecordToken struct {
-	// The owner.
-	Owner TokenOwner `cbor:"owner"`
-}
-
-type RulesRecordDisposal struct {
-	// The disposal.
-	Disposal HookDisposal `cbor:"disposal"`
-}
-
-type RulesRecordResume struct {
-	// The resume.
-	Resume HookResume `cbor:"resume"`
-}
-
-type RulesRecordStartHookRejection struct {
-	// The refusal.
-	Rejection StartHookRejection `cbor:"rejection"`
-}
-
-type RulesRecordEvent struct {
-	// The event.
-	Event Event `cbor:"event"`
-}
-
-type RulesRecordEvents struct {
-	// The events.
-	Events []Event `cbor:"events"`
-}
-
-type RulesRecordLockKey struct {
-	// The state.
-	State LockKeyState `cbor:"state"`
-}
-
-type RulesRecordLockCall struct {
-	// The call.
-	Call LockCallRecord `cbor:"call"`
-}
-
-type RulesRecordLockCalls struct {
-	// The calls.
-	Calls []LockCallRecord `cbor:"calls"`
-}
-
-type RulesRecordRateKey struct {
-	// The state.
-	State RateKeyState `cbor:"state"`
-}
-
-type RulesRecordLockTick struct {
-	// The tick.
-	Tick LockTickRecord `cbor:"tick"`
-}
-
-// RulesWrite is a record write. Each replaces or deletes one record, except the purges.
-type RulesWrite struct {
-	// Creates or replaces a run. A created run takes the World's tag.
-	PutRun *RulesWritePutRun `cbor:"-"`
-	// Creates or replaces a step.
-	PutStep *RulesWritePutStep `cbor:"-"`
-	// Creates or replaces a wait.
-	PutWait *RulesWritePutWait `cbor:"-"`
-	// Deletes every wait of a run.
-	DeleteRunWaits *RulesWriteDeleteRunWaits `cbor:"-"`
-	// Creates or replaces a hook.
-	PutHook *RulesWritePutHook `cbor:"-"`
-	// Deletes a hook.
-	DeleteHook *RulesWriteDeleteHook `cbor:"-"`
-	// Gives a token to an owner.
-	PutToken *RulesWritePutToken `cbor:"-"`
-	// Releases a token.
-	DeleteToken *RulesWriteDeleteToken `cbor:"-"`
-	// Records a hook's disposal.
-	PutDisposal *RulesWritePutDisposal `cbor:"-"`
-	// Records a committed hook resume.
-	PutResume *RulesWritePutResume `cbor:"-"`
-	// Records a refused start hook admission.
-	PutStartHookRejection *RulesWritePutStartHookRejection `cbor:"-"`
-	// Replaces a lock key's state.
-	PutLockKey *RulesWritePutLockKey `cbor:"-"`
-	// Creates or replaces a lock call.
-	PutLockCall *RulesWritePutLockCall `cbor:"-"`
-	// Replaces a rate limit key's state, in the World's tag.
-	PutRateKey *RulesWritePutRateKey `cbor:"-"`
-	// Deletes a run's payloads under its retention: those of its steps,
-	// events and hooks, its streams' chunks, which end empty, and its
-	// snapshot. The run's own payloads go with the `putRun` before it,
-	// which also marks its data purged.
-	PurgeRun *RulesWritePurgeRun `cbor:"-"`
-	// Deletes what a step still running when its run's data was deleted
-	// wrote since: its step's output and error and its event's payload.
-	PurgeStepWrite *RulesWritePurgeStepWrite `cbor:"-"`
-	// Deletes a run and every record of it: its run record and log
-	// counts, its events, steps, waits, hooks, the tokens its hooks hold,
-	// its hooks' disposals and resumes, its start hook rejection and its
-	// lock calls, which are all closed, and the World's own records of it,
-	// such as its stream chunks, snapshot and queued messages. Lock and
-	// rate limit keys are not the run's and stay.
-	DeleteRun *RulesWriteDeleteRun `cbor:"-"`
-	// Records the lock key a lock tick the session named serves, which
-	// a `lockTick` read answers, for the deployment whose calls it wakes.
-	// Written once per ID; a later write of the same ID changes nothing.
-	PutLockTick *RulesWritePutLockTick `cbor:"-"`
-}
-
-type RulesWritePutRun struct {
-	// The run's record.
-	Record RunRecord `cbor:"record"`
-}
-
-type RulesWritePutStep struct {
-	// The step.
-	Step Step `cbor:"step"`
-}
-
-type RulesWritePutWait struct {
-	// The wait's correlation ID.
-	CorrelationID string `cbor:"correlationId"`
-	// The wait.
-	Wait Wait `cbor:"wait"`
-}
-
-type RulesWriteDeleteRunWaits struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-}
-
-type RulesWritePutHook struct {
-	// The hook.
-	Hook Hook `cbor:"hook"`
-}
-
-type RulesWriteDeleteHook struct {
-	// The hook.
-	HookID HookID `cbor:"hookId"`
-}
-
-type RulesWritePutToken struct {
-	// The token.
-	Token string `cbor:"token"`
-	// The owner.
-	Owner TokenOwner `cbor:"owner"`
-}
-
-type RulesWriteDeleteToken struct {
-	// The token.
-	Token string `cbor:"token"`
-}
-
-type RulesWritePutDisposal struct {
-	// The hook.
-	HookID HookID `cbor:"hookId"`
-	// The disposal.
-	Disposal HookDisposal `cbor:"disposal"`
-}
-
-type RulesWritePutResume struct {
-	// The resumed hook's run.
-	RunID RunID `cbor:"runId"`
-	// The resume's ID.
-	ResumeID string `cbor:"resumeId"`
-	// The resume.
-	Resume HookResume `cbor:"resume"`
-}
-
-type RulesWritePutStartHookRejection struct {
-	// The refused run.
-	RunID RunID `cbor:"runId"`
-	// The refusal.
-	Rejection StartHookRejection `cbor:"rejection"`
-}
-
-type RulesWritePutLockKey struct {
-	// The key.
-	Key string `cbor:"key"`
-	// The tag the key is partitioned by, empty for none.
-	Tag string `cbor:"tag"`
-	// The state.
-	State LockKeyState `cbor:"state"`
-}
-
-type RulesWritePutLockCall struct {
-	// The call.
-	Call LockCallRecord `cbor:"call"`
-}
-
-type RulesWritePutRateKey struct {
-	// The key.
-	Key string `cbor:"key"`
-	// The state.
-	State RateKeyState `cbor:"state"`
-}
-
-type RulesWritePurgeRun struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-	// Reports that the run's data was deleted before, so what its
-	// records hold now is not what it wrote: world-local saves no
-	// usage sizes from them.
-	PurgedBefore bool `cbor:"purgedBefore,omitempty"`
-}
-
-type RulesWritePurgeStepWrite struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-	// The step.
-	StepID StepID `cbor:"stepId"`
-	// The slot of the step's event.
-	Slot uint64 `cbor:"slot"`
-}
-
-type RulesWriteDeleteRun struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-}
-
-type RulesWritePutLockTick struct {
-	// The tick's ID.
-	ID string `cbor:"id"`
-	// The lock key.
-	Key string `cbor:"key"`
-	// The tag the key is partitioned by, empty for none.
-	Tag string `cbor:"tag"`
-	// The deployment the tick serves.
-	DeploymentID string `cbor:"deploymentId"`
-}
-
 // Run is the view of a run.
 type Run struct {
 	// The run's ID.
@@ -4480,7 +4289,7 @@ type RunExpiry struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// When.
-	At Timestamp `cbor:"at"`
+	ExpiresAt Timestamp `cbor:"expiresAt"`
 }
 
 // RunFailedData is the data of a run_failed event.
@@ -5217,87 +5026,6 @@ type StepsListInput struct {
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
 
-// StoreAnswer is a Store's answer to a StoreRequest.
-type StoreAnswer struct {
-	// The records a read asked for, one per read in order;
-	// RulesRecord::None for a record the Store doesn't hold.
-	Records *StoreAnswerRecords `cbor:"-"`
-	// The commit committed.
-	Committed *StoreAnswerCommitted `cbor:"-"`
-	// The commit did not commit: a record the transaction read changed
-	// since, or a condition failed. The session decides the write again.
-	Conflict *StoreAnswerConflict `cbor:"-"`
-	// The Store failed; the transaction is rolled back.
-	Failed *StoreAnswerFailed `cbor:"-"`
-}
-
-type StoreAnswerRecords struct {
-	// The records.
-	Records []RulesRecord `cbor:"records"`
-}
-
-type StoreAnswerCommitted struct {
-}
-
-type StoreAnswerConflict struct {
-}
-
-type StoreAnswerFailed struct {
-	// The failure.
-	Error WorldError `cbor:"error"`
-}
-
-// StoreCommit is one write's commit: the events to append, then the record writes in
-// order, while every record the transaction read and every condition is
-// unchanged.
-type StoreCommit struct {
-	// What must still hold of records the transaction did not read, which
-	// the session decided from as it last wrote them.
-	Conditions []StoreCondition `cbor:"conditions,omitempty"`
-	// The events to append, in order, each with its event ID.
-	Events []Event `cbor:"events,omitempty"`
-	// When the write ends a run: when `runs.expire` first has something to
-	// do for it, computed as its `nextAt` is. A Store that schedules each
-	// run's expiry, such as with a queue, schedules the first then.
-	Expire *RunExpiry `cbor:"expire,omitempty"`
-	// When the write ends a run whose release it left to `runs.reclaim`:
-	// the run. The session reclaims it once the commit committed; a Store
-	// that recovers a release a stopped process left, such as by queueing
-	// a delivery that reclaims the run, records it with the commit.
-	Reclaim *RunID `cbor:"reclaim,omitempty"`
-	// The record writes, applied in order after the events.
-	Writes []RulesWrite `cbor:"writes,omitempty"`
-}
-
-// StoreCondition is a condition a commit holds on a record it did not read.
-type StoreCondition struct {
-	// The run's log is as the session last wrote it: its event count and
-	// in-band count are these. Every change to a run, its steps, waits,
-	// hooks and resumes appends to its log, so they all still hold.
-	Run *StoreConditionRun `cbor:"-"`
-}
-
-type StoreConditionRun struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-	// Its event count.
-	EventCount uint64 `cbor:"eventCount"`
-	// Its in-band count.
-	SeqInBand uint64 `cbor:"seqInBand"`
-}
-
-// StoreConfig is how a Store World is configured.
-type StoreConfig struct {
-	// The World's limits on what the rules decide.
-	Limits RulesLimits `cbor:"limits"`
-	// The Store checks a commit's StoreConditions, so a delivery may
-	// decide a write from records it holds instead of reading them again.
-	Conditions bool `cbor:"conditions,omitempty"`
-	// The World's tag, which partitions its lock keys and the runs it
-	// serves. `None` for an untagged World.
-	Tag *string `cbor:"tag,omitempty"`
-}
-
 // StreamChunk is a chunk of a stream.
 type StreamChunk struct {
 	// The chunk's index, from 0.
@@ -5400,6 +5128,83 @@ type TokenOwner struct {
 	RunID RunID `cbor:"runId"`
 	// When the token is released after its run ends, if it is kept.
 	RetentionUntil *Timestamp `cbor:"retentionUntil,omitempty"`
+}
+
+// TransactionAnswer is a World's answer to a TransactionRequest.
+type TransactionAnswer struct {
+	// The records a read asked for, one match per lookup in order;
+	// Match::None for a record the World doesn't hold.
+	Matches *TransactionAnswerMatches `cbor:"-"`
+	// The commit committed.
+	Committed *TransactionAnswerCommitted `cbor:"-"`
+	// The transaction is rolled back: a record it read changed before its
+	// commit, or another transaction kept it from reading or committing,
+	// such as by a deadlock. The session decides the write again from fresh
+	// reads, in a new transaction.
+	Conflict *TransactionAnswerConflict `cbor:"-"`
+	// The World failed; the transaction is rolled back.
+	Failed *TransactionAnswerFailed `cbor:"-"`
+}
+
+type TransactionAnswerMatches struct {
+	// The matches.
+	Matches []Match `cbor:"matches"`
+}
+
+type TransactionAnswerCommitted struct {
+}
+
+type TransactionAnswerConflict struct {
+}
+
+type TransactionAnswerFailed struct {
+	// The failure.
+	Error WorldError `cbor:"error"`
+}
+
+// TransactionsLimits is what a World is configured with.
+type TransactionsLimits struct {
+	// The most events a run records, reported as `maxEvents`.
+	MaxEvents uint32 `cbor:"maxEvents"`
+	// The longest a hook's token is kept past its run, in days. Read from
+	// an integer or a float.
+	HookRetentionDays float64 `cbor:"hookRetentionDays"`
+	// How long after a run ends its data is deleted, in milliseconds: the
+	// write that ends a run sets its `expiredAt` that long after its end,
+	// and `runs.expire` deletes its data once that has passed. `None`
+	// keeps a run's data.
+	DataRetentionMs *uint64 `cbor:"dataRetentionMs,omitempty"`
+	// The most concurrency a lock call may ask for. A call asking for more
+	// fails with `lock_failed` reason `concurrency_too_high`, carrying
+	// `maxConcurrency`. `None` for no maximum.
+	MaxLockConcurrency *uint64 `cbor:"maxLockConcurrency,omitempty"`
+	// The most calls that may wait on one lock key. A call that would wait
+	// beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
+	// the Workflow SDK's 100,000.
+	MaxLockWaiters *uint64 `cbor:"maxLockWaiters,omitempty"`
+	// The most record writes the release of an ended run adds to one
+	// decision: its lock calls closed with their keys' states, and its
+	// hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
+	// and the decision names the run in `reclaimPending`. A lock tick
+	// closes ended runs' calls within it too, at least one, and names its
+	// next tick at now while some are left. `None` releases everything
+	// with the run's end, and a tick closes every ended run's call.
+	MaxRunEndRecords *uint32 `cbor:"maxRunEndRecords,omitempty"`
+	// How long after a run ends the run and every record of it are
+	// deleted, in milliseconds, by `runs.expire`. A hook's token retention
+	// that ends later holds the deletion until then, and so does the run
+	// ID's window, until run creation refuses the ID as too old. `None`
+	// keeps runs.
+	MetadataRetentionMs *uint64 `cbor:"metadataRetentionMs,omitempty"`
+}
+
+// TransactionsOptions is how a World serves transactions.
+type TransactionsOptions struct {
+	// The World's limits on what the rules decide.
+	Limits TransactionsLimits `cbor:"limits"`
+	// The World's tag, which partitions its lock keys and the runs it
+	// serves. `None` for an untagged World.
+	Tag *string `cbor:"tag,omitempty"`
 }
 
 // Turn is what the host does next: the actions of a session's start or of a
@@ -5728,10 +5533,183 @@ type WorldResult struct {
 	Done bool `cbor:"-"`
 }
 
+// Write is a record write. Each replaces or deletes one record, except the purges.
+type Write struct {
+	// Creates or replaces a run. A created run takes the World's tag.
+	PutRun *WritePutRun `cbor:"-"`
+	// Creates or replaces a step.
+	PutStep *WritePutStep `cbor:"-"`
+	// Creates or replaces a wait.
+	PutWait *WritePutWait `cbor:"-"`
+	// Deletes every wait of a run.
+	DeleteRunWaits *WriteDeleteRunWaits `cbor:"-"`
+	// Creates or replaces a hook.
+	PutHook *WritePutHook `cbor:"-"`
+	// Deletes a hook.
+	DeleteHook *WriteDeleteHook `cbor:"-"`
+	// Gives a token to an owner.
+	PutToken *WritePutToken `cbor:"-"`
+	// Releases a token.
+	DeleteToken *WriteDeleteToken `cbor:"-"`
+	// Records a hook's disposal.
+	PutDisposal *WritePutDisposal `cbor:"-"`
+	// Records a committed hook resume.
+	PutResume *WritePutResume `cbor:"-"`
+	// Records a refused start hook admission.
+	PutStartHookRejection *WritePutStartHookRejection `cbor:"-"`
+	// Replaces a lock key's state.
+	PutLockKey *WritePutLockKey `cbor:"-"`
+	// Creates or replaces a lock call.
+	PutLockCall *WritePutLockCall `cbor:"-"`
+	// Replaces a rate limit key's state, in the World's tag.
+	PutRateKey *WritePutRateKey `cbor:"-"`
+	// Deletes a run's payloads under its retention: those of its steps,
+	// events and hooks, its streams' chunks, which end empty, and its
+	// snapshot. The run's own payloads go with the `putRun` before it,
+	// which also marks its data purged.
+	PurgeRun *WritePurgeRun `cbor:"-"`
+	// Deletes what a step still running when its run's data was deleted
+	// wrote since: its step's output and error and its event's payload.
+	PurgeStepWrite *WritePurgeStepWrite `cbor:"-"`
+	// Deletes a run and every record of it: its run record and log
+	// counts, its events, steps, waits, hooks, the tokens its hooks hold,
+	// its hooks' disposals and resumes, its start hook rejection and its
+	// lock calls, which are all closed, and the World's own records of it,
+	// such as its stream chunks, snapshot and queued messages. Lock and
+	// rate limit keys are not the run's and stay.
+	DeleteRun *WriteDeleteRun `cbor:"-"`
+	// Records the lock key a lock tick the session named serves, which
+	// a `lockTick` read answers, for the deployment whose calls it wakes.
+	// Written once per ID; a later write of the same ID changes nothing.
+	PutLockTick *WritePutLockTick `cbor:"-"`
+}
+
+type WritePutRun struct {
+	// The run's record.
+	Record RunRecord `cbor:"record"`
+}
+
+type WritePutStep struct {
+	// The step.
+	Step Step `cbor:"step"`
+}
+
+type WritePutWait struct {
+	// The wait's correlation ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The wait.
+	Wait Wait `cbor:"wait"`
+}
+
+type WriteDeleteRunWaits struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type WritePutHook struct {
+	// The hook.
+	Hook Hook `cbor:"hook"`
+}
+
+type WriteDeleteHook struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+}
+
+type WritePutToken struct {
+	// The token.
+	Token string `cbor:"token"`
+	// The owner.
+	Owner TokenOwner `cbor:"owner"`
+}
+
+type WriteDeleteToken struct {
+	// The token.
+	Token string `cbor:"token"`
+}
+
+type WritePutDisposal struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+	// The disposal.
+	Disposal HookDisposal `cbor:"disposal"`
+}
+
+type WritePutResume struct {
+	// The resumed hook's run.
+	RunID RunID `cbor:"runId"`
+	// The resume's ID.
+	ResumeID string `cbor:"resumeId"`
+	// The resume.
+	Resume HookResume `cbor:"resume"`
+}
+
+type WritePutStartHookRejection struct {
+	// The refused run.
+	RunID RunID `cbor:"runId"`
+	// The refusal.
+	Rejection StartHookRejection `cbor:"rejection"`
+}
+
+type WritePutLockKey struct {
+	// The key.
+	Key string `cbor:"key"`
+	// The tag the key is partitioned by, empty for none.
+	Tag string `cbor:"tag"`
+	// The state.
+	State LockKeyState `cbor:"state"`
+}
+
+type WritePutLockCall struct {
+	// The call.
+	Call LockCallRecord `cbor:"call"`
+}
+
+type WritePutRateKey struct {
+	// The key.
+	Key string `cbor:"key"`
+	// The state.
+	State RateKeyState `cbor:"state"`
+}
+
+type WritePurgeRun struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// Reports that the run's data was deleted before, so what its
+	// records hold now is not what it wrote: world-local saves no
+	// usage sizes from them.
+	PurgedBefore bool `cbor:"purgedBefore,omitempty"`
+}
+
+type WritePurgeStepWrite struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The step.
+	StepID StepID `cbor:"stepId"`
+	// The slot of the step's event.
+	Slot uint64 `cbor:"slot"`
+}
+
+type WriteDeleteRun struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type WritePutLockTick struct {
+	// The tick's ID.
+	ID string `cbor:"id"`
+	// The lock key.
+	Key string `cbor:"key"`
+	// The tag the key is partitioned by, empty for none.
+	Tag string `cbor:"tag"`
+	// The deployment the tick serves.
+	DeploymentID string `cbor:"deploymentId"`
+}
+
 // FieldKinds names, per type, the fields that carry bytes, times or
 // objects: "bytes", "time", "object:Type", or "array:" or "map:" and a kind.
 var FieldKinds = map[string]map[string]string{
-	"ActionCommit":                                 {"commit": "object:StoreCommit"},
+	"ActionCommit":                                 {"changes": "object:Changes"},
 	"ActionDone":                                   {"checkpoint": "object:CheckpointDone", "lingered": "object:LingerTimes", "logs": "array:object:LogRecord", "memory": "object:RunMemory", "runEnded": "array:object:RunEnded"},
 	"ActionLoadCheckpoint":                         {"run": "object:Run"},
 	"ActionLog":                                    {"records": "array:object:LogRecord"},
@@ -5759,10 +5737,11 @@ var FieldKinds = map[string]map[string]string{
 	"AnswerEvents":                                 {"events": "array:object:PushedEvent"},
 	"AnswerStepDone":                               {"codeStartedAt": "time"},
 	"AttrSetData":                                  {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
-	"CallNextCommit":                               {"commit": "object:StoreCommit"},
+	"CallNextCommit":                               {"changes": "object:Changes"},
 	"CallNextDone":                                 {"lockHandoffs": "array:object:LockHandoff"},
-	"CallStart":                                    {"now": "time", "store": "object:StoreConfig"},
+	"CallStart":                                    {"now": "time", "transactions": "object:TransactionsOptions"},
 	"Capabilities":                                 {"atomicStartHook": "object:Active", "hookRetention": "object:Active"},
+	"Changes":                                      {"events": "array:object:Event", "expiry": "object:RunExpiry"},
 	"CheckpointDone":                               {"capture": "object:CheckpointCapture", "telemetry": "object:CheckpointTelemetry"},
 	"ClientCallAnalyticsAttributesList":            {"input": "object:AnalyticsAttributesListInput"},
 	"ClientCallAnalyticsEventsGet":                 {"input": "object:AnalyticsEventsGetInput"},
@@ -5821,7 +5800,7 @@ var FieldKinds = map[string]map[string]string{
 	"HookReceivedData":                             {"payload": "bytes"},
 	"HookResumeInput":                              {"payload": "bytes"},
 	"HooksListInput":                               {"pagination": "object:PaginationOptions"},
-	"Host":                                         {"capabilities": "object:Capabilities", "registry": "object:Registry", "store": "object:StoreConfig"},
+	"Host":                                         {"capabilities": "object:Capabilities", "registry": "object:Registry", "transactions": "object:TransactionsOptions"},
 	"HttpResponse":                                 {"headers": "array:object:HttpHeader"},
 	"InvocationResends":                            {"startedAt": "time"},
 	"JobAborted":                                   {"at": "time", "reason": "bytes"},
@@ -5846,6 +5825,22 @@ var FieldKinds = map[string]map[string]string{
 	"LockEntry":                                    {"wake": "object:LockWake"},
 	"LockKeyState":                                 {"entries": "array:object:LockEntry"},
 	"LockTickResult":                               {"lockHandoffs": "array:object:LockHandoff", "next": "object:LockTickRef"},
+	"MatchDisposal":                                {"disposal": "object:HookDisposal"},
+	"MatchEvent":                                   {"event": "object:Event"},
+	"MatchEvents":                                  {"events": "array:object:Event"},
+	"MatchHook":                                    {"hook": "object:Hook"},
+	"MatchHooks":                                   {"hooks": "array:object:Hook"},
+	"MatchLockCall":                                {"call": "object:LockCallRecord"},
+	"MatchLockCalls":                               {"calls": "array:object:LockCallRecord"},
+	"MatchLockKey":                                 {"state": "object:LockKeyState"},
+	"MatchLockTick":                                {"tick": "object:LockTickRecord"},
+	"MatchRateKey":                                 {"state": "object:RateKeyState"},
+	"MatchResume":                                  {"resume": "object:HookResume"},
+	"MatchRun":                                     {"record": "object:RunRecord"},
+	"MatchStartHookRejection":                      {"rejection": "object:StartHookRejection"},
+	"MatchStep":                                    {"step": "object:Step"},
+	"MatchToken":                                   {"owner": "object:TokenOwner"},
+	"MatchWait":                                    {"wait": "object:Wait"},
 	"PageInfo":                                     {"currentWindowStart": "time", "maxWindowStart": "time"},
 	"ProtectionRun":                                {"runKey": "bytes"},
 	"ProtectionSealed":                             {"publicKey": "bytes"},
@@ -5880,39 +5875,12 @@ var FieldKinds = map[string]map[string]string{
 	"RulesCallRunsDeleteData":                      {"input": "object:RunsDeleteDataParams"},
 	"RulesCallRunsExpire":                          {"input": "object:RunsExpireParams"},
 	"RulesCallRunsReclaim":                         {"input": "object:RunsReclaimParams"},
-	"RulesRecordDisposal":                          {"disposal": "object:HookDisposal"},
-	"RulesRecordEvent":                             {"event": "object:Event"},
-	"RulesRecordEvents":                            {"events": "array:object:Event"},
-	"RulesRecordHook":                              {"hook": "object:Hook"},
-	"RulesRecordHooks":                             {"hooks": "array:object:Hook"},
-	"RulesRecordLockCall":                          {"call": "object:LockCallRecord"},
-	"RulesRecordLockCalls":                         {"calls": "array:object:LockCallRecord"},
-	"RulesRecordLockKey":                           {"state": "object:LockKeyState"},
-	"RulesRecordLockTick":                          {"tick": "object:LockTickRecord"},
-	"RulesRecordRateKey":                           {"state": "object:RateKeyState"},
-	"RulesRecordResume":                            {"resume": "object:HookResume"},
-	"RulesRecordRun":                               {"record": "object:RunRecord"},
-	"RulesRecordStartHookRejection":                {"rejection": "object:StartHookRejection"},
-	"RulesRecordStep":                              {"step": "object:Step"},
-	"RulesRecordToken":                             {"owner": "object:TokenOwner"},
-	"RulesRecordWait":                              {"wait": "object:Wait"},
-	"RulesWritePutDisposal":                        {"disposal": "object:HookDisposal"},
-	"RulesWritePutHook":                            {"hook": "object:Hook"},
-	"RulesWritePutLockCall":                        {"call": "object:LockCallRecord"},
-	"RulesWritePutLockKey":                         {"state": "object:LockKeyState"},
-	"RulesWritePutRateKey":                         {"state": "object:RateKeyState"},
-	"RulesWritePutResume":                          {"resume": "object:HookResume"},
-	"RulesWritePutRun":                             {"record": "object:RunRecord"},
-	"RulesWritePutStartHookRejection":              {"rejection": "object:StartHookRejection"},
-	"RulesWritePutStep":                            {"step": "object:Step"},
-	"RulesWritePutToken":                           {"owner": "object:TokenOwner"},
-	"RulesWritePutWait":                            {"wait": "object:Wait"},
 	"Run":                                          {"completedAt": "time", "createdAt": "time", "error": "bytes", "expiredAt": "time", "input": "bytes", "output": "bytes", "startHook": "object:StartHook", "startedAt": "time", "updatedAt": "time"},
 	"RunCompletedData":                             {"output": "bytes"},
 	"RunCreatedData":                               {"input": "bytes", "startHook": "object:StartHook"},
 	"RunEnded":                                     {"error": "bytes"},
 	"RunExpireResult":                              {"nextAt": "time"},
-	"RunExpiry":                                    {"at": "time"},
+	"RunExpiry":                                    {"expiresAt": "time"},
 	"RunFailedData":                                {"error": "bytes"},
 	"RunInfo":                                      {"startedAt": "time"},
 	"RunInput":                                     {"input": "bytes", "startHook": "object:StartHook"},
@@ -5942,13 +5910,12 @@ var FieldKinds = map[string]map[string]string{
 	"StepResultData":                               {"error": "bytes", "result": "bytes", "retryAfter": "time"},
 	"StepStartedData":                              {"input": "bytes"},
 	"StepsListInput":                               {"pagination": "object:PaginationOptions"},
-	"StoreAnswerFailed":                            {"error": "object:WorldError"},
-	"StoreCommit":                                  {"events": "array:object:Event", "expire": "object:RunExpiry"},
-	"StoreConfig":                                  {"limits": "object:RulesLimits"},
 	"StreamChunk":                                  {"data": "bytes"},
 	"StreamChunksResponse":                         {"data": "array:object:StreamChunk"},
 	"StreamsWriteMultiInput":                       {"chunks": "array:bytes"},
 	"TokenOwner":                                   {"retentionUntil": "time"},
+	"TransactionAnswerFailed":                      {"error": "object:WorldError"},
+	"TransactionsOptions":                          {"limits": "object:TransactionsLimits"},
 	"Wait":                                         {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"WaitCompletedData":                            {"resumeAt": "time"},
 	"WaitCreatedData":                              {"resumeAt": "time"},
@@ -5967,6 +5934,17 @@ var FieldKinds = map[string]map[string]string{
 	"WorldCallStreamsClose":                        {"input": "object:StreamsCloseInput"},
 	"WorldCallStreamsWriteMulti":                   {"input": "object:StreamsWriteMultiInput"},
 	"WorldError":                                   {"lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "retryAt": "time"},
+	"WritePutDisposal":                             {"disposal": "object:HookDisposal"},
+	"WritePutHook":                                 {"hook": "object:Hook"},
+	"WritePutLockCall":                             {"call": "object:LockCallRecord"},
+	"WritePutLockKey":                              {"state": "object:LockKeyState"},
+	"WritePutRateKey":                              {"state": "object:RateKeyState"},
+	"WritePutResume":                               {"resume": "object:HookResume"},
+	"WritePutRun":                                  {"record": "object:RunRecord"},
+	"WritePutStartHookRejection":                   {"rejection": "object:StartHookRejection"},
+	"WritePutStep":                                 {"step": "object:Step"},
+	"WritePutToken":                                {"owner": "object:TokenOwner"},
+	"WritePutWait":                                 {"wait": "object:Wait"},
 }
 
 // ContentTypes names, per union with shared fields, the type of each
@@ -6223,10 +6201,10 @@ func (v *ActionRead) fieldCount() int {
 }
 
 func (v *ActionRead) encodeFields(e *encoder) {
-	e.text("reads")
-	e.arrayHeader(len(v.Reads))
-	for i0 := range v.Reads {
-		v.Reads[i0].encodeCBOR(e)
+	e.text("lookups")
+	e.arrayHeader(len(v.Lookups))
+	for i0 := range v.Lookups {
+		v.Lookups[i0].encodeCBOR(e)
 	}
 }
 
@@ -6239,16 +6217,16 @@ func (v *ActionRead) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "reads":
+		case "lookups":
 			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]RulesRead, 0, capacity(n0))
+				list0 := make([]Lookup, 0, capacity(n0))
 				for d.more(&n0) {
-					list0 = append(list0, RulesRead{})
+					list0 = append(list0, Lookup{})
 					list0[len(list0)-1].decodeCBOR(d)
 				}
-				v.Reads = list0
+				v.Lookups = list0
 			} else {
-				v.Reads = nil
+				v.Lookups = nil
 			}
 		default:
 			d.skip()
@@ -6271,8 +6249,8 @@ func (v *ActionCommit) fieldCount() int {
 }
 
 func (v *ActionCommit) encodeFields(e *encoder) {
-	e.text("commit")
-	v.Commit.encodeCBOR(e)
+	e.text("changes")
+	v.Changes.encodeCBOR(e)
 }
 
 func (v *ActionCommit) decodeCBOR(d *decoder) {
@@ -6284,8 +6262,8 @@ func (v *ActionCommit) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "commit":
-			v.Commit.decodeCBOR(d)
+		case "changes":
+			v.Changes.decodeCBOR(d)
 		default:
 			d.skip()
 		}
@@ -9213,11 +9191,11 @@ func (u *Answer) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("worldResult")
 		u.WorldResult.encodeFields(e)
-	case u.Store != nil:
-		e.mapHeader(1 + u.Store.fieldCount())
+	case u.Transaction != nil:
+		e.mapHeader(1 + u.Transaction.fieldCount())
 		e.text("type")
-		e.text("store")
-		u.Store.encodeFields(e)
+		e.text("transaction")
+		u.Transaction.encodeFields(e)
 	case u.Replayed != nil:
 		e.mapHeader(1 + u.Replayed.fieldCount())
 		e.text("type")
@@ -9264,9 +9242,9 @@ func (u *Answer) decodeCBOR(d *decoder) {
 	case "worldResult":
 		u.WorldResult = new(AnswerWorldResult)
 		u.WorldResult.decodeCBOR(d)
-	case "store":
-		u.Store = new(AnswerStore)
-		u.Store.decodeCBOR(d)
+	case "transaction":
+		u.Transaction = new(AnswerTransaction)
+		u.Transaction.decodeCBOR(d)
 	case "replayed":
 		u.Replayed = new(AnswerReplayed)
 		u.Replayed.decodeCBOR(d)
@@ -9335,23 +9313,23 @@ func (v *AnswerWorldResult) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *AnswerStore) encodeCBOR(e *encoder) {
+func (v *AnswerTransaction) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *AnswerStore) fieldCount() int {
+func (v *AnswerTransaction) fieldCount() int {
 	n := 1
 	return n
 }
 
-func (v *AnswerStore) encodeFields(e *encoder) {
+func (v *AnswerTransaction) encodeFields(e *encoder) {
 	e.text("answer")
 	v.Answer.encodeCBOR(e)
 }
 
-func (v *AnswerStore) decodeCBOR(d *decoder) {
-	*v = AnswerStore{}
+func (v *AnswerTransaction) decodeCBOR(d *decoder) {
+	*v = AnswerTransaction{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -9365,7 +9343,7 @@ func (v *AnswerStore) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("AnswerStore", key)
+			d.err = d.fieldError("AnswerTransaction", key)
 			return
 		}
 	}
@@ -9892,10 +9870,10 @@ func (v *CallNextRead) fieldCount() int {
 }
 
 func (v *CallNextRead) encodeFields(e *encoder) {
-	e.text("reads")
-	e.arrayHeader(len(v.Reads))
-	for i0 := range v.Reads {
-		v.Reads[i0].encodeCBOR(e)
+	e.text("lookups")
+	e.arrayHeader(len(v.Lookups))
+	for i0 := range v.Lookups {
+		v.Lookups[i0].encodeCBOR(e)
 	}
 }
 
@@ -9908,16 +9886,16 @@ func (v *CallNextRead) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "reads":
+		case "lookups":
 			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]RulesRead, 0, capacity(n0))
+				list0 := make([]Lookup, 0, capacity(n0))
 				for d.more(&n0) {
-					list0 = append(list0, RulesRead{})
+					list0 = append(list0, Lookup{})
 					list0[len(list0)-1].decodeCBOR(d)
 				}
-				v.Reads = list0
+				v.Lookups = list0
 			} else {
-				v.Reads = nil
+				v.Lookups = nil
 			}
 		default:
 			d.skip()
@@ -9940,8 +9918,8 @@ func (v *CallNextCommit) fieldCount() int {
 }
 
 func (v *CallNextCommit) encodeFields(e *encoder) {
-	e.text("commit")
-	v.Commit.encodeCBOR(e)
+	e.text("changes")
+	v.Changes.encodeCBOR(e)
 }
 
 func (v *CallNextCommit) decodeCBOR(d *decoder) {
@@ -9953,8 +9931,8 @@ func (v *CallNextCommit) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "commit":
-			v.Commit.decodeCBOR(d)
+		case "changes":
+			v.Changes.decodeCBOR(d)
 		default:
 			d.skip()
 		}
@@ -10039,8 +10017,8 @@ func (v *CallStart) encodeFields(e *encoder) {
 	v.Call.encodeCBOR(e)
 	e.text("now")
 	e.time(int64(v.Now))
-	e.text("store")
-	v.Store.encodeCBOR(e)
+	e.text("transactions")
+	v.Transactions.encodeCBOR(e)
 }
 
 func (v *CallStart) decodeCBOR(d *decoder) {
@@ -10058,8 +10036,8 @@ func (v *CallStart) decodeCBOR(d *decoder) {
 			v.Call.decodeCBOR(d)
 		case "now":
 			v.Now = Timestamp(d.time())
-		case "store":
-			v.Store.decodeCBOR(d)
+		case "transactions":
+			v.Transactions.decodeCBOR(d)
 		default:
 			d.skip()
 		}
@@ -10270,6 +10248,114 @@ func (v *Capabilities) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("Capabilities", key)
+			return
+		}
+	}
+}
+
+func (v *Changes) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Changes) fieldCount() int {
+	n := 0
+	if len(v.Events) != 0 {
+		n++
+	}
+	if len(v.Writes) != 0 {
+		n++
+	}
+	if v.Expiry != nil {
+		n++
+	}
+	if v.ReleasePending != nil {
+		n++
+	}
+	return n
+}
+
+func (v *Changes) encodeFields(e *encoder) {
+	if len(v.Events) != 0 {
+		e.text("events")
+		e.arrayHeader(len(v.Events))
+		for i0 := range v.Events {
+			v.Events[i0].encodeCBOR(e)
+		}
+	}
+	if len(v.Writes) != 0 {
+		e.text("writes")
+		e.arrayHeader(len(v.Writes))
+		for i0 := range v.Writes {
+			v.Writes[i0].encodeCBOR(e)
+		}
+	}
+	if v.Expiry != nil {
+		e.text("expiry")
+		if v.Expiry == nil {
+			e.null()
+		} else {
+			v.Expiry.encodeCBOR(e)
+		}
+	}
+	if v.ReleasePending != nil {
+		e.text("releasePending")
+		e.text(string((*v.ReleasePending)))
+	}
+}
+
+func (v *Changes) decodeCBOR(d *decoder) {
+	*v = Changes{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "events":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Events = list0
+			} else {
+				v.Events = nil
+			}
+		case "writes":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Write, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Write{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Writes = list0
+			} else {
+				v.Writes = nil
+			}
+		case "expiry":
+			if d.null() {
+				v.Expiry = nil
+			} else {
+				p0 := new(RunExpiry)
+				p0.decodeCBOR(d)
+				v.Expiry = p0
+			}
+		case "releasePending":
+			if d.null() {
+				v.ReleasePending = nil
+			} else {
+				p0 := new(RunID)
+				(*p0) = RunID(d.text())
+				v.ReleasePending = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Changes", key)
 			return
 		}
 	}
@@ -17640,7 +17726,7 @@ func (v *Host) fieldCount() int {
 	if v.MaxQueueDelayMs != nil {
 		n++
 	}
-	if v.Store != nil {
+	if v.Transactions != nil {
 		n++
 	}
 	return n
@@ -17676,12 +17762,12 @@ func (v *Host) encodeFields(e *encoder) {
 		e.text("maxQueueDelayMs")
 		e.int(int64((*v.MaxQueueDelayMs)))
 	}
-	if v.Store != nil {
-		e.text("store")
-		if v.Store == nil {
+	if v.Transactions != nil {
+		e.text("transactions")
+		if v.Transactions == nil {
 			e.null()
 		} else {
-			v.Store.encodeCBOR(e)
+			v.Transactions.encodeCBOR(e)
 		}
 	}
 	e.text("registry")
@@ -17743,13 +17829,13 @@ func (v *Host) decodeCBOR(d *decoder) {
 				(*p0) = Millis(d.millis())
 				v.MaxQueueDelayMs = p0
 			}
-		case "store":
+		case "transactions":
 			if d.null() {
-				v.Store = nil
+				v.Transactions = nil
 			} else {
-				p0 := new(StoreConfig)
+				p0 := new(TransactionsOptions)
 				p0.decodeCBOR(d)
-				v.Store = p0
+				v.Transactions = p0
 			}
 		case "registry":
 			v.Registry.decodeCBOR(d)
@@ -20548,6 +20634,1968 @@ func (v *LogRecord) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("LogRecord", key)
+			return
+		}
+	}
+}
+
+func (u *Lookup) encodeCBOR(e *encoder) {
+	switch {
+	case u.Run != nil:
+		e.mapHeader(1 + u.Run.fieldCount())
+		e.text("type")
+		e.text("run")
+		u.Run.encodeFields(e)
+	case u.RunAnyTag != nil:
+		e.mapHeader(1 + u.RunAnyTag.fieldCount())
+		e.text("type")
+		e.text("runAnyTag")
+		u.RunAnyTag.encodeFields(e)
+	case u.LastSlot != nil:
+		e.mapHeader(1 + u.LastSlot.fieldCount())
+		e.text("type")
+		e.text("lastSlot")
+		u.LastSlot.encodeFields(e)
+	case u.Step != nil:
+		e.mapHeader(1 + u.Step.fieldCount())
+		e.text("type")
+		e.text("step")
+		u.Step.encodeFields(e)
+	case u.Wait != nil:
+		e.mapHeader(1 + u.Wait.fieldCount())
+		e.text("type")
+		e.text("wait")
+		u.Wait.encodeFields(e)
+	case u.Hook != nil:
+		e.mapHeader(1 + u.Hook.fieldCount())
+		e.text("type")
+		e.text("hook")
+		u.Hook.encodeFields(e)
+	case u.RunHooks != nil:
+		e.mapHeader(1 + u.RunHooks.fieldCount())
+		e.text("type")
+		e.text("runHooks")
+		u.RunHooks.encodeFields(e)
+	case u.Token != nil:
+		e.mapHeader(1 + u.Token.fieldCount())
+		e.text("type")
+		e.text("token")
+		u.Token.encodeFields(e)
+	case u.Disposal != nil:
+		e.mapHeader(1 + u.Disposal.fieldCount())
+		e.text("type")
+		e.text("disposal")
+		u.Disposal.encodeFields(e)
+	case u.Resume != nil:
+		e.mapHeader(1 + u.Resume.fieldCount())
+		e.text("type")
+		e.text("resume")
+		u.Resume.encodeFields(e)
+	case u.StartHookRejection != nil:
+		e.mapHeader(1 + u.StartHookRejection.fieldCount())
+		e.text("type")
+		e.text("startHookRejection")
+		u.StartHookRejection.encodeFields(e)
+	case u.EventAt != nil:
+		e.mapHeader(1 + u.EventAt.fieldCount())
+		e.text("type")
+		e.text("eventAt")
+		u.EventAt.encodeFields(e)
+	case u.FindEvent != nil:
+		e.mapHeader(1 + u.FindEvent.fieldCount())
+		e.text("type")
+		e.text("findEvent")
+		u.FindEvent.encodeFields(e)
+	case u.CorrelationAfter != nil:
+		e.mapHeader(1 + u.CorrelationAfter.fieldCount())
+		e.text("type")
+		e.text("correlationAfter")
+		u.CorrelationAfter.encodeFields(e)
+	case u.Events != nil:
+		e.mapHeader(1 + u.Events.fieldCount())
+		e.text("type")
+		e.text("events")
+		u.Events.encodeFields(e)
+	case u.LockKey != nil:
+		e.mapHeader(1 + u.LockKey.fieldCount())
+		e.text("type")
+		e.text("lockKey")
+		u.LockKey.encodeFields(e)
+	case u.LockCall != nil:
+		e.mapHeader(1 + u.LockCall.fieldCount())
+		e.text("type")
+		e.text("lockCall")
+		u.LockCall.encodeFields(e)
+	case u.RunLockCalls != nil:
+		e.mapHeader(1 + u.RunLockCalls.fieldCount())
+		e.text("type")
+		e.text("runLockCalls")
+		u.RunLockCalls.encodeFields(e)
+	case u.RateKey != nil:
+		e.mapHeader(1 + u.RateKey.fieldCount())
+		e.text("type")
+		e.text("rateKey")
+		u.RateKey.encodeFields(e)
+	case u.LockTick != nil:
+		e.mapHeader(1 + u.LockTick.fieldCount())
+		e.text("type")
+		e.text("lockTick")
+		u.LockTick.encodeFields(e)
+	case u.RunPayloads != nil:
+		e.mapHeader(1 + u.RunPayloads.fieldCount())
+		e.text("type")
+		e.text("runPayloads")
+		u.RunPayloads.encodeFields(e)
+	case u.StepPayloads != nil:
+		e.mapHeader(1 + u.StepPayloads.fieldCount())
+		e.text("type")
+		e.text("stepPayloads")
+		u.StepPayloads.encodeFields(e)
+	case u.HookPayloads != nil:
+		e.mapHeader(1 + u.HookPayloads.fieldCount())
+		e.text("type")
+		e.text("hookPayloads")
+		u.HookPayloads.encodeFields(e)
+	default:
+		e.fail(errNoVariant("Lookup"))
+	}
+}
+
+func (u *Lookup) decodeCBOR(d *decoder) {
+	*u = Lookup{}
+	switch tag := d.tag("type"); tag {
+	case "run":
+		u.Run = new(LookupRun)
+		u.Run.decodeCBOR(d)
+	case "runAnyTag":
+		u.RunAnyTag = new(LookupRunAnyTag)
+		u.RunAnyTag.decodeCBOR(d)
+	case "lastSlot":
+		u.LastSlot = new(LookupLastSlot)
+		u.LastSlot.decodeCBOR(d)
+	case "step":
+		u.Step = new(LookupStep)
+		u.Step.decodeCBOR(d)
+	case "wait":
+		u.Wait = new(LookupWait)
+		u.Wait.decodeCBOR(d)
+	case "hook":
+		u.Hook = new(LookupHook)
+		u.Hook.decodeCBOR(d)
+	case "runHooks":
+		u.RunHooks = new(LookupRunHooks)
+		u.RunHooks.decodeCBOR(d)
+	case "token":
+		u.Token = new(LookupToken)
+		u.Token.decodeCBOR(d)
+	case "disposal":
+		u.Disposal = new(LookupDisposal)
+		u.Disposal.decodeCBOR(d)
+	case "resume":
+		u.Resume = new(LookupResume)
+		u.Resume.decodeCBOR(d)
+	case "startHookRejection":
+		u.StartHookRejection = new(LookupStartHookRejection)
+		u.StartHookRejection.decodeCBOR(d)
+	case "eventAt":
+		u.EventAt = new(LookupEventAt)
+		u.EventAt.decodeCBOR(d)
+	case "findEvent":
+		u.FindEvent = new(LookupFindEvent)
+		u.FindEvent.decodeCBOR(d)
+	case "correlationAfter":
+		u.CorrelationAfter = new(LookupCorrelationAfter)
+		u.CorrelationAfter.decodeCBOR(d)
+	case "events":
+		u.Events = new(LookupEvents)
+		u.Events.decodeCBOR(d)
+	case "lockKey":
+		u.LockKey = new(LookupLockKey)
+		u.LockKey.decodeCBOR(d)
+	case "lockCall":
+		u.LockCall = new(LookupLockCall)
+		u.LockCall.decodeCBOR(d)
+	case "runLockCalls":
+		u.RunLockCalls = new(LookupRunLockCalls)
+		u.RunLockCalls.decodeCBOR(d)
+	case "rateKey":
+		u.RateKey = new(LookupRateKey)
+		u.RateKey.decodeCBOR(d)
+	case "lockTick":
+		u.LockTick = new(LookupLockTick)
+		u.LockTick.decodeCBOR(d)
+	case "runPayloads":
+		u.RunPayloads = new(LookupRunPayloads)
+		u.RunPayloads.decodeCBOR(d)
+	case "stepPayloads":
+		u.StepPayloads = new(LookupStepPayloads)
+		u.StepPayloads.decodeCBOR(d)
+	case "hookPayloads":
+		u.HookPayloads = new(LookupHookPayloads)
+		u.HookPayloads.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("Lookup", tag))
+		}
+	}
+}
+
+func (v *LookupRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupRun) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupRun) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *LookupRun) decodeCBOR(d *decoder) {
+	*v = LookupRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupRun", key)
+			return
+		}
+	}
+}
+
+func (v *LookupRunAnyTag) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupRunAnyTag) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupRunAnyTag) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *LookupRunAnyTag) decodeCBOR(d *decoder) {
+	*v = LookupRunAnyTag{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupRunAnyTag", key)
+			return
+		}
+	}
+}
+
+func (v *LookupLastSlot) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupLastSlot) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupLastSlot) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *LookupLastSlot) decodeCBOR(d *decoder) {
+	*v = LookupLastSlot{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupLastSlot", key)
+			return
+		}
+	}
+}
+
+func (v *LookupStep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupStep) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *LookupStep) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("stepId")
+	e.text(string(v.StepID))
+}
+
+func (v *LookupStep) decodeCBOR(d *decoder) {
+	*v = LookupStep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "stepId":
+			v.StepID = StepID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupStep", key)
+			return
+		}
+	}
+}
+
+func (v *LookupWait) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupWait) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *LookupWait) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+}
+
+func (v *LookupWait) decodeCBOR(d *decoder) {
+	*v = LookupWait{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupWait", key)
+			return
+		}
+	}
+}
+
+func (v *LookupHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupHook) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupHook) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+}
+
+func (v *LookupHook) decodeCBOR(d *decoder) {
+	*v = LookupHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupHook", key)
+			return
+		}
+	}
+}
+
+func (v *LookupRunHooks) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupRunHooks) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupRunHooks) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *LookupRunHooks) decodeCBOR(d *decoder) {
+	*v = LookupRunHooks{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupRunHooks", key)
+			return
+		}
+	}
+}
+
+func (v *LookupToken) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupToken) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupToken) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+}
+
+func (v *LookupToken) decodeCBOR(d *decoder) {
+	*v = LookupToken{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupToken", key)
+			return
+		}
+	}
+}
+
+func (v *LookupDisposal) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupDisposal) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupDisposal) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+}
+
+func (v *LookupDisposal) decodeCBOR(d *decoder) {
+	*v = LookupDisposal{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupDisposal", key)
+			return
+		}
+	}
+}
+
+func (v *LookupResume) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupResume) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *LookupResume) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("resumeId")
+	e.text(v.ResumeID)
+}
+
+func (v *LookupResume) decodeCBOR(d *decoder) {
+	*v = LookupResume{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "resumeId":
+			v.ResumeID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupResume", key)
+			return
+		}
+	}
+}
+
+func (v *LookupStartHookRejection) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupStartHookRejection) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupStartHookRejection) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *LookupStartHookRejection) decodeCBOR(d *decoder) {
+	*v = LookupStartHookRejection{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupStartHookRejection", key)
+			return
+		}
+	}
+}
+
+func (v *LookupEventAt) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupEventAt) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *LookupEventAt) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("slot")
+	e.uint(uint64(v.Slot))
+}
+
+func (v *LookupEventAt) decodeCBOR(d *decoder) {
+	*v = LookupEventAt{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "slot":
+			v.Slot = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupEventAt", key)
+			return
+		}
+	}
+}
+
+func (v *LookupFindEvent) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupFindEvent) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *LookupFindEvent) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("eventType")
+	e.text(string(v.EventType))
+}
+
+func (v *LookupFindEvent) decodeCBOR(d *decoder) {
+	*v = LookupFindEvent{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "eventType":
+			v.EventType = EventType(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupFindEvent", key)
+			return
+		}
+	}
+}
+
+func (v *LookupCorrelationAfter) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupCorrelationAfter) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *LookupCorrelationAfter) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("after")
+	e.uint(uint64(v.After))
+}
+
+func (v *LookupCorrelationAfter) decodeCBOR(d *decoder) {
+	*v = LookupCorrelationAfter{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "after":
+			v.After = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupCorrelationAfter", key)
+			return
+		}
+	}
+}
+
+func (v *LookupEvents) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupEvents) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *LookupEvents) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("after")
+	e.uint(uint64(v.After))
+	e.text("before")
+	e.uint(uint64(v.Before))
+}
+
+func (v *LookupEvents) decodeCBOR(d *decoder) {
+	*v = LookupEvents{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "after":
+			v.After = uint64(d.uint64())
+		case "before":
+			v.Before = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupEvents", key)
+			return
+		}
+	}
+}
+
+func (v *LookupLockKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupLockKey) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *LookupLockKey) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("tag")
+	e.text(v.Tag)
+}
+
+func (v *LookupLockKey) decodeCBOR(d *decoder) {
+	*v = LookupLockKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "tag":
+			v.Tag = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupLockKey", key)
+			return
+		}
+	}
+}
+
+func (v *LookupLockCall) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupLockCall) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *LookupLockCall) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+}
+
+func (v *LookupLockCall) decodeCBOR(d *decoder) {
+	*v = LookupLockCall{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupLockCall", key)
+			return
+		}
+	}
+}
+
+func (v *LookupRunLockCalls) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupRunLockCalls) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupRunLockCalls) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *LookupRunLockCalls) decodeCBOR(d *decoder) {
+	*v = LookupRunLockCalls{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupRunLockCalls", key)
+			return
+		}
+	}
+}
+
+func (v *LookupRateKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupRateKey) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupRateKey) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+}
+
+func (v *LookupRateKey) decodeCBOR(d *decoder) {
+	*v = LookupRateKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupRateKey", key)
+			return
+		}
+	}
+}
+
+func (v *LookupLockTick) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupLockTick) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupLockTick) encodeFields(e *encoder) {
+	e.text("id")
+	e.text(v.ID)
+}
+
+func (v *LookupLockTick) decodeCBOR(d *decoder) {
+	*v = LookupLockTick{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupLockTick", key)
+			return
+		}
+	}
+}
+
+func (v *LookupRunPayloads) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupRunPayloads) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupRunPayloads) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *LookupRunPayloads) decodeCBOR(d *decoder) {
+	*v = LookupRunPayloads{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupRunPayloads", key)
+			return
+		}
+	}
+}
+
+func (v *LookupStepPayloads) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupStepPayloads) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *LookupStepPayloads) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("stepId")
+	e.text(string(v.StepID))
+}
+
+func (v *LookupStepPayloads) decodeCBOR(d *decoder) {
+	*v = LookupStepPayloads{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "stepId":
+			v.StepID = StepID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupStepPayloads", key)
+			return
+		}
+	}
+}
+
+func (v *LookupHookPayloads) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LookupHookPayloads) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *LookupHookPayloads) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+}
+
+func (v *LookupHookPayloads) decodeCBOR(d *decoder) {
+	*v = LookupHookPayloads{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LookupHookPayloads", key)
+			return
+		}
+	}
+}
+
+func (u *Match) encodeCBOR(e *encoder) {
+	switch {
+	case u.None != nil:
+		e.mapHeader(1 + u.None.fieldCount())
+		e.text("type")
+		e.text("none")
+		u.None.encodeFields(e)
+	case u.Swept != nil:
+		e.mapHeader(1 + u.Swept.fieldCount())
+		e.text("type")
+		e.text("swept")
+		u.Swept.encodeFields(e)
+	case u.Run != nil:
+		e.mapHeader(1 + u.Run.fieldCount())
+		e.text("type")
+		e.text("run")
+		u.Run.encodeFields(e)
+	case u.Slot != nil:
+		e.mapHeader(1 + u.Slot.fieldCount())
+		e.text("type")
+		e.text("slot")
+		u.Slot.encodeFields(e)
+	case u.Step != nil:
+		e.mapHeader(1 + u.Step.fieldCount())
+		e.text("type")
+		e.text("step")
+		u.Step.encodeFields(e)
+	case u.Wait != nil:
+		e.mapHeader(1 + u.Wait.fieldCount())
+		e.text("type")
+		e.text("wait")
+		u.Wait.encodeFields(e)
+	case u.Hook != nil:
+		e.mapHeader(1 + u.Hook.fieldCount())
+		e.text("type")
+		e.text("hook")
+		u.Hook.encodeFields(e)
+	case u.Hooks != nil:
+		e.mapHeader(1 + u.Hooks.fieldCount())
+		e.text("type")
+		e.text("hooks")
+		u.Hooks.encodeFields(e)
+	case u.Token != nil:
+		e.mapHeader(1 + u.Token.fieldCount())
+		e.text("type")
+		e.text("token")
+		u.Token.encodeFields(e)
+	case u.Disposal != nil:
+		e.mapHeader(1 + u.Disposal.fieldCount())
+		e.text("type")
+		e.text("disposal")
+		u.Disposal.encodeFields(e)
+	case u.Resume != nil:
+		e.mapHeader(1 + u.Resume.fieldCount())
+		e.text("type")
+		e.text("resume")
+		u.Resume.encodeFields(e)
+	case u.StartHookRejection != nil:
+		e.mapHeader(1 + u.StartHookRejection.fieldCount())
+		e.text("type")
+		e.text("startHookRejection")
+		u.StartHookRejection.encodeFields(e)
+	case u.Event != nil:
+		e.mapHeader(1 + u.Event.fieldCount())
+		e.text("type")
+		e.text("event")
+		u.Event.encodeFields(e)
+	case u.Events != nil:
+		e.mapHeader(1 + u.Events.fieldCount())
+		e.text("type")
+		e.text("events")
+		u.Events.encodeFields(e)
+	case u.LockKey != nil:
+		e.mapHeader(1 + u.LockKey.fieldCount())
+		e.text("type")
+		e.text("lockKey")
+		u.LockKey.encodeFields(e)
+	case u.LockCall != nil:
+		e.mapHeader(1 + u.LockCall.fieldCount())
+		e.text("type")
+		e.text("lockCall")
+		u.LockCall.encodeFields(e)
+	case u.LockCalls != nil:
+		e.mapHeader(1 + u.LockCalls.fieldCount())
+		e.text("type")
+		e.text("lockCalls")
+		u.LockCalls.encodeFields(e)
+	case u.RateKey != nil:
+		e.mapHeader(1 + u.RateKey.fieldCount())
+		e.text("type")
+		e.text("rateKey")
+		u.RateKey.encodeFields(e)
+	case u.LockTick != nil:
+		e.mapHeader(1 + u.LockTick.fieldCount())
+		e.text("type")
+		e.text("lockTick")
+		u.LockTick.encodeFields(e)
+	default:
+		e.fail(errNoVariant("Match"))
+	}
+}
+
+func (u *Match) decodeCBOR(d *decoder) {
+	*u = Match{}
+	switch tag := d.tag("type"); tag {
+	case "none":
+		u.None = new(MatchNone)
+		u.None.decodeCBOR(d)
+	case "swept":
+		u.Swept = new(MatchSwept)
+		u.Swept.decodeCBOR(d)
+	case "run":
+		u.Run = new(MatchRun)
+		u.Run.decodeCBOR(d)
+	case "slot":
+		u.Slot = new(MatchSlot)
+		u.Slot.decodeCBOR(d)
+	case "step":
+		u.Step = new(MatchStep)
+		u.Step.decodeCBOR(d)
+	case "wait":
+		u.Wait = new(MatchWait)
+		u.Wait.decodeCBOR(d)
+	case "hook":
+		u.Hook = new(MatchHook)
+		u.Hook.decodeCBOR(d)
+	case "hooks":
+		u.Hooks = new(MatchHooks)
+		u.Hooks.decodeCBOR(d)
+	case "token":
+		u.Token = new(MatchToken)
+		u.Token.decodeCBOR(d)
+	case "disposal":
+		u.Disposal = new(MatchDisposal)
+		u.Disposal.decodeCBOR(d)
+	case "resume":
+		u.Resume = new(MatchResume)
+		u.Resume.decodeCBOR(d)
+	case "startHookRejection":
+		u.StartHookRejection = new(MatchStartHookRejection)
+		u.StartHookRejection.decodeCBOR(d)
+	case "event":
+		u.Event = new(MatchEvent)
+		u.Event.decodeCBOR(d)
+	case "events":
+		u.Events = new(MatchEvents)
+		u.Events.decodeCBOR(d)
+	case "lockKey":
+		u.LockKey = new(MatchLockKey)
+		u.LockKey.decodeCBOR(d)
+	case "lockCall":
+		u.LockCall = new(MatchLockCall)
+		u.LockCall.decodeCBOR(d)
+	case "lockCalls":
+		u.LockCalls = new(MatchLockCalls)
+		u.LockCalls.decodeCBOR(d)
+	case "rateKey":
+		u.RateKey = new(MatchRateKey)
+		u.RateKey.decodeCBOR(d)
+	case "lockTick":
+		u.LockTick = new(MatchLockTick)
+		u.LockTick.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("Match", tag))
+		}
+	}
+}
+
+func (v *MatchNone) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchNone) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *MatchNone) encodeFields(e *encoder) {
+}
+
+func (v *MatchNone) decodeCBOR(d *decoder) {
+	*v = MatchNone{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchNone", key)
+			return
+		}
+	}
+}
+
+func (v *MatchSwept) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchSwept) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *MatchSwept) encodeFields(e *encoder) {
+}
+
+func (v *MatchSwept) decodeCBOR(d *decoder) {
+	*v = MatchSwept{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchSwept", key)
+			return
+		}
+	}
+}
+
+func (v *MatchRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchRun) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchRun) encodeFields(e *encoder) {
+	e.text("record")
+	v.Record.encodeCBOR(e)
+}
+
+func (v *MatchRun) decodeCBOR(d *decoder) {
+	*v = MatchRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "record":
+			v.Record.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchRun", key)
+			return
+		}
+	}
+}
+
+func (v *MatchSlot) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchSlot) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchSlot) encodeFields(e *encoder) {
+	e.text("slot")
+	e.uint(uint64(v.Slot))
+}
+
+func (v *MatchSlot) decodeCBOR(d *decoder) {
+	*v = MatchSlot{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "slot":
+			v.Slot = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchSlot", key)
+			return
+		}
+	}
+}
+
+func (v *MatchStep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchStep) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchStep) encodeFields(e *encoder) {
+	e.text("step")
+	v.Step.encodeCBOR(e)
+}
+
+func (v *MatchStep) decodeCBOR(d *decoder) {
+	*v = MatchStep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "step":
+			v.Step.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchStep", key)
+			return
+		}
+	}
+}
+
+func (v *MatchWait) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchWait) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchWait) encodeFields(e *encoder) {
+	e.text("wait")
+	v.Wait.encodeCBOR(e)
+}
+
+func (v *MatchWait) decodeCBOR(d *decoder) {
+	*v = MatchWait{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "wait":
+			v.Wait.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchWait", key)
+			return
+		}
+	}
+}
+
+func (v *MatchHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchHook) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchHook) encodeFields(e *encoder) {
+	e.text("hook")
+	v.Hook.encodeCBOR(e)
+}
+
+func (v *MatchHook) decodeCBOR(d *decoder) {
+	*v = MatchHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hook":
+			v.Hook.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchHook", key)
+			return
+		}
+	}
+}
+
+func (v *MatchHooks) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchHooks) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchHooks) encodeFields(e *encoder) {
+	e.text("hooks")
+	e.arrayHeader(len(v.Hooks))
+	for i0 := range v.Hooks {
+		v.Hooks[i0].encodeCBOR(e)
+	}
+}
+
+func (v *MatchHooks) decodeCBOR(d *decoder) {
+	*v = MatchHooks{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hooks":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Hook, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Hook{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Hooks = list0
+			} else {
+				v.Hooks = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchHooks", key)
+			return
+		}
+	}
+}
+
+func (v *MatchToken) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchToken) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchToken) encodeFields(e *encoder) {
+	e.text("owner")
+	v.Owner.encodeCBOR(e)
+}
+
+func (v *MatchToken) decodeCBOR(d *decoder) {
+	*v = MatchToken{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "owner":
+			v.Owner.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchToken", key)
+			return
+		}
+	}
+}
+
+func (v *MatchDisposal) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchDisposal) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchDisposal) encodeFields(e *encoder) {
+	e.text("disposal")
+	v.Disposal.encodeCBOR(e)
+}
+
+func (v *MatchDisposal) decodeCBOR(d *decoder) {
+	*v = MatchDisposal{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "disposal":
+			v.Disposal.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchDisposal", key)
+			return
+		}
+	}
+}
+
+func (v *MatchResume) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchResume) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchResume) encodeFields(e *encoder) {
+	e.text("resume")
+	v.Resume.encodeCBOR(e)
+}
+
+func (v *MatchResume) decodeCBOR(d *decoder) {
+	*v = MatchResume{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "resume":
+			v.Resume.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchResume", key)
+			return
+		}
+	}
+}
+
+func (v *MatchStartHookRejection) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchStartHookRejection) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchStartHookRejection) encodeFields(e *encoder) {
+	e.text("rejection")
+	v.Rejection.encodeCBOR(e)
+}
+
+func (v *MatchStartHookRejection) decodeCBOR(d *decoder) {
+	*v = MatchStartHookRejection{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "rejection":
+			v.Rejection.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchStartHookRejection", key)
+			return
+		}
+	}
+}
+
+func (v *MatchEvent) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchEvent) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchEvent) encodeFields(e *encoder) {
+	e.text("event")
+	v.Event.encodeCBOR(e)
+}
+
+func (v *MatchEvent) decodeCBOR(d *decoder) {
+	*v = MatchEvent{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "event":
+			v.Event.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchEvent", key)
+			return
+		}
+	}
+}
+
+func (v *MatchEvents) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchEvents) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchEvents) encodeFields(e *encoder) {
+	e.text("events")
+	e.arrayHeader(len(v.Events))
+	for i0 := range v.Events {
+		v.Events[i0].encodeCBOR(e)
+	}
+}
+
+func (v *MatchEvents) decodeCBOR(d *decoder) {
+	*v = MatchEvents{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "events":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Events = list0
+			} else {
+				v.Events = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchEvents", key)
+			return
+		}
+	}
+}
+
+func (v *MatchLockKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchLockKey) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchLockKey) encodeFields(e *encoder) {
+	e.text("state")
+	v.State.encodeCBOR(e)
+}
+
+func (v *MatchLockKey) decodeCBOR(d *decoder) {
+	*v = MatchLockKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "state":
+			v.State.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchLockKey", key)
+			return
+		}
+	}
+}
+
+func (v *MatchLockCall) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchLockCall) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchLockCall) encodeFields(e *encoder) {
+	e.text("call")
+	v.Call.encodeCBOR(e)
+}
+
+func (v *MatchLockCall) decodeCBOR(d *decoder) {
+	*v = MatchLockCall{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "call":
+			v.Call.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchLockCall", key)
+			return
+		}
+	}
+}
+
+func (v *MatchLockCalls) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchLockCalls) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchLockCalls) encodeFields(e *encoder) {
+	e.text("calls")
+	e.arrayHeader(len(v.Calls))
+	for i0 := range v.Calls {
+		v.Calls[i0].encodeCBOR(e)
+	}
+}
+
+func (v *MatchLockCalls) decodeCBOR(d *decoder) {
+	*v = MatchLockCalls{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "calls":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]LockCallRecord, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, LockCallRecord{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Calls = list0
+			} else {
+				v.Calls = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchLockCalls", key)
+			return
+		}
+	}
+}
+
+func (v *MatchRateKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchRateKey) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchRateKey) encodeFields(e *encoder) {
+	e.text("state")
+	v.State.encodeCBOR(e)
+}
+
+func (v *MatchRateKey) decodeCBOR(d *decoder) {
+	*v = MatchRateKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "state":
+			v.State.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchRateKey", key)
+			return
+		}
+	}
+}
+
+func (v *MatchLockTick) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *MatchLockTick) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *MatchLockTick) encodeFields(e *encoder) {
+	e.text("tick")
+	v.Tick.encodeCBOR(e)
+}
+
+func (v *MatchLockTick) decodeCBOR(d *decoder) {
+	*v = MatchLockTick{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "tick":
+			v.Tick.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("MatchLockTick", key)
 			return
 		}
 	}
@@ -24269,2957 +26317,6 @@ func (v *RulesCallRunsExpire) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *RulesLimits) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesLimits) fieldCount() int {
-	n := 2
-	if v.MaxLockWaiters != nil {
-		n++
-	}
-	if v.MaxLockConcurrency != nil {
-		n++
-	}
-	if v.MaxRunEndRecords != nil {
-		n++
-	}
-	if v.DataRetentionMs != nil {
-		n++
-	}
-	if v.MetadataRetentionMs != nil {
-		n++
-	}
-	return n
-}
-
-func (v *RulesLimits) encodeFields(e *encoder) {
-	e.text("maxEvents")
-	e.uint(uint64(v.MaxEvents))
-	e.text("hookRetentionDays")
-	e.float(float64(v.HookRetentionDays))
-	if v.MaxLockWaiters != nil {
-		e.text("maxLockWaiters")
-		e.uint(uint64((*v.MaxLockWaiters)))
-	}
-	if v.MaxLockConcurrency != nil {
-		e.text("maxLockConcurrency")
-		e.uint(uint64((*v.MaxLockConcurrency)))
-	}
-	if v.MaxRunEndRecords != nil {
-		e.text("maxRunEndRecords")
-		e.uint(uint64((*v.MaxRunEndRecords)))
-	}
-	if v.DataRetentionMs != nil {
-		e.text("dataRetentionMs")
-		e.uint(uint64((*v.DataRetentionMs)))
-	}
-	if v.MetadataRetentionMs != nil {
-		e.text("metadataRetentionMs")
-		e.uint(uint64((*v.MetadataRetentionMs)))
-	}
-}
-
-func (v *RulesLimits) decodeCBOR(d *decoder) {
-	*v = RulesLimits{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "maxEvents":
-			v.MaxEvents = uint32(d.uint32())
-		case "hookRetentionDays":
-			v.HookRetentionDays = float64(d.float())
-		case "maxLockWaiters":
-			if d.null() {
-				v.MaxLockWaiters = nil
-			} else {
-				p0 := new(uint64)
-				(*p0) = uint64(d.uint64())
-				v.MaxLockWaiters = p0
-			}
-		case "maxLockConcurrency":
-			if d.null() {
-				v.MaxLockConcurrency = nil
-			} else {
-				p0 := new(uint64)
-				(*p0) = uint64(d.uint64())
-				v.MaxLockConcurrency = p0
-			}
-		case "maxRunEndRecords":
-			if d.null() {
-				v.MaxRunEndRecords = nil
-			} else {
-				p0 := new(uint32)
-				(*p0) = uint32(d.uint32())
-				v.MaxRunEndRecords = p0
-			}
-		case "dataRetentionMs":
-			if d.null() {
-				v.DataRetentionMs = nil
-			} else {
-				p0 := new(uint64)
-				(*p0) = uint64(d.uint64())
-				v.DataRetentionMs = p0
-			}
-		case "metadataRetentionMs":
-			if d.null() {
-				v.MetadataRetentionMs = nil
-			} else {
-				p0 := new(uint64)
-				(*p0) = uint64(d.uint64())
-				v.MetadataRetentionMs = p0
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesLimits", key)
-			return
-		}
-	}
-}
-
-func (u *RulesRead) encodeCBOR(e *encoder) {
-	switch {
-	case u.Run != nil:
-		e.mapHeader(1 + u.Run.fieldCount())
-		e.text("type")
-		e.text("run")
-		u.Run.encodeFields(e)
-	case u.RunAnyTag != nil:
-		e.mapHeader(1 + u.RunAnyTag.fieldCount())
-		e.text("type")
-		e.text("runAnyTag")
-		u.RunAnyTag.encodeFields(e)
-	case u.LastSlot != nil:
-		e.mapHeader(1 + u.LastSlot.fieldCount())
-		e.text("type")
-		e.text("lastSlot")
-		u.LastSlot.encodeFields(e)
-	case u.Step != nil:
-		e.mapHeader(1 + u.Step.fieldCount())
-		e.text("type")
-		e.text("step")
-		u.Step.encodeFields(e)
-	case u.Wait != nil:
-		e.mapHeader(1 + u.Wait.fieldCount())
-		e.text("type")
-		e.text("wait")
-		u.Wait.encodeFields(e)
-	case u.Hook != nil:
-		e.mapHeader(1 + u.Hook.fieldCount())
-		e.text("type")
-		e.text("hook")
-		u.Hook.encodeFields(e)
-	case u.RunHooks != nil:
-		e.mapHeader(1 + u.RunHooks.fieldCount())
-		e.text("type")
-		e.text("runHooks")
-		u.RunHooks.encodeFields(e)
-	case u.Token != nil:
-		e.mapHeader(1 + u.Token.fieldCount())
-		e.text("type")
-		e.text("token")
-		u.Token.encodeFields(e)
-	case u.Disposal != nil:
-		e.mapHeader(1 + u.Disposal.fieldCount())
-		e.text("type")
-		e.text("disposal")
-		u.Disposal.encodeFields(e)
-	case u.Resume != nil:
-		e.mapHeader(1 + u.Resume.fieldCount())
-		e.text("type")
-		e.text("resume")
-		u.Resume.encodeFields(e)
-	case u.StartHookRejection != nil:
-		e.mapHeader(1 + u.StartHookRejection.fieldCount())
-		e.text("type")
-		e.text("startHookRejection")
-		u.StartHookRejection.encodeFields(e)
-	case u.EventAt != nil:
-		e.mapHeader(1 + u.EventAt.fieldCount())
-		e.text("type")
-		e.text("eventAt")
-		u.EventAt.encodeFields(e)
-	case u.FindEvent != nil:
-		e.mapHeader(1 + u.FindEvent.fieldCount())
-		e.text("type")
-		e.text("findEvent")
-		u.FindEvent.encodeFields(e)
-	case u.CorrelationAfter != nil:
-		e.mapHeader(1 + u.CorrelationAfter.fieldCount())
-		e.text("type")
-		e.text("correlationAfter")
-		u.CorrelationAfter.encodeFields(e)
-	case u.Events != nil:
-		e.mapHeader(1 + u.Events.fieldCount())
-		e.text("type")
-		e.text("events")
-		u.Events.encodeFields(e)
-	case u.LockKey != nil:
-		e.mapHeader(1 + u.LockKey.fieldCount())
-		e.text("type")
-		e.text("lockKey")
-		u.LockKey.encodeFields(e)
-	case u.LockCall != nil:
-		e.mapHeader(1 + u.LockCall.fieldCount())
-		e.text("type")
-		e.text("lockCall")
-		u.LockCall.encodeFields(e)
-	case u.RunLockCalls != nil:
-		e.mapHeader(1 + u.RunLockCalls.fieldCount())
-		e.text("type")
-		e.text("runLockCalls")
-		u.RunLockCalls.encodeFields(e)
-	case u.RateKey != nil:
-		e.mapHeader(1 + u.RateKey.fieldCount())
-		e.text("type")
-		e.text("rateKey")
-		u.RateKey.encodeFields(e)
-	case u.LockTick != nil:
-		e.mapHeader(1 + u.LockTick.fieldCount())
-		e.text("type")
-		e.text("lockTick")
-		u.LockTick.encodeFields(e)
-	case u.RunPayloads != nil:
-		e.mapHeader(1 + u.RunPayloads.fieldCount())
-		e.text("type")
-		e.text("runPayloads")
-		u.RunPayloads.encodeFields(e)
-	case u.StepPayloads != nil:
-		e.mapHeader(1 + u.StepPayloads.fieldCount())
-		e.text("type")
-		e.text("stepPayloads")
-		u.StepPayloads.encodeFields(e)
-	case u.HookPayloads != nil:
-		e.mapHeader(1 + u.HookPayloads.fieldCount())
-		e.text("type")
-		e.text("hookPayloads")
-		u.HookPayloads.encodeFields(e)
-	default:
-		e.fail(errNoVariant("RulesRead"))
-	}
-}
-
-func (u *RulesRead) decodeCBOR(d *decoder) {
-	*u = RulesRead{}
-	switch tag := d.tag("type"); tag {
-	case "run":
-		u.Run = new(RulesReadRun)
-		u.Run.decodeCBOR(d)
-	case "runAnyTag":
-		u.RunAnyTag = new(RulesReadRunAnyTag)
-		u.RunAnyTag.decodeCBOR(d)
-	case "lastSlot":
-		u.LastSlot = new(RulesReadLastSlot)
-		u.LastSlot.decodeCBOR(d)
-	case "step":
-		u.Step = new(RulesReadStep)
-		u.Step.decodeCBOR(d)
-	case "wait":
-		u.Wait = new(RulesReadWait)
-		u.Wait.decodeCBOR(d)
-	case "hook":
-		u.Hook = new(RulesReadHook)
-		u.Hook.decodeCBOR(d)
-	case "runHooks":
-		u.RunHooks = new(RulesReadRunHooks)
-		u.RunHooks.decodeCBOR(d)
-	case "token":
-		u.Token = new(RulesReadToken)
-		u.Token.decodeCBOR(d)
-	case "disposal":
-		u.Disposal = new(RulesReadDisposal)
-		u.Disposal.decodeCBOR(d)
-	case "resume":
-		u.Resume = new(RulesReadResume)
-		u.Resume.decodeCBOR(d)
-	case "startHookRejection":
-		u.StartHookRejection = new(RulesReadStartHookRejection)
-		u.StartHookRejection.decodeCBOR(d)
-	case "eventAt":
-		u.EventAt = new(RulesReadEventAt)
-		u.EventAt.decodeCBOR(d)
-	case "findEvent":
-		u.FindEvent = new(RulesReadFindEvent)
-		u.FindEvent.decodeCBOR(d)
-	case "correlationAfter":
-		u.CorrelationAfter = new(RulesReadCorrelationAfter)
-		u.CorrelationAfter.decodeCBOR(d)
-	case "events":
-		u.Events = new(RulesReadEvents)
-		u.Events.decodeCBOR(d)
-	case "lockKey":
-		u.LockKey = new(RulesReadLockKey)
-		u.LockKey.decodeCBOR(d)
-	case "lockCall":
-		u.LockCall = new(RulesReadLockCall)
-		u.LockCall.decodeCBOR(d)
-	case "runLockCalls":
-		u.RunLockCalls = new(RulesReadRunLockCalls)
-		u.RunLockCalls.decodeCBOR(d)
-	case "rateKey":
-		u.RateKey = new(RulesReadRateKey)
-		u.RateKey.decodeCBOR(d)
-	case "lockTick":
-		u.LockTick = new(RulesReadLockTick)
-		u.LockTick.decodeCBOR(d)
-	case "runPayloads":
-		u.RunPayloads = new(RulesReadRunPayloads)
-		u.RunPayloads.decodeCBOR(d)
-	case "stepPayloads":
-		u.StepPayloads = new(RulesReadStepPayloads)
-		u.StepPayloads.decodeCBOR(d)
-	case "hookPayloads":
-		u.HookPayloads = new(RulesReadHookPayloads)
-		u.HookPayloads.decodeCBOR(d)
-	default:
-		if d.err == nil {
-			d.fail(errUnknownVariant("RulesRead", tag))
-		}
-	}
-}
-
-func (v *RulesReadRun) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadRun) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadRun) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-}
-
-func (v *RulesReadRun) decodeCBOR(d *decoder) {
-	*v = RulesReadRun{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadRun", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadRunAnyTag) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadRunAnyTag) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadRunAnyTag) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-}
-
-func (v *RulesReadRunAnyTag) decodeCBOR(d *decoder) {
-	*v = RulesReadRunAnyTag{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadRunAnyTag", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadLastSlot) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadLastSlot) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadLastSlot) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-}
-
-func (v *RulesReadLastSlot) decodeCBOR(d *decoder) {
-	*v = RulesReadLastSlot{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadLastSlot", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadStep) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadStep) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesReadStep) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("stepId")
-	e.text(string(v.StepID))
-}
-
-func (v *RulesReadStep) decodeCBOR(d *decoder) {
-	*v = RulesReadStep{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "stepId":
-			v.StepID = StepID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadStep", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadWait) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadWait) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesReadWait) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("correlationId")
-	e.text(v.CorrelationID)
-}
-
-func (v *RulesReadWait) decodeCBOR(d *decoder) {
-	*v = RulesReadWait{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "correlationId":
-			v.CorrelationID = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadWait", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadHook) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadHook) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadHook) encodeFields(e *encoder) {
-	e.text("hookId")
-	e.text(string(v.HookID))
-}
-
-func (v *RulesReadHook) decodeCBOR(d *decoder) {
-	*v = RulesReadHook{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "hookId":
-			v.HookID = HookID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadHook", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadRunHooks) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadRunHooks) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadRunHooks) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-}
-
-func (v *RulesReadRunHooks) decodeCBOR(d *decoder) {
-	*v = RulesReadRunHooks{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadRunHooks", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadToken) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadToken) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadToken) encodeFields(e *encoder) {
-	e.text("token")
-	e.text(v.Token)
-}
-
-func (v *RulesReadToken) decodeCBOR(d *decoder) {
-	*v = RulesReadToken{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "token":
-			v.Token = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadToken", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadDisposal) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadDisposal) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadDisposal) encodeFields(e *encoder) {
-	e.text("hookId")
-	e.text(string(v.HookID))
-}
-
-func (v *RulesReadDisposal) decodeCBOR(d *decoder) {
-	*v = RulesReadDisposal{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "hookId":
-			v.HookID = HookID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadDisposal", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadResume) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadResume) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesReadResume) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("resumeId")
-	e.text(v.ResumeID)
-}
-
-func (v *RulesReadResume) decodeCBOR(d *decoder) {
-	*v = RulesReadResume{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "resumeId":
-			v.ResumeID = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadResume", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadStartHookRejection) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadStartHookRejection) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadStartHookRejection) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-}
-
-func (v *RulesReadStartHookRejection) decodeCBOR(d *decoder) {
-	*v = RulesReadStartHookRejection{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadStartHookRejection", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadEventAt) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadEventAt) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesReadEventAt) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("slot")
-	e.uint(uint64(v.Slot))
-}
-
-func (v *RulesReadEventAt) decodeCBOR(d *decoder) {
-	*v = RulesReadEventAt{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "slot":
-			v.Slot = uint64(d.uint64())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadEventAt", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadFindEvent) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadFindEvent) fieldCount() int {
-	n := 3
-	return n
-}
-
-func (v *RulesReadFindEvent) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("correlationId")
-	e.text(v.CorrelationID)
-	e.text("eventType")
-	e.text(string(v.EventType))
-}
-
-func (v *RulesReadFindEvent) decodeCBOR(d *decoder) {
-	*v = RulesReadFindEvent{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "correlationId":
-			v.CorrelationID = d.text()
-		case "eventType":
-			v.EventType = EventType(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadFindEvent", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadCorrelationAfter) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadCorrelationAfter) fieldCount() int {
-	n := 3
-	return n
-}
-
-func (v *RulesReadCorrelationAfter) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("correlationId")
-	e.text(v.CorrelationID)
-	e.text("after")
-	e.uint(uint64(v.After))
-}
-
-func (v *RulesReadCorrelationAfter) decodeCBOR(d *decoder) {
-	*v = RulesReadCorrelationAfter{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "correlationId":
-			v.CorrelationID = d.text()
-		case "after":
-			v.After = uint64(d.uint64())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadCorrelationAfter", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadEvents) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadEvents) fieldCount() int {
-	n := 3
-	return n
-}
-
-func (v *RulesReadEvents) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("after")
-	e.uint(uint64(v.After))
-	e.text("before")
-	e.uint(uint64(v.Before))
-}
-
-func (v *RulesReadEvents) decodeCBOR(d *decoder) {
-	*v = RulesReadEvents{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "after":
-			v.After = uint64(d.uint64())
-		case "before":
-			v.Before = uint64(d.uint64())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadEvents", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadLockKey) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadLockKey) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesReadLockKey) encodeFields(e *encoder) {
-	e.text("key")
-	e.text(v.Key)
-	e.text("tag")
-	e.text(v.Tag)
-}
-
-func (v *RulesReadLockKey) decodeCBOR(d *decoder) {
-	*v = RulesReadLockKey{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "key":
-			v.Key = d.text()
-		case "tag":
-			v.Tag = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadLockKey", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadLockCall) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadLockCall) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesReadLockCall) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("correlationId")
-	e.text(v.CorrelationID)
-}
-
-func (v *RulesReadLockCall) decodeCBOR(d *decoder) {
-	*v = RulesReadLockCall{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "correlationId":
-			v.CorrelationID = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadLockCall", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadRunLockCalls) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadRunLockCalls) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadRunLockCalls) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-}
-
-func (v *RulesReadRunLockCalls) decodeCBOR(d *decoder) {
-	*v = RulesReadRunLockCalls{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadRunLockCalls", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadRateKey) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadRateKey) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadRateKey) encodeFields(e *encoder) {
-	e.text("key")
-	e.text(v.Key)
-}
-
-func (v *RulesReadRateKey) decodeCBOR(d *decoder) {
-	*v = RulesReadRateKey{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "key":
-			v.Key = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadRateKey", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadLockTick) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadLockTick) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadLockTick) encodeFields(e *encoder) {
-	e.text("id")
-	e.text(v.ID)
-}
-
-func (v *RulesReadLockTick) decodeCBOR(d *decoder) {
-	*v = RulesReadLockTick{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "id":
-			v.ID = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadLockTick", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadRunPayloads) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadRunPayloads) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadRunPayloads) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-}
-
-func (v *RulesReadRunPayloads) decodeCBOR(d *decoder) {
-	*v = RulesReadRunPayloads{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadRunPayloads", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadStepPayloads) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadStepPayloads) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesReadStepPayloads) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("stepId")
-	e.text(string(v.StepID))
-}
-
-func (v *RulesReadStepPayloads) decodeCBOR(d *decoder) {
-	*v = RulesReadStepPayloads{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "stepId":
-			v.StepID = StepID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadStepPayloads", key)
-			return
-		}
-	}
-}
-
-func (v *RulesReadHookPayloads) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesReadHookPayloads) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesReadHookPayloads) encodeFields(e *encoder) {
-	e.text("hookId")
-	e.text(string(v.HookID))
-}
-
-func (v *RulesReadHookPayloads) decodeCBOR(d *decoder) {
-	*v = RulesReadHookPayloads{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "hookId":
-			v.HookID = HookID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesReadHookPayloads", key)
-			return
-		}
-	}
-}
-
-func (u *RulesRecord) encodeCBOR(e *encoder) {
-	switch {
-	case u.None != nil:
-		e.mapHeader(1 + u.None.fieldCount())
-		e.text("type")
-		e.text("none")
-		u.None.encodeFields(e)
-	case u.Swept != nil:
-		e.mapHeader(1 + u.Swept.fieldCount())
-		e.text("type")
-		e.text("swept")
-		u.Swept.encodeFields(e)
-	case u.Run != nil:
-		e.mapHeader(1 + u.Run.fieldCount())
-		e.text("type")
-		e.text("run")
-		u.Run.encodeFields(e)
-	case u.Slot != nil:
-		e.mapHeader(1 + u.Slot.fieldCount())
-		e.text("type")
-		e.text("slot")
-		u.Slot.encodeFields(e)
-	case u.Step != nil:
-		e.mapHeader(1 + u.Step.fieldCount())
-		e.text("type")
-		e.text("step")
-		u.Step.encodeFields(e)
-	case u.Wait != nil:
-		e.mapHeader(1 + u.Wait.fieldCount())
-		e.text("type")
-		e.text("wait")
-		u.Wait.encodeFields(e)
-	case u.Hook != nil:
-		e.mapHeader(1 + u.Hook.fieldCount())
-		e.text("type")
-		e.text("hook")
-		u.Hook.encodeFields(e)
-	case u.Hooks != nil:
-		e.mapHeader(1 + u.Hooks.fieldCount())
-		e.text("type")
-		e.text("hooks")
-		u.Hooks.encodeFields(e)
-	case u.Token != nil:
-		e.mapHeader(1 + u.Token.fieldCount())
-		e.text("type")
-		e.text("token")
-		u.Token.encodeFields(e)
-	case u.Disposal != nil:
-		e.mapHeader(1 + u.Disposal.fieldCount())
-		e.text("type")
-		e.text("disposal")
-		u.Disposal.encodeFields(e)
-	case u.Resume != nil:
-		e.mapHeader(1 + u.Resume.fieldCount())
-		e.text("type")
-		e.text("resume")
-		u.Resume.encodeFields(e)
-	case u.StartHookRejection != nil:
-		e.mapHeader(1 + u.StartHookRejection.fieldCount())
-		e.text("type")
-		e.text("startHookRejection")
-		u.StartHookRejection.encodeFields(e)
-	case u.Event != nil:
-		e.mapHeader(1 + u.Event.fieldCount())
-		e.text("type")
-		e.text("event")
-		u.Event.encodeFields(e)
-	case u.Events != nil:
-		e.mapHeader(1 + u.Events.fieldCount())
-		e.text("type")
-		e.text("events")
-		u.Events.encodeFields(e)
-	case u.LockKey != nil:
-		e.mapHeader(1 + u.LockKey.fieldCount())
-		e.text("type")
-		e.text("lockKey")
-		u.LockKey.encodeFields(e)
-	case u.LockCall != nil:
-		e.mapHeader(1 + u.LockCall.fieldCount())
-		e.text("type")
-		e.text("lockCall")
-		u.LockCall.encodeFields(e)
-	case u.LockCalls != nil:
-		e.mapHeader(1 + u.LockCalls.fieldCount())
-		e.text("type")
-		e.text("lockCalls")
-		u.LockCalls.encodeFields(e)
-	case u.RateKey != nil:
-		e.mapHeader(1 + u.RateKey.fieldCount())
-		e.text("type")
-		e.text("rateKey")
-		u.RateKey.encodeFields(e)
-	case u.LockTick != nil:
-		e.mapHeader(1 + u.LockTick.fieldCount())
-		e.text("type")
-		e.text("lockTick")
-		u.LockTick.encodeFields(e)
-	default:
-		e.fail(errNoVariant("RulesRecord"))
-	}
-}
-
-func (u *RulesRecord) decodeCBOR(d *decoder) {
-	*u = RulesRecord{}
-	switch tag := d.tag("type"); tag {
-	case "none":
-		u.None = new(RulesRecordNone)
-		u.None.decodeCBOR(d)
-	case "swept":
-		u.Swept = new(RulesRecordSwept)
-		u.Swept.decodeCBOR(d)
-	case "run":
-		u.Run = new(RulesRecordRun)
-		u.Run.decodeCBOR(d)
-	case "slot":
-		u.Slot = new(RulesRecordSlot)
-		u.Slot.decodeCBOR(d)
-	case "step":
-		u.Step = new(RulesRecordStep)
-		u.Step.decodeCBOR(d)
-	case "wait":
-		u.Wait = new(RulesRecordWait)
-		u.Wait.decodeCBOR(d)
-	case "hook":
-		u.Hook = new(RulesRecordHook)
-		u.Hook.decodeCBOR(d)
-	case "hooks":
-		u.Hooks = new(RulesRecordHooks)
-		u.Hooks.decodeCBOR(d)
-	case "token":
-		u.Token = new(RulesRecordToken)
-		u.Token.decodeCBOR(d)
-	case "disposal":
-		u.Disposal = new(RulesRecordDisposal)
-		u.Disposal.decodeCBOR(d)
-	case "resume":
-		u.Resume = new(RulesRecordResume)
-		u.Resume.decodeCBOR(d)
-	case "startHookRejection":
-		u.StartHookRejection = new(RulesRecordStartHookRejection)
-		u.StartHookRejection.decodeCBOR(d)
-	case "event":
-		u.Event = new(RulesRecordEvent)
-		u.Event.decodeCBOR(d)
-	case "events":
-		u.Events = new(RulesRecordEvents)
-		u.Events.decodeCBOR(d)
-	case "lockKey":
-		u.LockKey = new(RulesRecordLockKey)
-		u.LockKey.decodeCBOR(d)
-	case "lockCall":
-		u.LockCall = new(RulesRecordLockCall)
-		u.LockCall.decodeCBOR(d)
-	case "lockCalls":
-		u.LockCalls = new(RulesRecordLockCalls)
-		u.LockCalls.decodeCBOR(d)
-	case "rateKey":
-		u.RateKey = new(RulesRecordRateKey)
-		u.RateKey.decodeCBOR(d)
-	case "lockTick":
-		u.LockTick = new(RulesRecordLockTick)
-		u.LockTick.decodeCBOR(d)
-	default:
-		if d.err == nil {
-			d.fail(errUnknownVariant("RulesRecord", tag))
-		}
-	}
-}
-
-func (v *RulesRecordNone) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordNone) fieldCount() int {
-	n := 0
-	return n
-}
-
-func (v *RulesRecordNone) encodeFields(e *encoder) {
-}
-
-func (v *RulesRecordNone) decodeCBOR(d *decoder) {
-	*v = RulesRecordNone{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordNone", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordSwept) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordSwept) fieldCount() int {
-	n := 0
-	return n
-}
-
-func (v *RulesRecordSwept) encodeFields(e *encoder) {
-}
-
-func (v *RulesRecordSwept) decodeCBOR(d *decoder) {
-	*v = RulesRecordSwept{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordSwept", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordRun) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordRun) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordRun) encodeFields(e *encoder) {
-	e.text("record")
-	v.Record.encodeCBOR(e)
-}
-
-func (v *RulesRecordRun) decodeCBOR(d *decoder) {
-	*v = RulesRecordRun{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "record":
-			v.Record.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordRun", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordSlot) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordSlot) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordSlot) encodeFields(e *encoder) {
-	e.text("slot")
-	e.uint(uint64(v.Slot))
-}
-
-func (v *RulesRecordSlot) decodeCBOR(d *decoder) {
-	*v = RulesRecordSlot{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "slot":
-			v.Slot = uint64(d.uint64())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordSlot", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordStep) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordStep) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordStep) encodeFields(e *encoder) {
-	e.text("step")
-	v.Step.encodeCBOR(e)
-}
-
-func (v *RulesRecordStep) decodeCBOR(d *decoder) {
-	*v = RulesRecordStep{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "step":
-			v.Step.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordStep", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordWait) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordWait) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordWait) encodeFields(e *encoder) {
-	e.text("wait")
-	v.Wait.encodeCBOR(e)
-}
-
-func (v *RulesRecordWait) decodeCBOR(d *decoder) {
-	*v = RulesRecordWait{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "wait":
-			v.Wait.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordWait", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordHook) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordHook) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordHook) encodeFields(e *encoder) {
-	e.text("hook")
-	v.Hook.encodeCBOR(e)
-}
-
-func (v *RulesRecordHook) decodeCBOR(d *decoder) {
-	*v = RulesRecordHook{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "hook":
-			v.Hook.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordHook", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordHooks) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordHooks) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordHooks) encodeFields(e *encoder) {
-	e.text("hooks")
-	e.arrayHeader(len(v.Hooks))
-	for i0 := range v.Hooks {
-		v.Hooks[i0].encodeCBOR(e)
-	}
-}
-
-func (v *RulesRecordHooks) decodeCBOR(d *decoder) {
-	*v = RulesRecordHooks{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "hooks":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]Hook, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, Hook{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Hooks = list0
-			} else {
-				v.Hooks = nil
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordHooks", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordToken) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordToken) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordToken) encodeFields(e *encoder) {
-	e.text("owner")
-	v.Owner.encodeCBOR(e)
-}
-
-func (v *RulesRecordToken) decodeCBOR(d *decoder) {
-	*v = RulesRecordToken{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "owner":
-			v.Owner.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordToken", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordDisposal) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordDisposal) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordDisposal) encodeFields(e *encoder) {
-	e.text("disposal")
-	v.Disposal.encodeCBOR(e)
-}
-
-func (v *RulesRecordDisposal) decodeCBOR(d *decoder) {
-	*v = RulesRecordDisposal{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "disposal":
-			v.Disposal.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordDisposal", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordResume) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordResume) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordResume) encodeFields(e *encoder) {
-	e.text("resume")
-	v.Resume.encodeCBOR(e)
-}
-
-func (v *RulesRecordResume) decodeCBOR(d *decoder) {
-	*v = RulesRecordResume{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "resume":
-			v.Resume.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordResume", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordStartHookRejection) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordStartHookRejection) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordStartHookRejection) encodeFields(e *encoder) {
-	e.text("rejection")
-	v.Rejection.encodeCBOR(e)
-}
-
-func (v *RulesRecordStartHookRejection) decodeCBOR(d *decoder) {
-	*v = RulesRecordStartHookRejection{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "rejection":
-			v.Rejection.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordStartHookRejection", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordEvent) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordEvent) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordEvent) encodeFields(e *encoder) {
-	e.text("event")
-	v.Event.encodeCBOR(e)
-}
-
-func (v *RulesRecordEvent) decodeCBOR(d *decoder) {
-	*v = RulesRecordEvent{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "event":
-			v.Event.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordEvent", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordEvents) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordEvents) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordEvents) encodeFields(e *encoder) {
-	e.text("events")
-	e.arrayHeader(len(v.Events))
-	for i0 := range v.Events {
-		v.Events[i0].encodeCBOR(e)
-	}
-}
-
-func (v *RulesRecordEvents) decodeCBOR(d *decoder) {
-	*v = RulesRecordEvents{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "events":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]Event, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, Event{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Events = list0
-			} else {
-				v.Events = nil
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordEvents", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordLockKey) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordLockKey) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordLockKey) encodeFields(e *encoder) {
-	e.text("state")
-	v.State.encodeCBOR(e)
-}
-
-func (v *RulesRecordLockKey) decodeCBOR(d *decoder) {
-	*v = RulesRecordLockKey{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "state":
-			v.State.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordLockKey", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordLockCall) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordLockCall) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordLockCall) encodeFields(e *encoder) {
-	e.text("call")
-	v.Call.encodeCBOR(e)
-}
-
-func (v *RulesRecordLockCall) decodeCBOR(d *decoder) {
-	*v = RulesRecordLockCall{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "call":
-			v.Call.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordLockCall", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordLockCalls) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordLockCalls) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordLockCalls) encodeFields(e *encoder) {
-	e.text("calls")
-	e.arrayHeader(len(v.Calls))
-	for i0 := range v.Calls {
-		v.Calls[i0].encodeCBOR(e)
-	}
-}
-
-func (v *RulesRecordLockCalls) decodeCBOR(d *decoder) {
-	*v = RulesRecordLockCalls{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "calls":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]LockCallRecord, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, LockCallRecord{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Calls = list0
-			} else {
-				v.Calls = nil
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordLockCalls", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordRateKey) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordRateKey) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordRateKey) encodeFields(e *encoder) {
-	e.text("state")
-	v.State.encodeCBOR(e)
-}
-
-func (v *RulesRecordRateKey) decodeCBOR(d *decoder) {
-	*v = RulesRecordRateKey{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "state":
-			v.State.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordRateKey", key)
-			return
-		}
-	}
-}
-
-func (v *RulesRecordLockTick) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesRecordLockTick) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesRecordLockTick) encodeFields(e *encoder) {
-	e.text("tick")
-	v.Tick.encodeCBOR(e)
-}
-
-func (v *RulesRecordLockTick) decodeCBOR(d *decoder) {
-	*v = RulesRecordLockTick{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "tick":
-			v.Tick.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesRecordLockTick", key)
-			return
-		}
-	}
-}
-
-func (u *RulesWrite) encodeCBOR(e *encoder) {
-	switch {
-	case u.PutRun != nil:
-		e.mapHeader(1 + u.PutRun.fieldCount())
-		e.text("type")
-		e.text("putRun")
-		u.PutRun.encodeFields(e)
-	case u.PutStep != nil:
-		e.mapHeader(1 + u.PutStep.fieldCount())
-		e.text("type")
-		e.text("putStep")
-		u.PutStep.encodeFields(e)
-	case u.PutWait != nil:
-		e.mapHeader(1 + u.PutWait.fieldCount())
-		e.text("type")
-		e.text("putWait")
-		u.PutWait.encodeFields(e)
-	case u.DeleteRunWaits != nil:
-		e.mapHeader(1 + u.DeleteRunWaits.fieldCount())
-		e.text("type")
-		e.text("deleteRunWaits")
-		u.DeleteRunWaits.encodeFields(e)
-	case u.PutHook != nil:
-		e.mapHeader(1 + u.PutHook.fieldCount())
-		e.text("type")
-		e.text("putHook")
-		u.PutHook.encodeFields(e)
-	case u.DeleteHook != nil:
-		e.mapHeader(1 + u.DeleteHook.fieldCount())
-		e.text("type")
-		e.text("deleteHook")
-		u.DeleteHook.encodeFields(e)
-	case u.PutToken != nil:
-		e.mapHeader(1 + u.PutToken.fieldCount())
-		e.text("type")
-		e.text("putToken")
-		u.PutToken.encodeFields(e)
-	case u.DeleteToken != nil:
-		e.mapHeader(1 + u.DeleteToken.fieldCount())
-		e.text("type")
-		e.text("deleteToken")
-		u.DeleteToken.encodeFields(e)
-	case u.PutDisposal != nil:
-		e.mapHeader(1 + u.PutDisposal.fieldCount())
-		e.text("type")
-		e.text("putDisposal")
-		u.PutDisposal.encodeFields(e)
-	case u.PutResume != nil:
-		e.mapHeader(1 + u.PutResume.fieldCount())
-		e.text("type")
-		e.text("putResume")
-		u.PutResume.encodeFields(e)
-	case u.PutStartHookRejection != nil:
-		e.mapHeader(1 + u.PutStartHookRejection.fieldCount())
-		e.text("type")
-		e.text("putStartHookRejection")
-		u.PutStartHookRejection.encodeFields(e)
-	case u.PutLockKey != nil:
-		e.mapHeader(1 + u.PutLockKey.fieldCount())
-		e.text("type")
-		e.text("putLockKey")
-		u.PutLockKey.encodeFields(e)
-	case u.PutLockCall != nil:
-		e.mapHeader(1 + u.PutLockCall.fieldCount())
-		e.text("type")
-		e.text("putLockCall")
-		u.PutLockCall.encodeFields(e)
-	case u.PutRateKey != nil:
-		e.mapHeader(1 + u.PutRateKey.fieldCount())
-		e.text("type")
-		e.text("putRateKey")
-		u.PutRateKey.encodeFields(e)
-	case u.PurgeRun != nil:
-		e.mapHeader(1 + u.PurgeRun.fieldCount())
-		e.text("type")
-		e.text("purgeRun")
-		u.PurgeRun.encodeFields(e)
-	case u.PurgeStepWrite != nil:
-		e.mapHeader(1 + u.PurgeStepWrite.fieldCount())
-		e.text("type")
-		e.text("purgeStepWrite")
-		u.PurgeStepWrite.encodeFields(e)
-	case u.DeleteRun != nil:
-		e.mapHeader(1 + u.DeleteRun.fieldCount())
-		e.text("type")
-		e.text("deleteRun")
-		u.DeleteRun.encodeFields(e)
-	case u.PutLockTick != nil:
-		e.mapHeader(1 + u.PutLockTick.fieldCount())
-		e.text("type")
-		e.text("putLockTick")
-		u.PutLockTick.encodeFields(e)
-	default:
-		e.fail(errNoVariant("RulesWrite"))
-	}
-}
-
-func (u *RulesWrite) decodeCBOR(d *decoder) {
-	*u = RulesWrite{}
-	switch tag := d.tag("type"); tag {
-	case "putRun":
-		u.PutRun = new(RulesWritePutRun)
-		u.PutRun.decodeCBOR(d)
-	case "putStep":
-		u.PutStep = new(RulesWritePutStep)
-		u.PutStep.decodeCBOR(d)
-	case "putWait":
-		u.PutWait = new(RulesWritePutWait)
-		u.PutWait.decodeCBOR(d)
-	case "deleteRunWaits":
-		u.DeleteRunWaits = new(RulesWriteDeleteRunWaits)
-		u.DeleteRunWaits.decodeCBOR(d)
-	case "putHook":
-		u.PutHook = new(RulesWritePutHook)
-		u.PutHook.decodeCBOR(d)
-	case "deleteHook":
-		u.DeleteHook = new(RulesWriteDeleteHook)
-		u.DeleteHook.decodeCBOR(d)
-	case "putToken":
-		u.PutToken = new(RulesWritePutToken)
-		u.PutToken.decodeCBOR(d)
-	case "deleteToken":
-		u.DeleteToken = new(RulesWriteDeleteToken)
-		u.DeleteToken.decodeCBOR(d)
-	case "putDisposal":
-		u.PutDisposal = new(RulesWritePutDisposal)
-		u.PutDisposal.decodeCBOR(d)
-	case "putResume":
-		u.PutResume = new(RulesWritePutResume)
-		u.PutResume.decodeCBOR(d)
-	case "putStartHookRejection":
-		u.PutStartHookRejection = new(RulesWritePutStartHookRejection)
-		u.PutStartHookRejection.decodeCBOR(d)
-	case "putLockKey":
-		u.PutLockKey = new(RulesWritePutLockKey)
-		u.PutLockKey.decodeCBOR(d)
-	case "putLockCall":
-		u.PutLockCall = new(RulesWritePutLockCall)
-		u.PutLockCall.decodeCBOR(d)
-	case "putRateKey":
-		u.PutRateKey = new(RulesWritePutRateKey)
-		u.PutRateKey.decodeCBOR(d)
-	case "purgeRun":
-		u.PurgeRun = new(RulesWritePurgeRun)
-		u.PurgeRun.decodeCBOR(d)
-	case "purgeStepWrite":
-		u.PurgeStepWrite = new(RulesWritePurgeStepWrite)
-		u.PurgeStepWrite.decodeCBOR(d)
-	case "deleteRun":
-		u.DeleteRun = new(RulesWriteDeleteRun)
-		u.DeleteRun.decodeCBOR(d)
-	case "putLockTick":
-		u.PutLockTick = new(RulesWritePutLockTick)
-		u.PutLockTick.decodeCBOR(d)
-	default:
-		if d.err == nil {
-			d.fail(errUnknownVariant("RulesWrite", tag))
-		}
-	}
-}
-
-func (v *RulesWritePutRun) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutRun) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesWritePutRun) encodeFields(e *encoder) {
-	e.text("record")
-	v.Record.encodeCBOR(e)
-}
-
-func (v *RulesWritePutRun) decodeCBOR(d *decoder) {
-	*v = RulesWritePutRun{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "record":
-			v.Record.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutRun", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePutStep) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutStep) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesWritePutStep) encodeFields(e *encoder) {
-	e.text("step")
-	v.Step.encodeCBOR(e)
-}
-
-func (v *RulesWritePutStep) decodeCBOR(d *decoder) {
-	*v = RulesWritePutStep{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "step":
-			v.Step.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutStep", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePutWait) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutWait) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesWritePutWait) encodeFields(e *encoder) {
-	e.text("correlationId")
-	e.text(v.CorrelationID)
-	e.text("wait")
-	v.Wait.encodeCBOR(e)
-}
-
-func (v *RulesWritePutWait) decodeCBOR(d *decoder) {
-	*v = RulesWritePutWait{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "correlationId":
-			v.CorrelationID = d.text()
-		case "wait":
-			v.Wait.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutWait", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWriteDeleteRunWaits) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWriteDeleteRunWaits) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesWriteDeleteRunWaits) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-}
-
-func (v *RulesWriteDeleteRunWaits) decodeCBOR(d *decoder) {
-	*v = RulesWriteDeleteRunWaits{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWriteDeleteRunWaits", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePutHook) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutHook) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesWritePutHook) encodeFields(e *encoder) {
-	e.text("hook")
-	v.Hook.encodeCBOR(e)
-}
-
-func (v *RulesWritePutHook) decodeCBOR(d *decoder) {
-	*v = RulesWritePutHook{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "hook":
-			v.Hook.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutHook", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWriteDeleteHook) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWriteDeleteHook) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesWriteDeleteHook) encodeFields(e *encoder) {
-	e.text("hookId")
-	e.text(string(v.HookID))
-}
-
-func (v *RulesWriteDeleteHook) decodeCBOR(d *decoder) {
-	*v = RulesWriteDeleteHook{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "hookId":
-			v.HookID = HookID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWriteDeleteHook", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePutToken) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutToken) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesWritePutToken) encodeFields(e *encoder) {
-	e.text("token")
-	e.text(v.Token)
-	e.text("owner")
-	v.Owner.encodeCBOR(e)
-}
-
-func (v *RulesWritePutToken) decodeCBOR(d *decoder) {
-	*v = RulesWritePutToken{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "token":
-			v.Token = d.text()
-		case "owner":
-			v.Owner.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutToken", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWriteDeleteToken) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWriteDeleteToken) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesWriteDeleteToken) encodeFields(e *encoder) {
-	e.text("token")
-	e.text(v.Token)
-}
-
-func (v *RulesWriteDeleteToken) decodeCBOR(d *decoder) {
-	*v = RulesWriteDeleteToken{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "token":
-			v.Token = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWriteDeleteToken", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePutDisposal) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutDisposal) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesWritePutDisposal) encodeFields(e *encoder) {
-	e.text("hookId")
-	e.text(string(v.HookID))
-	e.text("disposal")
-	v.Disposal.encodeCBOR(e)
-}
-
-func (v *RulesWritePutDisposal) decodeCBOR(d *decoder) {
-	*v = RulesWritePutDisposal{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "hookId":
-			v.HookID = HookID(d.text())
-		case "disposal":
-			v.Disposal.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutDisposal", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePutResume) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutResume) fieldCount() int {
-	n := 3
-	return n
-}
-
-func (v *RulesWritePutResume) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("resumeId")
-	e.text(v.ResumeID)
-	e.text("resume")
-	v.Resume.encodeCBOR(e)
-}
-
-func (v *RulesWritePutResume) decodeCBOR(d *decoder) {
-	*v = RulesWritePutResume{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "resumeId":
-			v.ResumeID = d.text()
-		case "resume":
-			v.Resume.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutResume", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePutStartHookRejection) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutStartHookRejection) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesWritePutStartHookRejection) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("rejection")
-	v.Rejection.encodeCBOR(e)
-}
-
-func (v *RulesWritePutStartHookRejection) decodeCBOR(d *decoder) {
-	*v = RulesWritePutStartHookRejection{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "rejection":
-			v.Rejection.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutStartHookRejection", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePutLockKey) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutLockKey) fieldCount() int {
-	n := 3
-	return n
-}
-
-func (v *RulesWritePutLockKey) encodeFields(e *encoder) {
-	e.text("key")
-	e.text(v.Key)
-	e.text("tag")
-	e.text(v.Tag)
-	e.text("state")
-	v.State.encodeCBOR(e)
-}
-
-func (v *RulesWritePutLockKey) decodeCBOR(d *decoder) {
-	*v = RulesWritePutLockKey{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "key":
-			v.Key = d.text()
-		case "tag":
-			v.Tag = d.text()
-		case "state":
-			v.State.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutLockKey", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePutLockCall) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutLockCall) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesWritePutLockCall) encodeFields(e *encoder) {
-	e.text("call")
-	v.Call.encodeCBOR(e)
-}
-
-func (v *RulesWritePutLockCall) decodeCBOR(d *decoder) {
-	*v = RulesWritePutLockCall{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "call":
-			v.Call.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutLockCall", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePutRateKey) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutRateKey) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *RulesWritePutRateKey) encodeFields(e *encoder) {
-	e.text("key")
-	e.text(v.Key)
-	e.text("state")
-	v.State.encodeCBOR(e)
-}
-
-func (v *RulesWritePutRateKey) decodeCBOR(d *decoder) {
-	*v = RulesWritePutRateKey{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "key":
-			v.Key = d.text()
-		case "state":
-			v.State.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutRateKey", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePurgeRun) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePurgeRun) fieldCount() int {
-	n := 1
-	if v.PurgedBefore {
-		n++
-	}
-	return n
-}
-
-func (v *RulesWritePurgeRun) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	if v.PurgedBefore {
-		e.text("purgedBefore")
-		e.bool(bool(v.PurgedBefore))
-	}
-}
-
-func (v *RulesWritePurgeRun) decodeCBOR(d *decoder) {
-	*v = RulesWritePurgeRun{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "purgedBefore":
-			v.PurgedBefore = d.boolean()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePurgeRun", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePurgeStepWrite) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePurgeStepWrite) fieldCount() int {
-	n := 3
-	return n
-}
-
-func (v *RulesWritePurgeStepWrite) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("stepId")
-	e.text(string(v.StepID))
-	e.text("slot")
-	e.uint(uint64(v.Slot))
-}
-
-func (v *RulesWritePurgeStepWrite) decodeCBOR(d *decoder) {
-	*v = RulesWritePurgeStepWrite{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "stepId":
-			v.StepID = StepID(d.text())
-		case "slot":
-			v.Slot = uint64(d.uint64())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePurgeStepWrite", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWriteDeleteRun) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWriteDeleteRun) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesWriteDeleteRun) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-}
-
-func (v *RulesWriteDeleteRun) decodeCBOR(d *decoder) {
-	*v = RulesWriteDeleteRun{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWriteDeleteRun", key)
-			return
-		}
-	}
-}
-
-func (v *RulesWritePutLockTick) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesWritePutLockTick) fieldCount() int {
-	n := 4
-	return n
-}
-
-func (v *RulesWritePutLockTick) encodeFields(e *encoder) {
-	e.text("id")
-	e.text(v.ID)
-	e.text("key")
-	e.text(v.Key)
-	e.text("tag")
-	e.text(v.Tag)
-	e.text("deploymentId")
-	e.text(v.DeploymentID)
-}
-
-func (v *RulesWritePutLockTick) decodeCBOR(d *decoder) {
-	*v = RulesWritePutLockTick{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "id":
-			v.ID = d.text()
-		case "key":
-			v.Key = d.text()
-		case "tag":
-			v.Tag = d.text()
-		case "deploymentId":
-			v.DeploymentID = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesWritePutLockTick", key)
-			return
-		}
-	}
-}
-
 func (v *Run) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -27831,8 +26928,8 @@ func (v *RunExpiry) fieldCount() int {
 func (v *RunExpiry) encodeFields(e *encoder) {
 	e.text("runId")
 	e.text(string(v.RunID))
-	e.text("at")
-	e.time(int64(v.At))
+	e.text("expiresAt")
+	e.time(int64(v.ExpiresAt))
 }
 
 func (v *RunExpiry) decodeCBOR(d *decoder) {
@@ -27846,8 +26943,8 @@ func (v *RunExpiry) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "runId":
 			v.RunID = RunID(d.text())
-		case "at":
-			v.At = Timestamp(d.time())
+		case "expiresAt":
+			v.ExpiresAt = Timestamp(d.time())
 		default:
 			d.skip()
 		}
@@ -31288,461 +30385,6 @@ func (v *StepsListInput) decodeCBOR(d *decoder) {
 	}
 }
 
-func (u *StoreAnswer) encodeCBOR(e *encoder) {
-	switch {
-	case u.Records != nil:
-		e.mapHeader(1 + u.Records.fieldCount())
-		e.text("type")
-		e.text("records")
-		u.Records.encodeFields(e)
-	case u.Committed != nil:
-		e.mapHeader(1 + u.Committed.fieldCount())
-		e.text("type")
-		e.text("committed")
-		u.Committed.encodeFields(e)
-	case u.Conflict != nil:
-		e.mapHeader(1 + u.Conflict.fieldCount())
-		e.text("type")
-		e.text("conflict")
-		u.Conflict.encodeFields(e)
-	case u.Failed != nil:
-		e.mapHeader(1 + u.Failed.fieldCount())
-		e.text("type")
-		e.text("failed")
-		u.Failed.encodeFields(e)
-	default:
-		e.fail(errNoVariant("StoreAnswer"))
-	}
-}
-
-func (u *StoreAnswer) decodeCBOR(d *decoder) {
-	*u = StoreAnswer{}
-	switch tag := d.tag("type"); tag {
-	case "records":
-		u.Records = new(StoreAnswerRecords)
-		u.Records.decodeCBOR(d)
-	case "committed":
-		u.Committed = new(StoreAnswerCommitted)
-		u.Committed.decodeCBOR(d)
-	case "conflict":
-		u.Conflict = new(StoreAnswerConflict)
-		u.Conflict.decodeCBOR(d)
-	case "failed":
-		u.Failed = new(StoreAnswerFailed)
-		u.Failed.decodeCBOR(d)
-	default:
-		if d.err == nil {
-			d.fail(errUnknownVariant("StoreAnswer", tag))
-		}
-	}
-}
-
-func (v *StoreAnswerRecords) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreAnswerRecords) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *StoreAnswerRecords) encodeFields(e *encoder) {
-	e.text("records")
-	e.arrayHeader(len(v.Records))
-	for i0 := range v.Records {
-		v.Records[i0].encodeCBOR(e)
-	}
-}
-
-func (v *StoreAnswerRecords) decodeCBOR(d *decoder) {
-	*v = StoreAnswerRecords{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "records":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]RulesRecord, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, RulesRecord{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Records = list0
-			} else {
-				v.Records = nil
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreAnswerRecords", key)
-			return
-		}
-	}
-}
-
-func (v *StoreAnswerCommitted) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreAnswerCommitted) fieldCount() int {
-	n := 0
-	return n
-}
-
-func (v *StoreAnswerCommitted) encodeFields(e *encoder) {
-}
-
-func (v *StoreAnswerCommitted) decodeCBOR(d *decoder) {
-	*v = StoreAnswerCommitted{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreAnswerCommitted", key)
-			return
-		}
-	}
-}
-
-func (v *StoreAnswerConflict) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreAnswerConflict) fieldCount() int {
-	n := 0
-	return n
-}
-
-func (v *StoreAnswerConflict) encodeFields(e *encoder) {
-}
-
-func (v *StoreAnswerConflict) decodeCBOR(d *decoder) {
-	*v = StoreAnswerConflict{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreAnswerConflict", key)
-			return
-		}
-	}
-}
-
-func (v *StoreAnswerFailed) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreAnswerFailed) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *StoreAnswerFailed) encodeFields(e *encoder) {
-	e.text("error")
-	v.Error.encodeCBOR(e)
-}
-
-func (v *StoreAnswerFailed) decodeCBOR(d *decoder) {
-	*v = StoreAnswerFailed{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "error":
-			v.Error.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreAnswerFailed", key)
-			return
-		}
-	}
-}
-
-func (v *StoreCommit) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreCommit) fieldCount() int {
-	n := 0
-	if len(v.Events) != 0 {
-		n++
-	}
-	if len(v.Writes) != 0 {
-		n++
-	}
-	if len(v.Conditions) != 0 {
-		n++
-	}
-	if v.Expire != nil {
-		n++
-	}
-	if v.Reclaim != nil {
-		n++
-	}
-	return n
-}
-
-func (v *StoreCommit) encodeFields(e *encoder) {
-	if len(v.Events) != 0 {
-		e.text("events")
-		e.arrayHeader(len(v.Events))
-		for i0 := range v.Events {
-			v.Events[i0].encodeCBOR(e)
-		}
-	}
-	if len(v.Writes) != 0 {
-		e.text("writes")
-		e.arrayHeader(len(v.Writes))
-		for i0 := range v.Writes {
-			v.Writes[i0].encodeCBOR(e)
-		}
-	}
-	if len(v.Conditions) != 0 {
-		e.text("conditions")
-		e.arrayHeader(len(v.Conditions))
-		for i0 := range v.Conditions {
-			v.Conditions[i0].encodeCBOR(e)
-		}
-	}
-	if v.Expire != nil {
-		e.text("expire")
-		if v.Expire == nil {
-			e.null()
-		} else {
-			v.Expire.encodeCBOR(e)
-		}
-	}
-	if v.Reclaim != nil {
-		e.text("reclaim")
-		e.text(string((*v.Reclaim)))
-	}
-}
-
-func (v *StoreCommit) decodeCBOR(d *decoder) {
-	*v = StoreCommit{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "events":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]Event, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, Event{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Events = list0
-			} else {
-				v.Events = nil
-			}
-		case "writes":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]RulesWrite, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, RulesWrite{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Writes = list0
-			} else {
-				v.Writes = nil
-			}
-		case "conditions":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]StoreCondition, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, StoreCondition{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Conditions = list0
-			} else {
-				v.Conditions = nil
-			}
-		case "expire":
-			if d.null() {
-				v.Expire = nil
-			} else {
-				p0 := new(RunExpiry)
-				p0.decodeCBOR(d)
-				v.Expire = p0
-			}
-		case "reclaim":
-			if d.null() {
-				v.Reclaim = nil
-			} else {
-				p0 := new(RunID)
-				(*p0) = RunID(d.text())
-				v.Reclaim = p0
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreCommit", key)
-			return
-		}
-	}
-}
-
-func (u *StoreCondition) encodeCBOR(e *encoder) {
-	switch {
-	case u.Run != nil:
-		e.mapHeader(1 + u.Run.fieldCount())
-		e.text("type")
-		e.text("run")
-		u.Run.encodeFields(e)
-	default:
-		e.fail(errNoVariant("StoreCondition"))
-	}
-}
-
-func (u *StoreCondition) decodeCBOR(d *decoder) {
-	*u = StoreCondition{}
-	switch tag := d.tag("type"); tag {
-	case "run":
-		u.Run = new(StoreConditionRun)
-		u.Run.decodeCBOR(d)
-	default:
-		if d.err == nil {
-			d.fail(errUnknownVariant("StoreCondition", tag))
-		}
-	}
-}
-
-func (v *StoreConditionRun) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreConditionRun) fieldCount() int {
-	n := 3
-	return n
-}
-
-func (v *StoreConditionRun) encodeFields(e *encoder) {
-	e.text("runId")
-	e.text(string(v.RunID))
-	e.text("eventCount")
-	e.uint(uint64(v.EventCount))
-	e.text("seqInBand")
-	e.uint(uint64(v.SeqInBand))
-}
-
-func (v *StoreConditionRun) decodeCBOR(d *decoder) {
-	*v = StoreConditionRun{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "runId":
-			v.RunID = RunID(d.text())
-		case "eventCount":
-			v.EventCount = uint64(d.uint64())
-		case "seqInBand":
-			v.SeqInBand = uint64(d.uint64())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreConditionRun", key)
-			return
-		}
-	}
-}
-
-func (v *StoreConfig) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StoreConfig) fieldCount() int {
-	n := 1
-	if v.Tag != nil {
-		n++
-	}
-	if v.Conditions {
-		n++
-	}
-	return n
-}
-
-func (v *StoreConfig) encodeFields(e *encoder) {
-	if v.Tag != nil {
-		e.text("tag")
-		e.text((*v.Tag))
-	}
-	e.text("limits")
-	v.Limits.encodeCBOR(e)
-	if v.Conditions {
-		e.text("conditions")
-		e.bool(bool(v.Conditions))
-	}
-}
-
-func (v *StoreConfig) decodeCBOR(d *decoder) {
-	*v = StoreConfig{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "tag":
-			if d.null() {
-				v.Tag = nil
-			} else {
-				p0 := new(string)
-				(*p0) = d.text()
-				v.Tag = p0
-			}
-		case "limits":
-			v.Limits.decodeCBOR(d)
-		case "conditions":
-			v.Conditions = d.boolean()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StoreConfig", key)
-			return
-		}
-	}
-}
-
 func (v *StreamChunk) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -32287,6 +30929,369 @@ func (v *TokenOwner) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("TokenOwner", key)
+			return
+		}
+	}
+}
+
+func (u *TransactionAnswer) encodeCBOR(e *encoder) {
+	switch {
+	case u.Matches != nil:
+		e.mapHeader(1 + u.Matches.fieldCount())
+		e.text("type")
+		e.text("matches")
+		u.Matches.encodeFields(e)
+	case u.Committed != nil:
+		e.mapHeader(1 + u.Committed.fieldCount())
+		e.text("type")
+		e.text("committed")
+		u.Committed.encodeFields(e)
+	case u.Conflict != nil:
+		e.mapHeader(1 + u.Conflict.fieldCount())
+		e.text("type")
+		e.text("conflict")
+		u.Conflict.encodeFields(e)
+	case u.Failed != nil:
+		e.mapHeader(1 + u.Failed.fieldCount())
+		e.text("type")
+		e.text("failed")
+		u.Failed.encodeFields(e)
+	default:
+		e.fail(errNoVariant("TransactionAnswer"))
+	}
+}
+
+func (u *TransactionAnswer) decodeCBOR(d *decoder) {
+	*u = TransactionAnswer{}
+	switch tag := d.tag("type"); tag {
+	case "matches":
+		u.Matches = new(TransactionAnswerMatches)
+		u.Matches.decodeCBOR(d)
+	case "committed":
+		u.Committed = new(TransactionAnswerCommitted)
+		u.Committed.decodeCBOR(d)
+	case "conflict":
+		u.Conflict = new(TransactionAnswerConflict)
+		u.Conflict.decodeCBOR(d)
+	case "failed":
+		u.Failed = new(TransactionAnswerFailed)
+		u.Failed.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("TransactionAnswer", tag))
+		}
+	}
+}
+
+func (v *TransactionAnswerMatches) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionAnswerMatches) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *TransactionAnswerMatches) encodeFields(e *encoder) {
+	e.text("matches")
+	e.arrayHeader(len(v.Matches))
+	for i0 := range v.Matches {
+		v.Matches[i0].encodeCBOR(e)
+	}
+}
+
+func (v *TransactionAnswerMatches) decodeCBOR(d *decoder) {
+	*v = TransactionAnswerMatches{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "matches":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Match, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Match{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Matches = list0
+			} else {
+				v.Matches = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionAnswerMatches", key)
+			return
+		}
+	}
+}
+
+func (v *TransactionAnswerCommitted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionAnswerCommitted) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *TransactionAnswerCommitted) encodeFields(e *encoder) {
+}
+
+func (v *TransactionAnswerCommitted) decodeCBOR(d *decoder) {
+	*v = TransactionAnswerCommitted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionAnswerCommitted", key)
+			return
+		}
+	}
+}
+
+func (v *TransactionAnswerConflict) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionAnswerConflict) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *TransactionAnswerConflict) encodeFields(e *encoder) {
+}
+
+func (v *TransactionAnswerConflict) decodeCBOR(d *decoder) {
+	*v = TransactionAnswerConflict{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionAnswerConflict", key)
+			return
+		}
+	}
+}
+
+func (v *TransactionAnswerFailed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionAnswerFailed) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *TransactionAnswerFailed) encodeFields(e *encoder) {
+	e.text("error")
+	v.Error.encodeCBOR(e)
+}
+
+func (v *TransactionAnswerFailed) decodeCBOR(d *decoder) {
+	*v = TransactionAnswerFailed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "error":
+			v.Error.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionAnswerFailed", key)
+			return
+		}
+	}
+}
+
+func (v *TransactionsLimits) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionsLimits) fieldCount() int {
+	n := 2
+	if v.MaxLockWaiters != nil {
+		n++
+	}
+	if v.MaxLockConcurrency != nil {
+		n++
+	}
+	if v.MaxRunEndRecords != nil {
+		n++
+	}
+	if v.DataRetentionMs != nil {
+		n++
+	}
+	if v.MetadataRetentionMs != nil {
+		n++
+	}
+	return n
+}
+
+func (v *TransactionsLimits) encodeFields(e *encoder) {
+	e.text("maxEvents")
+	e.uint(uint64(v.MaxEvents))
+	e.text("hookRetentionDays")
+	e.float(float64(v.HookRetentionDays))
+	if v.MaxLockWaiters != nil {
+		e.text("maxLockWaiters")
+		e.uint(uint64((*v.MaxLockWaiters)))
+	}
+	if v.MaxLockConcurrency != nil {
+		e.text("maxLockConcurrency")
+		e.uint(uint64((*v.MaxLockConcurrency)))
+	}
+	if v.MaxRunEndRecords != nil {
+		e.text("maxRunEndRecords")
+		e.uint(uint64((*v.MaxRunEndRecords)))
+	}
+	if v.DataRetentionMs != nil {
+		e.text("dataRetentionMs")
+		e.uint(uint64((*v.DataRetentionMs)))
+	}
+	if v.MetadataRetentionMs != nil {
+		e.text("metadataRetentionMs")
+		e.uint(uint64((*v.MetadataRetentionMs)))
+	}
+}
+
+func (v *TransactionsLimits) decodeCBOR(d *decoder) {
+	*v = TransactionsLimits{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "maxEvents":
+			v.MaxEvents = uint32(d.uint32())
+		case "hookRetentionDays":
+			v.HookRetentionDays = float64(d.float())
+		case "maxLockWaiters":
+			if d.null() {
+				v.MaxLockWaiters = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MaxLockWaiters = p0
+			}
+		case "maxLockConcurrency":
+			if d.null() {
+				v.MaxLockConcurrency = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MaxLockConcurrency = p0
+			}
+		case "maxRunEndRecords":
+			if d.null() {
+				v.MaxRunEndRecords = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.MaxRunEndRecords = p0
+			}
+		case "dataRetentionMs":
+			if d.null() {
+				v.DataRetentionMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.DataRetentionMs = p0
+			}
+		case "metadataRetentionMs":
+			if d.null() {
+				v.MetadataRetentionMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MetadataRetentionMs = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionsLimits", key)
+			return
+		}
+	}
+}
+
+func (v *TransactionsOptions) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TransactionsOptions) fieldCount() int {
+	n := 1
+	if v.Tag != nil {
+		n++
+	}
+	return n
+}
+
+func (v *TransactionsOptions) encodeFields(e *encoder) {
+	if v.Tag != nil {
+		e.text("tag")
+		e.text((*v.Tag))
+	}
+	e.text("limits")
+	v.Limits.encodeCBOR(e)
+}
+
+func (v *TransactionsOptions) decodeCBOR(d *decoder) {
+	*v = TransactionsOptions{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "tag":
+			if d.null() {
+				v.Tag = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Tag = p0
+			}
+		case "limits":
+			v.Limits.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TransactionsOptions", key)
 			return
 		}
 	}
@@ -33965,6 +32970,880 @@ func (u *WorldResult) decodeCBOR(d *decoder) {
 	}
 }
 
+func (u *Write) encodeCBOR(e *encoder) {
+	switch {
+	case u.PutRun != nil:
+		e.mapHeader(1 + u.PutRun.fieldCount())
+		e.text("type")
+		e.text("putRun")
+		u.PutRun.encodeFields(e)
+	case u.PutStep != nil:
+		e.mapHeader(1 + u.PutStep.fieldCount())
+		e.text("type")
+		e.text("putStep")
+		u.PutStep.encodeFields(e)
+	case u.PutWait != nil:
+		e.mapHeader(1 + u.PutWait.fieldCount())
+		e.text("type")
+		e.text("putWait")
+		u.PutWait.encodeFields(e)
+	case u.DeleteRunWaits != nil:
+		e.mapHeader(1 + u.DeleteRunWaits.fieldCount())
+		e.text("type")
+		e.text("deleteRunWaits")
+		u.DeleteRunWaits.encodeFields(e)
+	case u.PutHook != nil:
+		e.mapHeader(1 + u.PutHook.fieldCount())
+		e.text("type")
+		e.text("putHook")
+		u.PutHook.encodeFields(e)
+	case u.DeleteHook != nil:
+		e.mapHeader(1 + u.DeleteHook.fieldCount())
+		e.text("type")
+		e.text("deleteHook")
+		u.DeleteHook.encodeFields(e)
+	case u.PutToken != nil:
+		e.mapHeader(1 + u.PutToken.fieldCount())
+		e.text("type")
+		e.text("putToken")
+		u.PutToken.encodeFields(e)
+	case u.DeleteToken != nil:
+		e.mapHeader(1 + u.DeleteToken.fieldCount())
+		e.text("type")
+		e.text("deleteToken")
+		u.DeleteToken.encodeFields(e)
+	case u.PutDisposal != nil:
+		e.mapHeader(1 + u.PutDisposal.fieldCount())
+		e.text("type")
+		e.text("putDisposal")
+		u.PutDisposal.encodeFields(e)
+	case u.PutResume != nil:
+		e.mapHeader(1 + u.PutResume.fieldCount())
+		e.text("type")
+		e.text("putResume")
+		u.PutResume.encodeFields(e)
+	case u.PutStartHookRejection != nil:
+		e.mapHeader(1 + u.PutStartHookRejection.fieldCount())
+		e.text("type")
+		e.text("putStartHookRejection")
+		u.PutStartHookRejection.encodeFields(e)
+	case u.PutLockKey != nil:
+		e.mapHeader(1 + u.PutLockKey.fieldCount())
+		e.text("type")
+		e.text("putLockKey")
+		u.PutLockKey.encodeFields(e)
+	case u.PutLockCall != nil:
+		e.mapHeader(1 + u.PutLockCall.fieldCount())
+		e.text("type")
+		e.text("putLockCall")
+		u.PutLockCall.encodeFields(e)
+	case u.PutRateKey != nil:
+		e.mapHeader(1 + u.PutRateKey.fieldCount())
+		e.text("type")
+		e.text("putRateKey")
+		u.PutRateKey.encodeFields(e)
+	case u.PurgeRun != nil:
+		e.mapHeader(1 + u.PurgeRun.fieldCount())
+		e.text("type")
+		e.text("purgeRun")
+		u.PurgeRun.encodeFields(e)
+	case u.PurgeStepWrite != nil:
+		e.mapHeader(1 + u.PurgeStepWrite.fieldCount())
+		e.text("type")
+		e.text("purgeStepWrite")
+		u.PurgeStepWrite.encodeFields(e)
+	case u.DeleteRun != nil:
+		e.mapHeader(1 + u.DeleteRun.fieldCount())
+		e.text("type")
+		e.text("deleteRun")
+		u.DeleteRun.encodeFields(e)
+	case u.PutLockTick != nil:
+		e.mapHeader(1 + u.PutLockTick.fieldCount())
+		e.text("type")
+		e.text("putLockTick")
+		u.PutLockTick.encodeFields(e)
+	default:
+		e.fail(errNoVariant("Write"))
+	}
+}
+
+func (u *Write) decodeCBOR(d *decoder) {
+	*u = Write{}
+	switch tag := d.tag("type"); tag {
+	case "putRun":
+		u.PutRun = new(WritePutRun)
+		u.PutRun.decodeCBOR(d)
+	case "putStep":
+		u.PutStep = new(WritePutStep)
+		u.PutStep.decodeCBOR(d)
+	case "putWait":
+		u.PutWait = new(WritePutWait)
+		u.PutWait.decodeCBOR(d)
+	case "deleteRunWaits":
+		u.DeleteRunWaits = new(WriteDeleteRunWaits)
+		u.DeleteRunWaits.decodeCBOR(d)
+	case "putHook":
+		u.PutHook = new(WritePutHook)
+		u.PutHook.decodeCBOR(d)
+	case "deleteHook":
+		u.DeleteHook = new(WriteDeleteHook)
+		u.DeleteHook.decodeCBOR(d)
+	case "putToken":
+		u.PutToken = new(WritePutToken)
+		u.PutToken.decodeCBOR(d)
+	case "deleteToken":
+		u.DeleteToken = new(WriteDeleteToken)
+		u.DeleteToken.decodeCBOR(d)
+	case "putDisposal":
+		u.PutDisposal = new(WritePutDisposal)
+		u.PutDisposal.decodeCBOR(d)
+	case "putResume":
+		u.PutResume = new(WritePutResume)
+		u.PutResume.decodeCBOR(d)
+	case "putStartHookRejection":
+		u.PutStartHookRejection = new(WritePutStartHookRejection)
+		u.PutStartHookRejection.decodeCBOR(d)
+	case "putLockKey":
+		u.PutLockKey = new(WritePutLockKey)
+		u.PutLockKey.decodeCBOR(d)
+	case "putLockCall":
+		u.PutLockCall = new(WritePutLockCall)
+		u.PutLockCall.decodeCBOR(d)
+	case "putRateKey":
+		u.PutRateKey = new(WritePutRateKey)
+		u.PutRateKey.decodeCBOR(d)
+	case "purgeRun":
+		u.PurgeRun = new(WritePurgeRun)
+		u.PurgeRun.decodeCBOR(d)
+	case "purgeStepWrite":
+		u.PurgeStepWrite = new(WritePurgeStepWrite)
+		u.PurgeStepWrite.decodeCBOR(d)
+	case "deleteRun":
+		u.DeleteRun = new(WriteDeleteRun)
+		u.DeleteRun.decodeCBOR(d)
+	case "putLockTick":
+		u.PutLockTick = new(WritePutLockTick)
+		u.PutLockTick.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("Write", tag))
+		}
+	}
+}
+
+func (v *WritePutRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutRun) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WritePutRun) encodeFields(e *encoder) {
+	e.text("record")
+	v.Record.encodeCBOR(e)
+}
+
+func (v *WritePutRun) decodeCBOR(d *decoder) {
+	*v = WritePutRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "record":
+			v.Record.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutRun", key)
+			return
+		}
+	}
+}
+
+func (v *WritePutStep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutStep) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WritePutStep) encodeFields(e *encoder) {
+	e.text("step")
+	v.Step.encodeCBOR(e)
+}
+
+func (v *WritePutStep) decodeCBOR(d *decoder) {
+	*v = WritePutStep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "step":
+			v.Step.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutStep", key)
+			return
+		}
+	}
+}
+
+func (v *WritePutWait) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutWait) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *WritePutWait) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("wait")
+	v.Wait.encodeCBOR(e)
+}
+
+func (v *WritePutWait) decodeCBOR(d *decoder) {
+	*v = WritePutWait{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "wait":
+			v.Wait.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutWait", key)
+			return
+		}
+	}
+}
+
+func (v *WriteDeleteRunWaits) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WriteDeleteRunWaits) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WriteDeleteRunWaits) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *WriteDeleteRunWaits) decodeCBOR(d *decoder) {
+	*v = WriteDeleteRunWaits{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WriteDeleteRunWaits", key)
+			return
+		}
+	}
+}
+
+func (v *WritePutHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutHook) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WritePutHook) encodeFields(e *encoder) {
+	e.text("hook")
+	v.Hook.encodeCBOR(e)
+}
+
+func (v *WritePutHook) decodeCBOR(d *decoder) {
+	*v = WritePutHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hook":
+			v.Hook.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutHook", key)
+			return
+		}
+	}
+}
+
+func (v *WriteDeleteHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WriteDeleteHook) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WriteDeleteHook) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+}
+
+func (v *WriteDeleteHook) decodeCBOR(d *decoder) {
+	*v = WriteDeleteHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WriteDeleteHook", key)
+			return
+		}
+	}
+}
+
+func (v *WritePutToken) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutToken) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *WritePutToken) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+	e.text("owner")
+	v.Owner.encodeCBOR(e)
+}
+
+func (v *WritePutToken) decodeCBOR(d *decoder) {
+	*v = WritePutToken{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		case "owner":
+			v.Owner.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutToken", key)
+			return
+		}
+	}
+}
+
+func (v *WriteDeleteToken) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WriteDeleteToken) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WriteDeleteToken) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+}
+
+func (v *WriteDeleteToken) decodeCBOR(d *decoder) {
+	*v = WriteDeleteToken{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WriteDeleteToken", key)
+			return
+		}
+	}
+}
+
+func (v *WritePutDisposal) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutDisposal) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *WritePutDisposal) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("disposal")
+	v.Disposal.encodeCBOR(e)
+}
+
+func (v *WritePutDisposal) decodeCBOR(d *decoder) {
+	*v = WritePutDisposal{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "disposal":
+			v.Disposal.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutDisposal", key)
+			return
+		}
+	}
+}
+
+func (v *WritePutResume) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutResume) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *WritePutResume) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("resumeId")
+	e.text(v.ResumeID)
+	e.text("resume")
+	v.Resume.encodeCBOR(e)
+}
+
+func (v *WritePutResume) decodeCBOR(d *decoder) {
+	*v = WritePutResume{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "resumeId":
+			v.ResumeID = d.text()
+		case "resume":
+			v.Resume.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutResume", key)
+			return
+		}
+	}
+}
+
+func (v *WritePutStartHookRejection) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutStartHookRejection) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *WritePutStartHookRejection) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("rejection")
+	v.Rejection.encodeCBOR(e)
+}
+
+func (v *WritePutStartHookRejection) decodeCBOR(d *decoder) {
+	*v = WritePutStartHookRejection{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "rejection":
+			v.Rejection.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutStartHookRejection", key)
+			return
+		}
+	}
+}
+
+func (v *WritePutLockKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutLockKey) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *WritePutLockKey) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("tag")
+	e.text(v.Tag)
+	e.text("state")
+	v.State.encodeCBOR(e)
+}
+
+func (v *WritePutLockKey) decodeCBOR(d *decoder) {
+	*v = WritePutLockKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "tag":
+			v.Tag = d.text()
+		case "state":
+			v.State.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutLockKey", key)
+			return
+		}
+	}
+}
+
+func (v *WritePutLockCall) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutLockCall) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WritePutLockCall) encodeFields(e *encoder) {
+	e.text("call")
+	v.Call.encodeCBOR(e)
+}
+
+func (v *WritePutLockCall) decodeCBOR(d *decoder) {
+	*v = WritePutLockCall{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "call":
+			v.Call.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutLockCall", key)
+			return
+		}
+	}
+}
+
+func (v *WritePutRateKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutRateKey) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *WritePutRateKey) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("state")
+	v.State.encodeCBOR(e)
+}
+
+func (v *WritePutRateKey) decodeCBOR(d *decoder) {
+	*v = WritePutRateKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "state":
+			v.State.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutRateKey", key)
+			return
+		}
+	}
+}
+
+func (v *WritePurgeRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePurgeRun) fieldCount() int {
+	n := 1
+	if v.PurgedBefore {
+		n++
+	}
+	return n
+}
+
+func (v *WritePurgeRun) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.PurgedBefore {
+		e.text("purgedBefore")
+		e.bool(bool(v.PurgedBefore))
+	}
+}
+
+func (v *WritePurgeRun) decodeCBOR(d *decoder) {
+	*v = WritePurgeRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "purgedBefore":
+			v.PurgedBefore = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePurgeRun", key)
+			return
+		}
+	}
+}
+
+func (v *WritePurgeStepWrite) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePurgeStepWrite) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *WritePurgeStepWrite) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("stepId")
+	e.text(string(v.StepID))
+	e.text("slot")
+	e.uint(uint64(v.Slot))
+}
+
+func (v *WritePurgeStepWrite) decodeCBOR(d *decoder) {
+	*v = WritePurgeStepWrite{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "stepId":
+			v.StepID = StepID(d.text())
+		case "slot":
+			v.Slot = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePurgeStepWrite", key)
+			return
+		}
+	}
+}
+
+func (v *WriteDeleteRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WriteDeleteRun) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WriteDeleteRun) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *WriteDeleteRun) decodeCBOR(d *decoder) {
+	*v = WriteDeleteRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WriteDeleteRun", key)
+			return
+		}
+	}
+}
+
+func (v *WritePutLockTick) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WritePutLockTick) fieldCount() int {
+	n := 4
+	return n
+}
+
+func (v *WritePutLockTick) encodeFields(e *encoder) {
+	e.text("id")
+	e.text(v.ID)
+	e.text("key")
+	e.text(v.Key)
+	e.text("tag")
+	e.text(v.Tag)
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+}
+
+func (v *WritePutLockTick) decodeCBOR(d *decoder) {
+	*v = WritePutLockTick{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = d.text()
+		case "key":
+			v.Key = d.text()
+		case "tag":
+			v.Tag = d.text()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WritePutLockTick", key)
+			return
+		}
+	}
+}
+
 // encodeGenerated writes a value of a protocol type, and reports false
 // for a value of another type.
 func encodeGenerated(e *encoder, value any) bool {
@@ -34349,9 +34228,9 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case AnswerStore:
+	case AnswerTransaction:
 		v.encodeCBOR(e)
-	case *AnswerStore:
+	case *AnswerTransaction:
 		if v == nil {
 			e.null()
 		} else {
@@ -34440,6 +34319,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case Capabilities:
 		v.encodeCBOR(e)
 	case *Capabilities:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Changes:
+		v.encodeCBOR(e)
+	case *Changes:
 		if v == nil {
 			e.null()
 		} else {
@@ -35689,8 +35576,360 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case Lookup:
+		v.encodeCBOR(e)
+	case *Lookup:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupCorrelationAfter:
+		v.encodeCBOR(e)
+	case *LookupCorrelationAfter:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupDisposal:
+		v.encodeCBOR(e)
+	case *LookupDisposal:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupEventAt:
+		v.encodeCBOR(e)
+	case *LookupEventAt:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupEvents:
+		v.encodeCBOR(e)
+	case *LookupEvents:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupFindEvent:
+		v.encodeCBOR(e)
+	case *LookupFindEvent:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupHook:
+		v.encodeCBOR(e)
+	case *LookupHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupHookPayloads:
+		v.encodeCBOR(e)
+	case *LookupHookPayloads:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupLastSlot:
+		v.encodeCBOR(e)
+	case *LookupLastSlot:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupLockCall:
+		v.encodeCBOR(e)
+	case *LookupLockCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupLockKey:
+		v.encodeCBOR(e)
+	case *LookupLockKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupLockTick:
+		v.encodeCBOR(e)
+	case *LookupLockTick:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupRateKey:
+		v.encodeCBOR(e)
+	case *LookupRateKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupResume:
+		v.encodeCBOR(e)
+	case *LookupResume:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupRun:
+		v.encodeCBOR(e)
+	case *LookupRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupRunAnyTag:
+		v.encodeCBOR(e)
+	case *LookupRunAnyTag:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupRunHooks:
+		v.encodeCBOR(e)
+	case *LookupRunHooks:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupRunLockCalls:
+		v.encodeCBOR(e)
+	case *LookupRunLockCalls:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupRunPayloads:
+		v.encodeCBOR(e)
+	case *LookupRunPayloads:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupStartHookRejection:
+		v.encodeCBOR(e)
+	case *LookupStartHookRejection:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupStep:
+		v.encodeCBOR(e)
+	case *LookupStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupStepPayloads:
+		v.encodeCBOR(e)
+	case *LookupStepPayloads:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupToken:
+		v.encodeCBOR(e)
+	case *LookupToken:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LookupWait:
+		v.encodeCBOR(e)
+	case *LookupWait:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case Marker:
 		e.bool(bool(v))
+	case Match:
+		v.encodeCBOR(e)
+	case *Match:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchDisposal:
+		v.encodeCBOR(e)
+	case *MatchDisposal:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchEvent:
+		v.encodeCBOR(e)
+	case *MatchEvent:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchEvents:
+		v.encodeCBOR(e)
+	case *MatchEvents:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchHook:
+		v.encodeCBOR(e)
+	case *MatchHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchHooks:
+		v.encodeCBOR(e)
+	case *MatchHooks:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchLockCall:
+		v.encodeCBOR(e)
+	case *MatchLockCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchLockCalls:
+		v.encodeCBOR(e)
+	case *MatchLockCalls:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchLockKey:
+		v.encodeCBOR(e)
+	case *MatchLockKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchLockTick:
+		v.encodeCBOR(e)
+	case *MatchLockTick:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchNone:
+		v.encodeCBOR(e)
+	case *MatchNone:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchRateKey:
+		v.encodeCBOR(e)
+	case *MatchRateKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchResume:
+		v.encodeCBOR(e)
+	case *MatchResume:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchRun:
+		v.encodeCBOR(e)
+	case *MatchRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchSlot:
+		v.encodeCBOR(e)
+	case *MatchSlot:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchStartHookRejection:
+		v.encodeCBOR(e)
+	case *MatchStartHookRejection:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchStep:
+		v.encodeCBOR(e)
+	case *MatchStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchSwept:
+		v.encodeCBOR(e)
+	case *MatchSwept:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchToken:
+		v.encodeCBOR(e)
+	case *MatchToken:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case MatchWait:
+		v.encodeCBOR(e)
+	case *MatchWait:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case Millis:
 		e.int(int64(v))
 	case OpenHook:
@@ -36193,518 +36432,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case RulesLimits:
-		v.encodeCBOR(e)
-	case *RulesLimits:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRead:
-		v.encodeCBOR(e)
-	case *RulesRead:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadCorrelationAfter:
-		v.encodeCBOR(e)
-	case *RulesReadCorrelationAfter:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadDisposal:
-		v.encodeCBOR(e)
-	case *RulesReadDisposal:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadEventAt:
-		v.encodeCBOR(e)
-	case *RulesReadEventAt:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadEvents:
-		v.encodeCBOR(e)
-	case *RulesReadEvents:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadFindEvent:
-		v.encodeCBOR(e)
-	case *RulesReadFindEvent:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadHook:
-		v.encodeCBOR(e)
-	case *RulesReadHook:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadHookPayloads:
-		v.encodeCBOR(e)
-	case *RulesReadHookPayloads:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadLastSlot:
-		v.encodeCBOR(e)
-	case *RulesReadLastSlot:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadLockCall:
-		v.encodeCBOR(e)
-	case *RulesReadLockCall:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadLockKey:
-		v.encodeCBOR(e)
-	case *RulesReadLockKey:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadLockTick:
-		v.encodeCBOR(e)
-	case *RulesReadLockTick:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadRateKey:
-		v.encodeCBOR(e)
-	case *RulesReadRateKey:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadResume:
-		v.encodeCBOR(e)
-	case *RulesReadResume:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadRun:
-		v.encodeCBOR(e)
-	case *RulesReadRun:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadRunAnyTag:
-		v.encodeCBOR(e)
-	case *RulesReadRunAnyTag:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadRunHooks:
-		v.encodeCBOR(e)
-	case *RulesReadRunHooks:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadRunLockCalls:
-		v.encodeCBOR(e)
-	case *RulesReadRunLockCalls:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadRunPayloads:
-		v.encodeCBOR(e)
-	case *RulesReadRunPayloads:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadStartHookRejection:
-		v.encodeCBOR(e)
-	case *RulesReadStartHookRejection:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadStep:
-		v.encodeCBOR(e)
-	case *RulesReadStep:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadStepPayloads:
-		v.encodeCBOR(e)
-	case *RulesReadStepPayloads:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadToken:
-		v.encodeCBOR(e)
-	case *RulesReadToken:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesReadWait:
-		v.encodeCBOR(e)
-	case *RulesReadWait:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecord:
-		v.encodeCBOR(e)
-	case *RulesRecord:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordDisposal:
-		v.encodeCBOR(e)
-	case *RulesRecordDisposal:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordEvent:
-		v.encodeCBOR(e)
-	case *RulesRecordEvent:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordEvents:
-		v.encodeCBOR(e)
-	case *RulesRecordEvents:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordHook:
-		v.encodeCBOR(e)
-	case *RulesRecordHook:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordHooks:
-		v.encodeCBOR(e)
-	case *RulesRecordHooks:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordLockCall:
-		v.encodeCBOR(e)
-	case *RulesRecordLockCall:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordLockCalls:
-		v.encodeCBOR(e)
-	case *RulesRecordLockCalls:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordLockKey:
-		v.encodeCBOR(e)
-	case *RulesRecordLockKey:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordLockTick:
-		v.encodeCBOR(e)
-	case *RulesRecordLockTick:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordNone:
-		v.encodeCBOR(e)
-	case *RulesRecordNone:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordRateKey:
-		v.encodeCBOR(e)
-	case *RulesRecordRateKey:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordResume:
-		v.encodeCBOR(e)
-	case *RulesRecordResume:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordRun:
-		v.encodeCBOR(e)
-	case *RulesRecordRun:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordSlot:
-		v.encodeCBOR(e)
-	case *RulesRecordSlot:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordStartHookRejection:
-		v.encodeCBOR(e)
-	case *RulesRecordStartHookRejection:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordStep:
-		v.encodeCBOR(e)
-	case *RulesRecordStep:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordSwept:
-		v.encodeCBOR(e)
-	case *RulesRecordSwept:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordToken:
-		v.encodeCBOR(e)
-	case *RulesRecordToken:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesRecordWait:
-		v.encodeCBOR(e)
-	case *RulesRecordWait:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWrite:
-		v.encodeCBOR(e)
-	case *RulesWrite:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWriteDeleteHook:
-		v.encodeCBOR(e)
-	case *RulesWriteDeleteHook:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWriteDeleteRun:
-		v.encodeCBOR(e)
-	case *RulesWriteDeleteRun:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWriteDeleteRunWaits:
-		v.encodeCBOR(e)
-	case *RulesWriteDeleteRunWaits:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWriteDeleteToken:
-		v.encodeCBOR(e)
-	case *RulesWriteDeleteToken:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePurgeRun:
-		v.encodeCBOR(e)
-	case *RulesWritePurgeRun:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePurgeStepWrite:
-		v.encodeCBOR(e)
-	case *RulesWritePurgeStepWrite:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutDisposal:
-		v.encodeCBOR(e)
-	case *RulesWritePutDisposal:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutHook:
-		v.encodeCBOR(e)
-	case *RulesWritePutHook:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutLockCall:
-		v.encodeCBOR(e)
-	case *RulesWritePutLockCall:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutLockKey:
-		v.encodeCBOR(e)
-	case *RulesWritePutLockKey:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutLockTick:
-		v.encodeCBOR(e)
-	case *RulesWritePutLockTick:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutRateKey:
-		v.encodeCBOR(e)
-	case *RulesWritePutRateKey:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutResume:
-		v.encodeCBOR(e)
-	case *RulesWritePutResume:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutRun:
-		v.encodeCBOR(e)
-	case *RulesWritePutRun:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutStartHookRejection:
-		v.encodeCBOR(e)
-	case *RulesWritePutStartHookRejection:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutStep:
-		v.encodeCBOR(e)
-	case *RulesWritePutStep:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutToken:
-		v.encodeCBOR(e)
-	case *RulesWritePutToken:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesWritePutWait:
-		v.encodeCBOR(e)
-	case *RulesWritePutWait:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case Run:
 		v.encodeCBOR(e)
 	case *Run:
@@ -37161,78 +36888,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case StoreAnswer:
-		v.encodeCBOR(e)
-	case *StoreAnswer:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreAnswerCommitted:
-		v.encodeCBOR(e)
-	case *StoreAnswerCommitted:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreAnswerConflict:
-		v.encodeCBOR(e)
-	case *StoreAnswerConflict:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreAnswerFailed:
-		v.encodeCBOR(e)
-	case *StoreAnswerFailed:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreAnswerRecords:
-		v.encodeCBOR(e)
-	case *StoreAnswerRecords:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreCommit:
-		v.encodeCBOR(e)
-	case *StoreCommit:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreCondition:
-		v.encodeCBOR(e)
-	case *StoreCondition:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreConditionRun:
-		v.encodeCBOR(e)
-	case *StoreConditionRun:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case StoreConfig:
-		v.encodeCBOR(e)
-	case *StoreConfig:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case StreamChunk:
 		v.encodeCBOR(e)
 	case *StreamChunk:
@@ -37310,6 +36965,62 @@ func encodeGenerated(e *encoder, value any) bool {
 	case TokenOwner:
 		v.encodeCBOR(e)
 	case *TokenOwner:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionAnswer:
+		v.encodeCBOR(e)
+	case *TransactionAnswer:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionAnswerCommitted:
+		v.encodeCBOR(e)
+	case *TransactionAnswerCommitted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionAnswerConflict:
+		v.encodeCBOR(e)
+	case *TransactionAnswerConflict:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionAnswerFailed:
+		v.encodeCBOR(e)
+	case *TransactionAnswerFailed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionAnswerMatches:
+		v.encodeCBOR(e)
+	case *TransactionAnswerMatches:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionsLimits:
+		v.encodeCBOR(e)
+	case *TransactionsLimits:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case TransactionsOptions:
+		v.encodeCBOR(e)
+	case *TransactionsOptions:
 		if v == nil {
 			e.null()
 		} else {
@@ -37499,6 +37210,158 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case Write:
+		v.encodeCBOR(e)
+	case *Write:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WriteDeleteHook:
+		v.encodeCBOR(e)
+	case *WriteDeleteHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WriteDeleteRun:
+		v.encodeCBOR(e)
+	case *WriteDeleteRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WriteDeleteRunWaits:
+		v.encodeCBOR(e)
+	case *WriteDeleteRunWaits:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WriteDeleteToken:
+		v.encodeCBOR(e)
+	case *WriteDeleteToken:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePurgeRun:
+		v.encodeCBOR(e)
+	case *WritePurgeRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePurgeStepWrite:
+		v.encodeCBOR(e)
+	case *WritePurgeStepWrite:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutDisposal:
+		v.encodeCBOR(e)
+	case *WritePutDisposal:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutHook:
+		v.encodeCBOR(e)
+	case *WritePutHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutLockCall:
+		v.encodeCBOR(e)
+	case *WritePutLockCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutLockKey:
+		v.encodeCBOR(e)
+	case *WritePutLockKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutLockTick:
+		v.encodeCBOR(e)
+	case *WritePutLockTick:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutRateKey:
+		v.encodeCBOR(e)
+	case *WritePutRateKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutResume:
+		v.encodeCBOR(e)
+	case *WritePutResume:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutRun:
+		v.encodeCBOR(e)
+	case *WritePutRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutStartHookRejection:
+		v.encodeCBOR(e)
+	case *WritePutStartHookRejection:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutStep:
+		v.encodeCBOR(e)
+	case *WritePutStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutToken:
+		v.encodeCBOR(e)
+	case *WritePutToken:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WritePutWait:
+		v.encodeCBOR(e)
+	case *WritePutWait:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	default:
 		return false
 	}
@@ -37607,7 +37470,7 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *AnswerStepDone:
 		v.decodeCBOR(d)
-	case *AnswerStore:
+	case *AnswerTransaction:
 		v.decodeCBOR(d)
 	case *AnswerWatched:
 		v.decodeCBOR(d)
@@ -37630,6 +37493,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *CallStart:
 		v.decodeCBOR(d)
 	case *Capabilities:
+		v.decodeCBOR(d)
+	case *Changes:
 		v.decodeCBOR(d)
 	case *CheckpointCapture:
 		v.decodeCBOR(d)
@@ -37963,8 +37828,96 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = LogNamespace(d.text())
 	case *LogRecord:
 		v.decodeCBOR(d)
+	case *Lookup:
+		v.decodeCBOR(d)
+	case *LookupCorrelationAfter:
+		v.decodeCBOR(d)
+	case *LookupDisposal:
+		v.decodeCBOR(d)
+	case *LookupEventAt:
+		v.decodeCBOR(d)
+	case *LookupEvents:
+		v.decodeCBOR(d)
+	case *LookupFindEvent:
+		v.decodeCBOR(d)
+	case *LookupHook:
+		v.decodeCBOR(d)
+	case *LookupHookPayloads:
+		v.decodeCBOR(d)
+	case *LookupLastSlot:
+		v.decodeCBOR(d)
+	case *LookupLockCall:
+		v.decodeCBOR(d)
+	case *LookupLockKey:
+		v.decodeCBOR(d)
+	case *LookupLockTick:
+		v.decodeCBOR(d)
+	case *LookupRateKey:
+		v.decodeCBOR(d)
+	case *LookupResume:
+		v.decodeCBOR(d)
+	case *LookupRun:
+		v.decodeCBOR(d)
+	case *LookupRunAnyTag:
+		v.decodeCBOR(d)
+	case *LookupRunHooks:
+		v.decodeCBOR(d)
+	case *LookupRunLockCalls:
+		v.decodeCBOR(d)
+	case *LookupRunPayloads:
+		v.decodeCBOR(d)
+	case *LookupStartHookRejection:
+		v.decodeCBOR(d)
+	case *LookupStep:
+		v.decodeCBOR(d)
+	case *LookupStepPayloads:
+		v.decodeCBOR(d)
+	case *LookupToken:
+		v.decodeCBOR(d)
+	case *LookupWait:
+		v.decodeCBOR(d)
 	case *Marker:
 		*v = Marker(d.boolean())
+	case *Match:
+		v.decodeCBOR(d)
+	case *MatchDisposal:
+		v.decodeCBOR(d)
+	case *MatchEvent:
+		v.decodeCBOR(d)
+	case *MatchEvents:
+		v.decodeCBOR(d)
+	case *MatchHook:
+		v.decodeCBOR(d)
+	case *MatchHooks:
+		v.decodeCBOR(d)
+	case *MatchLockCall:
+		v.decodeCBOR(d)
+	case *MatchLockCalls:
+		v.decodeCBOR(d)
+	case *MatchLockKey:
+		v.decodeCBOR(d)
+	case *MatchLockTick:
+		v.decodeCBOR(d)
+	case *MatchNone:
+		v.decodeCBOR(d)
+	case *MatchRateKey:
+		v.decodeCBOR(d)
+	case *MatchResume:
+		v.decodeCBOR(d)
+	case *MatchRun:
+		v.decodeCBOR(d)
+	case *MatchSlot:
+		v.decodeCBOR(d)
+	case *MatchStartHookRejection:
+		v.decodeCBOR(d)
+	case *MatchStep:
+		v.decodeCBOR(d)
+	case *MatchSwept:
+		v.decodeCBOR(d)
+	case *MatchToken:
+		v.decodeCBOR(d)
+	case *MatchWait:
+		v.decodeCBOR(d)
 	case *Millis:
 		*v = Millis(d.millis())
 	case *OpenHook:
@@ -38097,134 +38050,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *RulesCallRunsReclaim:
 		v.decodeCBOR(d)
-	case *RulesLimits:
-		v.decodeCBOR(d)
-	case *RulesRead:
-		v.decodeCBOR(d)
-	case *RulesReadCorrelationAfter:
-		v.decodeCBOR(d)
-	case *RulesReadDisposal:
-		v.decodeCBOR(d)
-	case *RulesReadEventAt:
-		v.decodeCBOR(d)
-	case *RulesReadEvents:
-		v.decodeCBOR(d)
-	case *RulesReadFindEvent:
-		v.decodeCBOR(d)
-	case *RulesReadHook:
-		v.decodeCBOR(d)
-	case *RulesReadHookPayloads:
-		v.decodeCBOR(d)
-	case *RulesReadLastSlot:
-		v.decodeCBOR(d)
-	case *RulesReadLockCall:
-		v.decodeCBOR(d)
-	case *RulesReadLockKey:
-		v.decodeCBOR(d)
-	case *RulesReadLockTick:
-		v.decodeCBOR(d)
-	case *RulesReadRateKey:
-		v.decodeCBOR(d)
-	case *RulesReadResume:
-		v.decodeCBOR(d)
-	case *RulesReadRun:
-		v.decodeCBOR(d)
-	case *RulesReadRunAnyTag:
-		v.decodeCBOR(d)
-	case *RulesReadRunHooks:
-		v.decodeCBOR(d)
-	case *RulesReadRunLockCalls:
-		v.decodeCBOR(d)
-	case *RulesReadRunPayloads:
-		v.decodeCBOR(d)
-	case *RulesReadStartHookRejection:
-		v.decodeCBOR(d)
-	case *RulesReadStep:
-		v.decodeCBOR(d)
-	case *RulesReadStepPayloads:
-		v.decodeCBOR(d)
-	case *RulesReadToken:
-		v.decodeCBOR(d)
-	case *RulesReadWait:
-		v.decodeCBOR(d)
-	case *RulesRecord:
-		v.decodeCBOR(d)
-	case *RulesRecordDisposal:
-		v.decodeCBOR(d)
-	case *RulesRecordEvent:
-		v.decodeCBOR(d)
-	case *RulesRecordEvents:
-		v.decodeCBOR(d)
-	case *RulesRecordHook:
-		v.decodeCBOR(d)
-	case *RulesRecordHooks:
-		v.decodeCBOR(d)
-	case *RulesRecordLockCall:
-		v.decodeCBOR(d)
-	case *RulesRecordLockCalls:
-		v.decodeCBOR(d)
-	case *RulesRecordLockKey:
-		v.decodeCBOR(d)
-	case *RulesRecordLockTick:
-		v.decodeCBOR(d)
-	case *RulesRecordNone:
-		v.decodeCBOR(d)
-	case *RulesRecordRateKey:
-		v.decodeCBOR(d)
-	case *RulesRecordResume:
-		v.decodeCBOR(d)
-	case *RulesRecordRun:
-		v.decodeCBOR(d)
-	case *RulesRecordSlot:
-		v.decodeCBOR(d)
-	case *RulesRecordStartHookRejection:
-		v.decodeCBOR(d)
-	case *RulesRecordStep:
-		v.decodeCBOR(d)
-	case *RulesRecordSwept:
-		v.decodeCBOR(d)
-	case *RulesRecordToken:
-		v.decodeCBOR(d)
-	case *RulesRecordWait:
-		v.decodeCBOR(d)
-	case *RulesWrite:
-		v.decodeCBOR(d)
-	case *RulesWriteDeleteHook:
-		v.decodeCBOR(d)
-	case *RulesWriteDeleteRun:
-		v.decodeCBOR(d)
-	case *RulesWriteDeleteRunWaits:
-		v.decodeCBOR(d)
-	case *RulesWriteDeleteToken:
-		v.decodeCBOR(d)
-	case *RulesWritePurgeRun:
-		v.decodeCBOR(d)
-	case *RulesWritePurgeStepWrite:
-		v.decodeCBOR(d)
-	case *RulesWritePutDisposal:
-		v.decodeCBOR(d)
-	case *RulesWritePutHook:
-		v.decodeCBOR(d)
-	case *RulesWritePutLockCall:
-		v.decodeCBOR(d)
-	case *RulesWritePutLockKey:
-		v.decodeCBOR(d)
-	case *RulesWritePutLockTick:
-		v.decodeCBOR(d)
-	case *RulesWritePutRateKey:
-		v.decodeCBOR(d)
-	case *RulesWritePutResume:
-		v.decodeCBOR(d)
-	case *RulesWritePutRun:
-		v.decodeCBOR(d)
-	case *RulesWritePutStartHookRejection:
-		v.decodeCBOR(d)
-	case *RulesWritePutStep:
-		v.decodeCBOR(d)
-	case *RulesWritePutToken:
-		v.decodeCBOR(d)
-	case *RulesWritePutWait:
-		v.decodeCBOR(d)
 	case *Run:
 		v.decodeCBOR(d)
 	case *RunCancelledData:
@@ -38345,24 +38170,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *StepsListInput:
 		v.decodeCBOR(d)
-	case *StoreAnswer:
-		v.decodeCBOR(d)
-	case *StoreAnswerCommitted:
-		v.decodeCBOR(d)
-	case *StoreAnswerConflict:
-		v.decodeCBOR(d)
-	case *StoreAnswerFailed:
-		v.decodeCBOR(d)
-	case *StoreAnswerRecords:
-		v.decodeCBOR(d)
-	case *StoreCommit:
-		v.decodeCBOR(d)
-	case *StoreCondition:
-		v.decodeCBOR(d)
-	case *StoreConditionRun:
-		v.decodeCBOR(d)
-	case *StoreConfig:
-		v.decodeCBOR(d)
 	case *StreamChunk:
 		v.decodeCBOR(d)
 	case *StreamChunksResponse:
@@ -38384,6 +38191,20 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *Timestamp:
 		*v = Timestamp(d.time())
 	case *TokenOwner:
+		v.decodeCBOR(d)
+	case *TransactionAnswer:
+		v.decodeCBOR(d)
+	case *TransactionAnswerCommitted:
+		v.decodeCBOR(d)
+	case *TransactionAnswerConflict:
+		v.decodeCBOR(d)
+	case *TransactionAnswerFailed:
+		v.decodeCBOR(d)
+	case *TransactionAnswerMatches:
+		v.decodeCBOR(d)
+	case *TransactionsLimits:
+		v.decodeCBOR(d)
+	case *TransactionsOptions:
 		v.decodeCBOR(d)
 	case *Turn:
 		v.decodeCBOR(d)
@@ -38436,6 +38257,44 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *WorldErrorCode:
 		*v = WorldErrorCode(d.text())
 	case *WorldResult:
+		v.decodeCBOR(d)
+	case *Write:
+		v.decodeCBOR(d)
+	case *WriteDeleteHook:
+		v.decodeCBOR(d)
+	case *WriteDeleteRun:
+		v.decodeCBOR(d)
+	case *WriteDeleteRunWaits:
+		v.decodeCBOR(d)
+	case *WriteDeleteToken:
+		v.decodeCBOR(d)
+	case *WritePurgeRun:
+		v.decodeCBOR(d)
+	case *WritePurgeStepWrite:
+		v.decodeCBOR(d)
+	case *WritePutDisposal:
+		v.decodeCBOR(d)
+	case *WritePutHook:
+		v.decodeCBOR(d)
+	case *WritePutLockCall:
+		v.decodeCBOR(d)
+	case *WritePutLockKey:
+		v.decodeCBOR(d)
+	case *WritePutLockTick:
+		v.decodeCBOR(d)
+	case *WritePutRateKey:
+		v.decodeCBOR(d)
+	case *WritePutResume:
+		v.decodeCBOR(d)
+	case *WritePutRun:
+		v.decodeCBOR(d)
+	case *WritePutStartHookRejection:
+		v.decodeCBOR(d)
+	case *WritePutStep:
+		v.decodeCBOR(d)
+	case *WritePutToken:
+		v.decodeCBOR(d)
+	case *WritePutWait:
 		v.decodeCBOR(d)
 	default:
 		return false
@@ -38948,14 +38807,14 @@ func (v *AnswerWorldResult) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v AnswerStore) MarshalCBOR() ([]byte, error) {
+func (v AnswerTransaction) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *AnswerStore) UnmarshalCBOR(data []byte) error {
+func (v *AnswerTransaction) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -39148,6 +39007,18 @@ func (v Capabilities) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *Capabilities) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Changes) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Changes) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -40976,6 +40847,534 @@ func (v *LogRecord) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Lookup) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Lookup) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupRunAnyTag) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupRunAnyTag) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupLastSlot) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupLastSlot) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupStep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupStep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupWait) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupWait) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupRunHooks) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupRunHooks) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupToken) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupToken) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupDisposal) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupDisposal) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupResume) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupResume) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupStartHookRejection) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupStartHookRejection) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupEventAt) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupEventAt) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupFindEvent) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupFindEvent) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupCorrelationAfter) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupCorrelationAfter) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupEvents) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupEvents) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupLockKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupLockKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupLockCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupLockCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupRunLockCalls) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupRunLockCalls) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupRateKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupRateKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupLockTick) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupLockTick) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupRunPayloads) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupRunPayloads) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupStepPayloads) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupStepPayloads) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LookupHookPayloads) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LookupHookPayloads) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Match) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Match) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchNone) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchNone) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchSwept) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchSwept) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchSlot) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchSlot) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchStep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchStep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchWait) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchWait) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchHooks) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchHooks) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchToken) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchToken) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchDisposal) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchDisposal) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchResume) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchResume) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchStartHookRejection) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchStartHookRejection) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchEvent) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchEvent) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchEvents) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchEvents) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchLockKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchLockKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchLockCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchLockCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchLockCalls) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchLockCalls) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchRateKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchRateKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v MatchLockTick) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *MatchLockTick) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v OpenHook) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -41720,774 +42119,6 @@ func (v *RulesCallRunsExpire) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesLimits) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesLimits) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRead) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRead) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadRun) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadRun) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadRunAnyTag) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadRunAnyTag) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadLastSlot) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadLastSlot) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadStep) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadStep) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadWait) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadWait) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadHook) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadHook) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadRunHooks) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadRunHooks) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadToken) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadToken) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadDisposal) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadDisposal) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadResume) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadResume) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadStartHookRejection) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadStartHookRejection) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadEventAt) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadEventAt) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadFindEvent) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadFindEvent) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadCorrelationAfter) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadCorrelationAfter) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadEvents) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadEvents) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadLockKey) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadLockKey) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadLockCall) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadLockCall) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadRunLockCalls) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadRunLockCalls) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadRateKey) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadRateKey) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadLockTick) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadLockTick) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadRunPayloads) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadRunPayloads) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadStepPayloads) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadStepPayloads) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesReadHookPayloads) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesReadHookPayloads) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecord) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecord) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordNone) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordNone) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordSwept) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordSwept) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordRun) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordRun) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordSlot) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordSlot) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordStep) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordStep) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordWait) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordWait) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordHook) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordHook) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordHooks) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordHooks) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordToken) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordToken) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordDisposal) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordDisposal) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordResume) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordResume) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordStartHookRejection) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordStartHookRejection) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordEvent) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordEvent) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordEvents) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordEvents) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordLockKey) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordLockKey) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordLockCall) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordLockCall) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordLockCalls) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordLockCalls) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordRateKey) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordRateKey) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesRecordLockTick) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesRecordLockTick) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWrite) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWrite) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutRun) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutRun) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutStep) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutStep) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutWait) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutWait) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWriteDeleteRunWaits) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWriteDeleteRunWaits) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutHook) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutHook) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWriteDeleteHook) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWriteDeleteHook) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutToken) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutToken) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWriteDeleteToken) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWriteDeleteToken) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutDisposal) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutDisposal) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutResume) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutResume) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutStartHookRejection) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutStartHookRejection) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutLockKey) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutLockKey) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutLockCall) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutLockCall) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutRateKey) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutRateKey) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePurgeRun) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePurgeRun) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePurgeStepWrite) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePurgeStepWrite) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWriteDeleteRun) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWriteDeleteRun) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesWritePutLockTick) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesWritePutLockTick) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v Run) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -43160,114 +42791,6 @@ func (v *StepsListInput) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreAnswer) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreAnswer) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreAnswerRecords) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreAnswerRecords) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreAnswerCommitted) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreAnswerCommitted) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreAnswerConflict) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreAnswerConflict) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreAnswerFailed) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreAnswerFailed) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreCommit) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreCommit) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreCondition) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreCondition) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreConditionRun) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreConditionRun) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StoreConfig) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StoreConfig) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v StreamChunk) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -43384,6 +42907,90 @@ func (v TokenOwner) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *TokenOwner) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionAnswer) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionAnswer) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionAnswerMatches) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionAnswerMatches) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionAnswerCommitted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionAnswerCommitted) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionAnswerConflict) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionAnswerConflict) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionAnswerFailed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionAnswerFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionsLimits) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionsLimits) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TransactionsOptions) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TransactionsOptions) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -43648,5 +43255,233 @@ func (v WorldResult) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *WorldResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Write) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Write) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutStep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutStep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutWait) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutWait) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WriteDeleteRunWaits) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WriteDeleteRunWaits) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WriteDeleteHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WriteDeleteHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutToken) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutToken) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WriteDeleteToken) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WriteDeleteToken) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutDisposal) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutDisposal) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutResume) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutResume) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutStartHookRejection) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutStartHookRejection) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutLockKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutLockKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutLockCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutLockCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutRateKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutRateKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePurgeRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePurgeRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePurgeStepWrite) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePurgeStepWrite) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WriteDeleteRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WriteDeleteRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WritePutLockTick) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WritePutLockTick) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }

@@ -120,7 +120,7 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
     assert!(stored.input.is_some() && stored.output.is_some());
 
     // Within the data retention, the sweep keeps everything.
-    world.sweep(Timestamp(t0 + day / 2), None).await.unwrap();
+    world.sweep(Timestamp(t0 + day / 2)).await.unwrap();
     let workflow_sdk_rs_protocol::world::WorldResult::Run(stored) =
         run("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA").await.unwrap()
     else {
@@ -129,7 +129,7 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
     assert!(stored.output.is_some());
 
     // Past it, the runs' data is deleted, and their streams end empty.
-    world.sweep(Timestamp(t0 + 2 * day), None).await.unwrap();
+    world.sweep(Timestamp(t0 + 2 * day)).await.unwrap();
     let workflow_sdk_rs_protocol::world::WorldResult::Run(stored) =
         run("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA").await.unwrap()
     else {
@@ -166,7 +166,7 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
 
     // Past the metadata retention, the runs are deleted, and a late write
     // to one is refused as a write to an ended run.
-    world.sweep(Timestamp(t0 + 8 * day), None).await.unwrap();
+    world.sweep(Timestamp(t0 + 8 * day)).await.unwrap();
     let error = run("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA").await.unwrap_err();
     assert_eq!(
         error.code,
@@ -251,7 +251,7 @@ async fn a_sweep_leaves_the_runs_of_other_apps() {
         let tx = world.db.queries.begin().await.unwrap();
         tx.commit(sql).await.unwrap();
 
-        world.sweep(Timestamp(now), None).await.unwrap();
+        world.sweep(Timestamp(now)).await.unwrap();
 
         for (what, query) in [
             (

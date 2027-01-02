@@ -1,6 +1,6 @@
 //! What a restarted World queues again: a message for each active run.
 
-use super::db::{Error, Storage};
+use super::db::{Database, Error};
 use super::records;
 use workflow_sdk_rs_protocol::entities::Run;
 use workflow_sdk_rs_protocol::queue::{
@@ -13,13 +13,13 @@ use workflow_sdk_rs_protocol::time::Timestamp;
 /// sent.
 const MAX_TIMER_MS: i64 = 2_147_483_647;
 
-impl Storage {
+impl Database {
     /// Prepares the runs a restart left behind, as world-local's `start`
     /// does, and returns the messages to queue. Each run of this World's own
     /// tag that has not ended gets a recovery message and, as a backstop, a
     /// wake for each open wait due within the queue's longest timer. It assumes no
     /// other process runs workflows on this data directory and tag.
-    pub fn recovery(&mut self, now: Timestamp) -> Result<Vec<QueueInput>, Error> {
+    pub fn recovery(&self, now: Timestamp) -> Result<Vec<QueueInput>, Error> {
         let mut messages = Vec::new();
         for run in self.active_runs()? {
             // The run's messages travel on the queue namespace its start

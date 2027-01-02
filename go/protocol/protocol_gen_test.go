@@ -145,8 +145,8 @@ var protocolTypes = map[string]func() any{
 	"AnswerStepDone": func() any {
 		return new(AnswerStepDone)
 	},
-	"AnswerStore": func() any {
-		return new(AnswerStore)
+	"AnswerTransaction": func() any {
+		return new(AnswerTransaction)
 	},
 	"AnswerWatched": func() any {
 		return new(AnswerWatched)
@@ -180,6 +180,9 @@ var protocolTypes = map[string]func() any{
 	},
 	"Capabilities": func() any {
 		return new(Capabilities)
+	},
+	"Changes": func() any {
+		return new(Changes)
 	},
 	"CheckpointCapture": func() any {
 		return new(CheckpointCapture)
@@ -637,6 +640,138 @@ var protocolTypes = map[string]func() any{
 	"LogRecord": func() any {
 		return new(LogRecord)
 	},
+	"Lookup": func() any {
+		return new(Lookup)
+	},
+	"LookupCorrelationAfter": func() any {
+		return new(LookupCorrelationAfter)
+	},
+	"LookupDisposal": func() any {
+		return new(LookupDisposal)
+	},
+	"LookupEventAt": func() any {
+		return new(LookupEventAt)
+	},
+	"LookupEvents": func() any {
+		return new(LookupEvents)
+	},
+	"LookupFindEvent": func() any {
+		return new(LookupFindEvent)
+	},
+	"LookupHook": func() any {
+		return new(LookupHook)
+	},
+	"LookupHookPayloads": func() any {
+		return new(LookupHookPayloads)
+	},
+	"LookupLastSlot": func() any {
+		return new(LookupLastSlot)
+	},
+	"LookupLockCall": func() any {
+		return new(LookupLockCall)
+	},
+	"LookupLockKey": func() any {
+		return new(LookupLockKey)
+	},
+	"LookupLockTick": func() any {
+		return new(LookupLockTick)
+	},
+	"LookupRateKey": func() any {
+		return new(LookupRateKey)
+	},
+	"LookupResume": func() any {
+		return new(LookupResume)
+	},
+	"LookupRun": func() any {
+		return new(LookupRun)
+	},
+	"LookupRunAnyTag": func() any {
+		return new(LookupRunAnyTag)
+	},
+	"LookupRunHooks": func() any {
+		return new(LookupRunHooks)
+	},
+	"LookupRunLockCalls": func() any {
+		return new(LookupRunLockCalls)
+	},
+	"LookupRunPayloads": func() any {
+		return new(LookupRunPayloads)
+	},
+	"LookupStartHookRejection": func() any {
+		return new(LookupStartHookRejection)
+	},
+	"LookupStep": func() any {
+		return new(LookupStep)
+	},
+	"LookupStepPayloads": func() any {
+		return new(LookupStepPayloads)
+	},
+	"LookupToken": func() any {
+		return new(LookupToken)
+	},
+	"LookupWait": func() any {
+		return new(LookupWait)
+	},
+	"Match": func() any {
+		return new(Match)
+	},
+	"MatchDisposal": func() any {
+		return new(MatchDisposal)
+	},
+	"MatchEvent": func() any {
+		return new(MatchEvent)
+	},
+	"MatchEvents": func() any {
+		return new(MatchEvents)
+	},
+	"MatchHook": func() any {
+		return new(MatchHook)
+	},
+	"MatchHooks": func() any {
+		return new(MatchHooks)
+	},
+	"MatchLockCall": func() any {
+		return new(MatchLockCall)
+	},
+	"MatchLockCalls": func() any {
+		return new(MatchLockCalls)
+	},
+	"MatchLockKey": func() any {
+		return new(MatchLockKey)
+	},
+	"MatchLockTick": func() any {
+		return new(MatchLockTick)
+	},
+	"MatchNone": func() any {
+		return new(MatchNone)
+	},
+	"MatchRateKey": func() any {
+		return new(MatchRateKey)
+	},
+	"MatchResume": func() any {
+		return new(MatchResume)
+	},
+	"MatchRun": func() any {
+		return new(MatchRun)
+	},
+	"MatchSlot": func() any {
+		return new(MatchSlot)
+	},
+	"MatchStartHookRejection": func() any {
+		return new(MatchStartHookRejection)
+	},
+	"MatchStep": func() any {
+		return new(MatchStep)
+	},
+	"MatchSwept": func() any {
+		return new(MatchSwept)
+	},
+	"MatchToken": func() any {
+		return new(MatchToken)
+	},
+	"MatchWait": func() any {
+		return new(MatchWait)
+	},
 	"OpenHook": func() any {
 		return new(OpenHook)
 	},
@@ -823,198 +958,6 @@ var protocolTypes = map[string]func() any{
 	"RulesCallRunsReclaim": func() any {
 		return new(RulesCallRunsReclaim)
 	},
-	"RulesLimits": func() any {
-		return new(RulesLimits)
-	},
-	"RulesRead": func() any {
-		return new(RulesRead)
-	},
-	"RulesReadCorrelationAfter": func() any {
-		return new(RulesReadCorrelationAfter)
-	},
-	"RulesReadDisposal": func() any {
-		return new(RulesReadDisposal)
-	},
-	"RulesReadEventAt": func() any {
-		return new(RulesReadEventAt)
-	},
-	"RulesReadEvents": func() any {
-		return new(RulesReadEvents)
-	},
-	"RulesReadFindEvent": func() any {
-		return new(RulesReadFindEvent)
-	},
-	"RulesReadHook": func() any {
-		return new(RulesReadHook)
-	},
-	"RulesReadHookPayloads": func() any {
-		return new(RulesReadHookPayloads)
-	},
-	"RulesReadLastSlot": func() any {
-		return new(RulesReadLastSlot)
-	},
-	"RulesReadLockCall": func() any {
-		return new(RulesReadLockCall)
-	},
-	"RulesReadLockKey": func() any {
-		return new(RulesReadLockKey)
-	},
-	"RulesReadLockTick": func() any {
-		return new(RulesReadLockTick)
-	},
-	"RulesReadRateKey": func() any {
-		return new(RulesReadRateKey)
-	},
-	"RulesReadResume": func() any {
-		return new(RulesReadResume)
-	},
-	"RulesReadRun": func() any {
-		return new(RulesReadRun)
-	},
-	"RulesReadRunAnyTag": func() any {
-		return new(RulesReadRunAnyTag)
-	},
-	"RulesReadRunHooks": func() any {
-		return new(RulesReadRunHooks)
-	},
-	"RulesReadRunLockCalls": func() any {
-		return new(RulesReadRunLockCalls)
-	},
-	"RulesReadRunPayloads": func() any {
-		return new(RulesReadRunPayloads)
-	},
-	"RulesReadStartHookRejection": func() any {
-		return new(RulesReadStartHookRejection)
-	},
-	"RulesReadStep": func() any {
-		return new(RulesReadStep)
-	},
-	"RulesReadStepPayloads": func() any {
-		return new(RulesReadStepPayloads)
-	},
-	"RulesReadToken": func() any {
-		return new(RulesReadToken)
-	},
-	"RulesReadWait": func() any {
-		return new(RulesReadWait)
-	},
-	"RulesRecord": func() any {
-		return new(RulesRecord)
-	},
-	"RulesRecordDisposal": func() any {
-		return new(RulesRecordDisposal)
-	},
-	"RulesRecordEvent": func() any {
-		return new(RulesRecordEvent)
-	},
-	"RulesRecordEvents": func() any {
-		return new(RulesRecordEvents)
-	},
-	"RulesRecordHook": func() any {
-		return new(RulesRecordHook)
-	},
-	"RulesRecordHooks": func() any {
-		return new(RulesRecordHooks)
-	},
-	"RulesRecordLockCall": func() any {
-		return new(RulesRecordLockCall)
-	},
-	"RulesRecordLockCalls": func() any {
-		return new(RulesRecordLockCalls)
-	},
-	"RulesRecordLockKey": func() any {
-		return new(RulesRecordLockKey)
-	},
-	"RulesRecordLockTick": func() any {
-		return new(RulesRecordLockTick)
-	},
-	"RulesRecordNone": func() any {
-		return new(RulesRecordNone)
-	},
-	"RulesRecordRateKey": func() any {
-		return new(RulesRecordRateKey)
-	},
-	"RulesRecordResume": func() any {
-		return new(RulesRecordResume)
-	},
-	"RulesRecordRun": func() any {
-		return new(RulesRecordRun)
-	},
-	"RulesRecordSlot": func() any {
-		return new(RulesRecordSlot)
-	},
-	"RulesRecordStartHookRejection": func() any {
-		return new(RulesRecordStartHookRejection)
-	},
-	"RulesRecordStep": func() any {
-		return new(RulesRecordStep)
-	},
-	"RulesRecordSwept": func() any {
-		return new(RulesRecordSwept)
-	},
-	"RulesRecordToken": func() any {
-		return new(RulesRecordToken)
-	},
-	"RulesRecordWait": func() any {
-		return new(RulesRecordWait)
-	},
-	"RulesWrite": func() any {
-		return new(RulesWrite)
-	},
-	"RulesWriteDeleteHook": func() any {
-		return new(RulesWriteDeleteHook)
-	},
-	"RulesWriteDeleteRun": func() any {
-		return new(RulesWriteDeleteRun)
-	},
-	"RulesWriteDeleteRunWaits": func() any {
-		return new(RulesWriteDeleteRunWaits)
-	},
-	"RulesWriteDeleteToken": func() any {
-		return new(RulesWriteDeleteToken)
-	},
-	"RulesWritePurgeRun": func() any {
-		return new(RulesWritePurgeRun)
-	},
-	"RulesWritePurgeStepWrite": func() any {
-		return new(RulesWritePurgeStepWrite)
-	},
-	"RulesWritePutDisposal": func() any {
-		return new(RulesWritePutDisposal)
-	},
-	"RulesWritePutHook": func() any {
-		return new(RulesWritePutHook)
-	},
-	"RulesWritePutLockCall": func() any {
-		return new(RulesWritePutLockCall)
-	},
-	"RulesWritePutLockKey": func() any {
-		return new(RulesWritePutLockKey)
-	},
-	"RulesWritePutLockTick": func() any {
-		return new(RulesWritePutLockTick)
-	},
-	"RulesWritePutRateKey": func() any {
-		return new(RulesWritePutRateKey)
-	},
-	"RulesWritePutResume": func() any {
-		return new(RulesWritePutResume)
-	},
-	"RulesWritePutRun": func() any {
-		return new(RulesWritePutRun)
-	},
-	"RulesWritePutStartHookRejection": func() any {
-		return new(RulesWritePutStartHookRejection)
-	},
-	"RulesWritePutStep": func() any {
-		return new(RulesWritePutStep)
-	},
-	"RulesWritePutToken": func() any {
-		return new(RulesWritePutToken)
-	},
-	"RulesWritePutWait": func() any {
-		return new(RulesWritePutWait)
-	},
 	"Run": func() any {
 		return new(Run)
 	},
@@ -1183,33 +1126,6 @@ var protocolTypes = map[string]func() any{
 	"StepsListInput": func() any {
 		return new(StepsListInput)
 	},
-	"StoreAnswer": func() any {
-		return new(StoreAnswer)
-	},
-	"StoreAnswerCommitted": func() any {
-		return new(StoreAnswerCommitted)
-	},
-	"StoreAnswerConflict": func() any {
-		return new(StoreAnswerConflict)
-	},
-	"StoreAnswerFailed": func() any {
-		return new(StoreAnswerFailed)
-	},
-	"StoreAnswerRecords": func() any {
-		return new(StoreAnswerRecords)
-	},
-	"StoreCommit": func() any {
-		return new(StoreCommit)
-	},
-	"StoreCondition": func() any {
-		return new(StoreCondition)
-	},
-	"StoreConditionRun": func() any {
-		return new(StoreConditionRun)
-	},
-	"StoreConfig": func() any {
-		return new(StoreConfig)
-	},
 	"StreamChunk": func() any {
 		return new(StreamChunk)
 	},
@@ -1239,6 +1155,27 @@ var protocolTypes = map[string]func() any{
 	},
 	"TokenOwner": func() any {
 		return new(TokenOwner)
+	},
+	"TransactionAnswer": func() any {
+		return new(TransactionAnswer)
+	},
+	"TransactionAnswerCommitted": func() any {
+		return new(TransactionAnswerCommitted)
+	},
+	"TransactionAnswerConflict": func() any {
+		return new(TransactionAnswerConflict)
+	},
+	"TransactionAnswerFailed": func() any {
+		return new(TransactionAnswerFailed)
+	},
+	"TransactionAnswerMatches": func() any {
+		return new(TransactionAnswerMatches)
+	},
+	"TransactionsLimits": func() any {
+		return new(TransactionsLimits)
+	},
+	"TransactionsOptions": func() any {
+		return new(TransactionsOptions)
 	},
 	"Turn": func() any {
 		return new(Turn)
@@ -1305,5 +1242,62 @@ var protocolTypes = map[string]func() any{
 	},
 	"WorldResult": func() any {
 		return new(WorldResult)
+	},
+	"Write": func() any {
+		return new(Write)
+	},
+	"WriteDeleteHook": func() any {
+		return new(WriteDeleteHook)
+	},
+	"WriteDeleteRun": func() any {
+		return new(WriteDeleteRun)
+	},
+	"WriteDeleteRunWaits": func() any {
+		return new(WriteDeleteRunWaits)
+	},
+	"WriteDeleteToken": func() any {
+		return new(WriteDeleteToken)
+	},
+	"WritePurgeRun": func() any {
+		return new(WritePurgeRun)
+	},
+	"WritePurgeStepWrite": func() any {
+		return new(WritePurgeStepWrite)
+	},
+	"WritePutDisposal": func() any {
+		return new(WritePutDisposal)
+	},
+	"WritePutHook": func() any {
+		return new(WritePutHook)
+	},
+	"WritePutLockCall": func() any {
+		return new(WritePutLockCall)
+	},
+	"WritePutLockKey": func() any {
+		return new(WritePutLockKey)
+	},
+	"WritePutLockTick": func() any {
+		return new(WritePutLockTick)
+	},
+	"WritePutRateKey": func() any {
+		return new(WritePutRateKey)
+	},
+	"WritePutResume": func() any {
+		return new(WritePutResume)
+	},
+	"WritePutRun": func() any {
+		return new(WritePutRun)
+	},
+	"WritePutStartHookRejection": func() any {
+		return new(WritePutStartHookRejection)
+	},
+	"WritePutStep": func() any {
+		return new(WritePutStep)
+	},
+	"WritePutToken": func() any {
+		return new(WritePutToken)
+	},
+	"WritePutWait": func() any {
+		return new(WritePutWait)
 	},
 }

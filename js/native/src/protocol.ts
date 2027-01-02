@@ -24,15 +24,15 @@ export type Action = {
 } | {
   type: "read";
   /**
-   * The reads.
+   * The lookups.
    */
-  reads: RulesRead[];
+  lookups: Lookup[];
 } | {
   type: "commit";
   /**
-   * The commit.
+   * The changes.
    */
-  commit: StoreCommit;
+  changes: Changes;
 } | {
   type: "replay";
   /**
@@ -933,11 +933,11 @@ export type Answer = {
    */
   result: Result_WorldResult_or_WorldError;
 } | {
-  type: "store";
+  type: "transaction";
   /**
    * The answer.
    */
-  answer: StoreAnswer;
+  answer: TransactionAnswer;
 } | {
   type: "replayed";
   /**
@@ -1054,15 +1054,15 @@ export type AttributeWriter = {
 export type CallNext = {
   type: "read";
   /**
-   * The reads.
+   * The lookups.
    */
-  reads: RulesRead[];
+  lookups: Lookup[];
 } | {
   type: "commit";
   /**
-   * The commit.
+   * The changes.
    */
-  commit: StoreCommit;
+  changes: Changes;
 } | {
   type: "done";
   /**
@@ -1078,7 +1078,7 @@ export type CallNext = {
 };
 
 /**
- * The start of a call session: one client write decided on a Store, such
+ * The start of a call session: one client write the core decides, such
  * as a run's creation, a cancel, a hook resume, or a run's reclaim, data
  * deletion or expiry.
  */
@@ -1097,9 +1097,9 @@ export type CallStart = {
    */
   now: Timestamp;
   /**
-   * The Store's configuration.
+   * How the World serves transactions.
    */
-  store: StoreConfig;
+  transactions: TransactionsOptions;
 };
 
 /**
@@ -1192,6 +1192,34 @@ export type Capabilities = {
    * The World stores a run's dynamic workflow code with the run.
    */
   dynamicWorkflowCode?: boolean;
+};
+
+/**
+ * What one write commits: the events to append, then the record writes in
+ * order, while every record the transaction read is unchanged.
+ */
+export type Changes = {
+  /**
+   * The events to append, in order, each with its event ID.
+   */
+  events?: Event[];
+  /**
+   * The record writes, applied in order after the events.
+   */
+  writes?: Write[];
+  /**
+   * When the write ends a run: when `runs.expire` first has something to
+   * do for it, computed as its `nextAt` is. A World that schedules each
+   * run's expiry, such as with a queue, schedules the first then.
+   */
+  expiry?: RunExpiry | null;
+  /**
+   * When the write ends a run whose release it left to `runs.reclaim`:
+   * the run. The session reclaims it once the commit committed; a World
+   * that recovers a release a stopped process left, such as by queueing
+   * a delivery that reclaims the run, records it with the commit.
+   */
+  releasePending?: RunId | null;
 };
 
 /**
@@ -3239,13 +3267,13 @@ export type Host = {
    */
   maxQueueDelayMs?: Millis | null;
   /**
-   * When the World is a Store World: how it is configured. The core then
+   * How the World serves transactions, when it has them. The core then
    * decides the delivery's writes (`events.create`, `events.createBatch`,
-   * `locks.tick`) itself, asking the host to read and commit them on the
-   * Store with [`Action::Read`] and [`Action::Commit`], instead of making
-   * them as World calls.
+   * `locks.tick`) itself, asking the host to read and commit them with
+   * [`Action::Read`] and [`Action::Commit`], instead of making them as
+   * World calls.
    */
-  store?: StoreConfig | null;
+  transactions?: TransactionsOptions | null;
   /**
    * What the SDK has registered, so the core fails a run or step that
    * names something unknown without activating the SDK.
@@ -4173,7 +4201,313 @@ export type LogRecord = {
   attributes?: { [key: string]: Value };
 };
 
+/**
+ * A record the machine reads, named by its key.
+ */
+export type Lookup = {
+  type: "run";
+  /**
+   * The run.
+   */
+  runId: RunId;
+} | {
+  type: "runAnyTag";
+  /**
+   * The run.
+   */
+  runId: RunId;
+} | {
+  type: "lastSlot";
+  /**
+   * The run.
+   */
+  runId: RunId;
+} | {
+  type: "step";
+  /**
+   * The step's run.
+   */
+  runId: RunId;
+  /**
+   * The step.
+   */
+  stepId: StepId;
+} | {
+  type: "wait";
+  /**
+   * The wait's run.
+   */
+  runId: RunId;
+  /**
+   * The wait's correlation ID.
+   */
+  correlationId: string;
+} | {
+  type: "hook";
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+} | {
+  type: "runHooks";
+  /**
+   * The run.
+   */
+  runId: RunId;
+} | {
+  type: "token";
+  /**
+   * The token.
+   */
+  token: string;
+} | {
+  type: "disposal";
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+} | {
+  type: "resume";
+  /**
+   * The resumed hook's run.
+   */
+  runId: RunId;
+  /**
+   * The resume's ID.
+   */
+  resumeId: string;
+} | {
+  type: "startHookRejection";
+  /**
+   * The refused run.
+   */
+  runId: RunId;
+} | {
+  type: "eventAt";
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The slot.
+   */
+  slot: number;
+} | {
+  type: "findEvent";
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The correlation ID.
+   */
+  correlationId: string;
+  /**
+   * The event type.
+   */
+  eventType: EventType;
+} | {
+  type: "correlationAfter";
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The correlation ID.
+   */
+  correlationId: string;
+  /**
+   * The slot the search starts after.
+   */
+  after: number;
+} | {
+  type: "events";
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The slot before the first.
+   */
+  after: number;
+  /**
+   * The slot after the last.
+   */
+  before: number;
+} | {
+  type: "lockKey";
+  /**
+   * The key.
+   */
+  key: string;
+  /**
+   * The tag the key is partitioned by, empty for none.
+   */
+  tag: string;
+} | {
+  type: "lockCall";
+  /**
+   * The call's run.
+   */
+  runId: RunId;
+  /**
+   * The call.
+   */
+  correlationId: string;
+} | {
+  type: "runLockCalls";
+  /**
+   * The run.
+   */
+  runId: RunId;
+} | {
+  type: "rateKey";
+  /**
+   * The key.
+   */
+  key: string;
+} | {
+  type: "lockTick";
+  /**
+   * The tick's ID.
+   */
+  id: string;
+} | {
+  type: "runPayloads";
+  /**
+   * The run.
+   */
+  runId: RunId;
+} | {
+  type: "stepPayloads";
+  /**
+   * The step's run.
+   */
+  runId: RunId;
+  /**
+   * The step.
+   */
+  stepId: StepId;
+} | {
+  type: "hookPayloads";
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+};
+
 export type Marker = true;
+
+/**
+ * A record the World answers a read with.
+ */
+export type Match = {
+  type: "none";
+} | {
+  type: "swept";
+} | {
+  type: "run";
+  /**
+   * The run's record.
+   */
+  record: RunRecord;
+} | {
+  type: "slot";
+  /**
+   * The slot.
+   */
+  slot: number;
+} | {
+  type: "step";
+  /**
+   * The step.
+   */
+  step: Step;
+} | {
+  type: "wait";
+  /**
+   * The wait.
+   */
+  wait: Wait;
+} | {
+  type: "hook";
+  /**
+   * The hook.
+   */
+  hook: Hook;
+} | {
+  type: "hooks";
+  /**
+   * The hooks.
+   */
+  hooks: Hook[];
+} | {
+  type: "token";
+  /**
+   * The owner.
+   */
+  owner: TokenOwner;
+} | {
+  type: "disposal";
+  /**
+   * The disposal.
+   */
+  disposal: HookDisposal;
+} | {
+  type: "resume";
+  /**
+   * The resume.
+   */
+  resume: HookResume;
+} | {
+  type: "startHookRejection";
+  /**
+   * The refusal.
+   */
+  rejection: StartHookRejection;
+} | {
+  type: "event";
+  /**
+   * The event.
+   */
+  event: Event;
+} | {
+  type: "events";
+  /**
+   * The events.
+   */
+  events: Event[];
+} | {
+  type: "lockKey";
+  /**
+   * The state.
+   */
+  state: LockKeyState;
+} | {
+  type: "lockCall";
+  /**
+   * The call.
+   */
+  call: LockCallRecord;
+} | {
+  type: "lockCalls";
+  /**
+   * The calls.
+   */
+  calls: LockCallRecord[];
+} | {
+  type: "rateKey";
+  /**
+   * The state.
+   */
+  state: RateKeyState;
+} | {
+  type: "lockTick";
+  /**
+   * The tick.
+   */
+  tick: LockTickRecord;
+};
 
 /**
  * A span of milliseconds.
@@ -5106,539 +5440,6 @@ export type RulesCall = {
 };
 
 /**
- * What a World is configured with.
- */
-export type RulesLimits = {
-  /**
-   * The most events a run records, reported as `maxEvents`.
-   */
-  maxEvents: number;
-  /**
-   * The longest a hook's token is kept past its run, in days. Read from
-   * an integer or a float.
-   */
-  hookRetentionDays: number;
-  /**
-   * The most calls that may wait on one lock key. A call that would wait
-   * beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
-   * the Workflow SDK's 100,000.
-   */
-  maxLockWaiters?: number | null;
-  /**
-   * The most concurrency a lock call may ask for. A call asking for more
-   * fails with `lock_failed` reason `concurrency_too_high`, carrying
-   * `maxConcurrency`. `None` for no maximum.
-   */
-  maxLockConcurrency?: number | null;
-  /**
-   * The most record writes the release of an ended run adds to one
-   * decision: its lock calls closed with their keys' states, and its
-   * hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
-   * and the decision names the run in `reclaimPending`. A lock tick
-   * closes ended runs' calls within it too, at least one, and names its
-   * next tick at now while some are left. `None` releases everything
-   * with the run's end, and a tick closes every ended run's call.
-   */
-  maxRunEndRecords?: number | null;
-  /**
-   * How long after a run ends its data is deleted, in milliseconds: the
-   * write that ends a run sets its `expiredAt` that long after its end,
-   * and `runs.expire` deletes its data once that has passed. `None`
-   * keeps a run's data.
-   */
-  dataRetentionMs?: number | null;
-  /**
-   * How long after a run ends the run and every record of it are
-   * deleted, in milliseconds, by `runs.expire`. A hook's token retention
-   * that ends later holds the deletion until then, and so does the run
-   * ID's window, until run creation refuses the ID as too old. `None`
-   * keeps runs.
-   */
-  metadataRetentionMs?: number | null;
-};
-
-/**
- * A record the machine reads, named by its key.
- */
-export type RulesRead = {
-  type: "run";
-  /**
-   * The run.
-   */
-  runId: RunId;
-} | {
-  type: "runAnyTag";
-  /**
-   * The run.
-   */
-  runId: RunId;
-} | {
-  type: "lastSlot";
-  /**
-   * The run.
-   */
-  runId: RunId;
-} | {
-  type: "step";
-  /**
-   * The step's run.
-   */
-  runId: RunId;
-  /**
-   * The step.
-   */
-  stepId: StepId;
-} | {
-  type: "wait";
-  /**
-   * The wait's run.
-   */
-  runId: RunId;
-  /**
-   * The wait's correlation ID.
-   */
-  correlationId: string;
-} | {
-  type: "hook";
-  /**
-   * The hook.
-   */
-  hookId: HookId;
-} | {
-  type: "runHooks";
-  /**
-   * The run.
-   */
-  runId: RunId;
-} | {
-  type: "token";
-  /**
-   * The token.
-   */
-  token: string;
-} | {
-  type: "disposal";
-  /**
-   * The hook.
-   */
-  hookId: HookId;
-} | {
-  type: "resume";
-  /**
-   * The resumed hook's run.
-   */
-  runId: RunId;
-  /**
-   * The resume's ID.
-   */
-  resumeId: string;
-} | {
-  type: "startHookRejection";
-  /**
-   * The refused run.
-   */
-  runId: RunId;
-} | {
-  type: "eventAt";
-  /**
-   * The run.
-   */
-  runId: RunId;
-  /**
-   * The slot.
-   */
-  slot: number;
-} | {
-  type: "findEvent";
-  /**
-   * The run.
-   */
-  runId: RunId;
-  /**
-   * The correlation ID.
-   */
-  correlationId: string;
-  /**
-   * The event type.
-   */
-  eventType: EventType;
-} | {
-  type: "correlationAfter";
-  /**
-   * The run.
-   */
-  runId: RunId;
-  /**
-   * The correlation ID.
-   */
-  correlationId: string;
-  /**
-   * The slot the search starts after.
-   */
-  after: number;
-} | {
-  type: "events";
-  /**
-   * The run.
-   */
-  runId: RunId;
-  /**
-   * The slot before the first.
-   */
-  after: number;
-  /**
-   * The slot after the last.
-   */
-  before: number;
-} | {
-  type: "lockKey";
-  /**
-   * The key.
-   */
-  key: string;
-  /**
-   * The tag the key is partitioned by, empty for none.
-   */
-  tag: string;
-} | {
-  type: "lockCall";
-  /**
-   * The call's run.
-   */
-  runId: RunId;
-  /**
-   * The call.
-   */
-  correlationId: string;
-} | {
-  type: "runLockCalls";
-  /**
-   * The run.
-   */
-  runId: RunId;
-} | {
-  type: "rateKey";
-  /**
-   * The key.
-   */
-  key: string;
-} | {
-  type: "lockTick";
-  /**
-   * The tick's ID.
-   */
-  id: string;
-} | {
-  type: "runPayloads";
-  /**
-   * The run.
-   */
-  runId: RunId;
-} | {
-  type: "stepPayloads";
-  /**
-   * The step's run.
-   */
-  runId: RunId;
-  /**
-   * The step.
-   */
-  stepId: StepId;
-} | {
-  type: "hookPayloads";
-  /**
-   * The hook.
-   */
-  hookId: HookId;
-};
-
-/**
- * A record the World answers a read with.
- */
-export type RulesRecord = {
-  type: "none";
-} | {
-  type: "swept";
-} | {
-  type: "run";
-  /**
-   * The run's record.
-   */
-  record: RunRecord;
-} | {
-  type: "slot";
-  /**
-   * The slot.
-   */
-  slot: number;
-} | {
-  type: "step";
-  /**
-   * The step.
-   */
-  step: Step;
-} | {
-  type: "wait";
-  /**
-   * The wait.
-   */
-  wait: Wait;
-} | {
-  type: "hook";
-  /**
-   * The hook.
-   */
-  hook: Hook;
-} | {
-  type: "hooks";
-  /**
-   * The hooks.
-   */
-  hooks: Hook[];
-} | {
-  type: "token";
-  /**
-   * The owner.
-   */
-  owner: TokenOwner;
-} | {
-  type: "disposal";
-  /**
-   * The disposal.
-   */
-  disposal: HookDisposal;
-} | {
-  type: "resume";
-  /**
-   * The resume.
-   */
-  resume: HookResume;
-} | {
-  type: "startHookRejection";
-  /**
-   * The refusal.
-   */
-  rejection: StartHookRejection;
-} | {
-  type: "event";
-  /**
-   * The event.
-   */
-  event: Event;
-} | {
-  type: "events";
-  /**
-   * The events.
-   */
-  events: Event[];
-} | {
-  type: "lockKey";
-  /**
-   * The state.
-   */
-  state: LockKeyState;
-} | {
-  type: "lockCall";
-  /**
-   * The call.
-   */
-  call: LockCallRecord;
-} | {
-  type: "lockCalls";
-  /**
-   * The calls.
-   */
-  calls: LockCallRecord[];
-} | {
-  type: "rateKey";
-  /**
-   * The state.
-   */
-  state: RateKeyState;
-} | {
-  type: "lockTick";
-  /**
-   * The tick.
-   */
-  tick: LockTickRecord;
-};
-
-/**
- * A record write. Each replaces or deletes one record, except the purges.
- */
-export type RulesWrite = {
-  type: "putRun";
-  /**
-   * The run's record.
-   */
-  record: RunRecord;
-} | {
-  type: "putStep";
-  /**
-   * The step.
-   */
-  step: Step;
-} | {
-  type: "putWait";
-  /**
-   * The wait's correlation ID.
-   */
-  correlationId: string;
-  /**
-   * The wait.
-   */
-  wait: Wait;
-} | {
-  type: "deleteRunWaits";
-  /**
-   * The run.
-   */
-  runId: RunId;
-} | {
-  type: "putHook";
-  /**
-   * The hook.
-   */
-  hook: Hook;
-} | {
-  type: "deleteHook";
-  /**
-   * The hook.
-   */
-  hookId: HookId;
-} | {
-  type: "putToken";
-  /**
-   * The token.
-   */
-  token: string;
-  /**
-   * The owner.
-   */
-  owner: TokenOwner;
-} | {
-  type: "deleteToken";
-  /**
-   * The token.
-   */
-  token: string;
-} | {
-  type: "putDisposal";
-  /**
-   * The hook.
-   */
-  hookId: HookId;
-  /**
-   * The disposal.
-   */
-  disposal: HookDisposal;
-} | {
-  type: "putResume";
-  /**
-   * The resumed hook's run.
-   */
-  runId: RunId;
-  /**
-   * The resume's ID.
-   */
-  resumeId: string;
-  /**
-   * The resume.
-   */
-  resume: HookResume;
-} | {
-  type: "putStartHookRejection";
-  /**
-   * The refused run.
-   */
-  runId: RunId;
-  /**
-   * The refusal.
-   */
-  rejection: StartHookRejection;
-} | {
-  type: "putLockKey";
-  /**
-   * The key.
-   */
-  key: string;
-  /**
-   * The tag the key is partitioned by, empty for none.
-   */
-  tag: string;
-  /**
-   * The state.
-   */
-  state: LockKeyState;
-} | {
-  type: "putLockCall";
-  /**
-   * The call.
-   */
-  call: LockCallRecord;
-} | {
-  type: "putRateKey";
-  /**
-   * The key.
-   */
-  key: string;
-  /**
-   * The state.
-   */
-  state: RateKeyState;
-} | {
-  type: "purgeRun";
-  /**
-   * The run.
-   */
-  runId: RunId;
-  /**
-   * Reports that the run's data was deleted before, so what its
-   * records hold now is not what it wrote: world-local saves no
-   * usage sizes from them.
-   */
-  purgedBefore?: boolean;
-} | {
-  type: "purgeStepWrite";
-  /**
-   * The run.
-   */
-  runId: RunId;
-  /**
-   * The step.
-   */
-  stepId: StepId;
-  /**
-   * The slot of the step's event.
-   */
-  slot: number;
-} | {
-  type: "deleteRun";
-  /**
-   * The run.
-   */
-  runId: RunId;
-} | {
-  type: "putLockTick";
-  /**
-   * The tick's ID.
-   */
-  id: string;
-  /**
-   * The lock key.
-   */
-  key: string;
-  /**
-   * The tag the key is partitioned by, empty for none.
-   */
-  tag: string;
-  /**
-   * The deployment the tick serves.
-   */
-  deploymentId: string;
-};
-
-/**
  * The view of a run.
  */
 export type Run = {
@@ -5866,7 +5667,7 @@ export type RunExpiry = {
   /**
    * When.
    */
-  at: Timestamp;
+  expiresAt: Timestamp;
 };
 
 /**
@@ -7007,100 +6808,6 @@ export type StepsListInput = {
 };
 
 /**
- * A Store's answer to a [`StoreRequest`].
- */
-export type StoreAnswer = {
-  type: "records";
-  /**
-   * The records.
-   */
-  records: RulesRecord[];
-} | {
-  type: "committed";
-} | {
-  type: "conflict";
-} | {
-  type: "failed";
-  /**
-   * The failure.
-   */
-  error: WorldError;
-};
-
-/**
- * One write's commit: the events to append, then the record writes in
- * order, while every record the transaction read and every condition is
- * unchanged.
- */
-export type StoreCommit = {
-  /**
-   * The events to append, in order, each with its event ID.
-   */
-  events?: Event[];
-  /**
-   * The record writes, applied in order after the events.
-   */
-  writes?: RulesWrite[];
-  /**
-   * What must still hold of records the transaction did not read, which
-   * the session decided from as it last wrote them.
-   */
-  conditions?: StoreCondition[];
-  /**
-   * When the write ends a run: when `runs.expire` first has something to
-   * do for it, computed as its `nextAt` is. A Store that schedules each
-   * run's expiry, such as with a queue, schedules the first then.
-   */
-  expire?: RunExpiry | null;
-  /**
-   * When the write ends a run whose release it left to `runs.reclaim`:
-   * the run. The session reclaims it once the commit committed; a Store
-   * that recovers a release a stopped process left, such as by queueing
-   * a delivery that reclaims the run, records it with the commit.
-   */
-  reclaim?: RunId | null;
-};
-
-/**
- * A condition a commit holds on a record it did not read.
- */
-export type StoreCondition = {
-  type: "run";
-  /**
-   * The run.
-   */
-  runId: RunId;
-  /**
-   * Its event count.
-   */
-  eventCount: number;
-  /**
-   * Its in-band count.
-   */
-  seqInBand: number;
-};
-
-/**
- * How a Store World is configured.
- */
-export type StoreConfig = {
-  /**
-   * The World's tag, which partitions its lock keys and the runs it
-   * serves. `None` for an untagged World.
-   */
-  tag?: string | null;
-  /**
-   * The World's limits on what the rules decide.
-   */
-  limits: RulesLimits;
-  /**
-   * The Store checks a commit's [`StoreCondition`]s, so a delivery may
-   * decide a write from records it holds instead of reading them again.
-   */
-  conditions?: boolean;
-};
-
-/**
  * A chunk of a stream.
  */
 export type StreamChunk = {
@@ -7282,6 +6989,94 @@ export type TokenOwner = {
    * When the token is released after its run ends, if it is kept.
    */
   retentionUntil?: Timestamp | null;
+};
+
+/**
+ * A World's answer to a [`TransactionRequest`].
+ */
+export type TransactionAnswer = {
+  type: "matches";
+  /**
+   * The matches.
+   */
+  matches: Match[];
+} | {
+  type: "committed";
+} | {
+  type: "conflict";
+} | {
+  type: "failed";
+  /**
+   * The failure.
+   */
+  error: WorldError;
+};
+
+/**
+ * What a World is configured with.
+ */
+export type TransactionsLimits = {
+  /**
+   * The most events a run records, reported as `maxEvents`.
+   */
+  maxEvents: number;
+  /**
+   * The longest a hook's token is kept past its run, in days. Read from
+   * an integer or a float.
+   */
+  hookRetentionDays: number;
+  /**
+   * The most calls that may wait on one lock key. A call that would wait
+   * beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
+   * the Workflow SDK's 100,000.
+   */
+  maxLockWaiters?: number | null;
+  /**
+   * The most concurrency a lock call may ask for. A call asking for more
+   * fails with `lock_failed` reason `concurrency_too_high`, carrying
+   * `maxConcurrency`. `None` for no maximum.
+   */
+  maxLockConcurrency?: number | null;
+  /**
+   * The most record writes the release of an ended run adds to one
+   * decision: its lock calls closed with their keys' states, and its
+   * hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
+   * and the decision names the run in `reclaimPending`. A lock tick
+   * closes ended runs' calls within it too, at least one, and names its
+   * next tick at now while some are left. `None` releases everything
+   * with the run's end, and a tick closes every ended run's call.
+   */
+  maxRunEndRecords?: number | null;
+  /**
+   * How long after a run ends its data is deleted, in milliseconds: the
+   * write that ends a run sets its `expiredAt` that long after its end,
+   * and `runs.expire` deletes its data once that has passed. `None`
+   * keeps a run's data.
+   */
+  dataRetentionMs?: number | null;
+  /**
+   * How long after a run ends the run and every record of it are
+   * deleted, in milliseconds, by `runs.expire`. A hook's token retention
+   * that ends later holds the deletion until then, and so does the run
+   * ID's window, until run creation refuses the ID as too old. `None`
+   * keeps runs.
+   */
+  metadataRetentionMs?: number | null;
+};
+
+/**
+ * How a World serves transactions.
+ */
+export type TransactionsOptions = {
+  /**
+   * The World's tag, which partitions its lock keys and the runs it
+   * serves. `None` for an untagged World.
+   */
+  tag?: string | null;
+  /**
+   * The World's limits on what the rules decide.
+   */
+  limits: TransactionsLimits;
 };
 
 /**
@@ -7653,3 +7448,178 @@ export type WorldResult = {
 } | {
   runExpired: RunExpireResult;
 } | "done";
+
+/**
+ * A record write. Each replaces or deletes one record, except the purges.
+ */
+export type Write = {
+  type: "putRun";
+  /**
+   * The run's record.
+   */
+  record: RunRecord;
+} | {
+  type: "putStep";
+  /**
+   * The step.
+   */
+  step: Step;
+} | {
+  type: "putWait";
+  /**
+   * The wait's correlation ID.
+   */
+  correlationId: string;
+  /**
+   * The wait.
+   */
+  wait: Wait;
+} | {
+  type: "deleteRunWaits";
+  /**
+   * The run.
+   */
+  runId: RunId;
+} | {
+  type: "putHook";
+  /**
+   * The hook.
+   */
+  hook: Hook;
+} | {
+  type: "deleteHook";
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+} | {
+  type: "putToken";
+  /**
+   * The token.
+   */
+  token: string;
+  /**
+   * The owner.
+   */
+  owner: TokenOwner;
+} | {
+  type: "deleteToken";
+  /**
+   * The token.
+   */
+  token: string;
+} | {
+  type: "putDisposal";
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+  /**
+   * The disposal.
+   */
+  disposal: HookDisposal;
+} | {
+  type: "putResume";
+  /**
+   * The resumed hook's run.
+   */
+  runId: RunId;
+  /**
+   * The resume's ID.
+   */
+  resumeId: string;
+  /**
+   * The resume.
+   */
+  resume: HookResume;
+} | {
+  type: "putStartHookRejection";
+  /**
+   * The refused run.
+   */
+  runId: RunId;
+  /**
+   * The refusal.
+   */
+  rejection: StartHookRejection;
+} | {
+  type: "putLockKey";
+  /**
+   * The key.
+   */
+  key: string;
+  /**
+   * The tag the key is partitioned by, empty for none.
+   */
+  tag: string;
+  /**
+   * The state.
+   */
+  state: LockKeyState;
+} | {
+  type: "putLockCall";
+  /**
+   * The call.
+   */
+  call: LockCallRecord;
+} | {
+  type: "putRateKey";
+  /**
+   * The key.
+   */
+  key: string;
+  /**
+   * The state.
+   */
+  state: RateKeyState;
+} | {
+  type: "purgeRun";
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * Reports that the run's data was deleted before, so what its
+   * records hold now is not what it wrote: world-local saves no
+   * usage sizes from them.
+   */
+  purgedBefore?: boolean;
+} | {
+  type: "purgeStepWrite";
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The step.
+   */
+  stepId: StepId;
+  /**
+   * The slot of the step's event.
+   */
+  slot: number;
+} | {
+  type: "deleteRun";
+  /**
+   * The run.
+   */
+  runId: RunId;
+} | {
+  type: "putLockTick";
+  /**
+   * The tick's ID.
+   */
+  id: string;
+  /**
+   * The lock key.
+   */
+  key: string;
+  /**
+   * The tag the key is partitioned by, empty for none.
+   */
+  tag: string;
+  /**
+   * The deployment the tick serves.
+   */
+  deploymentId: string;
+};

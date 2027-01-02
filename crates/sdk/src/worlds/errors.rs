@@ -2,20 +2,6 @@
 
 use super::*;
 
-/// Returns the error a call answered with a result of another call.
-#[cfg(any(
-    feature = "local",
-    feature = "vercel",
-    feature = "remote",
-    feature = "postgres"
-))]
-pub(crate) fn unexpected(method: &str) -> WorldError {
-    world_error(
-        WorldErrorCode::Internal,
-        format!("internal error: {method} answered another call's result"),
-    )
-}
-
 /// Returns the error a World answers a call it does not serve with.
 pub fn unsupported(method: &str) -> WorldError {
     WorldError {

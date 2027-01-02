@@ -1,4 +1,4 @@
-//! Steps in a row on a Store World, which start while the outcomes of
+//! Steps in a row on a World with transactions, which start while the outcomes of
 //! earlier ones are still being written.
 
 // A client build compiles workflows without their code.

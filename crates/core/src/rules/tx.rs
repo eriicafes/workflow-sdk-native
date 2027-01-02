@@ -17,8 +17,8 @@ use crate::protocol::entities::{Hook, Run, Step, Wait};
 use crate::protocol::event::{Event, EventType};
 use crate::protocol::ids::{EventId, HookId, RunId, StepId};
 use crate::protocol::rules::{
-    HookDisposal, HookResume, LockCallRecord, LockKeyState, LockTickRecord, RateKeyState,
-    RulesLimits, RulesRead, RulesRecord, RulesWrite, RunRecord, StartHookRejection, TokenOwner,
+    HookDisposal, HookResume, LockCallRecord, LockKeyState, LockTickRecord, Lookup, Match,
+    RateKeyState, RunRecord, StartHookRejection, TokenOwner, TransactionsLimits, Write,
 };
 use crate::protocol::time::Timestamp;
 use crate::protocol::world::WorldError;
@@ -26,7 +26,7 @@ use crate::protocol::world::WorldError;
 /// Why a decision stopped.
 pub(crate) enum Fail {
     /// It needs records the World has not answered.
-    Need(Vec<RulesRead>),
+    Need(Vec<Lookup>),
     /// The call is refused: nothing it wrote commits.
     Refuse(WorldError),
     /// The call is refused after recording the refusal: what it wrote
@@ -114,7 +114,7 @@ pub(crate) struct Overlay {
     lock_calls: Map<(String, String), LockCallRecord>,
     rate_keys: Map<String, RateKeyState>,
     events: Vec<Event>,
-    purges: Vec<RulesWrite>,
+    purges: Vec<Write>,
     order: Vec<Dirty>,
     /// The changes made, to undo back to a [`Mark`].
     journal: Vec<Undo>,
@@ -124,62 +124,62 @@ impl Overlay {
     /// The events to append and the writes to apply after them: each
     /// record written once, with its last value, in the order it was first
     /// written, then the purges.
-    pub(crate) fn into_commit(mut self) -> (Vec<Event>, Vec<RulesWrite>) {
+    pub(crate) fn into_commit(mut self) -> (Vec<Event>, Vec<Write>) {
         let mut writes = Vec::with_capacity(self.order.len() + self.purges.len());
         for dirty in std::mem::take(&mut self.order) {
             let write = match dirty {
-                Dirty::Run(run_id) => RulesWrite::PutRun {
+                Dirty::Run(run_id) => Write::PutRun {
                     record: Box::new(written(self.runs.remove(&run_id))),
                 },
-                Dirty::Step(run_id, step_id) => RulesWrite::PutStep {
+                Dirty::Step(run_id, step_id) => Write::PutStep {
                     step: Box::new(written(self.steps.remove(&(run_id, step_id)))),
                 },
                 Dirty::Wait(run_id, correlation_id) => {
                     match self.waits.remove(&(run_id, correlation_id.clone())) {
-                        Some(wait) => RulesWrite::PutWait {
+                        Some(wait) => Write::PutWait {
                             correlation_id,
                             wait,
                         },
                         None => continue,
                     }
                 }
-                Dirty::RunWaits(run_id) => RulesWrite::DeleteRunWaits {
+                Dirty::RunWaits(run_id) => Write::DeleteRunWaits {
                     run_id: RunId(run_id),
                 },
                 Dirty::Hook(hook_id) => match written(self.hooks.remove(&hook_id)) {
-                    Some(hook) => RulesWrite::PutHook {
+                    Some(hook) => Write::PutHook {
                         hook: Box::new(hook),
                     },
-                    None => RulesWrite::DeleteHook {
+                    None => Write::DeleteHook {
                         hook_id: HookId(hook_id),
                     },
                 },
                 Dirty::Token(token) => match written(self.tokens.remove(&token)) {
-                    Some(owner) => RulesWrite::PutToken { token, owner },
-                    None => RulesWrite::DeleteToken { token },
+                    Some(owner) => Write::PutToken { token, owner },
+                    None => Write::DeleteToken { token },
                 },
-                Dirty::Disposal(hook_id) => RulesWrite::PutDisposal {
+                Dirty::Disposal(hook_id) => Write::PutDisposal {
                     disposal: written(self.disposals.remove(&hook_id)),
                     hook_id: HookId(hook_id),
                 },
-                Dirty::Resume(run_id, resume_id) => RulesWrite::PutResume {
+                Dirty::Resume(run_id, resume_id) => Write::PutResume {
                     resume: written(self.resumes.remove(&(run_id.clone(), resume_id.clone()))),
                     run_id: RunId(run_id),
                     resume_id,
                 },
-                Dirty::Rejection(run_id) => RulesWrite::PutStartHookRejection {
+                Dirty::Rejection(run_id) => Write::PutStartHookRejection {
                     rejection: written(self.rejections.remove(&run_id)),
                     run_id: RunId(run_id),
                 },
-                Dirty::LockKey(key, tag) => RulesWrite::PutLockKey {
+                Dirty::LockKey(key, tag) => Write::PutLockKey {
                     state: written(self.lock_keys.remove(&(key.clone(), tag.clone()))),
                     key,
                     tag,
                 },
-                Dirty::LockCall(run_id, correlation_id) => RulesWrite::PutLockCall {
+                Dirty::LockCall(run_id, correlation_id) => Write::PutLockCall {
                     call: written(self.lock_calls.remove(&(run_id, correlation_id))),
                 },
-                Dirty::RateKey(key) => RulesWrite::PutRateKey {
+                Dirty::RateKey(key) => Write::PutRateKey {
                     state: written(self.rate_keys.remove(&key)),
                     key,
                 },
@@ -261,22 +261,22 @@ impl Overlay {
 
 /// One decision's view of the World's records.
 pub(crate) struct Tx<'a> {
-    cache: &'a Map<RulesRead, RulesRecord>,
+    cache: &'a Map<Lookup, Match>,
     overlay: Overlay,
     /// The World's clock.
     pub(crate) now: Timestamp,
     /// What the World is configured with.
-    pub(crate) limits: &'a RulesLimits,
+    pub(crate) limits: &'a TransactionsLimits,
     /// The World's tag, empty for none.
     pub(crate) tag: &'a str,
 }
 
 impl<'a> Tx<'a> {
     pub(crate) fn new(
-        cache: &'a Map<RulesRead, RulesRecord>,
+        cache: &'a Map<Lookup, Match>,
         overlay: Overlay,
         now: Timestamp,
-        limits: &'a RulesLimits,
+        limits: &'a TransactionsLimits,
         tag: &'a str,
     ) -> Self {
         Tx {
@@ -293,7 +293,7 @@ impl<'a> Tx<'a> {
         self.overlay
     }
 
-    fn read(&self, read: RulesRead) -> Result<&'a RulesRecord> {
+    fn read(&self, read: Lookup) -> Result<&'a Match> {
         match self.cache.get(&read) {
             Some(record) => Ok(record),
             None => Err(Fail::Need(vec![read])),
@@ -302,8 +302,8 @@ impl<'a> Tx<'a> {
 
     /// Asks for every record of `reads` the World has not answered yet, in
     /// one round.
-    pub(crate) fn need(&self, reads: impl IntoIterator<Item = RulesRead>) -> Result<()> {
-        let mut missing: Vec<RulesRead> = Vec::new();
+    pub(crate) fn need(&self, reads: impl IntoIterator<Item = Lookup>) -> Result<()> {
+        let mut missing: Vec<Lookup> = Vec::new();
         for read in reads {
             if !self.cache.contains_key(&read) && !missing.contains(&read) {
                 missing.push(read);
@@ -344,10 +344,10 @@ impl<'a> Tx<'a> {
             return Ok(Some(record));
         }
         Ok(
-            match self.read(RulesRead::Run {
+            match self.read(Lookup::Run {
                 run_id: RunId(run_id.into()),
             })? {
-                RulesRecord::Run { record } => Some(record),
+                Match::Run { record } => Some(record),
                 _ => None,
             },
         )
@@ -358,7 +358,7 @@ impl<'a> Tx<'a> {
         if let Some(record) = self.overlay.runs.get(run_id) {
             return Ok(Some(record.clone()));
         }
-        Ok(run_record(self.read(RulesRead::RunAnyTag {
+        Ok(run_record(self.read(Lookup::RunAnyTag {
             run_id: RunId(run_id.into()),
         })?))
     }
@@ -370,7 +370,7 @@ impl<'a> Tx<'a> {
         if let Some(record) = self.overlay.runs.get(run_id) {
             return Ok(Some(record.run.clone()));
         }
-        if let Some(RulesRecord::Run { record }) = self.cache.get(&RulesRead::Run { run_id: id }) {
+        if let Some(Match::Run { record }) = self.cache.get(&Lookup::Run { run_id: id }) {
             return Ok(Some(record.run.clone()));
         }
         Ok(self.get_run_any_tag(run_id)?.map(|record| record.run))
@@ -384,10 +384,10 @@ impl<'a> Tx<'a> {
         }
         let id = RunId(run_id.into());
         for read in [
-            RulesRead::Run { run_id: id.clone() },
-            RulesRead::RunAnyTag { run_id: id },
+            Lookup::Run { run_id: id.clone() },
+            Lookup::RunAnyTag { run_id: id },
         ] {
-            if let Some(RulesRecord::Run { record }) = self.cache.get(&read) {
+            if let Some(Match::Run { record }) = self.cache.get(&read) {
                 return Ok(Some((**record).clone()));
             }
         }
@@ -448,15 +448,15 @@ impl<'a> Tx<'a> {
         }
         let id = RunId(run_id.into());
         for read in [
-            RulesRead::Run { run_id: id.clone() },
-            RulesRead::RunAnyTag { run_id: id.clone() },
+            Lookup::Run { run_id: id.clone() },
+            Lookup::RunAnyTag { run_id: id.clone() },
         ] {
-            if let Some(RulesRecord::Run { record }) = self.cache.get(&read) {
+            if let Some(Match::Run { record }) = self.cache.get(&read) {
                 return Ok(record.event_count);
             }
         }
-        Ok(match self.read(RulesRead::LastSlot { run_id: id })? {
-            RulesRecord::Slot { slot } => *slot,
+        Ok(match self.read(Lookup::LastSlot { run_id: id })? {
+            Match::Slot { slot } => *slot,
             _ => 0,
         })
     }
@@ -489,7 +489,7 @@ impl<'a> Tx<'a> {
         {
             return Ok(Some(event.clone()));
         }
-        Ok(event_record(self.read(RulesRead::EventAt {
+        Ok(event_record(self.read(Lookup::EventAt {
             run_id: RunId(run_id.into()),
             slot,
         })?))
@@ -510,7 +510,7 @@ impl<'a> Tx<'a> {
         if let Some(event) = written {
             return Ok(Some(event.clone()));
         }
-        Ok(event_record(self.read(RulesRead::FindEvent {
+        Ok(event_record(self.read(Lookup::FindEvent {
             run_id: RunId(run_id.into()),
             correlation_id: correlation_id.into(),
             event_type,
@@ -533,12 +533,12 @@ impl<'a> Tx<'a> {
             return Ok(true);
         }
         Ok(matches!(
-            self.read(RulesRead::CorrelationAfter {
+            self.read(Lookup::CorrelationAfter {
                 run_id: RunId(run_id.into()),
                 correlation_id: correlation_id.into(),
                 after: slot,
             })?,
-            RulesRecord::Slot { .. }
+            Match::Slot { .. }
         ))
     }
 
@@ -549,12 +549,12 @@ impl<'a> Tx<'a> {
         after: u64,
         before: u64,
     ) -> Result<Vec<Event>> {
-        let mut events = match self.read(RulesRead::Events {
+        let mut events = match self.read(Lookup::Events {
             run_id: RunId(run_id.into()),
             after,
             before,
         })? {
-            RulesRecord::Events { events } => events.clone(),
+            Match::Events { events } => events.clone(),
             _ => Vec::new(),
         };
         let in_range = |event: &&Event| {
@@ -580,11 +580,11 @@ impl<'a> Tx<'a> {
             return Ok(Some(step.clone()));
         }
         Ok(
-            match self.read(RulesRead::Step {
+            match self.read(Lookup::Step {
                 run_id: RunId(run_id.into()),
                 step_id: StepId(step_id.into()),
             })? {
-                RulesRecord::Step { step } => Some((**step).clone()),
+                Match::Step { step } => Some((**step).clone()),
                 _ => None,
             },
         )
@@ -613,11 +613,11 @@ impl<'a> Tx<'a> {
             return Ok(None);
         }
         Ok(
-            match self.read(RulesRead::Wait {
+            match self.read(Lookup::Wait {
                 run_id: RunId(run_id.into()),
                 correlation_id: correlation_id.into(),
             })? {
-                RulesRecord::Wait { wait } => Some(wait.clone()),
+                Match::Wait { wait } => Some(wait.clone()),
                 _ => None,
             },
         )
@@ -660,10 +660,10 @@ impl<'a> Tx<'a> {
             return Ok(hook.clone());
         }
         Ok(
-            match self.read(RulesRead::Hook {
+            match self.read(Lookup::Hook {
                 hook_id: HookId(hook_id.into()),
             })? {
-                RulesRecord::Hook { hook } => Some((**hook).clone()),
+                Match::Hook { hook } => Some((**hook).clone()),
                 _ => None,
             },
         )
@@ -671,10 +671,10 @@ impl<'a> Tx<'a> {
 
     /// A run's hooks.
     pub(crate) fn run_hooks(&self, run_id: &str) -> Result<Vec<Hook>> {
-        let stored = match self.read(RulesRead::RunHooks {
+        let stored = match self.read(Lookup::RunHooks {
             run_id: RunId(run_id.into()),
         })? {
-            RulesRecord::Hooks { hooks } => hooks.clone(),
+            Match::Hooks { hooks } => hooks.clone(),
             _ => Vec::new(),
         };
         let mut hooks: Vec<Hook> = stored
@@ -714,10 +714,10 @@ impl<'a> Tx<'a> {
             return Ok(owner.clone());
         }
         Ok(
-            match self.read(RulesRead::Token {
+            match self.read(Lookup::Token {
                 token: token.into(),
             })? {
-                RulesRecord::Token { owner } => Some(owner.clone()),
+                Match::Token { owner } => Some(owner.clone()),
                 _ => None,
             },
         )
@@ -752,10 +752,10 @@ impl<'a> Tx<'a> {
             return Ok(Some(disposal.clone()));
         }
         Ok(
-            match self.read(RulesRead::Disposal {
+            match self.read(Lookup::Disposal {
                 hook_id: HookId(hook_id.into()),
             })? {
-                RulesRecord::Disposal { disposal } => Some(disposal.clone()),
+                Match::Disposal { disposal } => Some(disposal.clone()),
                 _ => None,
             },
         )
@@ -782,11 +782,11 @@ impl<'a> Tx<'a> {
             return Ok(Some(resume.clone()));
         }
         Ok(
-            match self.read(RulesRead::Resume {
+            match self.read(Lookup::Resume {
                 run_id: RunId(run_id.into()),
                 resume_id: resume_id.into(),
             })? {
-                RulesRecord::Resume { resume } => Some(resume.clone()),
+                Match::Resume { resume } => Some(resume.clone()),
                 _ => None,
             },
         )
@@ -805,10 +805,10 @@ impl<'a> Tx<'a> {
             return Ok(Some(rejection.clone()));
         }
         Ok(
-            match self.read(RulesRead::StartHookRejection {
+            match self.read(Lookup::StartHookRejection {
                 run_id: RunId(run_id.into()),
             })? {
-                RulesRecord::StartHookRejection { rejection } => Some(rejection.clone()),
+                Match::StartHookRejection { rejection } => Some(rejection.clone()),
                 _ => None,
             },
         )
@@ -837,8 +837,8 @@ impl<'a> Tx<'a> {
         if let Some(state) = self.overlay.rate_keys.get(key) {
             return Ok(Some(state.tat_us));
         }
-        Ok(match self.read(RulesRead::RateKey { key: key.into() })? {
-            RulesRecord::RateKey { state } => Some(state.tat_us),
+        Ok(match self.read(Lookup::RateKey { key: key.into() })? {
+            Match::RateKey { state } => Some(state.tat_us),
             _ => None,
         })
     }
@@ -863,11 +863,11 @@ impl<'a> Tx<'a> {
             return Ok(state.clone());
         }
         Ok(
-            match self.read(RulesRead::LockKey {
+            match self.read(Lookup::LockKey {
                 key: key.into(),
                 tag: tag.into(),
             })? {
-                RulesRecord::LockKey { state } => state.clone(),
+                Match::LockKey { state } => state.clone(),
                 _ => LockKeyState::default(),
             },
         )
@@ -897,11 +897,11 @@ impl<'a> Tx<'a> {
             return Ok(Some(call.clone()));
         }
         Ok(
-            match self.read(RulesRead::LockCall {
+            match self.read(Lookup::LockCall {
                 run_id: RunId(run_id.into()),
                 correlation_id: correlation_id.into(),
             })? {
-                RulesRecord::LockCall { call } => Some(call.clone()),
+                Match::LockCall { call } => Some(call.clone()),
                 _ => None,
             },
         )
@@ -909,10 +909,10 @@ impl<'a> Tx<'a> {
 
     /// Every lock call a run made, by correlation ID.
     pub(crate) fn list_lock_calls(&self, run_id: &str) -> Result<Vec<LockCallRecord>> {
-        let mut calls = match self.read(RulesRead::RunLockCalls {
+        let mut calls = match self.read(Lookup::RunLockCalls {
             run_id: RunId(run_id.into()),
         })? {
-            RulesRecord::LockCalls { calls } => calls.clone(),
+            Match::LockCalls { calls } => calls.clone(),
             _ => Vec::new(),
         };
         for ((run, correlation_id), written) in self.overlay.lock_calls.iter() {
@@ -944,8 +944,8 @@ impl<'a> Tx<'a> {
 
     /// The lock key a lock tick serves, if the World named the tick.
     pub(crate) fn get_lock_tick(&self, id: &str) -> Result<Option<LockTickRecord>> {
-        Ok(match self.read(RulesRead::LockTick { id: id.into() })? {
-            RulesRecord::LockTick { tick } => Some(tick.clone()),
+        Ok(match self.read(Lookup::LockTick { id: id.into() })? {
+            Match::LockTick { tick } => Some(tick.clone()),
             _ => None,
         })
     }
@@ -954,7 +954,7 @@ impl<'a> Tx<'a> {
 
     /// Deletes a late step's payloads once the events and writes before
     /// commit.
-    pub(crate) fn purge(&mut self, purge: RulesWrite) {
+    pub(crate) fn purge(&mut self, purge: Write) {
         self.overlay.purges.push(purge);
     }
 
@@ -970,7 +970,7 @@ impl<'a> Tx<'a> {
             }
             self.overlay.put_run(run_id.into(), record);
         }
-        self.overlay.purges.push(RulesWrite::PurgeRun {
+        self.overlay.purges.push(Write::PurgeRun {
             run_id: RunId(run_id.into()),
             purged_before,
         });
@@ -980,22 +980,22 @@ impl<'a> Tx<'a> {
     /// Deletes a run and every record of it, once the events and writes
     /// before commit.
     pub(crate) fn delete_run(&mut self, run_id: &str) {
-        self.overlay.purges.push(RulesWrite::DeleteRun {
+        self.overlay.purges.push(Write::DeleteRun {
             run_id: RunId(run_id.into()),
         });
     }
 }
 
-fn run_record(record: &RulesRecord) -> Option<RunRecord> {
+fn run_record(record: &Match) -> Option<RunRecord> {
     match record {
-        RulesRecord::Run { record } => Some((**record).clone()),
+        Match::Run { record } => Some((**record).clone()),
         _ => None,
     }
 }
 
-fn event_record(record: &RulesRecord) -> Option<Event> {
+fn event_record(record: &Match) -> Option<Event> {
     match record {
-        RulesRecord::Event { event } => Some((**event).clone()),
+        Match::Event { event } => Some((**event).clone()),
         _ => None,
     }
 }

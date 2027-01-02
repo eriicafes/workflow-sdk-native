@@ -1,14 +1,14 @@
-//! One write decided on a Store: the World rules run against the records
-//! the Store reads, and everything a World does around them.
+//! One write the core decides: the World rules run against the records
+//! the World reads, and everything a World does around them.
 //!
-//! A [`StoreCall`] decides a call with a [`Rules`] machine, asking the host
-//! to read the records it needs ([`StoreRequest::Read`]) and then to commit
-//! what it decided ([`StoreRequest::Commit`]), one Store transaction per
-//! decision. Around the rules it:
+//! A [`TransactionCall`] decides a call with a [`Rules`] machine, asking the host
+//! to read the records it needs ([`TransactionRequest::Read`]) and then to
+//! commit what it decided ([`TransactionRequest::Commit`]), one
+//! transaction per decision. Around the rules it:
 //!
 //! - refuses a batch with an event refused because its run does not exist
 //!   whole, committing nothing, and a write to a run retention deleted
-//!   ([`RulesRecord::Swept`]);
+//!   ([`Match::Swept`]);
 //! - names the lock tick that serves each lock key a lock write left calls
 //!   of the run's deployment waiting on ([`lock_tick_id`]), and answers the
 //!   write with the first;
@@ -16,8 +16,8 @@
 //! - answers a client's `run_started` of a started run with the run and the
 //!   events after the writer's, and a client's write with the payloads of
 //!   the entities it answers with, read in the write's transaction;
-//! - decides the write again from fresh reads when the Store reports a
-//!   conflict;
+//! - decides the write again from fresh reads when the World reports a
+//!   conflict, on a read or on the commit;
 //! - once a write that ended a run commits, continues the run's release
 //!   with `runs.reclaim` until it ends, and adds the slots that handed on
 //!   to the write's answer; a `runs.expire` expires the run again after
@@ -29,17 +29,17 @@ use sha2::{Digest, Sha256};
 
 use crate::ordered::Map;
 use crate::protocol::entities::Run;
-use crate::protocol::event::{Event, EventKind, EventType};
+use crate::protocol::event::{EventKind, EventType};
 use crate::protocol::ids::RunId;
 use crate::protocol::rules::{
-    RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesRead, RulesRecord, RulesStart,
-    RulesWrite, RunExpireResult, RunRecord, RunsReclaimParams,
+    Lookup, Match, RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesStart, RunExpireResult,
+    RunRecord, RunsReclaimParams, Write,
 };
 use crate::protocol::status::Status;
-use crate::protocol::store::{
-    RunExpiry, StoreAnswer, StoreCommit, StoreCondition, StoreConfig, StoreRequest,
-};
 use crate::protocol::time::Timestamp;
+use crate::protocol::transactions::{
+    Changes, RunExpiry, TransactionAnswer, TransactionRequest, TransactionsOptions,
+};
 use crate::protocol::world::{
     EventBatchResult, EventResult, LockHandoff, LockTickRef, WorldError, WorldResult,
 };
@@ -48,7 +48,7 @@ use crate::rules::{self, Rules, errors};
 /// The prefix of a lock tick's ID.
 pub const LOCK_TICK_PREFIX: &str = "lk:";
 
-/// How many times a write is decided again after the Store reported a
+/// How many times a write is decided again after the World reported a
 /// conflict before the session gives up.
 const MAX_CONFLICTS: u32 = 64;
 
@@ -76,23 +76,12 @@ pub(crate) struct Answered {
     pub(crate) lock_handoffs: Vec<LockHandoff>,
 }
 
-/// The records a committed write left, which a delivery's next write may
-/// decide from without reading them again.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Committed {
-    pub(crate) records: Map<RulesRead, RulesRecord>,
-}
-
-/// One call decided on a Store.
-pub(crate) struct StoreCall {
+/// One call being decided.
+pub(crate) struct TransactionCall {
     caller: Caller,
-    config: StoreConfig,
+    config: TransactionsOptions,
     now: Timestamp,
     call: RulesCall,
-    /// Records known before the first read, with the conditions that hold
-    /// them.
-    seed: Map<RulesRead, RulesRecord>,
-    conditions: Vec<StoreCondition>,
     conflicts: u32,
     stage: Stage,
     /// The answer of the call itself, once its own decision committed.
@@ -100,8 +89,6 @@ pub(crate) struct StoreCall {
     lock_handoffs: Vec<LockHandoff>,
     /// What a follow-up after the call's own decision is for.
     follow: Follow,
-    /// The records the call's own decision left, once it committed.
-    committed: Option<Committed>,
     /// How many times a `runs.expire` has expired its run.
     rounds: u32,
 }
@@ -113,7 +100,7 @@ enum Stage {
     },
     /// The session reads what the answer needs after the decision.
     Finish {
-        reads: Vec<RulesRead>,
+        reads: Vec<Lookup>,
         prepared: Box<Prepared>,
     },
     /// The decision commits.
@@ -134,52 +121,26 @@ enum Follow {
 
 /// A decision ready to commit, with its answer.
 struct Prepared {
-    commit: StoreCommit,
+    commit: Changes,
     answer: Result<WorldResult, WorldError>,
     reclaim_pending: Option<RunId>,
     lock_handoffs: Vec<LockHandoff>,
-    /// The rules' records, with the decision's writes applied, for a
-    /// delivery's next write.
-    committed: Option<Committed>,
     opened: bool,
 }
 
-impl StoreCall {
-    /// Starts deciding `call`. A delivery's `seed` holds the records its
-    /// earlier writes left, which the rules read without asking the Store
-    /// when the Store checks conditions.
+impl TransactionCall {
+    /// Starts deciding `call`.
     pub(crate) fn start(
         caller: Caller,
-        config: StoreConfig,
+        config: TransactionsOptions,
         now: Timestamp,
         call: RulesCall,
-        seed: Option<&Committed>,
     ) -> Self {
-        let (seed, conditions) = match seed {
-            Some(seed) if config.conditions => {
-                let conditions = seed
-                    .records
-                    .values()
-                    .filter_map(|record| match record {
-                        RulesRecord::Run { record } => Some(StoreCondition::Run {
-                            run_id: record.run.run_id.clone(),
-                            event_count: record.event_count,
-                            seq_in_band: record.seq_in_band,
-                        }),
-                        _ => None,
-                    })
-                    .collect();
-                (seed.records.clone(), conditions)
-            }
-            _ => (Map::default(), Vec::new()),
-        };
-        let mut session = StoreCall {
+        let mut session = TransactionCall {
             caller,
             config,
             now,
             call: call.clone(),
-            seed,
-            conditions,
             conflicts: 0,
             stage: Stage::Done(Box::new(Answered {
                 result: Ok(WorldResult::Done),
@@ -188,28 +149,27 @@ impl StoreCall {
             answer: None,
             lock_handoffs: Vec::new(),
             follow: Follow::Call,
-            committed: None,
             rounds: 1,
         };
         session.decide(call);
         session
     }
 
-    /// What the Store is asked for next, or `None` once the call is
+    /// What the World is asked for next, or `None` once the call is
     /// answered.
-    pub(crate) fn request(&self) -> Option<StoreRequest> {
+    pub(crate) fn request(&self) -> Option<TransactionRequest> {
         match &self.stage {
             Stage::Decide { rules, .. } => match rules.next() {
-                RulesNext::Read { reads } => Some(StoreRequest::Read {
-                    reads: reads.clone(),
+                RulesNext::Read { reads } => Some(TransactionRequest::Read {
+                    lookups: reads.clone(),
                 }),
                 RulesNext::Done { .. } => unreachable!("a decided machine is finished at once"),
             },
-            Stage::Finish { reads, .. } => Some(StoreRequest::Read {
-                reads: reads.clone(),
+            Stage::Finish { reads, .. } => Some(TransactionRequest::Read {
+                lookups: reads.clone(),
             }),
-            Stage::Commit { prepared } => Some(StoreRequest::Commit {
-                commit: prepared.commit.clone(),
+            Stage::Commit { prepared } => Some(TransactionRequest::Commit {
+                changes: prepared.commit.clone(),
             }),
             Stage::Done(_) => None,
         }
@@ -223,14 +183,8 @@ impl StoreCall {
         }
     }
 
-    /// The records the call's own decision left, once it committed: what
-    /// a delivery's next write may decide from.
-    pub(crate) fn committed(&self) -> Option<&Committed> {
-        self.committed.as_ref()
-    }
-
-    /// Takes the Store's answer to [`StoreCall::request`].
-    pub(crate) fn send(&mut self, answer: StoreAnswer) -> Result<(), String> {
+    /// Takes the World's answer to [`TransactionCall::request`].
+    pub(crate) fn send(&mut self, answer: TransactionAnswer) -> Result<(), String> {
         let stage = std::mem::replace(
             &mut self.stage,
             Stage::Done(Box::new(Answered {
@@ -239,18 +193,17 @@ impl StoreCall {
             })),
         );
         match (stage, answer) {
-            (_, StoreAnswer::Failed { error }) => {
+            (_, TransactionAnswer::Failed { error }) => {
                 self.fail(*error);
                 Ok(())
             }
-            (Stage::Decide { mut rules }, StoreAnswer::Records { records }) => {
-                if let Some(error) = self.swept(&rules, &records) {
+            (Stage::Decide { mut rules }, TransactionAnswer::Matches { matches }) => {
+                if let Some(error) = self.swept(&rules, &matches) {
                     let prepared = Prepared {
-                        commit: StoreCommit::default(),
+                        commit: Changes::default(),
                         answer: Err(error),
                         reclaim_pending: None,
                         lock_handoffs: Vec::new(),
-                        committed: None,
                         opened: true,
                     };
                     self.stage = Stage::Commit {
@@ -258,10 +211,10 @@ impl StoreCall {
                     };
                     return Ok(());
                 }
-                let answers = records
+                let answers = matches
                     .into_iter()
                     .map(|record| match record {
-                        RulesRecord::Swept => RulesRecord::None,
+                        Match::Swept => Match::None,
                         record => record,
                     })
                     .collect();
@@ -276,35 +229,35 @@ impl StoreCall {
                     reads,
                     mut prepared,
                 },
-                StoreAnswer::Records { records },
+                TransactionAnswer::Matches { matches },
             ) => {
-                if records.len() != reads.len() {
+                if matches.len() != reads.len() {
                     return Err(format!(
-                        "{} reads were answered with {} records",
+                        "{} lookups were answered with {} matches",
                         reads.len(),
-                        records.len()
+                        matches.len()
                     ));
                 }
-                self.finish(&mut prepared, &reads, records);
+                self.finish(&mut prepared, &reads, matches);
                 self.stage = Stage::Commit { prepared };
                 Ok(())
             }
-            (Stage::Commit { prepared }, StoreAnswer::Committed) => {
+            (Stage::Commit { prepared }, TransactionAnswer::Committed) => {
                 self.after_commit(*prepared);
                 Ok(())
             }
-            (Stage::Commit { .. }, StoreAnswer::Conflict) => {
+            (
+                Stage::Decide { .. } | Stage::Finish { .. } | Stage::Commit { .. },
+                TransactionAnswer::Conflict,
+            ) => {
                 self.conflicts += 1;
                 if self.conflicts > MAX_CONFLICTS {
                     self.fail(errors::internal(format!(
-                        "the Store conflicted {MAX_CONFLICTS} times deciding {}",
+                        "the World conflicted {MAX_CONFLICTS} times deciding {}",
                         self.call.method()
                     )));
                     return Ok(());
                 }
-                // The records held may be what changed: read them all.
-                self.seed.clear();
-                self.conditions.clear();
                 let call = match &self.follow {
                     Follow::Call => self.call.clone(),
                     Follow::Reclaim { run_id, .. } => reclaim(run_id),
@@ -319,7 +272,7 @@ impl StoreCall {
                     _ => "records",
                 };
                 self.stage = stage;
-                Err(format!("the Store answered {asked} with something else"))
+                Err(format!("the World answered {asked} with something else"))
             }
         }
     }
@@ -332,12 +285,7 @@ impl StoreCall {
             limits: self.config.limits.clone(),
             tag: self.config.tag.clone(),
         };
-        let rules = if self.follow == Follow::Call {
-            Rules::seeded(start, self.seed.clone())
-        } else {
-            Rules::start(start)
-        };
-        self.advance(Box::new(rules), false);
+        self.advance(Box::new(Rules::start(start)), false);
     }
 
     /// Moves on from the rules' last answer: reads more, or prepares the
@@ -393,11 +341,10 @@ impl StoreCall {
                 .find(|item| matches!(item, Err(error) if error.sentinel == "run_not_found"))
         {
             return Prepared {
-                commit: StoreCommit::default(),
+                commit: Changes::default(),
                 answer: Err(error.clone()),
                 reclaim_pending: None,
                 lock_handoffs: Vec::new(),
-                committed: None,
                 opened,
             };
         }
@@ -443,7 +390,7 @@ impl StoreCall {
             // for none, as world-local does.
             let read = rules::preload_read(&input.run_id, &self.config.limits);
             let (events, has_more) = match records.get(&read) {
-                Some(RulesRecord::Events { events }) if !input.options.skip_preload => (
+                Some(Match::Events { events }) if !input.options.skip_preload => (
                     events.clone(),
                     record.event_count > u64::from(self.config.limits.max_events),
                 ),
@@ -462,31 +409,26 @@ impl StoreCall {
                 ..empty_event_result()
             })));
         }
-        let expire = expire_at.and_then(|at| {
+        let expiry = expire_at.and_then(|expires_at| {
             call_run(call).map(|run_id| RunExpiry {
                 run_id: run_id.clone(),
-                at,
+                expires_at,
             })
         });
-        let committed = (self.caller == Caller::Delivery && self.follow == Follow::Call)
-            .then(|| left(records, &events, &writes))
-            .flatten();
         // Only a write that ended a run names its release: a reclaim
         // continues one, and an expiry's own retry recovers what it left.
         let ends_run = self.follow == Follow::Call
             && !matches!(call, RulesCall::RunsReclaim(_) | RulesCall::RunsExpire(_));
         Prepared {
-            commit: StoreCommit {
+            commit: Changes {
                 events,
                 writes,
-                conditions: self.conditions.clone(),
-                expire,
-                reclaim: reclaim_pending.clone().filter(|_| ends_run),
+                expiry,
+                release_pending: reclaim_pending.clone().filter(|_| ends_run),
             },
             answer,
             reclaim_pending,
             lock_handoffs,
-            committed,
             opened,
         }
     }
@@ -494,12 +436,12 @@ impl StoreCall {
     /// The reads the answer needs after the decision: the payloads of the
     /// entities a client's answer holds and a delivery's started run's
     /// input.
-    fn finishing_reads(&self, rules: &Rules, prepared: &Prepared) -> Vec<RulesRead> {
+    fn finishing_reads(&self, rules: &Rules, prepared: &Prepared) -> Vec<Lookup> {
         if self.follow != Follow::Call {
             return Vec::new();
         }
         let mut reads = Vec::new();
-        let mut add = |read: RulesRead| {
+        let mut add = |read: Lookup| {
             if !reads.contains(&read) {
                 reads.push(read);
             }
@@ -511,7 +453,7 @@ impl StoreCall {
         };
         match self.caller {
             Caller::Client => {
-                // An entity's payloads are read when the Store read its
+                // An entity's payloads are read when the World read its
                 // record without them: a run or step the call created
                 // holds the payloads of its event, as does a hook it
                 // created. A hook may hold no metadata, so one is read
@@ -522,26 +464,26 @@ impl StoreCall {
                         && run_of(records, &run.run_id)
                             .is_some_and(|record| record.run.input.is_none())
                     {
-                        add(RulesRead::RunPayloads {
+                        add(Lookup::RunPayloads {
                             run_id: run.run_id.clone(),
                         });
                     }
                     if let Some(step) = &result.step {
-                        let read = RulesRead::Step {
+                        let read = Lookup::Step {
                             run_id: step.run_id.clone(),
                             step_id: step.step_id.clone(),
                         };
-                        if let Some(RulesRecord::Step { step: stored }) = records.get(&read)
+                        if let Some(Match::Step { step: stored }) = records.get(&read)
                             && stored.input.is_none()
                         {
-                            add(RulesRead::StepPayloads {
+                            add(Lookup::StepPayloads {
                                 run_id: step.run_id.clone(),
                                 step_id: step.step_id.clone(),
                             });
                         }
                     }
                     if let Some(hook) = &result.hook {
-                        let read = RulesRead::Hook {
+                        let read = Lookup::Hook {
                             hook_id: hook.hook_id.clone(),
                         };
                         let created = matches!(
@@ -551,10 +493,10 @@ impl StoreCall {
                         );
                         let held = matches!(
                             records.get(&read),
-                            Some(RulesRecord::Hook { hook: stored }) if stored.metadata.is_some()
+                            Some(Match::Hook { hook: stored }) if stored.metadata.is_some()
                         );
                         if !created && !held {
-                            add(RulesRead::HookPayloads {
+                            add(Lookup::HookPayloads {
                                 hook_id: hook.hook_id.clone(),
                             });
                         }
@@ -568,7 +510,7 @@ impl StoreCall {
                     && let Some(run) = &result.run
                     && run.input.is_none()
                 {
-                    add(RulesRead::RunPayloads {
+                    add(Lookup::RunPayloads {
                         run_id: run.run_id.clone(),
                     });
                 }
@@ -577,21 +519,21 @@ impl StoreCall {
         reads
     }
 
-    /// Completes the answer with the records [`StoreCall::finishing_reads`]
+    /// Completes the answer with the records [`TransactionCall::finishing_reads`]
     /// asked for.
-    fn finish(&self, prepared: &mut Prepared, reads: &[RulesRead], records: Vec<RulesRecord>) {
-        let found: Vec<(&RulesRead, RulesRecord)> = reads.iter().zip(records).collect();
+    fn finish(&self, prepared: &mut Prepared, reads: &[Lookup], records: Vec<Match>) {
+        let found: Vec<(&Lookup, Match)> = reads.iter().zip(records).collect();
         let fill = |result: &mut EventResult| {
             for (read, record) in &found {
                 match (read, record) {
-                    (RulesRead::RunPayloads { .. }, RulesRecord::Run { record }) => {
+                    (Lookup::RunPayloads { .. }, Match::Run { record }) => {
                         if let Some(run) = &mut result.run
                             && run.run_id == record.run.run_id
                         {
                             fill_run(run, &record.run);
                         }
                     }
-                    (RulesRead::StepPayloads { .. }, RulesRecord::Step { step: stored }) => {
+                    (Lookup::StepPayloads { .. }, Match::Step { step: stored }) => {
                         if let Some(step) = &mut result.step
                             && step.run_id == stored.run_id
                             && step.step_id == stored.step_id
@@ -607,7 +549,7 @@ impl StoreCall {
                             }
                         }
                     }
-                    (RulesRead::HookPayloads { .. }, RulesRecord::Hook { hook: stored }) => {
+                    (Lookup::HookPayloads { .. }, Match::Hook { hook: stored }) => {
                         if let Some(hook) = &mut result.hook
                             && hook.hook_id == stored.hook_id
                             && hook.run_id == stored.run_id
@@ -640,12 +582,10 @@ impl StoreCall {
             answer,
             reclaim_pending,
             lock_handoffs,
-            committed,
             ..
         } = prepared;
         match self.follow.clone() {
             Follow::Call => {
-                self.committed = committed;
                 self.lock_handoffs.extend(lock_handoffs);
                 if let (RulesCall::RunsExpire(_), Ok(WorldResult::RunExpired(result))) =
                     (&self.call, &answer)
@@ -752,7 +692,7 @@ impl StoreCall {
         }));
     }
 
-    /// Answers the call with a Store's failure.
+    /// Answers the call with the World's failure.
     fn fail(&mut self, error: WorldError) {
         match self.follow {
             // A failed release leaves the rest to the World's recovery.
@@ -764,9 +704,9 @@ impl StoreCall {
         }
     }
 
-    /// The refusal of a write to a run retention deleted, when the Store
-    /// answered the call's run with [`RulesRecord::Swept`].
-    fn swept(&self, rules: &Rules, records: &[RulesRecord]) -> Option<WorldError> {
+    /// The refusal of a write to a run retention deleted, when the World
+    /// answered the call's run with [`Match::Swept`].
+    fn swept(&self, rules: &Rules, records: &[Match]) -> Option<WorldError> {
         let RulesNext::Read { reads } = rules.next() else {
             return None;
         };
@@ -776,8 +716,8 @@ impl StoreCall {
             _ => return None,
         };
         let swept = reads.iter().zip(records).any(|(read, record)| {
-            matches!(record, RulesRecord::Swept)
-                && matches!(read, RulesRead::Run { run_id: id } | RulesRead::RunAnyTag { run_id: id } if id == run_id)
+            matches!(record, Match::Swept)
+                && matches!(read, Lookup::Run { run_id: id } | Lookup::RunAnyTag { run_id: id } if id == run_id)
         });
         if !swept {
             return None;
@@ -800,8 +740,8 @@ impl StoreCall {
     fn name_lock_tick(
         &self,
         call: &RulesCall,
-        records: &Map<RulesRead, RulesRecord>,
-        writes: &mut Vec<RulesWrite>,
+        records: &Map<Lookup, Match>,
+        writes: &mut Vec<Write>,
     ) -> Option<LockTickRef> {
         let RulesCall::EventsCreate(input) = call else {
             return None;
@@ -818,7 +758,7 @@ impl StoreCall {
         let mut tick = None;
         let mut named = Vec::new();
         for write in writes.iter() {
-            let RulesWrite::PutLockKey { key, tag, state } = write else {
+            let Write::PutLockKey { key, tag, state } = write else {
                 continue;
             };
             if !rules::has_waiters(state, &deployment_id) {
@@ -829,7 +769,7 @@ impl StoreCall {
                 id: id.clone(),
                 at: Timestamp(rules::next_tick_at(state, self.now.0)),
             });
-            named.push(RulesWrite::PutLockTick {
+            named.push(Write::PutLockTick {
                 id,
                 key: key.clone(),
                 tag: tag.clone(),
@@ -872,102 +812,19 @@ fn call_run(call: &RulesCall) -> Option<&RunId> {
 }
 
 /// The record of a run the rules read.
-fn run_of<'a>(records: &'a Map<RulesRead, RulesRecord>, run_id: &RunId) -> Option<&'a RunRecord> {
-    let read = |read: RulesRead| match records.get(&read) {
-        Some(RulesRecord::Run { record }) => Some(record.as_ref()),
+fn run_of<'a>(records: &'a Map<Lookup, Match>, run_id: &RunId) -> Option<&'a RunRecord> {
+    let read = |read: Lookup| match records.get(&read) {
+        Some(Match::Run { record }) => Some(record.as_ref()),
         _ => None,
     };
-    read(RulesRead::Run {
+    read(Lookup::Run {
         run_id: run_id.clone(),
     })
     .or_else(|| {
-        read(RulesRead::RunAnyTag {
+        read(Lookup::RunAnyTag {
             run_id: run_id.clone(),
         })
     })
-}
-
-/// The records a decision leaves of what the rules read of runs and steps:
-/// what they read, with its writes applied. `None` when it wrote something
-/// those records cannot follow, such as a purge.
-fn left(
-    records: &Map<RulesRead, RulesRecord>,
-    events: &[Event],
-    writes: &[RulesWrite],
-) -> Option<Committed> {
-    let mut left: Map<RulesRead, RulesRecord> = records
-        .iter()
-        .filter(|(read, _)| matches!(read, RulesRead::Run { .. } | RulesRead::Step { .. }))
-        .map(|(read, record)| (read.clone(), record.clone()))
-        .collect();
-    for write in writes {
-        match write {
-            RulesWrite::PutRun { record } => {
-                left.insert(
-                    RulesRead::Run {
-                        run_id: record.run.run_id.clone(),
-                    },
-                    RulesRecord::Run {
-                        record: Box::new(without_run_payloads(record)),
-                    },
-                );
-            }
-            RulesWrite::PutStep { step } => {
-                let mut step = step.clone();
-                step.input = None;
-                step.output = None;
-                step.error = None;
-                left.insert(
-                    RulesRead::Step {
-                        run_id: step.run_id.clone(),
-                        step_id: step.step_id.clone(),
-                    },
-                    RulesRecord::Step { step },
-                );
-            }
-            RulesWrite::PurgeRun { .. }
-            | RulesWrite::PurgeStepWrite { .. }
-            | RulesWrite::DeleteRun { .. } => return None,
-            _ => {}
-        }
-    }
-    for event in events {
-        let slot = event.event_id.slot()?;
-        if let Some(RulesRecord::Run { record }) = left.get_mut(&RulesRead::Run {
-            run_id: event.run_id.clone(),
-        }) {
-            record.event_count = record.event_count.max(slot);
-        }
-    }
-    // A run the rules did not read, or found none of, is not held.
-    left.retain(|_, record| !matches!(record, RulesRecord::None));
-    left.retain(|read, _| match read {
-        RulesRead::Step { run_id, .. } => left_has_run(records, writes, run_id),
-        _ => true,
-    });
-    Some(Committed { records: left })
-}
-
-fn left_has_run(
-    records: &Map<RulesRead, RulesRecord>,
-    writes: &[RulesWrite],
-    run_id: &RunId,
-) -> bool {
-    run_of(records, run_id).is_some()
-        || writes.iter().any(
-            |write| matches!(write, RulesWrite::PutRun { record } if record.run.run_id == *run_id),
-        )
-}
-
-fn without_run_payloads(record: &RunRecord) -> RunRecord {
-    let mut record = record.clone();
-    record.run.input = None;
-    record.run.output = None;
-    record.run.error = None;
-    if let Some(start_hook) = &mut record.run.start_hook {
-        start_hook.metadata = None;
-    }
-    record
 }
 
 /// Sets the payloads a run's answer left out from its stored record.

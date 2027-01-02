@@ -3,7 +3,7 @@
 //! `maxLockConcurrency`, and `maxRunEndRecords` with `runs.reclaim`.
 
 #[allow(dead_code)]
-mod rules_store;
+mod memory_world;
 
 use serde_json::{Value, json};
 use workflow_sdk_rs_core::protocol::event::EventKind;
@@ -17,7 +17,7 @@ use workflow_sdk_rs_core::protocol::world::{
     EventResult, LocksTickInput, WorldCall, WorldErrorCode, WorldResult,
 };
 
-use rules_store::Store;
+use memory_world::MemoryWorld;
 
 const T0: i64 = 1_742_984_105_076;
 const LEASE_MS: i64 = 60_000;
@@ -25,7 +25,7 @@ const TICK: &str = "lk:db";
 
 #[test]
 fn a_tick_expires_a_lease_and_hands_the_slot_to_the_queue_head() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     let a = start(&mut store, 1);
     let b = start(&mut store, 2);
     assert_eq!(
@@ -82,7 +82,7 @@ fn a_tick_expires_a_lease_and_hands_the_slot_to_the_queue_head() {
 
 #[test]
 fn a_tick_with_nobody_waiting_names_no_next_tick() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     let a = start(&mut store, 1);
     lock(&mut store, &a, "db", 1, T0);
     name_tick(&mut store);
@@ -94,7 +94,7 @@ fn a_tick_with_nobody_waiting_names_no_next_tick() {
 
 #[test]
 fn a_tick_the_world_did_not_name_is_refused() {
-    let store = Store::default();
+    let store = MemoryWorld::default();
     let unknown = store.decide_only(Timestamp(T0), tick("dpl_1"));
     assert_eq!(
         unknown.error.expect("refused").code,
@@ -114,7 +114,7 @@ fn a_tick_the_world_did_not_name_is_refused() {
 
 #[test]
 fn a_tick_hands_on_the_slot_of_a_run_that_ended() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     // The run's end releases nothing itself, leaving its slot held.
     store.limits.max_run_end_records = Some(0);
     let a = start(&mut store, 1);
@@ -158,7 +158,7 @@ fn a_crowded_tick_closes_what_fits_and_drains_over_later_ticks() {
 /// tick.
 fn drained_tick(limit: Option<u32>) -> Value {
     const SLOTS: u8 = 6;
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.max_run_end_records = Some(0);
     let holders: Vec<String> = (1..=SLOTS).map(|n| start(&mut store, n)).collect();
     for holder in &holders {
@@ -176,7 +176,7 @@ fn drained_tick(limit: Option<u32>) -> Value {
     store.limits.max_run_end_records = limit;
 
     let now = Timestamp(T0 + 20);
-    let open = |store: &Store| {
+    let open = |store: &MemoryWorld| {
         store
             .lock_calls
             .values()
@@ -222,7 +222,7 @@ fn drained_tick(limit: Option<u32>) -> Value {
 
 #[test]
 fn a_call_beyond_the_most_waiters_fails() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.max_lock_waiters = Some(1);
     let a = start(&mut store, 1);
     let b = start(&mut store, 2);
@@ -246,7 +246,7 @@ fn a_call_beyond_the_most_waiters_fails() {
 
 #[test]
 fn a_call_asking_for_too_much_concurrency_fails_in_band() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.max_lock_concurrency = Some(4);
     let a = start(&mut store, 1);
     let before = store.runs[&a].seq_in_band;
@@ -284,7 +284,7 @@ fn a_run_end_releases_what_fits_and_reclaims_the_rest() {
 
 #[test]
 fn a_reclaim_is_idempotent_and_survives_a_lost_race() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.max_run_end_records = Some(2);
     let (a, waiters) = holder_with_waiters(&mut store, 3);
     hooks(&mut store, &a, 2);
@@ -340,7 +340,7 @@ fn a_reclaim_is_idempotent_and_survives_a_lost_race() {
 
 #[test]
 fn a_reclaim_of_a_run_that_has_not_ended_is_refused() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     let a = start(&mut store, 1);
     let decision = store.decide(Timestamp(T0), reclaim_call(&a));
     assert_eq!(
@@ -354,7 +354,7 @@ fn a_reclaim_of_a_run_that_has_not_ended_is_refused() {
 
 #[test]
 fn a_run_end_within_the_limit_writes_no_more_than_it() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.max_run_end_records = Some(3);
     let (a, _) = holder_with_waiters(&mut store, 3);
     let written_before = store.decide_only(Timestamp(T0 + 10), end_call(&store, &a));
@@ -379,7 +379,7 @@ fn a_run_end_within_the_limit_writes_no_more_than_it() {
 /// nothing is left, and returns its lock keys, lock calls, hooks and
 /// tokens.
 fn ended_run_records(limit: Option<u32>) -> Value {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.max_run_end_records = limit;
     let (a, _) = holder_with_waiters(&mut store, 3);
     hooks(&mut store, &a, 2);
@@ -405,7 +405,7 @@ fn ended_run_records(limit: Option<u32>) -> Value {
 
 /// A run holding one slot on each of `keys` keys, each with a waiter of
 /// another run. Returns the holder and the waiters.
-fn holder_with_waiters(store: &mut Store, keys: u8) -> (String, Vec<String>) {
+fn holder_with_waiters(store: &mut MemoryWorld, keys: u8) -> (String, Vec<String>) {
     let a = start(store, 1);
     let mut waiters = Vec::new();
     for n in 0..keys {
@@ -419,7 +419,7 @@ fn holder_with_waiters(store: &mut Store, keys: u8) -> (String, Vec<String>) {
 }
 
 /// Gives a run `count` hooks.
-fn hooks(store: &mut Store, run: &str, count: u8) {
+fn hooks(store: &mut MemoryWorld, run: &str, count: u8) {
     for n in 0..count {
         let event = json!({"eventType": "hook_created", "correlationId": format!("hook_{n}"),
             "specVersion": 11, "data": {"token": format!("token_{run}_{n}")}});
@@ -428,7 +428,7 @@ fn hooks(store: &mut Store, run: &str, count: u8) {
 }
 
 /// Starts a spec 11 run of deployment `dpl_1`.
-fn start(store: &mut Store, n: u8) -> String {
+fn start(store: &mut MemoryWorld, n: u8) -> String {
     let run = format!("wrun_01JQ8Z5K3M{:0>16}", n);
     store
         .call(
@@ -451,12 +451,12 @@ fn start(store: &mut Store, n: u8) -> String {
     run
 }
 
-fn lock(store: &mut Store, run: &str, key: &str, concurrency: u64, at: i64) -> EventResult {
+fn lock(store: &mut MemoryWorld, run: &str, key: &str, concurrency: u64, at: i64) -> EventResult {
     lock_as(store, run, "lock_1", key, concurrency, at)
 }
 
 fn lock_as(
-    store: &mut Store,
+    store: &mut MemoryWorld,
     run: &str,
     correlation_id: &str,
     key: &str,
@@ -470,7 +470,7 @@ fn lock_as(
 }
 
 /// Completes a run, returning its result and its decision.
-fn end(store: &mut Store, run: &str, at: i64) -> (EventResult, RulesDecision) {
+fn end(store: &mut MemoryWorld, run: &str, at: i64) -> (EventResult, RulesDecision) {
     let call = end_call(store, run);
     let decision = store.decide(Timestamp(at), call);
     assert!(decision.error.is_none(), "{:?}", decision.error);
@@ -481,7 +481,7 @@ fn end(store: &mut Store, run: &str, at: i64) -> (EventResult, RulesDecision) {
     (*result, decision)
 }
 
-fn end_call(store: &Store, run: &str) -> RulesCall {
+fn end_call(store: &MemoryWorld, run: &str) -> RulesCall {
     let WorldCall::EventsCreate(input) = create(
         run,
         json!({"eventType": "run_completed", "specVersion": 11, "data": {"output": "ZGV2bFs3XQ=="}}),
@@ -493,7 +493,7 @@ fn end_call(store: &Store, run: &str) -> RulesCall {
 }
 
 /// Writes an in-band event at the run's in-band count.
-fn write(store: &mut Store, run: &str, event: Value, at: i64) -> EventResult {
+fn write(store: &mut MemoryWorld, run: &str, event: Value, at: i64) -> EventResult {
     let expected = store.runs[run].seq_in_band;
     match store.call(Timestamp(at), create(run, event, Some(expected))) {
         Ok(WorldResult::Event(result)) => *result,
@@ -513,7 +513,7 @@ fn create(run: &str, event: Value, in_band: Option<u64>) -> WorldCall {
 
 /// Records the tick `lk:db` for the key `db`, as a World does when it names
 /// it.
-fn name_tick(store: &mut Store) {
+fn name_tick(store: &mut MemoryWorld) {
     store.lock_ticks.insert(
         TICK.into(),
         LockTickRecord {

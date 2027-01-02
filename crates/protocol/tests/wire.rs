@@ -49,42 +49,40 @@ fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T) {
     assert_eq!(&from_cbor, value, "CBOR");
 }
 
-/// The Store session's messages round-trip.
-fn store_round_trip(writes: &[workflow_sdk_rs_protocol::rules::RulesWrite], run_id: &str) {
-    use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer, StoreCommit};
+/// The messages of transactions round-trip.
+fn transactions_round_trip(writes: &[workflow_sdk_rs_protocol::rules::Write], run_id: &str) {
+    use workflow_sdk_rs_protocol::transactions::{CallNext, CallStart, Changes, TransactionAnswer};
     use workflow_sdk_rs_protocol::worker::{Action, Answer, Feed};
 
-    let commit: StoreCommit = serde_json::from_value(json!({
+    let changes: Changes = serde_json::from_value(json!({
         "events": [step_created_event()],
         "writes": writes,
-        "conditions": [{"type": "run", "runId": run_id, "eventCount": 4, "seqInBand": 2}],
-        "expire": {"runId": run_id, "at": 1_760_000_065_000_i64},
-        "reclaim": run_id
+        "expiry": {"runId": run_id, "expiresAt": 1_760_000_065_000_i64},
+        "releasePending": run_id
     }))
     .unwrap();
-    round_trip(&commit);
+    round_trip(&changes);
     round_trip(&Action::Commit {
-        commit: commit.clone(),
+        changes: changes.clone(),
     });
-    round_trip(&CallNext::Commit { commit });
+    round_trip(&CallNext::Commit { changes });
     for answer in [
         json!({"type": "committed"}),
         json!({"type": "conflict"}),
         json!({"type": "failed", "error": {"code": "internal", "message": "down"}}),
     ] {
-        let answer: StoreAnswer = serde_json::from_value(answer).unwrap();
+        let answer: TransactionAnswer = serde_json::from_value(answer).unwrap();
         round_trip(&answer);
         round_trip(&Feed {
             now: workflow_sdk_rs_protocol::time::Timestamp(1_760_000_000_000),
-            answers: vec![Answer::Store { answer }],
+            answers: vec![Answer::Transaction { answer }],
         });
     }
     let start: CallStart = serde_json::from_value(json!({
         "protocolVersion": 0,
         "call": {"method": "runs.expire", "input": {"runId": run_id}},
         "now": 1_760_000_000_000_i64,
-        "store": {"tag": "blue", "limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0},
-            "conditions": true}
+        "transactions": {"tag": "blue", "limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0}}
     }))
     .unwrap();
     round_trip(&start);
@@ -329,12 +327,15 @@ fn worker_messages_round_trip() {
         min_spec_version: Some(9),
         methods: vec!["events.createBatch".into()],
         max_queue_delay_ms: Some(Millis(82_800_000)),
-        store: Some(workflow_sdk_rs_protocol::store::StoreConfig {
-            tag: Some("blue".into()),
-            limits: serde_json::from_value(json!({"maxEvents": 25_000, "hookRetentionDays": 30.0}))
+        transactions: Some(
+            workflow_sdk_rs_protocol::transactions::TransactionsOptions {
+                tag: Some("blue".into()),
+                limits: serde_json::from_value(
+                    json!({"maxEvents": 25_000, "hookRetentionDays": 30.0}),
+                )
                 .unwrap(),
-            conditions: true,
-        }),
+            },
+        ),
         registry: Registry {
             workflows: vec!["onboard".into()],
             steps: vec![RegisteredStep {
@@ -1453,7 +1454,7 @@ fn an_event_read_without_its_payload_has_empty_data() {
 #[test]
 fn world_rules_round_trip() {
     use workflow_sdk_rs_protocol::rules::{
-        RulesAnswer, RulesDecision, RulesNext, RulesRead, RulesRecord, RulesStart, RulesWrite,
+        Lookup, Match, RulesAnswer, RulesDecision, RulesNext, RulesStart, Write,
     };
 
     let run_id = "wrun_01JAAAAAAAAAAAAAAAAAAAAAAA";
@@ -1556,11 +1557,11 @@ fn world_rules_round_trip() {
     assert_eq!(expire.limits.metadata_retention_ms, Some(604_800_000));
     round_trip(&expire);
     // An encoder may write a whole number of days as an integer.
-    let limits: workflow_sdk_rs_protocol::rules::RulesLimits =
+    let limits: workflow_sdk_rs_protocol::rules::TransactionsLimits =
         serde_json::from_value(json!({"maxEvents": 1, "hookRetentionDays": 30})).unwrap();
     assert_eq!(limits.hook_retention_days, 30.0);
 
-    let reads: Vec<RulesRead> = serde_json::from_value(json!([
+    let lookups: Vec<Lookup> = serde_json::from_value(json!([
         {"type": "run", "runId": run_id},
         {"type": "runAnyTag", "runId": run_id},
         {"type": "lastSlot", "runId": run_id},
@@ -1587,14 +1588,14 @@ fn world_rules_round_trip() {
     ]))
     .unwrap();
     round_trip(&RulesNext::Read {
-        reads: reads.clone(),
+        reads: lookups.clone(),
     });
-    round_trip(&workflow_sdk_rs_protocol::store::CallNext::Read {
-        reads: reads.clone(),
+    round_trip(&workflow_sdk_rs_protocol::transactions::CallNext::Read {
+        lookups: lookups.clone(),
     });
-    round_trip(&workflow_sdk_rs_protocol::worker::Action::Read { reads });
+    round_trip(&workflow_sdk_rs_protocol::worker::Action::Read { lookups });
 
-    let answers: Vec<RulesRecord> = serde_json::from_value(json!([
+    let answers: Vec<Match> = serde_json::from_value(json!([
         {"type": "none"},
         {"type": "run", "record": {"run": run, "eventCount": 4, "seqInBand": 2}},
         {"type": "run", "record": {"run": run, "eventCount": 4, "seqInBand": 2, "dataPurged": true}},
@@ -1617,12 +1618,14 @@ fn world_rules_round_trip() {
         {"type": "swept"}
     ]))
     .unwrap();
-    round_trip(&workflow_sdk_rs_protocol::store::StoreAnswer::Records {
-        records: answers.clone(),
-    });
+    round_trip(
+        &workflow_sdk_rs_protocol::transactions::TransactionAnswer::Matches {
+            matches: answers.clone(),
+        },
+    );
     round_trip(&RulesAnswer { answers });
 
-    let writes: Vec<RulesWrite> = serde_json::from_value(json!([
+    let writes: Vec<Write> = serde_json::from_value(json!([
         {"type": "putRun", "record": {"run": run, "eventCount": 4, "seqInBand": 2}},
         {"type": "putStep", "step": step},
         {"type": "putWait", "correlationId": "wait_1", "wait": wait},
@@ -1646,7 +1649,7 @@ fn world_rules_round_trip() {
         {"type": "putLockTick", "id": "lk:db", "key": "db", "tag": "", "deploymentId": "dpl_1"}
     ]))
     .unwrap();
-    store_round_trip(&writes, run_id);
+    transactions_round_trip(&writes, run_id);
     let decision = RulesDecision {
         events: vec![step_created_event()],
         writes,

@@ -49,12 +49,13 @@ mod locks;
 mod queue;
 mod run_batches;
 mod storage;
-pub mod store;
 mod streamer;
+mod transactions;
 mod urls;
 #[cfg(feature = "handlers")]
 pub(crate) mod usage;
 mod world;
+pub mod worldkit;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -88,10 +89,17 @@ pub use workflow_sdk_rs_core::protocol::queue::{
     HealthCheckPayload, LockTickPayload, QueueBatchInput, QueueBatchItem, QueueHandlerResult,
     QueueInput, QueueMeta, QueueOptions, QueuePayload, QueueResult, WorkflowInvokePayload,
 };
+pub use workflow_sdk_rs_core::protocol::rules::{
+    HookDisposal, HookResume, LockCallClosed, LockCallRecord, LockClosedReason, LockEntry,
+    LockEntryStatus, LockKeyState, LockTickRecord, LockWake, Lookup, Match, RateKeyState,
+    RunRecord, StartHookRejection, TokenOwner, TransactionsLimits, Write,
+};
+pub use workflow_sdk_rs_core::protocol::time::Timestamp;
+pub use workflow_sdk_rs_core::protocol::transactions::{Changes, RunExpiry, TransactionsOptions};
 pub use workflow_sdk_rs_core::protocol::world::{
     Capabilities as WorldCapabilities, EventBatchResult, EventListResponse, EventResult,
     EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListInput, Features,
-    LockTickResult, LocksTickInput, RunsGetEncryptionKeyInput, RunsGetInput,
+    LockHandoff, LockTickResult, LocksTickInput, RunsGetEncryptionKeyInput, RunsGetInput,
     StreamsWriteMultiInput, WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldErrorCode,
     WorldResult,
 };
@@ -103,20 +111,6 @@ pub use self::analytics::{
 #[cfg(feature = "handlers")]
 pub(crate) use self::dispatch::client_call;
 pub(crate) use self::dispatch::{call, queue_each};
-#[cfg(any(
-    feature = "local",
-    feature = "vercel",
-    feature = "remote",
-    feature = "postgres"
-))]
-pub(crate) use self::dispatch::{namespace_accessors, queue_calls, serve_namespaces, served_flag};
-#[cfg(any(
-    feature = "local",
-    feature = "vercel",
-    feature = "remote",
-    feature = "postgres"
-))]
-pub(crate) use self::errors::unexpected;
 pub use self::errors::{unsupported, world_error};
 pub use self::events_feed::{EventFeed, EventsSubscribeInput};
 pub use self::locks::WorldLocks;
@@ -128,7 +122,6 @@ pub use self::run_batches::{
 pub use self::storage::{
     Events, Hooks, Runs, RunsWaitForTerminalStatusInput, Steps, Storage, get_runs_each,
 };
-pub use self::store::{Store, StoreTransaction};
 pub(crate) use self::streamer::STREAM_UNWRITABLE;
 #[cfg(test)]
 pub(crate) use self::streamer::SocketStatus;
@@ -138,6 +131,8 @@ pub use self::streamer::{
     StreamWriteDeduper, StreamWriteSession, Streamer, Streams, StreamsCreateWriteSessionInput,
     create_stream_write_session,
 };
+pub(crate) use self::transactions::transact;
+pub use self::transactions::{Transaction, TransactionError, Transactions};
 pub use self::urls::{default_public_url, normalize_base_url};
 pub use self::world::World;
 pub use crate::clock::Clock;

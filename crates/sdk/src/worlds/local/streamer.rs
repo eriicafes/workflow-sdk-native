@@ -1,11 +1,17 @@
 //! Streams, as world-local's streamer keeps them: a row for each chunk and
 //! an end marker.
 
-use super::db::{Storage, store_error};
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::db::{Database, Storage, store_error};
 use super::records::{Store, StoreResult};
 use super::retention;
-use crate::worlds::StreamsCreateWriteSessionInput;
-use crate::worlds::streamer::WriterPosition;
+use crate::worlds::streamer::{WriterPosition, deduping_write_session};
+use crate::worlds::{
+    BoxFuture, StreamInfoResponse, StreamWriteSession, Streamer, Streams, StreamsCloseInput,
+    StreamsCreateWriteSessionInput, StreamsGetInfoInput, StreamsListInput, StreamsWriteMultiInput,
+};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -18,7 +24,125 @@ use workflow_sdk_rs_protocol::world::WorldError;
 /// The page size of `streams.getChunks` when the call names none.
 const CHUNKS_PAGE_LIMIT: u32 = 100;
 
-impl Storage {
+/// The longest a read of a stream's chunks waits for one.
+const MAX_STREAM_WAIT: Duration = Duration::from_secs(30);
+
+impl Streamer for Storage {
+    fn streams(&self) -> &dyn Streams {
+        self
+    }
+}
+
+impl Streams for Storage {
+    fn write_multi(&self, input: StreamsWriteMultiInput) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(async move {
+            if !input.chunks.is_empty() {
+                let now = self.now();
+                self.writer()
+                    .await
+                    .append_stream(
+                        now,
+                        &input.run_id.0,
+                        &input.name,
+                        &input.chunks,
+                        false,
+                        None,
+                    )
+                    .map_err(store_error)?;
+                self.signal(&input.name);
+            }
+            Ok(())
+        })
+    }
+
+    fn close(&self, input: StreamsCloseInput) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(async move {
+            let now = self.now();
+            self.writer()
+                .await
+                .close_stream(now, &input.run_id.0, &input.name)
+                .map_err(store_error)?;
+            self.signal(&input.name);
+            Ok(())
+        })
+    }
+
+    /// Reads again after each write until the call's `wait` passes while
+    /// there is no chunk and the stream is open.
+    fn get_chunks(
+        &self,
+        input: StreamsGetChunksInput,
+    ) -> BoxFuture<'_, Result<StreamChunksResponse, WorldError>> {
+        Box::pin(async move {
+            let wait = input
+                .wait
+                .map_or(Duration::ZERO, |wait| Duration::from_millis(wait.0))
+                .min(MAX_STREAM_WAIT);
+            let deadline = tokio::time::Instant::now() + wait;
+            loop {
+                let mark = self.mark(&input.name);
+                let page = self
+                    .read(|database| database.read_chunks(&input))
+                    .map_err(store_error)?;
+                if !page.data.is_empty() || page.done || tokio::time::Instant::now() >= deadline {
+                    return Ok(page);
+                }
+                self.wait_change(mark, deadline).await;
+            }
+        })
+    }
+
+    fn get_info(
+        &self,
+        input: StreamsGetInfoInput,
+    ) -> BoxFuture<'_, Result<StreamInfoResponse, WorldError>> {
+        Box::pin(async move {
+            let (count, done) = self
+                .read(|database| stream_info(&database.db, &input.name))
+                .map_err(store_error)?;
+            Ok(StreamInfoResponse {
+                tail_index: count - 1,
+                done,
+            })
+        })
+    }
+
+    fn list(&self, input: StreamsListInput) -> BoxFuture<'_, Result<Vec<String>, WorldError>> {
+        Box::pin(async move {
+            self.read(|database| database.list_streams(&input.run_id.0))
+                .map_err(store_error)
+        })
+    }
+
+    /// A writer whose writes sent again store nothing twice.
+    fn create_write_session(
+        &self,
+        input: StreamsCreateWriteSessionInput,
+    ) -> BoxFuture<'_, Result<Option<Box<dyn StreamWriteSession>>, WorldError>> {
+        Box::pin(async move {
+            let (storage, stream) = (self.clone(), input.clone());
+            let write = move |chunk_seq, chunks: Vec<Payload>| -> BoxFuture<'static, _> {
+                let (storage, stream) = (storage.clone(), stream.clone());
+                Box::pin(async move {
+                    let now = storage.now();
+                    let written = storage
+                        .writer()
+                        .await
+                        .write_dedupe(now, &stream, chunk_seq, &chunks);
+                    storage.signal(&stream.name);
+                    written
+                })
+            };
+            Ok(Some(deduping_write_session(
+                Arc::new(self.clone()),
+                input,
+                Box::new(write),
+            )))
+        })
+    }
+}
+
+impl Database {
     /// Appends chunks to a stream, and its end when `eof`, as the streamer's
     /// `append` does: indexes continue from the stream's last row, from 1,
     /// nothing is appended after its end, and the first write to a stream of
@@ -171,6 +295,15 @@ impl Storage {
             has_more,
             done,
         })
+    }
+
+    /// The names of a run's streams.
+    fn list_streams(&self, run_id: &str) -> StoreResult<Vec<String>> {
+        let mut select = self.db.prepare_cached(
+            "SELECT DISTINCT name FROM stream_chunks WHERE run_id = ? ORDER BY name",
+        )?;
+        let names = select.query_map([run_id], |row| row.get(0))?;
+        Ok(names.collect::<Result<_, _>>()?)
     }
 }
 

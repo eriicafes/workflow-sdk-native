@@ -7,7 +7,7 @@
 //! Run with `UPDATE_VECTORS=1` to rewrite them after changing a wire type.
 
 #[allow(dead_code)]
-mod rules_store;
+mod memory_world;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -18,15 +18,17 @@ use serde_json::{Value, json};
 use workflow_sdk_rs_core::protocol::cbor;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
 use workflow_sdk_rs_core::protocol::rules::RulesCall;
-use workflow_sdk_rs_core::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
 use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::transactions::{
+    CallNext, CallStart, TransactionAnswer, TransactionsOptions,
+};
 use workflow_sdk_rs_core::protocol::worker::{
     Command, CommandReply, DeliveryStart, Feed, Host, StepCommand, Turn,
 };
 use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldError, WorldResult};
 use workflow_sdk_rs_core::session::CallSession;
 
-use rules_store::Store;
+use memory_world::MemoryWorld;
 
 /// How deep a message's keys tell its shape.
 const SHAPE_DEPTH: usize = 4;
@@ -67,7 +69,7 @@ fn wire_vectors_are_current() {
     for dir in ["world", "world-local", "world-client"] {
         for path in vector_files(dir) {
             let vector = read(&path);
-            let mut store = Store::default();
+            let mut store = MemoryWorld::default();
             for entry in vector["script"].as_array().unwrap() {
                 let client = entry.get("client").is_some();
                 if let Some(call) = entry.get("client") {
@@ -163,7 +165,7 @@ impl Wire {
 
     /// Plays a write the core decides on the store in a call session,
     /// keeping the session's messages. Returns whether it played it.
-    fn decide(&mut self, store: &mut Store, now: Timestamp, call: &WorldCall) -> bool {
+    fn decide(&mut self, store: &mut MemoryWorld, now: Timestamp, call: &WorldCall) -> bool {
         let call = match call {
             WorldCall::EventsCreate(input) => RulesCall::EventsCreate(input.clone()),
             WorldCall::EventsCreateBatch(input) => RulesCall::EventsCreateBatch(input.clone()),
@@ -173,10 +175,9 @@ impl Wire {
             protocol_version: workflow_sdk_rs_core::PROTOCOL_VERSION,
             call,
             now,
-            store: StoreConfig {
+            transactions: TransactionsOptions {
                 tag: None,
                 limits: store.limits.clone(),
-                conditions: true,
             },
         };
         self.keep(&start);
@@ -185,10 +186,10 @@ impl Wire {
             let next = session.next();
             self.keep(&next);
             let answer = match next {
-                CallNext::Read { reads } => StoreAnswer::Records {
-                    records: reads.iter().map(|read| store.read(read)).collect(),
+                CallNext::Read { lookups } => TransactionAnswer::Matches {
+                    matches: lookups.iter().map(|lookup| store.read(lookup)).collect(),
                 },
-                CallNext::Commit { commit } => store.commit_store(commit),
+                CallNext::Commit { changes } => store.commit_store(changes),
                 CallNext::Done { .. } => return true,
             };
             self.keep(&answer);

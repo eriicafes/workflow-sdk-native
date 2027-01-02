@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use workflow_sdk_rs_protocol::client::{ClientCall, ClientResult};
 use workflow_sdk_rs_protocol::event::Event;
 use workflow_sdk_rs_protocol::pure::{PureCall, PureReply};
-use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer};
+use workflow_sdk_rs_protocol::transactions::{CallNext, CallStart, TransactionAnswer};
 use workflow_sdk_rs_protocol::worker::{
     Command, CommandReply, DeliveryStart, Feed, Host, ReplayResult, StepCommand, Turn,
 };
@@ -44,7 +44,7 @@ fn schema_is_current() {
         Spec,
         CallStart,
         CallNext,
-        StoreAnswer,
+        TransactionAnswer,
         PureCall,
         PureReply
     );

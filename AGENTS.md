@@ -18,8 +18,8 @@ run of the Workflow SDK's e2e suite check the core from Go.
   data, runs, steps, hooks, waits, queue messages, the World calls a delivery
   makes), the client calls tools and clients make (`client.rs`: lists,
   stream reads, analytics), the worker protocol (`worker.rs`) between
-  the core, its host and the language SDK, and the World rules' and Stores' messages
-  (`rules.rs`, `store.rs`). The `schema` feature derives a
+  the core, its host and the language SDK, and the World rules' and transactions'
+  messages (`rules.rs`, `transactions.rs`). The `schema` feature derives a
   JSON Schema of the protocol, written to `spec/schema/protocol.json`.
 - `crates/protocol-macros`: the derive of the protocol's CBOR decoders
   (`cbor::Decode`), which reads the attributes of each type's serde derive.
@@ -32,7 +32,7 @@ run of the Workflow SDK's e2e suite check the core from Go.
   release of an ended run (`runs.reclaim`), the deletion of a run's data
   (`runs.deleteData`) and what retention makes due for a run
   (`runs.expire`), from the records a World reads for it, and its
-  `session` module the sessions that run them on a Store World: a
+  `session` module the sessions that run them in a World's transactions: a
   delivery's own writes, and a client's in a call session
   (`spec/world-rules.md`).
   Its own ordered maps and sorts by a number are those of `ordered.rs`: each
@@ -44,10 +44,10 @@ run of the Workflow SDK's e2e suite check the core from Go.
   SDK's Worlds in `workflow::worlds` (`src/worlds`), each behind its
   feature: `local` (`worlds/local`: `@workflow/world-local`'s storage on
   SQLite, in its schema and documents so the SDK's web UI reads its runs,
-  a Store World whose writes the core decides, each in one transaction,
+  with each write the core decides in one transaction,
   and in a temporary directory for tests),
   `postgres` (`worlds/postgres`: `@workflow/world-postgres`'s tables on
-  tokio-postgres, a Store World, each write one transaction,
+  tokio-postgres, with each write the core decides in one transaction,
   its queue Graphile Worker jobs in world-postgres's shape through the
   `graphile_worker` crate, with lock ticks and world-postgres's run keys
   (`encryption_keys.rs`); its tests run on the database `DATABASE_URL` names), `vercel` (`worlds/vercel`:
@@ -202,8 +202,9 @@ consume these, never build the core.
   or changesets. Name the thing they share, such as World Remote.
 - Put a file's main content first and helpers at the bottom.
 - Keep each World's folder in `crates/sdk/src/worlds` flat, and name files that
-  do the same job alike: `store.rs` holds its Store. Tests too long to sit in a
-  file go beside it, as `store_tests.rs`, through `#[path]`.
+  do the same job alike: `transactions.rs` holds its transactions. Tests too
+  long to sit in a file go beside it, as `transactions_tests.rs`, through
+  `#[path]`.
 - Tests of a module's internals sit in its `#[cfg(test)] mod tests`; tests of
   the public wire format and behavior go in the crate's `tests/`, named after
   what they cover.

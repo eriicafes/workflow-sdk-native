@@ -2,7 +2,6 @@
 //! a connection that goes back to the pool, and the records a transaction
 //! reads and writes together.
 
-use std::collections::VecDeque;
 use std::time::Duration;
 
 use deadpool_postgres::Pool;
@@ -11,18 +10,18 @@ use tokio_postgres::Client;
 use workflow_sdk_rs_protocol::entities::Step;
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::queue::{QueueInput, QueueOptions, QueuePayload};
-use workflow_sdk_rs_protocol::rules::{RulesRead, RulesRecord, RulesWrite};
-use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreRequest};
+use workflow_sdk_rs_protocol::rules::{Lookup, Match, Write};
 use workflow_sdk_rs_protocol::world::WorldCall;
 
 use crate::worlds::postgres::config::Settings;
 use crate::worlds::postgres::connection::Connector;
 use crate::worlds::postgres::queries::Queries;
 use crate::worlds::postgres::statement::Sql;
-use crate::worlds::postgres::testing::{connect, database_url, drop_storage, open, schema, texts};
-use crate::worlds::postgres::world::Storage;
+use crate::worlds::postgres::testing::{
+    TestStorage, connect, database_url, drop_storage, open, schema, texts,
+};
 use crate::worlds::postgres::{Config, PostgresWorld};
-use crate::worlds::{Store, StoreTransaction};
+use crate::worlds::{Changes, Transactions};
 
 /// A call cancelled while its first statement waits leaves nothing on its
 /// connection: a message queued on it next is stored, whatever a later call
@@ -178,10 +177,10 @@ async fn steps_are_read_and_written_together() {
         .unwrap();
         step
     };
-    let put = |step: Step| RulesWrite::PutStep {
+    let put = |step: Step| Write::PutStep {
         step: Box::new(step),
     };
-    let read = |id: &str| RulesRead::Step {
+    let read = |id: &str| Lookup::Step {
         run_id: run.clone(),
         step_id: id.into(),
     };
@@ -197,16 +196,16 @@ async fn steps_are_read_and_written_together() {
     ];
     let reads = vec![
         read("step_b, c"),
-        RulesRead::LastSlot {
+        Lookup::LastSlot {
             run_id: run.clone(),
         },
         read("step_d"),
         read("step_a"),
     ];
     let records = transact(&world, reads, second).await;
-    let status = |record: &RulesRecord| match record {
-        RulesRecord::Step { step } => format!("{} {:?}", step.step_id.0, step.status),
-        RulesRecord::None => "none".to_owned(),
+    let status = |record: &Match| match record {
+        Match::Step { step } => format!("{} {:?}", step.step_id.0, step.status),
+        Match::None => "none".to_owned(),
         record => panic!("unexpected {record:?}"),
     };
     let found: Vec<String> = records.iter().map(status).collect();
@@ -226,39 +225,13 @@ async fn steps_are_read_and_written_together() {
     drop_storage(world).await;
 }
 
-/// Answers `reads` and commits `writes` in one transaction of the Store.
-async fn transact(
-    world: &Storage,
-    reads: Vec<RulesRead>,
-    writes: Vec<RulesWrite>,
-) -> Vec<RulesRecord> {
-    struct Transaction {
-        requests: VecDeque<StoreRequest>,
-        answers: Vec<StoreAnswer>,
-    }
-    impl StoreTransaction for Transaction {
-        fn request(&mut self) -> Option<StoreRequest> {
-            self.requests.pop_front()
-        }
-
-        fn answer(&mut self, answer: StoreAnswer) {
-            self.answers.push(answer);
-        }
-    }
-    let commit = serde_json::from_value(json!({ "writes": writes })).unwrap();
-    let mut tx = Transaction {
-        requests: [
-            StoreRequest::Read { reads },
-            StoreRequest::Commit { commit },
-        ]
-        .into(),
-        answers: Vec::new(),
-    };
-    Store::serve(&world.db, &mut tx).await;
-    match <[StoreAnswer; 2]>::try_from(tx.answers) {
-        Ok([StoreAnswer::Records { records }, StoreAnswer::Committed]) => records,
-        answers => panic!("the transaction did not commit: {answers:?}"),
-    }
+/// Reads `lookups` and commits `writes` in one transaction.
+async fn transact(world: &TestStorage, lookups: Vec<Lookup>, writes: Vec<Write>) -> Vec<Match> {
+    let changes: Changes = serde_json::from_value(json!({ "writes": writes })).unwrap();
+    let mut transaction = world.db.begin().await.unwrap();
+    let matches = transaction.read(&lookups).await.unwrap();
+    transaction.commit(changes).await.unwrap();
+    matches
 }
 
 /// The call that writes an event of `run`.

@@ -1,28 +1,21 @@
-//! The World calls Vercel's workflow API serves: `runs.get`,
-//! `events.list`, `events.get`, `events.create`, `events.createBatch`,
-//! `locks.tick` and `streams.writeMulti`, over the HTTP wire of
+//! The World's events and locks, and the reads and writes of runs and
+//! streams the runtime makes, over the HTTP wire of
 //! `@workflow/world-vercel`, with its routes, frame encoding, error mapping
 //! and retries. Reads retry server failures and lost connections, and event
 //! writes wait out throttling and retry transient failures where the SDK
-//! does. Other calls answer `unimplemented`.
+//! does.
 
 use std::time::Duration;
 
-use crate::worlds::WorldCapabilities;
 use ciborium::value::Value;
 use serde::de::DeserializeOwned;
 use workflow_sdk_rs_protocol::SPEC_VERSION_SINGLE_ORCHESTRATOR;
-use workflow_sdk_rs_protocol::client::ResolveData;
-use workflow_sdk_rs_protocol::entities::{Hook, Run};
-use workflow_sdk_rs_protocol::event::{Event, EventKind, EventType};
+use workflow_sdk_rs_protocol::event::{EventKind, EventType};
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::payload::Payload;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::world::{
-    Active, EventBatchResult, EventListResponse, EventLogSnapshot, EventResult,
-    EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListInput, Features,
-    LockTickRef, LockTickResult, LocksTickInput, RunsGetInput, StreamsWriteMultiInput,
-    WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldResult,
+    Active, EventLogSnapshot, Features, LockTickRef, WAIT_CONTINUATION_MAX_DELAY_MS,
 };
 
 use super::VercelWorld;
@@ -33,12 +26,22 @@ use super::frames::{self, FRAMES_CONTENT_TYPE, Frames};
 use super::meta::{Params, payload_field, split};
 use crate::runtime::now;
 use crate::wire::cbor_x::{self, field, normalize, set_field, take_field, uint};
+use crate::worlds::{
+    BoxFuture, Event, EventBatchResult, EventFeed, EventListResponse, EventResult, Events,
+    EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListByCorrelationIdInput,
+    EventsListInput, EventsSubscribeInput, Hook, Hooks, LockTickResult, LocksTickInput,
+    PaginatedResponse, ResolveData, Run, Runs, RunsGetInput, SortOrder, Steps,
+    StreamsWriteMultiInput, WorldCapabilities, WorldError, WorldLocks,
+};
 
 /// Vercel's API, which proxies the World for a project.
 pub const DEFAULT_API_URL: &str = "https://api.vercel.com";
 
 /// The World's server, reached directly.
 pub const DEFAULT_SERVER_URL: &str = "https://vercel-workflow.com";
+
+/// The headers of an event write, whose body is frames.
+const FRAMES: &[(&str, &str)] = &[("Content-Type", "application/octet-stream")];
 
 /// The furthest ahead Vercel Queues delivers an orchestrator message: its
 /// default retention less an hour's buffer, as world-vercel clamps delays.
@@ -74,8 +77,10 @@ pub fn features() -> Features {
         delete_data: true,
         regional_run_ids: true,
         create_batch: true,
+        get_many: true,
+        cancel_many: true,
+        events_feed: true,
         max_queue_delay_ms: Some(MAX_QUEUE_DELAY.0),
-        ..Features::default()
     }
 }
 
@@ -209,6 +214,29 @@ impl RequestConfig {
         self
     }
 
+    /// A request to `path` with the call's own `headers`.
+    fn request(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+        now: Timestamp,
+    ) -> Request {
+        let own = headers
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into()));
+        let mut headers = self.headers.clone();
+        headers.extend(own);
+        headers.push(("X-Request-Time".into(), now.0.to_string()));
+        Request {
+            method,
+            url: format!("{}{path}", self.base_url),
+            headers,
+            body,
+        }
+    }
+
     /// The version path of a run's events routes.
     fn route(spec_version: u32) -> &'static str {
         if spec_version >= SPEC_VERSION_SINGLE_ORCHESTRATOR {
@@ -219,52 +247,98 @@ impl RequestConfig {
     }
 }
 
-impl VercelWorld {
-    /// Answers a World call Vercel's workflow API serves, sending its
-    /// requests and retrying them as the SDK does.
-    pub(super) async fn storage_call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
-        let mut operation = Operation::new(self.request_config(), call, now());
-        if let Call::Unimplemented(method) = &operation.call {
-            return Err(errors::unimplemented(method));
-        }
-        operation.check()?;
-        if matches!(&operation.call, Call::Stream { chunks, .. } if chunks.is_empty()) {
-            return Ok(WorldResult::Done);
-        }
-        let skips = matches!(
-            &operation.call,
-            Call::List { input, .. } if input.resolve_data == ResolveData::SkipStepInputs
-        );
-        operation.skips_step_inputs = skips && !self.inner.keeps_step_inputs.active();
-        loop {
-            let handled = match self.send(&operation.request(now())).await {
-                Ok(response) => operation.handle(now(), &response),
-                Err(failure) => Handled::Fault(Fault::failed(failure)),
+impl crate::worlds::Storage for VercelWorld {
+    fn runs(&self) -> &dyn Runs {
+        self
+    }
+
+    fn steps(&self) -> &dyn Steps {
+        self
+    }
+
+    fn events(&self) -> &dyn Events {
+        self
+    }
+
+    fn hooks(&self) -> &dyn Hooks {
+        self
+    }
+}
+
+impl Events for VercelWorld {
+    fn create(&self, input: EventsCreateInput) -> BoxFuture<'_, Result<EventResult, WorldError>> {
+        Box::pin(self.complete(CreateEvent(input)))
+    }
+
+    fn create_batch(
+        &self,
+        input: EventsCreateBatchInput,
+    ) -> BoxFuture<'_, Result<EventBatchResult, WorldError>> {
+        Box::pin(async move {
+            check_batch(&input)?;
+            self.complete(CreateEvents(input)).await
+        })
+    }
+
+    fn get(&self, input: EventsGetInput) -> BoxFuture<'_, Result<EventResult, WorldError>> {
+        Box::pin(self.complete(GetEvent(input)))
+    }
+
+    fn list(&self, input: EventsListInput) -> BoxFuture<'_, Result<EventListResponse, WorldError>> {
+        Box::pin(async move {
+            let skips = input.resolve_data == ResolveData::SkipStepInputs;
+            let call = ListEvents {
+                input,
+                events: Vec::new(),
+                resumes: 0,
+                skips_step_inputs: skips && !self.inner.keeps_step_inputs.active(),
+                refused_skip: false,
             };
-            match handled {
-                Handled::Done(result) => {
-                    if operation.refused_skip && result.is_ok() {
-                        self.inner.keeps_step_inputs.note(SKIP_STEP_INPUTS_REPROBE);
-                    }
-                    return result;
-                }
-                Handled::Resend => {}
-                // A backend that doesn't know `skip-step-inputs` refuses the
-                // read, which then asks for the inputs too.
-                Handled::Fault(fault)
-                    if operation.skips_step_inputs
-                        && fault.status == Some(400)
-                        && fault.code.as_deref() == Some("validation-error") =>
-                {
-                    operation.skips_step_inputs = false;
-                    operation.refused_skip = true;
-                }
-                Handled::Fault(fault) => match operation.decide(now(), &fault) {
-                    Some(wait) => tokio::time::sleep(Duration::from_millis(wait)).await,
-                    None => return Err(fault.error),
-                },
+            let mut operation = Operation::new(self.request_config(), call, now());
+            let page = self.run(&mut operation).await?;
+            if operation.call.refused_skip {
+                self.inner.keeps_step_inputs.note(SKIP_STEP_INPUTS_REPROBE);
             }
+            Ok(page)
+        })
+    }
+
+    fn list_by_correlation_id(
+        &self,
+        input: EventsListByCorrelationIdInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Event>, WorldError>> {
+        Box::pin(self.list_correlated_events(input))
+    }
+
+    fn subscribe(
+        &self,
+        input: EventsSubscribeInput,
+    ) -> BoxFuture<'_, Result<Option<EventFeed>, WorldError>> {
+        self.subscribe_events(input)
+    }
+}
+
+impl WorldLocks for VercelWorld {
+    fn tick(&self, input: LocksTickInput) -> BoxFuture<'_, Result<LockTickResult, WorldError>> {
+        Box::pin(self.complete(TickLock(input)))
+    }
+}
+
+impl VercelWorld {
+    /// `runs.get`.
+    pub(super) async fn get_run(&self, input: RunsGetInput) -> Result<Run, WorldError> {
+        self.complete(GetRun(input)).await
+    }
+
+    /// `streams.writeMulti`: appends the chunks, a page of them at a time.
+    pub(super) async fn write_stream(
+        &self,
+        input: StreamsWriteMultiInput,
+    ) -> Result<(), WorldError> {
+        if input.chunks.is_empty() {
+            return Ok(());
         }
+        self.complete(WriteStream { input, sent: 0 }).await
     }
 
     /// Appends at most [`MAX_CHUNKS_PER_STREAM_WRITE`] chunks to a stream in
@@ -281,18 +355,49 @@ impl VercelWorld {
         for (name, value) in headers {
             config = config.header(name, value);
         }
-        let call = WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
+        let input = StreamsWriteMultiInput {
             run_id: run_id.clone(),
             name: name.to_owned(),
             chunks: chunks.to_vec(),
-        });
-        let mut operation = Operation::new(config, call, now());
+        };
+        let mut operation = Operation::new(config, WriteStream { input, sent: 0 }, now());
+        self.respond_to(&mut operation).await
+    }
+
+    /// Makes a call, sending its requests and retrying them as the SDK
+    /// does.
+    async fn complete<C: Call>(&self, call: C) -> Result<C::Output, WorldError> {
+        self.run(&mut Operation::new(self.request_config(), call, now()))
+            .await
+    }
+
+    /// Runs an operation to its answer.
+    async fn run<C: Call>(&self, operation: &mut Operation<C>) -> Result<C::Output, WorldError> {
+        loop {
+            let response = match self.respond_to(operation).await {
+                Ok(response) => response,
+                Err(fault) => return Err(fault.error),
+            };
+            match operation.call.read(&response) {
+                Ok(Some(answer)) => return Ok(answer),
+                Ok(None) => {}
+                Err(fault) => match operation.decide(now(), &fault) {
+                    Some(wait) => tokio::time::sleep(Duration::from_millis(wait)).await,
+                    None => return Err(fault.error),
+                },
+            }
+        }
+    }
+
+    /// Sends an operation's request until the API accepts it.
+    async fn respond_to<C: Call>(
+        &self,
+        operation: &mut Operation<C>,
+    ) -> Result<Response, Box<Fault>> {
         loop {
             let fault = match self.send(&operation.request(now())).await {
                 Ok(response) if (200..300).contains(&response.status) => return Ok(response),
-                Ok(response) => {
-                    operation.refused(refusal(&response, operation.operation_name(), now()))
-                }
+                Ok(response) => operation.refused(refusal(&response, C::NAME, now())),
                 Err(failure) => Fault::failed(failure),
             };
             match operation.decide(now(), &fault) {
@@ -331,10 +436,579 @@ impl VercelWorld {
     }
 }
 
-/// One World call in progress.
-struct Operation {
+/// Refuses a batch the SDK refuses before sending.
+fn check_batch(input: &EventsCreateBatchInput) -> Result<(), WorldError> {
+    if input.events.is_empty() {
+        return Err(errors::invalid(
+            "world-vercel: createBatch requires at least one event".into(),
+        ));
+    }
+    if input
+        .events
+        .iter()
+        .any(|e| e.kind.event_type() == EventType::HookReceived)
+    {
+        return Err(errors::invalid(
+            "world-vercel: hook_received cannot be batched (it has no entity condition, so a batch retry would append the delivery twice); send it through the single-event path".into(),
+        ));
+    }
+    if let Some(event) = input.events.iter().find(|e| is_lock(e.kind.event_type())) {
+        return Err(errors::invalid(format!(
+            "world-vercel: {} cannot be batched; send it through the single-event path",
+            event.kind.event_type().as_str()
+        )));
+    }
+    Ok(())
+}
+
+/// A call of the World: the requests it sends and how it reads their
+/// responses.
+trait Call: Send + Sync {
+    type Output: Send;
+
+    /// The call's name in errors.
+    const NAME: &'static str;
+
+    /// Whether the call reads, so the SDK's HTTP agent retries it.
+    const READS: bool = false;
+
+    /// The request the call sends now.
+    fn request(&self, config: &RequestConfig, now: Timestamp) -> Request;
+
+    /// Reads a response the API accepted the request with; `None` sends the
+    /// call's next request.
+    fn read(&mut self, response: &Response) -> Result<Option<Self::Output>, Box<Fault>>;
+
+    /// The error of a refused request, in the call's own terms.
+    fn refused(&self, refused: &Refusal) -> WorldError {
+        refused.error.clone()
+    }
+
+    /// Changes what the call asks for after a fault that names it, so it
+    /// may be sent again at once.
+    fn adjust(&mut self, fault: &Fault) -> bool {
+        let _ = fault;
+        false
+    }
+
+    /// The milliseconds the call may spend waiting out throttling.
+    fn throttle_budget(&self) -> u64 {
+        if Self::READS { 0 } else { 30_000 }
+    }
+
+    /// Whether a transient failure of the write may be retried: never an
+    /// in-band write, and only writes whose retry converges.
+    fn retry_eligible(&self) -> bool {
+        false
+    }
+
+    /// Whether the write is sent again when it was never sent.
+    fn retries_unsent(&self) -> bool {
+        false
+    }
+}
+
+/// `runs.get`.
+struct GetRun(RunsGetInput);
+
+impl Call for GetRun {
+    type Output = Run;
+    const NAME: &'static str = "GET /v2/runs";
+    const READS: bool = true;
+
+    fn request(&self, config: &RequestConfig, now: Timestamp) -> Request {
+        let path = format!(
+            "/v2/runs/{}?remoteRefBehavior={}",
+            component(self.0.run_id.as_str()),
+            client::ref_behavior(self.0.resolve_data)
+        );
+        let headers = &[("Accept", "application/cbor")];
+        config.request(Method::Get, &path, headers, Vec::new(), now)
+    }
+
+    fn read(&mut self, response: &Response) -> Result<Option<Run>, Box<Fault>> {
+        let value = normalize(body_value(response).map_err(parse_fault)?);
+        let mut run: Run = entity(value, "run")?;
+        if self.0.resolve_data.is_none() {
+            run.strip_data();
+        }
+        Ok(Some(run))
+    }
+
+    fn refused(&self, refused: &Refusal) -> WorldError {
+        match refused.status {
+            404 => errors::run_not_found(self.0.run_id.as_str()),
+            _ => refused.error.clone(),
+        }
+    }
+}
+
+/// `events.list`.
+struct ListEvents {
+    input: EventsListInput,
+    /// Events of a full-log read whose stream was cut, kept across resumes.
+    events: Vec<Event>,
+    resumes: u32,
+    /// The read asks for the log without step inputs.
+    skips_step_inputs: bool,
+    /// The backend refused to leave step inputs out.
+    refused_skip: bool,
+}
+
+impl ListEvents {
+    fn full_log(&self) -> bool {
+        self.input.pagination.limit.is_none()
+    }
+}
+
+impl Call for ListEvents {
+    type Output = EventListResponse;
+    const NAME: &'static str = "v4 listEvents";
+    const READS: bool = true;
+
+    fn request(&self, config: &RequestConfig, now: Timestamp) -> Request {
+        let pagination = &self.input.pagination;
+        let mut query = Vec::new();
+        if self.full_log() {
+            query.push(("returnAll", "true".to_owned()));
+        }
+        let resumed = self.events.last().map(|e| format!("eid:{}", e.event_id));
+        if let Some(cursor) = resumed
+            .or_else(|| pagination.cursor.clone())
+            .filter(|c| !c.is_empty())
+        {
+            query.push(("cursor", cursor));
+        }
+        if let Some(limit) = pagination.limit {
+            query.push(("limit", limit.to_string()));
+        }
+        let order = pagination.sort_order.unwrap_or(SortOrder::Asc);
+        query.push(("sortOrder", client::name_of(&order)));
+        let refs = if self.skips_step_inputs {
+            "skip-step-inputs".to_owned()
+        } else {
+            client::ref_behavior(self.input.resolve_data)
+        };
+        query.push(("remoteRefBehavior", refs));
+        let query: Vec<String> = query
+            .iter()
+            .map(|(k, v)| format!("{k}={}", form(v)))
+            .collect();
+        let path = format!(
+            "/{}/runs/{}/events?{}",
+            RequestConfig::route(config.spec_version),
+            component(self.input.run_id.as_str()),
+            query.join("&")
+        );
+        config.request(Method::Get, &path, &[], Vec::new(), now)
+    }
+
+    fn read(&mut self, response: &Response) -> Result<Option<EventListResponse>, Box<Fault>> {
+        if !is_frames(response) {
+            return Err(schema("v4 listEvents: unexpected content type".into()).into());
+        }
+        let (read, end) = read_frames(&response.body)?;
+        let Some(end) = end else {
+            // A cut stream: a full-log read resumes after the last event,
+            // twice at most.
+            if self.full_log() && !read.is_empty() && self.resumes < 2 {
+                self.events.extend(read);
+                self.resumes += 1;
+                return Ok(None);
+            }
+            return Err(parse_fault(errors::world_error(
+                "TRANSPORT",
+                "v4 listEvents: event stream ended before its end frame".into(),
+            )));
+        };
+        let mut data = std::mem::take(&mut self.events);
+        data.extend(read);
+        let has_more = field(&end, "hasMore") == Some(&Value::Bool(true));
+        if self.input.resolve_data.is_none() {
+            data.iter_mut().for_each(Event::strip_data);
+        }
+        let snapshot = field(&end, "snapshot")
+            .and_then(|snapshot| {
+                let seq = uint(field(snapshot, "seq"))?;
+                let seq_in_band = uint(field(snapshot, "seqInBand"))?;
+                (seq_in_band <= seq).then_some(EventLogSnapshot { seq, seq_in_band })
+            })
+            .or_else(|| client::snapshot_counts(response));
+        Ok(Some(EventListResponse {
+            data,
+            cursor: field(&end, "next")
+                .and_then(Value::as_text)
+                .filter(|cursor| !cursor.is_empty())
+                .map(str::to_owned),
+            has_more,
+            snapshot,
+            max_events: response
+                .header("x-wf-max-events")
+                .and_then(|value| value.parse().ok())
+                .filter(|max| *max > 0),
+        }))
+    }
+
+    /// A backend that doesn't know `skip-step-inputs` refuses the read,
+    /// which then asks for the inputs too.
+    fn adjust(&mut self, fault: &Fault) -> bool {
+        let refused = self.skips_step_inputs
+            && fault.status == Some(400)
+            && fault.code.as_deref() == Some("validation-error");
+        if refused {
+            self.skips_step_inputs = false;
+            self.refused_skip = true;
+        }
+        refused
+    }
+
+    fn throttle_budget(&self) -> u64 {
+        if self.full_log() { 30_000 } else { 0 }
+    }
+}
+
+/// `events.get`.
+struct GetEvent(EventsGetInput);
+
+impl Call for GetEvent {
+    type Output = EventResult;
+    const NAME: &'static str = "v4 getEvent";
+    const READS: bool = true;
+
+    fn request(&self, config: &RequestConfig, now: Timestamp) -> Request {
+        let path = format!(
+            "/{}/runs/{}/events/{}?remoteRefBehavior=resolve",
+            RequestConfig::route(config.spec_version),
+            component(self.0.run_id.as_str()),
+            component(self.0.event_id.as_str())
+        );
+        config.request(Method::Get, &path, &[], Vec::new(), now)
+    }
+
+    fn read(&mut self, response: &Response) -> Result<Option<EventResult>, Box<Fault>> {
+        if !is_frames(response) {
+            return Err(schema("v4 getEvent: unexpected content type".into()).into());
+        }
+        let (Frames::Whole(frames) | Frames::Cut(frames)) = frames::frames(&response.body)
+            .map_err(|error| errors::world_error("PARSE_ERROR", error))?;
+        let frame = frames
+            .into_iter()
+            .next()
+            .ok_or_else(|| errors::world_error("", "v4 getEvent: empty frame stream".into()))?;
+        let event = control(&frame.meta).unwrap_or_else(|| event(frame.meta, frame.body))?;
+        Ok(Some(result(event)))
+    }
+}
+
+/// `events.create`.
+struct CreateEvent(EventsCreateInput);
+
+impl Call for CreateEvent {
+    type Output = EventResult;
+    const NAME: &'static str = "v4 createEvent";
+
+    fn request(&self, config: &RequestConfig, now: Timestamp) -> Request {
+        let input = &self.0;
+        let event_type = input.event.kind.event_type();
+        let spec = input.event.spec_version;
+        let executor = (event_type == EventType::RunStarted).then(|| {
+            if spec >= SPEC_VERSION_SINGLE_ORCHESTRATOR {
+                config.spec_version
+            } else {
+                config.spec_version.min(8)
+            }
+        });
+        let route = RequestConfig::route(spec.max(executor.unwrap_or(0)));
+        let resolve = matches!(event_type, EventType::RunCreated | EventType::RunStarted)
+            || (event_type == EventType::StepStarted && spec < SPEC_VERSION_SINGLE_ORCHESTRATOR);
+        let options = &input.options;
+        let params = Params {
+            executor_spec_version: executor,
+            occurred_at: input.event.occurred_at.unwrap_or(now),
+            remote_ref_behavior: if resolve { "resolve" } else { "lazy" },
+            step_created_at: options.step_created_at,
+            max_slot: options.event_count,
+            in_band: options.expected_seq_in_band.filter(|_| options.in_band),
+            resume_id: options.resume_id.clone().filter(|id| !id.is_empty()),
+            resume_payload_digest: options
+                .resume_payload_digest
+                .clone()
+                .filter(|d| !d.is_empty()),
+            skip_preload: event_type == EventType::RunStarted,
+            workflow_name: None,
+            replay_divergence: options.replay_divergence_count.map(|count| {
+                let ids = options.replay_divergence_event_ids.iter();
+                (count, ids.map(|id| id.0.clone()).collect())
+            }),
+        };
+        let (meta, payload) = split(&input.event, &params);
+        let mut body = Vec::new();
+        frames::frame(&meta, &payload, &mut body);
+        let path = format!(
+            "/{route}/runs/{}/events/{}",
+            component(input.run_id.as_str()),
+            event_type.as_str()
+        );
+        config.request(Method::Post, &path, FRAMES, body, now)
+    }
+
+    fn read(&mut self, response: &Response) -> Result<Option<EventResult>, Box<Fault>> {
+        let requested = self.0.event.kind.event_type();
+        let body = materialized(response).map_err(parse_fault)?;
+        let answer = event_result(body, requested)?;
+        if requested == EventType::RunCreated && answer.run.is_none() {
+            return Err(schema("run_created answered without its run".into()).into());
+        }
+        if requested == EventType::RunStarted
+            && !answer
+                .run
+                .as_ref()
+                .is_some_and(|run| field(run, "startedAt").is_some())
+        {
+            return Err(schema("run_started answered without its run's startedAt".into()).into());
+        }
+        Ok(Some(answer.build()?))
+    }
+
+    fn refused(&self, refused: &Refusal) -> WorldError {
+        let event = &self.0.event;
+        let of_hook = matches!(
+            event.kind.event_type(),
+            EventType::HookReceived | EventType::HookDisposed
+        );
+        if refused.status == 404
+            && refused.code.is_some()
+            && !event.correlation_id.is_empty()
+            && of_hook
+        {
+            return errors::hook_not_found(&event.correlation_id);
+        }
+        let mut error = refused.error.clone();
+        // The backend's refusal names no token: it is the one the delivery
+        // carried.
+        if error.sentinel == "hook_force_claimed"
+            && let EventKind::HookReceived(data) = &event.kind
+        {
+            error.token = Some(data.token.as_str().into());
+        }
+        error
+    }
+
+    /// The SDK waits out throttling of a step's outcome for the rest of the
+    /// invocation, else for 30 seconds.
+    fn throttle_budget(&self) -> u64 {
+        let of_step = matches!(
+            self.0.event.kind.event_type(),
+            EventType::StepCompleted | EventType::StepRetrying
+        );
+        if self.0.options.after_step_body || of_step {
+            15 * 60_000
+        } else {
+            30_000
+        }
+    }
+
+    fn retry_eligible(&self) -> bool {
+        use EventType::*;
+        let options = &self.0.options;
+        if options.in_band {
+            return false;
+        }
+        let given = |text: &Option<String>| text.as_deref().is_some_and(|text| !text.is_empty());
+        match self.0.event.kind.event_type() {
+            HookReceived => given(&options.resume_id) && given(&options.resume_payload_digest),
+            RunCreated | StepCreated | WaitCreated | HookCreated | RunStarted | RunCompleted
+            | RunFailed | RunCancelled | StepCompleted | StepFailed | WaitCompleted
+            | HookDisposed | RateCreated | RateAcquired | AttrSet => true,
+            _ => false,
+        }
+    }
+}
+
+/// `events.createBatch`.
+struct CreateEvents(EventsCreateBatchInput);
+
+impl Call for CreateEvents {
+    type Output = EventBatchResult;
+    const NAME: &'static str = "v4 createEventBatch";
+
+    fn request(&self, config: &RequestConfig, now: Timestamp) -> Request {
+        let input = &self.0;
+        let route = RequestConfig::route(
+            input
+                .events
+                .iter()
+                .map(|e| e.spec_version)
+                .max()
+                .unwrap_or(0),
+        );
+        let workflow_name = input.events.iter().find_map(|event| {
+            let data = field(&Value::serialized(&event.kind).ok()?, "data")?.clone();
+            field(&data, "workflowName")?.as_text().map(str::to_owned)
+        });
+        let mut body = Vec::new();
+        for event in &input.events {
+            let params = Params {
+                occurred_at: event.occurred_at.unwrap_or(now),
+                remote_ref_behavior: "lazy",
+                max_slot: input.event_count,
+                in_band: input.expected_seq_in_band.filter(|_| input.in_band),
+                workflow_name: workflow_name.clone(),
+                ..Params::default()
+            };
+            let (meta, payload) = split(event, &params);
+            frames::frame(&meta, &payload, &mut body);
+        }
+        let path = format!(
+            "/{route}/runs/{}/events/batch",
+            component(input.run_id.as_str())
+        );
+        config.request(Method::Post, &path, FRAMES, body, now)
+    }
+
+    fn read(&mut self, response: &Response) -> Result<Option<EventBatchResult>, Box<Fault>> {
+        let events = &self.0.events;
+        let mut body = materialized(response).map_err(parse_fault)?;
+        let Some(Value::Array(items)) = take_field(&mut body, "results") else {
+            return Err(schema("v4 createEventBatch: response has no results".into()).into());
+        };
+        if items.len() != events.len() {
+            return Err(schema(format!(
+                "v4 createEventBatch: response `results` length ({}) != {} submitted frames",
+                items.len(),
+                events.len()
+            ))
+            .into());
+        }
+        let mut answers = Vec::with_capacity(events.len());
+        for (event, item) in events.iter().zip(items) {
+            let status = uint(field(&item, "status")).unwrap_or_default() as u16;
+            if status == 200 {
+                answers.push(Ok(event_result(item, event.kind.event_type())?));
+                continue;
+            }
+            let named = |name: &str| {
+                field(&item, name)
+                    .and_then(Value::as_text)
+                    .unwrap_or_default()
+            };
+            let code = named("error");
+            let error = errors::item_error(status, code, named("message"));
+            if status == 412 && code == "in-band-superseded" {
+                return Err(error.into());
+            }
+            answers.push(Err(error));
+        }
+        Ok(Some(EventBatchResult {
+            events: events_of(field(&body, "events"))?,
+            has_more: field(&body, "reportIncomplete") == Some(&Value::Bool(true))
+                || field(&body, "hasMore") == Some(&Value::Bool(true)),
+            allocated: uint(field(&body, "allocated")),
+            results: answers
+                .into_iter()
+                .map(|answer| answer.and_then(Answer::build))
+                .collect(),
+        }))
+    }
+
+    fn retry_eligible(&self) -> bool {
+        !self.0.in_band
+            && self.0.events.iter().all(|event| {
+                !matches!(
+                    event.kind.event_type(),
+                    EventType::StepStarted | EventType::StepRetrying
+                )
+            })
+    }
+}
+
+/// `locks.tick`.
+struct TickLock(LocksTickInput);
+
+impl Call for TickLock {
+    type Output = LockTickResult;
+    const NAME: &'static str = "POST /v5/lock-ticks";
+
+    fn request(&self, config: &RequestConfig, now: Timestamp) -> Request {
+        let named = |name: &str, value: &str| (Value::Text(name.into()), Value::Text(value.into()));
+        let mut body = Vec::new();
+        cbor_x::encode(
+            &Value::Map(vec![
+                named("id", &self.0.id),
+                named("deploymentId", &self.0.deployment_id),
+            ]),
+            &mut body,
+        );
+        let headers = &[
+            ("Content-Type", "application/cbor"),
+            ("Accept", "application/cbor"),
+        ];
+        config.request(Method::Post, "/v5/lock-ticks", headers, body, now)
+    }
+
+    fn read(&mut self, response: &Response) -> Result<Option<LockTickResult>, Box<Fault>> {
+        let body = normalize(body_value(response).map_err(parse_fault)?);
+        let next = field(&body, "next")
+            .and_then(|next| uint(field(next, "at")))
+            .map(|at| LockTickRef {
+                id: self.0.id.clone(),
+                at: Timestamp(at as i64),
+            });
+        Ok(Some(LockTickResult {
+            lock_handoffs: errors::lock_handoffs(field(&body, "lockHandoffs")),
+            next,
+        }))
+    }
+}
+
+/// `streams.writeMulti`.
+struct WriteStream {
+    input: StreamsWriteMultiInput,
+    /// The chunks the pages sent so far hold.
+    sent: usize,
+}
+
+impl Call for WriteStream {
+    type Output = ();
+    const NAME: &'static str = "PUT /v2/runs/stream";
+
+    fn request(&self, config: &RequestConfig, now: Timestamp) -> Request {
+        let input = &self.input;
+        let mut body = Vec::new();
+        for chunk in input
+            .chunks
+            .iter()
+            .skip(self.sent)
+            .take(MAX_CHUNKS_PER_STREAM_WRITE)
+        {
+            body.extend_from_slice(&(chunk.0.len() as u32).to_be_bytes());
+            body.extend_from_slice(&chunk.0);
+        }
+        let path = format!(
+            "/v2/runs/{}/stream/{}",
+            component(input.run_id.as_str()),
+            component(&input.name)
+        );
+        let headers = &[("X-Stream-Multi", "true")];
+        config.request(Method::Put, &path, headers, body, now)
+    }
+
+    fn read(&mut self, _: &Response) -> Result<Option<()>, Box<Fault>> {
+        self.sent += MAX_CHUNKS_PER_STREAM_WRITE;
+        Ok((self.sent >= self.input.chunks.len()).then_some(()))
+    }
+
+    /// A stream append is not idempotent, so it is sent again only when it
+    /// was never sent.
+    fn retries_unsent(&self) -> bool {
+        true
+    }
+}
+
+/// One call in progress.
+struct Operation<C> {
     config: RequestConfig,
-    call: Call,
+    call: C,
     /// Transient retries of a write.
     retries: u32,
     /// Retries of a read after a server failure or a lost connection.
@@ -343,42 +1017,6 @@ struct Operation {
     throttled: u64,
     /// When the call started.
     started: Timestamp,
-    /// The read of a log asks for it without step inputs.
-    skips_step_inputs: bool,
-    /// The backend refused to leave step inputs out.
-    refused_skip: bool,
-}
-
-enum Call {
-    RunsGet(RunId, ResolveData),
-    List {
-        input: EventsListInput,
-        /// Events of a full-log read whose stream was cut, kept across
-        /// resumes.
-        events: Vec<Event>,
-        resumes: u32,
-    },
-    Get(RunId, String),
-    Create(Box<EventsCreateInput>),
-    Batch(EventsCreateBatchInput),
-    LockTick(LocksTickInput),
-    Stream {
-        run_id: RunId,
-        name: String,
-        chunks: Vec<Payload>,
-        /// The chunks the pages sent so far hold.
-        sent: usize,
-    },
-    Unimplemented(String),
-}
-
-/// What a response came to.
-enum Handled {
-    Done(Result<WorldResult, WorldError>),
-    /// Send the call again at once.
-    Resend,
-    /// A failure the call may retry.
-    Fault(Fault),
 }
 
 /// A failed attempt.
@@ -421,37 +1059,23 @@ impl Fault {
     }
 }
 
-impl Operation {
-    /// Prepares a World call.
-    fn new(config: RequestConfig, call: WorldCall, now: Timestamp) -> Self {
-        let call = match call {
-            WorldCall::RunsGet(RunsGetInput {
-                run_id,
-                resolve_data,
-            }) => Call::RunsGet(run_id, resolve_data),
-            WorldCall::EventsList(input) => Call::List {
-                input,
-                events: Vec::new(),
-                resumes: 0,
-            },
-            WorldCall::EventsGet(EventsGetInput { run_id, event_id }) => {
-                Call::Get(run_id, event_id.to_string())
-            }
-            WorldCall::EventsCreate(input) => Call::Create(input),
-            WorldCall::EventsCreateBatch(input) => Call::Batch(input),
-            WorldCall::LocksTick(tick) => Call::LockTick(tick),
-            WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
-                run_id,
-                name,
-                chunks,
-            }) => Call::Stream {
-                run_id,
-                name,
-                chunks,
-                sent: 0,
-            },
-            other => Call::Unimplemented(method_name(&other)),
-        };
+/// An answer that is an error, which no retry changes.
+impl From<WorldError> for Box<Fault> {
+    fn from(error: WorldError) -> Self {
+        Box::new(Fault {
+            error,
+            status: None,
+            unsent: false,
+            code: None,
+            retry_after: None,
+            transient: false,
+            agent: false,
+        })
+    }
+}
+
+impl<C: Call> Operation<C> {
+    fn new(config: RequestConfig, call: C, now: Timestamp) -> Self {
         Self {
             config,
             call,
@@ -459,519 +1083,57 @@ impl Operation {
             read_retries: 0,
             throttled: 0,
             started: now,
-            skips_step_inputs: false,
-            refused_skip: false,
         }
-    }
-
-    /// Refuses a call the SDK refuses before sending.
-    fn check(&self) -> Result<(), WorldError> {
-        let Call::Batch(input) = &self.call else {
-            return Ok(());
-        };
-        if input.events.is_empty() {
-            return Err(errors::invalid(
-                "world-vercel: createBatch requires at least one event".into(),
-            ));
-        }
-        if input
-            .events
-            .iter()
-            .any(|e| e.kind.event_type() == EventType::HookReceived)
-        {
-            return Err(errors::invalid(
-                "world-vercel: hook_received cannot be batched (it has no entity condition, so a batch retry would append the delivery twice); send it through the single-event path".into(),
-            ));
-        }
-        if let Some(event) = input.events.iter().find(|e| is_lock(e.kind.event_type())) {
-            return Err(errors::invalid(format!(
-                "world-vercel: {} cannot be batched; send it through the single-event path",
-                event.kind.event_type().as_str()
-            )));
-        }
-        Ok(())
     }
 
     /// The request the call sends now.
     fn request(&self, now: Timestamp) -> Request {
-        let base = &self.config.base_url;
-        let read = RequestConfig::route(self.config.spec_version);
-        let request = |method, url: String, body: Vec<u8>| {
-            let mut headers = self.config.headers.clone();
-            match (method, &self.call) {
-                (Method::Post, Call::LockTick(_)) => {
-                    headers.push(("Content-Type".into(), "application/cbor".into()));
-                    headers.push(("Accept".into(), "application/cbor".into()));
-                }
-                (Method::Post, _) => {
-                    headers.push(("Content-Type".into(), "application/octet-stream".into()))
-                }
-                (Method::Put, _) => headers.push(("X-Stream-Multi".into(), "true".into())),
-                (Method::Get, Call::RunsGet(..)) => {
-                    headers.push(("Accept".into(), "application/cbor".into()))
-                }
-                _ => {}
-            }
-            headers.push(("X-Request-Time".into(), now.0.to_string()));
-            Request {
-                method,
-                url,
-                headers,
-                body,
-            }
-        };
-        match &self.call {
-            Call::RunsGet(run, resolve) => request(
-                Method::Get,
-                format!(
-                    "{base}/v2/runs/{}?remoteRefBehavior={}",
-                    component(run.as_str()),
-                    client::ref_behavior(*resolve)
-                ),
-                Vec::new(),
-            ),
-            Call::List { input, events, .. } => {
-                let pagination = &input.pagination;
-                let mut query = Vec::new();
-                if pagination.limit.is_none() {
-                    query.push(("returnAll", "true".to_owned()));
-                }
-                let resumed = events.last().map(|event| format!("eid:{}", event.event_id));
-                if let Some(cursor) = resumed
-                    .or_else(|| pagination.cursor.clone())
-                    .filter(|c| !c.is_empty())
-                {
-                    query.push(("cursor", cursor));
-                }
-                if let Some(limit) = pagination.limit {
-                    query.push(("limit", limit.to_string()));
-                }
-                let order = pagination
-                    .sort_order
-                    .unwrap_or(workflow_sdk_rs_protocol::client::SortOrder::Asc);
-                query.push(("sortOrder", client::name_of(&order)));
-                let refs = if self.skips_step_inputs {
-                    "skip-step-inputs".to_owned()
-                } else {
-                    client::ref_behavior(input.resolve_data)
-                };
-                query.push(("remoteRefBehavior", refs));
-                let query: Vec<String> = query
-                    .iter()
-                    .map(|(k, v)| format!("{k}={}", form(v)))
-                    .collect();
-                let url = format!(
-                    "{base}/{read}/runs/{}/events?{}",
-                    component(input.run_id.as_str()),
-                    query.join("&")
-                );
-                request(Method::Get, url, Vec::new())
-            }
-            Call::Get(run, event) => request(
-                Method::Get,
-                format!(
-                    "{base}/{read}/runs/{}/events/{}?remoteRefBehavior=resolve",
-                    component(run.as_str()),
-                    component(event)
-                ),
-                Vec::new(),
-            ),
-            Call::Create(input) => {
-                let event_type = input.event.kind.event_type();
-                let spec = input.event.spec_version;
-                let executor = (event_type == EventType::RunStarted).then(|| {
-                    if spec >= SPEC_VERSION_SINGLE_ORCHESTRATOR {
-                        self.config.spec_version
-                    } else {
-                        self.config.spec_version.min(8)
-                    }
-                });
-                let route = RequestConfig::route(spec.max(executor.unwrap_or(0)));
-                let resolve = matches!(event_type, EventType::RunCreated | EventType::RunStarted)
-                    || (event_type == EventType::StepStarted
-                        && spec < SPEC_VERSION_SINGLE_ORCHESTRATOR);
-                let options = &input.options;
-                let params = Params {
-                    executor_spec_version: executor,
-                    occurred_at: input.event.occurred_at.unwrap_or(now),
-                    remote_ref_behavior: if resolve { "resolve" } else { "lazy" },
-                    step_created_at: options.step_created_at,
-                    max_slot: options.event_count,
-                    in_band: options.expected_seq_in_band.filter(|_| options.in_band),
-                    resume_id: options.resume_id.clone().filter(|id| !id.is_empty()),
-                    resume_payload_digest: options
-                        .resume_payload_digest
-                        .clone()
-                        .filter(|d| !d.is_empty()),
-                    skip_preload: event_type == EventType::RunStarted,
-                    workflow_name: None,
-                    replay_divergence: options.replay_divergence_count.map(|count| {
-                        let ids = options.replay_divergence_event_ids.iter();
-                        (count, ids.map(|id| id.0.clone()).collect())
-                    }),
-                };
-                let (meta, payload) = split(&input.event, &params);
-                let mut body = Vec::new();
-                frames::frame(&meta, &payload, &mut body);
-                let url = format!(
-                    "{base}/{route}/runs/{}/events/{}",
-                    component(input.run_id.as_str()),
-                    event_type.as_str()
-                );
-                request(Method::Post, url, body)
-            }
-            Call::Batch(input) => {
-                let route = RequestConfig::route(
-                    input
-                        .events
-                        .iter()
-                        .map(|e| e.spec_version)
-                        .max()
-                        .unwrap_or(0),
-                );
-                let workflow_name = input.events.iter().find_map(|event| {
-                    let data = field(&Value::serialized(&event.kind).ok()?, "data")?.clone();
-                    field(&data, "workflowName")?.as_text().map(str::to_owned)
-                });
-                let mut body = Vec::new();
-                for event in &input.events {
-                    let params = Params {
-                        occurred_at: event.occurred_at.unwrap_or(now),
-                        remote_ref_behavior: "lazy",
-                        max_slot: input.event_count,
-                        in_band: input.expected_seq_in_band.filter(|_| input.in_band),
-                        workflow_name: workflow_name.clone(),
-                        ..Params::default()
-                    };
-                    let (meta, payload) = split(event, &params);
-                    frames::frame(&meta, &payload, &mut body);
-                }
-                let url = format!(
-                    "{base}/{route}/runs/{}/events/batch",
-                    component(input.run_id.as_str())
-                );
-                request(Method::Post, url, body)
-            }
-            Call::LockTick(tick) => {
-                let mut body = Vec::new();
-                cbor_x::encode(
-                    &Value::Map(vec![
-                        (Value::Text("id".into()), Value::Text(tick.id.clone())),
-                        (
-                            Value::Text("deploymentId".into()),
-                            Value::Text(tick.deployment_id.clone()),
-                        ),
-                    ]),
-                    &mut body,
-                );
-                request(Method::Post, format!("{base}/v5/lock-ticks"), body)
-            }
-            Call::Stream {
-                run_id,
-                name,
-                chunks,
-                sent,
-            } => {
-                let mut body = Vec::new();
-                for chunk in chunks.iter().skip(*sent).take(MAX_CHUNKS_PER_STREAM_WRITE) {
-                    body.extend_from_slice(&(chunk.0.len() as u32).to_be_bytes());
-                    body.extend_from_slice(&chunk.0);
-                }
-                request(Method::Put, stream_url(base, run_id.as_str(), name), body)
-            }
-            Call::Unimplemented(_) => unreachable!("refused before sending"),
-        }
+        self.call.request(&self.config, now)
     }
 
-    /// Reads a response to the call's own request.
-    fn handle(&mut self, now: Timestamp, response: &Response) -> Handled {
-        if !(200..300).contains(&response.status) {
-            return Handled::Fault(self.refused(refusal(response, self.operation_name(), now)));
-        }
-        match &mut self.call {
-            Call::RunsGet(_, resolve) => {
-                let value = match body_value(response) {
-                    Ok(value) => normalize(value),
-                    Err(error) => return Handled::Fault(parse_fault(error)),
-                };
-                let strip = resolve.is_none();
-                Handled::Done(entity(value, "run").map(|mut run: Run| {
-                    if strip {
-                        run.strip_data();
-                    }
-                    WorldResult::Run(Box::new(run))
-                }))
-            }
-            Call::List {
-                input,
-                events,
-                resumes,
-            } => {
-                if !is_frames(response) {
-                    return Handled::Done(Err(schema(
-                        "v4 listEvents: unexpected content type".into(),
-                    )));
-                }
-                let (read, end) = match read_frames(&response.body) {
-                    Ok(read) => read,
-                    Err(error) => return Handled::Done(Err(error)),
-                };
-                let Some(end) = end else {
-                    // A cut stream: a full-log read resumes after the last
-                    // event, twice at most.
-                    if input.pagination.limit.is_none() && !read.is_empty() && *resumes < 2 {
-                        events.extend(read);
-                        *resumes += 1;
-                        return Handled::Resend;
-                    }
-                    return Handled::Fault(parse_fault(errors::world_error(
-                        "TRANSPORT",
-                        "v4 listEvents: event stream ended before its end frame".into(),
-                    )));
-                };
-                let mut data = std::mem::take(events);
-                data.extend(read);
-                let has_more = field(&end, "hasMore") == Some(&Value::Bool(true));
-                if input.resolve_data.is_none() {
-                    data.iter_mut().for_each(Event::strip_data);
-                }
-                let snapshot = field(&end, "snapshot")
-                    .and_then(|snapshot| {
-                        let seq = uint(field(snapshot, "seq"))?;
-                        let seq_in_band = uint(field(snapshot, "seqInBand"))?;
-                        (seq_in_band <= seq).then_some(EventLogSnapshot { seq, seq_in_band })
-                    })
-                    .or_else(|| client::snapshot_counts(response));
-                Handled::Done(Ok(WorldResult::Events(EventListResponse {
-                    data,
-                    cursor: field(&end, "next")
-                        .and_then(Value::as_text)
-                        .filter(|cursor| !cursor.is_empty())
-                        .map(str::to_owned),
-                    has_more,
-                    snapshot,
-                    max_events: response
-                        .header("x-wf-max-events")
-                        .and_then(|value| value.parse().ok())
-                        .filter(|max| *max > 0),
-                })))
-            }
-            Call::Get(..) => {
-                if !is_frames(response) {
-                    return Handled::Done(Err(schema(
-                        "v4 getEvent: unexpected content type".into(),
-                    )));
-                }
-                let event = match frames::frames(&response.body) {
-                    Ok(Frames::Whole(frames) | Frames::Cut(frames)) => {
-                        match frames.into_iter().next() {
-                            Some(frame) => control(&frame.meta)
-                                .unwrap_or_else(|| event(frame.meta, frame.body)),
-                            None => Err(errors::world_error(
-                                "",
-                                "v4 getEvent: empty frame stream".into(),
-                            )),
-                        }
-                    }
-                    Err(error) => Err(errors::world_error("PARSE_ERROR", error)),
-                };
-                match event {
-                    Ok(event) => Handled::Done(Ok(WorldResult::Event(Box::new(result(event))))),
-                    Err(error) => Handled::Done(Err(error)),
-                }
-            }
-            Call::Create(input) => {
-                let requested = input.event.kind.event_type();
-                let body = match materialized(response) {
-                    Ok(body) => body,
-                    Err(error) => return Handled::Fault(parse_fault(error)),
-                };
-                let answer = match event_result(body, requested) {
-                    Ok(answer) => answer,
-                    Err(error) => return Handled::Done(Err(error)),
-                };
-                if requested == EventType::RunCreated && answer.run.is_none() {
-                    return Handled::Done(Err(schema(
-                        "run_created answered without its run".into(),
-                    )));
-                }
-                if requested == EventType::RunStarted
-                    && !answer
-                        .run
-                        .as_ref()
-                        .is_some_and(|run| field(run, "startedAt").is_some())
-                {
-                    return Handled::Done(Err(schema(
-                        "run_started answered without its run's startedAt".into(),
-                    )));
-                }
-                Handled::Done(answer.build().map(|r| WorldResult::Event(Box::new(r))))
-            }
-            Call::Batch(input) => {
-                let count = input.events.len();
-                let types: Vec<EventType> =
-                    input.events.iter().map(|e| e.kind.event_type()).collect();
-                let mut body = match materialized(response) {
-                    Ok(body) => body,
-                    Err(error) => return Handled::Fault(parse_fault(error)),
-                };
-                let Some(Value::Array(items)) = take_field(&mut body, "results") else {
-                    return Handled::Done(Err(schema(
-                        "v4 createEventBatch: response has no results".into(),
-                    )));
-                };
-                if items.len() != count {
-                    return Handled::Done(Err(schema(format!(
-                        "v4 createEventBatch: response `results` length ({}) != {count} submitted frames",
-                        items.len()
-                    ))));
-                }
-                let mut results = Vec::with_capacity(count);
-                for (index, item) in items.into_iter().enumerate() {
-                    let status = uint(field(&item, "status")).unwrap_or_default() as u16;
-                    if status != 200 {
-                        let code = field(&item, "error")
-                            .and_then(Value::as_text)
-                            .unwrap_or_default();
-                        let message = field(&item, "message")
-                            .and_then(Value::as_text)
-                            .unwrap_or_default();
-                        if status == 412 && code == "in-band-superseded" {
-                            return Handled::Done(Err(errors::item_error(status, code, message)));
-                        }
-                        results.push(Err(errors::item_error(status, code, message)));
-                        continue;
-                    }
-                    match event_result(item, types[index]) {
-                        Ok(answer) => results.push(Ok(answer)),
-                        Err(error) => return Handled::Done(Err(error)),
-                    }
-                }
-                let report = match events_of(field(&body, "events")) {
-                    Ok(report) => report,
-                    Err(error) => return Handled::Done(Err(error)),
-                };
-                let more = field(&body, "reportIncomplete") == Some(&Value::Bool(true))
-                    || field(&body, "hasMore") == Some(&Value::Bool(true));
-                let allocated = uint(field(&body, "allocated"));
-                let results = results
-                    .into_iter()
-                    .map(|item| item.and_then(Answer::build))
-                    .collect();
-                Handled::Done(Ok(WorldResult::EventBatch(EventBatchResult {
-                    results,
-                    events: report,
-                    has_more: more,
-                    allocated,
-                })))
-            }
-            Call::LockTick(tick) => {
-                let body = match body_value(response) {
-                    Ok(body) => normalize(body),
-                    Err(error) => return Handled::Fault(parse_fault(error)),
-                };
-                let next = field(&body, "next")
-                    .and_then(|next| uint(field(next, "at")))
-                    .map(|at| LockTickRef {
-                        id: tick.id.clone(),
-                        at: Timestamp(at as i64),
-                    });
-                Handled::Done(Ok(WorldResult::LockTick(LockTickResult {
-                    lock_handoffs: errors::lock_handoffs(field(&body, "lockHandoffs")),
-                    next,
-                })))
-            }
-            Call::Stream { chunks, sent, .. } => {
-                *sent += MAX_CHUNKS_PER_STREAM_WRITE;
-                if *sent < chunks.len() {
-                    return Handled::Resend;
-                }
-                Handled::Done(Ok(WorldResult::Done))
-            }
-            Call::Unimplemented(_) => unreachable!("refused before sending"),
-        }
-    }
-
-    /// Maps a refused response, then the call's own remaps.
+    /// The fault of a refused request.
     fn refused(&self, refused: Refusal) -> Fault {
-        let Refusal {
-            mut error,
-            status,
-            code,
-            retry_after,
-        } = refused;
-        {
-            match &self.call {
-                Call::RunsGet(run, _) if status == 404 => {
-                    error = errors::run_not_found(run.as_str())
-                }
-                Call::Create(input)
-                    if status == 404
-                        && code.is_some()
-                        && !input.event.correlation_id.is_empty()
-                        && matches!(
-                            input.event.kind.event_type(),
-                            EventType::HookReceived | EventType::HookDisposed
-                        ) =>
-                {
-                    error = errors::hook_not_found(&input.event.correlation_id)
-                }
-                // The backend's refusal names no token: it is the one the
-                // delivery carried.
-                Call::Create(input) if error.sentinel == "hook_force_claimed" => {
-                    if let EventKind::HookReceived(data) = &input.event.kind {
-                        error.token = Some(data.token.as_str().into());
-                    }
-                }
-                _ => {}
-            }
-        }
         Fault {
-            error,
-            status: Some(status),
+            error: self.call.refused(&refused),
+            status: Some(refused.status),
             unsent: false,
-            code,
-            retry_after,
-            transient: status >= 500,
-            agent: matches!(status, 500 | 502 | 503 | 504),
+            code: refused.code,
+            retry_after: refused.retry_after,
+            transient: refused.status >= 500,
+            agent: matches!(refused.status, 500 | 502 | 503 | 504),
         }
     }
 
     /// How long to wait before trying again, or `None` to give up.
     fn decide(&mut self, now: Timestamp, fault: &Fault) -> Option<u64> {
-        let throttled = fault.status == Some(429) && fault.error.sentinel == "throttled";
-        if self.is_read() {
-            if fault.agent && self.read_retries < 5 {
-                self.read_retries += 1;
-                let backoff = match fault.retry_after {
-                    Some(seconds) if seconds > 0.0 => (seconds * 1000.0) as u64,
-                    _ => 500 << (self.read_retries - 1),
-                };
-                return Some(backoff.min(30_000));
-            }
-            let full_log =
-                matches!(&self.call, Call::List { input, .. } if input.pagination.limit.is_none());
-            if throttled && full_log {
-                return self.throttle(now, fault, 30_000);
-            }
-            return None;
+        if self.call.adjust(fault) {
+            return Some(0);
         }
-        if throttled {
-            return self.throttle(now, fault, self.throttle_budget());
+        if C::READS && fault.agent && self.read_retries < 5 {
+            self.read_retries += 1;
+            let backoff = match fault.retry_after {
+                Some(seconds) if seconds > 0.0 => (seconds * 1000.0) as u64,
+                _ => 500 << (self.read_retries - 1),
+            };
+            return Some(backoff.min(30_000));
+        }
+        if fault.status == Some(429) && fault.error.sentinel == "throttled" {
+            return self.throttle(now, fault);
+        }
+        if C::READS {
+            return None;
         }
         if fault.status == Some(503) && fault.code.as_deref() == Some("start-hook-run-pending") {
             let wait = (fault.retry_after.unwrap_or(1.0) * 1000.0) as u64;
             let elapsed = (now.0 - self.started.0).max(0) as u64;
             return (elapsed + wait <= 30_000 && self.before_deadline(now, wait)).then_some(wait);
         }
-        // A stream append is not idempotent, so it is sent again only when
-        // it was never sent.
-        if fault.unsent && matches!(self.call, Call::Stream { .. }) && self.retries < 5 {
+        if fault.unsent && self.call.retries_unsent() && self.retries < 5 {
             let backoff = 500 << self.retries;
             self.retries += 1;
             return Some(backoff);
         }
-        if fault.transient && self.retry_eligible() && self.retries < 2 {
+        if fault.transient && self.call.retry_eligible() && self.retries < 2 {
             let backoff = 100 << self.retries;
             self.retries += 1;
             return Some(backoff);
@@ -979,10 +1141,10 @@ impl Operation {
         None
     }
 
-    /// A wait out of throttling, within the budget.
-    fn throttle(&mut self, now: Timestamp, fault: &Fault, budget: u64) -> Option<u64> {
+    /// A wait out of throttling, within the call's budget.
+    fn throttle(&mut self, now: Timestamp, fault: &Fault) -> Option<u64> {
         let wait = (fault.retry_after.unwrap_or(1.0).max(1.0) * 1000.0) as u64;
-        if self.throttled + wait > budget || !self.before_deadline(now, wait) {
+        if self.throttled + wait > self.call.throttle_budget() || !self.before_deadline(now, wait) {
             return None;
         }
         self.throttled += wait;
@@ -993,84 +1155,6 @@ impl Operation {
         self.config
             .deadline
             .is_none_or(|deadline| now.0 + wait as i64 <= deadline.0 - 15_000)
-    }
-
-    /// The SDK waits out throttling of a step's outcome for the rest of the
-    /// invocation, else for 30 seconds.
-    fn throttle_budget(&self) -> u64 {
-        match &self.call {
-            Call::Create(input)
-                if input.options.after_step_body
-                    || matches!(
-                        input.event.kind.event_type(),
-                        EventType::StepCompleted | EventType::StepRetrying
-                    ) =>
-            {
-                15 * 60_000
-            }
-            _ => 30_000,
-        }
-    }
-
-    /// Whether a transient failure of the write may be retried: never an
-    /// in-band write, and only event types whose retry converges.
-    fn retry_eligible(&self) -> bool {
-        match &self.call {
-            Call::Create(input) => {
-                if input.options.in_band {
-                    return false;
-                }
-                use EventType::*;
-                match input.event.kind.event_type() {
-                    HookReceived => {
-                        input
-                            .options
-                            .resume_id
-                            .as_deref()
-                            .is_some_and(|id| !id.is_empty())
-                            && input
-                                .options
-                                .resume_payload_digest
-                                .as_deref()
-                                .is_some_and(|d| !d.is_empty())
-                    }
-                    RunCreated | StepCreated | WaitCreated | HookCreated | RunStarted
-                    | RunCompleted | RunFailed | RunCancelled | StepCompleted | StepFailed
-                    | WaitCompleted | HookDisposed | RateCreated | RateAcquired | AttrSet => true,
-                    _ => false,
-                }
-            }
-            Call::Batch(input) => {
-                !input.in_band
-                    && input.events.iter().all(|event| {
-                        !matches!(
-                            event.kind.event_type(),
-                            EventType::StepStarted | EventType::StepRetrying
-                        )
-                    })
-            }
-            _ => false,
-        }
-    }
-
-    fn is_read(&self) -> bool {
-        matches!(
-            self.call,
-            Call::RunsGet(..) | Call::List { .. } | Call::Get(..)
-        )
-    }
-
-    fn operation_name(&self) -> &'static str {
-        match &self.call {
-            Call::RunsGet(..) => "GET /v2/runs",
-            Call::List { .. } => "v4 listEvents",
-            Call::Get(..) => "v4 getEvent",
-            Call::Create(_) => "v4 createEvent",
-            Call::Batch(_) => "v4 createEventBatch",
-            Call::LockTick(_) => "POST /v5/lock-ticks",
-            Call::Stream { .. } => "PUT /v2/runs/stream",
-            Call::Unimplemented(_) => "",
-        }
     }
 }
 
@@ -1097,14 +1181,6 @@ pub(super) fn hook_entity(mut hook: Value) -> Result<Hook, WorldError> {
 
 /// The most chunks one stream write sends.
 pub(super) const MAX_CHUNKS_PER_STREAM_WRITE: usize = 1000;
-
-fn stream_url(base: &str, run_id: &str, name: &str) -> String {
-    format!(
-        "{base}/v2/runs/{}/stream/{}",
-        component(run_id),
-        component(name)
-    )
-}
 
 /// An event write's answer, before its entities are decoded.
 struct Answer {
@@ -1370,8 +1446,8 @@ pub(super) fn is_frames(response: &Response) -> bool {
 
 /// A failed attempt with no response to read. The SDK retries a write of
 /// one only when the body could not be read or the stream broke.
-fn parse_fault(error: WorldError) -> Fault {
-    Fault {
+fn parse_fault(error: WorldError) -> Box<Fault> {
+    Box::new(Fault {
         transient: matches!(error.sentinel.as_str(), "PARSE_ERROR" | "TRANSPORT"),
         error,
         status: None,
@@ -1379,7 +1455,7 @@ fn parse_fault(error: WorldError) -> Fault {
         code: None,
         retry_after: None,
         agent: false,
-    }
+    })
 }
 
 fn schema(message: String) -> WorldError {
@@ -1394,13 +1470,6 @@ fn is_lock(event_type: EventType) -> bool {
             | EventType::LockReleased
             | EventType::LockFailed
     )
-}
-
-fn method_name(call: &WorldCall) -> String {
-    serde_json::to_value(call)
-        .ok()
-        .and_then(|value| value.get("method")?.as_str().map(str::to_owned))
-        .unwrap_or_else(|| "call".into())
 }
 
 #[cfg(test)]

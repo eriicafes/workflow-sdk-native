@@ -8,14 +8,14 @@ use workflow_sdk_rs_core::protocol::entities::{Hook, Step, Wait};
 use workflow_sdk_rs_core::protocol::event::{Event, EventKind};
 use workflow_sdk_rs_core::protocol::ids::EventId;
 use workflow_sdk_rs_core::protocol::rules::{
-    HookDisposal, HookResume, LockCallRecord, LockKeyState, LockTickRecord, RateKeyState,
-    RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesRead, RulesRecord,
-    RulesStart, RulesWrite, RunRecord, StartHookRejection, TokenOwner,
-};
-use workflow_sdk_rs_core::protocol::store::{
-    CallNext, CallStart, StoreAnswer, StoreCommit, StoreCondition, StoreConfig,
+    HookDisposal, HookResume, LockCallRecord, LockKeyState, LockTickRecord, Lookup, Match,
+    RateKeyState, RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesStart, RunRecord,
+    StartHookRejection, TokenOwner, TransactionsLimits, Write,
 };
 use workflow_sdk_rs_core::protocol::time::Timestamp;
+use workflow_sdk_rs_core::protocol::transactions::{
+    CallNext, CallStart, Changes, TransactionAnswer, TransactionsOptions,
+};
 use workflow_sdk_rs_core::protocol::world::LockHandoff;
 use workflow_sdk_rs_core::protocol::world::{
     EventListResponse, EventLogSnapshot, WorldCall, WorldError, WorldResult,
@@ -28,9 +28,9 @@ pub const MAX_EVENTS: u32 = 25_000;
 
 /// An in-memory World: the records the rules read and write, and the
 /// event log.
-pub struct Store {
+pub struct MemoryWorld {
     /// What the World is configured with.
-    pub limits: RulesLimits,
+    pub limits: TransactionsLimits,
     /// The lock ticks the World named, by ID.
     pub lock_ticks: BTreeMap<String, LockTickRecord>,
     pub runs: BTreeMap<String, RunRecord>,
@@ -47,10 +47,10 @@ pub struct Store {
     pub rate_keys: BTreeMap<String, RateKeyState>,
 }
 
-impl Default for Store {
+impl Default for MemoryWorld {
     fn default() -> Self {
-        Store {
-            limits: RulesLimits {
+        MemoryWorld {
+            limits: TransactionsLimits {
                 max_events: MAX_EVENTS,
                 hook_retention_days: 30.0,
                 max_lock_waiters: None,
@@ -76,7 +76,7 @@ impl Default for Store {
     }
 }
 
-impl Store {
+impl MemoryWorld {
     /// Answers a World call: the calls the rules decide through the
     /// machine, committing its decision, and the reads itself.
     pub fn call(&mut self, now: Timestamp, call: WorldCall) -> Result<WorldResult, WorldError> {
@@ -174,18 +174,17 @@ impl Store {
             protocol_version: workflow_sdk_rs_core::PROTOCOL_VERSION,
             call,
             now,
-            store: StoreConfig {
+            transactions: TransactionsOptions {
                 tag: None,
                 limits: self.limits.clone(),
-                conditions: true,
             },
         });
         loop {
             let answer = match session.next() {
-                CallNext::Read { reads } => StoreAnswer::Records {
-                    records: reads.iter().map(|read| self.read(read)).collect(),
+                CallNext::Read { lookups } => TransactionAnswer::Matches {
+                    matches: lookups.iter().map(|lookup| self.read(lookup)).collect(),
                 },
-                CallNext::Commit { commit } => self.commit_store(commit),
+                CallNext::Commit { changes } => self.commit_store(changes),
                 CallNext::Done {
                     result,
                     lock_handoffs,
@@ -195,28 +194,15 @@ impl Store {
         }
     }
 
-    /// Commits a session's write: refuses it when a condition fails.
-    pub fn commit_store(&mut self, commit: StoreCommit) -> StoreAnswer {
-        for condition in &commit.conditions {
-            let StoreCondition::Run {
-                run_id,
-                event_count,
-                seq_in_band,
-            } = condition;
-            match self.runs.get(&run_id.0) {
-                Some(record)
-                    if record.event_count == *event_count && record.seq_in_band == *seq_in_band => {
-                }
-                _ => return StoreAnswer::Conflict,
-            }
-        }
-        for event in commit.events {
+    /// Commits a session's write.
+    pub fn commit_store(&mut self, changes: Changes) -> TransactionAnswer {
+        for event in changes.events {
             self.append(event);
         }
-        for write in commit.writes {
+        for write in changes.writes {
             self.write(write);
         }
-        StoreAnswer::Committed
+        TransactionAnswer::Committed
     }
 
     /// Runs the machine for a call and commits its decision.
@@ -259,44 +245,42 @@ impl Store {
     }
 
     /// Answers one of the machine's reads.
-    pub fn read(&self, read: &RulesRead) -> RulesRecord {
-        let some = |record: Option<RulesRecord>| record.unwrap_or(RulesRecord::None);
+    pub fn read(&self, read: &Lookup) -> Match {
+        let some = |record: Option<Match>| record.unwrap_or(Match::None);
         match read {
-            RulesRead::Run { run_id }
-            | RulesRead::RunAnyTag { run_id }
-            | RulesRead::RunPayloads { run_id } => {
-                some(self.runs.get(&run_id.0).map(|record| RulesRecord::Run {
+            Lookup::Run { run_id }
+            | Lookup::RunAnyTag { run_id }
+            | Lookup::RunPayloads { run_id } => {
+                some(self.runs.get(&run_id.0).map(|record| Match::Run {
                     record: Box::new(record.clone()),
                 }))
             }
-            RulesRead::LastSlot { run_id } => some(
+            Lookup::LastSlot { run_id } => some(
                 self.slots(&run_id.0)
                     .last()
-                    .map(|(slot, _)| RulesRecord::Slot { slot: *slot }),
+                    .map(|(slot, _)| Match::Slot { slot: *slot }),
             ),
-            RulesRead::Step { run_id, step_id } | RulesRead::StepPayloads { run_id, step_id } => {
-                some(
-                    self.steps
-                        .get(&(run_id.0.clone(), step_id.0.clone()))
-                        .map(|step| RulesRecord::Step {
-                            step: Box::new(step.clone()),
-                        }),
-                )
-            }
-            RulesRead::Wait {
+            Lookup::Step { run_id, step_id } | Lookup::StepPayloads { run_id, step_id } => some(
+                self.steps
+                    .get(&(run_id.0.clone(), step_id.0.clone()))
+                    .map(|step| Match::Step {
+                        step: Box::new(step.clone()),
+                    }),
+            ),
+            Lookup::Wait {
                 run_id,
                 correlation_id,
             } => some(
                 self.waits
                     .get(&(run_id.0.clone(), correlation_id.clone()))
-                    .map(|wait| RulesRecord::Wait { wait: wait.clone() }),
+                    .map(|wait| Match::Wait { wait: wait.clone() }),
             ),
-            RulesRead::Hook { hook_id } | RulesRead::HookPayloads { hook_id } => {
-                some(self.hooks.get(&hook_id.0).map(|hook| RulesRecord::Hook {
+            Lookup::Hook { hook_id } | Lookup::HookPayloads { hook_id } => {
+                some(self.hooks.get(&hook_id.0).map(|hook| Match::Hook {
                     hook: Box::new(hook.clone()),
                 }))
             }
-            RulesRead::RunHooks { run_id } => RulesRecord::Hooks {
+            Lookup::RunHooks { run_id } => Match::Hooks {
                 hooks: self
                     .hooks
                     .values()
@@ -304,36 +288,36 @@ impl Store {
                     .cloned()
                     .collect(),
             },
-            RulesRead::Token { token } => {
-                some(self.tokens.get(token).map(|owner| RulesRecord::Token {
-                    owner: owner.clone(),
-                }))
+            Lookup::Token { token } => some(self.tokens.get(token).map(|owner| Match::Token {
+                owner: owner.clone(),
+            })),
+            Lookup::Disposal { hook_id } => {
+                some(
+                    self.disposals
+                        .get(&hook_id.0)
+                        .map(|disposal| Match::Disposal {
+                            disposal: disposal.clone(),
+                        }),
+                )
             }
-            RulesRead::Disposal { hook_id } => some(self.disposals.get(&hook_id.0).map(
-                |disposal| RulesRecord::Disposal {
-                    disposal: disposal.clone(),
-                },
-            )),
-            RulesRead::Resume { run_id, resume_id } => some(
+            Lookup::Resume { run_id, resume_id } => some(
                 self.resumes
                     .get(&(run_id.0.clone(), resume_id.clone()))
-                    .map(|resume| RulesRecord::Resume {
+                    .map(|resume| Match::Resume {
                         resume: resume.clone(),
                     }),
             ),
-            RulesRead::StartHookRejection { run_id } => {
-                some(self.rejections.get(&run_id.0).map(|rejection| {
-                    RulesRecord::StartHookRejection {
-                        rejection: rejection.clone(),
-                    }
-                }))
-            }
-            RulesRead::EventAt { run_id, slot } => some(
+            Lookup::StartHookRejection { run_id } => some(self.rejections.get(&run_id.0).map(
+                |rejection| Match::StartHookRejection {
+                    rejection: rejection.clone(),
+                },
+            )),
+            Lookup::EventAt { run_id, slot } => some(
                 self.events
                     .get(&(run_id.0.clone(), *slot))
                     .map(event_record),
             ),
-            RulesRead::FindEvent {
+            Lookup::FindEvent {
                 run_id,
                 correlation_id,
                 event_type,
@@ -347,7 +331,7 @@ impl Store {
                     })
                     .map(event_record),
             ),
-            RulesRead::CorrelationAfter {
+            Lookup::CorrelationAfter {
                 run_id,
                 correlation_id,
                 after,
@@ -355,13 +339,13 @@ impl Store {
                 self.slots(&run_id.0)
                     .into_iter()
                     .find(|(slot, event)| *slot > *after && event.correlation_id == *correlation_id)
-                    .map(|(slot, _)| RulesRecord::Slot { slot }),
+                    .map(|(slot, _)| Match::Slot { slot }),
             ),
-            RulesRead::Events {
+            Lookup::Events {
                 run_id,
                 after,
                 before,
-            } => RulesRecord::Events {
+            } => Match::Events {
                 events: self
                     .slots(&run_id.0)
                     .into_iter()
@@ -369,22 +353,22 @@ impl Store {
                     .map(|(_, event)| event.clone())
                     .collect(),
             },
-            RulesRead::LockKey { key, tag } => some(
+            Lookup::LockKey { key, tag } => some(
                 self.lock_keys
                     .get(&(key.clone(), tag.clone()))
-                    .map(|state| RulesRecord::LockKey {
+                    .map(|state| Match::LockKey {
                         state: state.clone(),
                     }),
             ),
-            RulesRead::LockCall {
+            Lookup::LockCall {
                 run_id,
                 correlation_id,
             } => some(
                 self.lock_calls
                     .get(&(run_id.0.clone(), correlation_id.clone()))
-                    .map(|call| RulesRecord::LockCall { call: call.clone() }),
+                    .map(|call| Match::LockCall { call: call.clone() }),
             ),
-            RulesRead::RunLockCalls { run_id } => RulesRecord::LockCalls {
+            Lookup::RunLockCalls { run_id } => Match::LockCalls {
                 calls: self
                     .lock_calls
                     .values()
@@ -392,15 +376,15 @@ impl Store {
                     .cloned()
                     .collect(),
             },
-            RulesRead::RateKey { key } => some(
+            Lookup::RateKey { key } => some(
                 self.rate_keys
                     .get(key)
-                    .map(|state| RulesRecord::RateKey { state: *state }),
+                    .map(|state| Match::RateKey { state: *state }),
             ),
-            RulesRead::LockTick { id } => some(
+            Lookup::LockTick { id } => some(
                 self.lock_ticks
                     .get(id)
-                    .map(|tick| RulesRecord::LockTick { tick: tick.clone() }),
+                    .map(|tick| Match::LockTick { tick: tick.clone() }),
             ),
         }
     }
@@ -421,61 +405,61 @@ impl Store {
         }
     }
 
-    fn write(&mut self, write: RulesWrite) {
+    fn write(&mut self, write: Write) {
         match write {
-            RulesWrite::PutRun { record } => {
+            Write::PutRun { record } => {
                 self.runs.insert(record.run.run_id.0.clone(), *record);
             }
-            RulesWrite::PutStep { step } => {
+            Write::PutStep { step } => {
                 self.steps
                     .insert((step.run_id.0.clone(), step.step_id.0.clone()), *step);
             }
-            RulesWrite::PutWait {
+            Write::PutWait {
                 correlation_id,
                 wait,
             } => {
                 self.waits
                     .insert((wait.run_id.0.clone(), correlation_id), wait);
             }
-            RulesWrite::DeleteRunWaits { run_id } => {
+            Write::DeleteRunWaits { run_id } => {
                 self.waits.retain(|(run, _), _| *run != run_id.0);
             }
-            RulesWrite::PutHook { hook } => {
+            Write::PutHook { hook } => {
                 self.hooks.insert(hook.hook_id.0.clone(), *hook);
             }
-            RulesWrite::DeleteHook { hook_id } => {
+            Write::DeleteHook { hook_id } => {
                 self.hooks.remove(&hook_id.0);
             }
-            RulesWrite::PutToken { token, owner } => {
+            Write::PutToken { token, owner } => {
                 self.tokens.insert(token, owner);
             }
-            RulesWrite::DeleteToken { token } => {
+            Write::DeleteToken { token } => {
                 self.tokens.remove(&token);
             }
-            RulesWrite::PutDisposal { hook_id, disposal } => {
+            Write::PutDisposal { hook_id, disposal } => {
                 self.disposals.insert(hook_id.0, disposal);
             }
-            RulesWrite::PutResume {
+            Write::PutResume {
                 run_id,
                 resume_id,
                 resume,
             } => {
                 self.resumes.insert((run_id.0, resume_id), resume);
             }
-            RulesWrite::PutStartHookRejection { run_id, rejection } => {
+            Write::PutStartHookRejection { run_id, rejection } => {
                 self.rejections.insert(run_id.0, rejection);
             }
-            RulesWrite::PutLockKey { key, tag, state } => {
+            Write::PutLockKey { key, tag, state } => {
                 self.lock_keys.insert((key, tag), state);
             }
-            RulesWrite::PutLockCall { call } => {
+            Write::PutLockCall { call } => {
                 self.lock_calls
                     .insert((call.run_id.0.clone(), call.correlation_id.clone()), call);
             }
-            RulesWrite::PutRateKey { key, state } => {
+            Write::PutRateKey { key, state } => {
                 self.rate_keys.insert(key, state);
             }
-            RulesWrite::PurgeRun { run_id, .. } => {
+            Write::PurgeRun { run_id, .. } => {
                 for ((run, _), step) in &mut self.steps {
                     if *run == run_id.0 {
                         step.input = None;
@@ -494,7 +478,7 @@ impl Store {
                     }
                 }
             }
-            RulesWrite::PurgeStepWrite {
+            Write::PurgeStepWrite {
                 run_id,
                 step_id,
                 slot,
@@ -507,12 +491,12 @@ impl Store {
                     scrub(event);
                 }
             }
-            RulesWrite::PutLockTick { id, key, tag, .. } => {
+            Write::PutLockTick { id, key, tag, .. } => {
                 self.lock_ticks
                     .entry(id)
                     .or_insert(LockTickRecord { key, tag });
             }
-            RulesWrite::DeleteRun { run_id } => {
+            Write::DeleteRun { run_id } => {
                 let run = run_id.0.as_str();
                 self.runs.remove(run);
                 self.events.retain(|(of, _), _| of != run);
@@ -530,8 +514,8 @@ impl Store {
     }
 }
 
-fn event_record(event: &Event) -> RulesRecord {
-    RulesRecord::Event {
+fn event_record(event: &Event) -> Match {
+    Match::Event {
         event: Box::new(event.clone()),
     }
 }

@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use workflow::worlds::local::{Config, LocalWorld};
-use workflow::worlds::testing::{Divergences, Vectors, world_streams, world_vectors};
+use workflow::worlds::testing::{
+    Divergences, Vectors, world_streams, world_transactions, world_vectors,
+};
 use workflow::worlds::{
     BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime, World as _,
 };
@@ -155,7 +157,7 @@ async fn a_world_that_answers_otherwise_fails() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_local_worlds_streams_conform() {
+async fn the_local_worlds_streams_and_transactions_conform() {
     let dir = std::env::temp_dir().join(format!("world-streams-{}", std::process::id()));
     let world = LocalWorld::open(Config {
         data_dir: Some(dir.clone()),
@@ -163,22 +165,26 @@ async fn the_local_worlds_streams_conform() {
         ..Config::default()
     })
     .unwrap();
-    let conforms = world_streams(&world).await;
+    let streams = world_streams(&world).await;
+    let transactions = world_transactions(&world).await;
     world.close().await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    conforms.unwrap();
+    streams.unwrap();
+    transactions.unwrap();
 }
 
 #[cfg(feature = "postgres")]
 #[tokio::test(flavor = "multi_thread")]
-async fn the_postgres_worlds_streams_conform() {
+async fn the_postgres_worlds_streams_and_transactions_conform() {
     use workflow::worlds::postgres::{Config, PostgresWorld};
 
     let Some(url) = std::env::var("DATABASE_URL")
         .ok()
         .filter(|url| !url.trim().is_empty())
     else {
-        eprintln!("DATABASE_URL is not set: skipping the Postgres World's streams");
+        eprintln!(
+            "DATABASE_URL is not set: skipping the Postgres World's streams and transactions"
+        );
         return;
     };
     let id = std::process::id();
@@ -196,14 +202,16 @@ async fn the_postgres_worlds_streams_conform() {
     })
     .await
     .unwrap();
-    let conforms = world_streams(&world).await;
+    let streams = world_streams(&world).await;
+    let transactions = world_transactions(&world).await;
     world.close().await;
     let client = connect(&url).await;
     for schema in schemas.into_iter().flatten() {
         let sql = format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE");
         client.batch_execute(&sql).await.unwrap();
     }
-    conforms.unwrap();
+    streams.unwrap();
+    transactions.unwrap();
 }
 
 #[cfg(feature = "postgres")]

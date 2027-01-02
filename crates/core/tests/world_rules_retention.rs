@@ -6,21 +6,21 @@
 //! ended.
 
 #[allow(dead_code)]
-mod rules_store;
+mod memory_world;
 
 use serde_json::{Value, json};
 use workflow_sdk_rs_core::protocol::client::{DeleteDataOutcome, DeleteRunDataResult};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::rules::{
-    RulesCall, RulesDecision, RulesWrite, RunExpireResult, RunsDeleteDataParams, RunsExpireParams,
-    RunsReclaimParams,
+    RulesCall, RulesDecision, RunExpireResult, RunsDeleteDataParams, RunsExpireParams,
+    RunsReclaimParams, Write,
 };
 use workflow_sdk_rs_core::protocol::status::Status;
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::{EventResult, WorldCall, WorldErrorCode, WorldResult};
 use workflow_sdk_rs_core::rules;
 
-use rules_store::Store;
+use memory_world::MemoryWorld;
 
 const T0: i64 = 1_742_984_105_076;
 const END: i64 = T0 + 10;
@@ -34,7 +34,7 @@ const LEASE_MS: i64 = 60_000;
 
 #[test]
 fn delete_data_answers_each_outcome() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     let missing = format!("wrun_01JQ8Z5K3M{:0>16}", 9);
     let result = delete_data(&mut store, &missing, T0);
     assert_eq!(
@@ -58,7 +58,7 @@ fn delete_data_answers_each_outcome() {
     end(&mut store, &run, END);
     let decision = store.decide(Timestamp(T0 + 20), delete_data_call(&run));
     assert_eq!(outcome(&decision), DeleteDataOutcome::Deleted);
-    assert!(decision.writes.contains(&RulesWrite::PurgeRun {
+    assert!(decision.writes.contains(&Write::PurgeRun {
         run_id: RunId(run.clone()),
         purged_before: false,
     }));
@@ -75,7 +75,7 @@ fn delete_data_answers_each_outcome() {
     assert_eq!(outcome(&again), DeleteDataOutcome::AlreadyDeleted);
     assert_eq!(
         again.writes,
-        vec![RulesWrite::PurgeRun {
+        vec![Write::PurgeRun {
             run_id: RunId(run.clone()),
             purged_before: true,
         }]
@@ -85,7 +85,7 @@ fn delete_data_answers_each_outcome() {
 
 #[test]
 fn delete_data_of_a_zero_retention_run_is_already_deleted() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     let run = start_with(&mut store, 1, json!({"$retention": "0"}));
     end(&mut store, &run, END);
     assert!(store.runs[&run].data_purged);
@@ -97,7 +97,7 @@ fn delete_data_of_a_zero_retention_run_is_already_deleted() {
 
 #[test]
 fn a_run_ending_under_data_retention_takes_its_expired_at() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.data_retention_ms = Some(HOUR as u64);
     let run = start(&mut store, 1);
     let (ended, _) = end(&mut store, &run, END);
@@ -119,7 +119,7 @@ fn a_run_ending_under_data_retention_takes_its_expired_at() {
 
 #[test]
 fn expire_deletes_a_runs_data_once_its_expired_at_passed() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.data_retention_ms = Some(HOUR as u64);
     let run = start(&mut store, 1);
     step(&mut store, &run);
@@ -146,7 +146,7 @@ fn expire_deletes_a_runs_data_once_its_expired_at_passed() {
     );
     assert_eq!(
         due.writes.last(),
-        Some(&RulesWrite::PurgeRun {
+        Some(&Write::PurgeRun {
             run_id: RunId(run.clone()),
             purged_before: false,
         })
@@ -165,7 +165,7 @@ fn expire_deletes_a_runs_data_once_its_expired_at_passed() {
 
 #[test]
 fn expire_has_nothing_due_for_a_run_that_has_not_ended_or_is_not_held() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.data_retention_ms = Some(0);
     store.limits.metadata_retention_ms = Some(0);
     let run = start(&mut store, 1);
@@ -182,7 +182,7 @@ fn expire_has_nothing_due_for_a_run_that_has_not_ended_or_is_not_held() {
 
 #[test]
 fn expire_deletes_a_run_once_its_metadata_retention_passed() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.data_retention_ms = Some(HOUR as u64);
     store.limits.metadata_retention_ms = Some(DAY as u64);
     let run = start(&mut store, 1);
@@ -213,7 +213,7 @@ fn expire_deletes_a_run_once_its_metadata_retention_passed() {
     );
     assert_eq!(
         due.writes,
-        vec![RulesWrite::DeleteRun {
+        vec![Write::DeleteRun {
             run_id: RunId(run.clone())
         }]
     );
@@ -234,7 +234,7 @@ fn expire_deletes_a_run_once_its_metadata_retention_passed() {
 
 #[test]
 fn expire_deletes_a_retained_hook_once_its_token_retention_ended() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     let run = start(&mut store, 1);
     let until = T0 + HOUR;
     hooks(&mut store, &run, 1, Some(until));
@@ -266,7 +266,7 @@ fn expire_deletes_a_retained_hook_once_its_token_retention_ended() {
 
 #[test]
 fn a_retained_hook_holds_its_runs_deletion_until_its_retention_ends() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.metadata_retention_ms = Some(MINUTE as u64);
     let run = start(&mut store, 1);
     // Past the run ID's window, so the hook is what holds the deletion.
@@ -293,7 +293,7 @@ fn a_retained_hook_holds_its_runs_deletion_until_its_retention_ends() {
 
 #[test]
 fn expire_releases_what_a_run_still_holds_before_deleting_it() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     // The end releases nothing itself; each later decision releases one
     // part.
     store.limits.max_run_end_records = Some(0);
@@ -346,7 +346,7 @@ fn expire_releases_what_a_run_still_holds_before_deleting_it() {
 
 #[test]
 fn expire_deletes_a_run_whose_release_fits_in_the_same_decision() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.max_run_end_records = Some(0);
     store.limits.metadata_retention_ms = Some(DAY as u64);
     let a = start(&mut store, 1);
@@ -367,7 +367,7 @@ fn expire_deletes_a_run_whose_release_fits_in_the_same_decision() {
     assert_eq!(decision.lock_handoffs[0].run_id.0, b);
     assert_eq!(
         decision.writes.last(),
-        Some(&RulesWrite::DeleteRun {
+        Some(&Write::DeleteRun {
             run_id: RunId(a.clone())
         })
     );
@@ -376,7 +376,7 @@ fn expire_deletes_a_run_whose_release_fits_in_the_same_decision() {
 
 #[test]
 fn a_short_metadata_retention_waits_for_the_run_ids_window() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.metadata_retention_ms = Some(MINUTE as u64);
     let run = start(&mut store, 1);
     end(&mut store, &run, END);
@@ -491,7 +491,7 @@ fn a_runs_end_reports_the_first_time_expire_has_something_to_do() {
         },
     ];
     for case in cases {
-        let mut store = Store::default();
+        let mut store = MemoryWorld::default();
         store.limits.data_retention_ms = case.data_retention.map(|ms| ms as u64);
         store.limits.metadata_retention_ms = case.metadata_retention.map(|ms| ms as u64);
         let run = start_with(&mut store, 1, case.attributes);
@@ -509,7 +509,7 @@ fn a_runs_end_reports_the_first_time_expire_has_something_to_do() {
 
 #[test]
 fn a_runs_end_reports_its_expiry_once_its_release_has_ended() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.max_run_end_records = Some(0);
     store.limits.metadata_retention_ms = Some(DAY as u64);
     let run = start(&mut store, 1);
@@ -533,7 +533,7 @@ fn a_runs_end_reports_its_expiry_once_its_release_has_ended() {
 
 #[test]
 fn a_batch_that_ends_its_run_reports_its_expiry() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.data_retention_ms = Some(HOUR as u64);
     let run = start(&mut store, 1);
     let WorldCall::EventsCreateBatch(input) = serde_json::from_value(json!({
@@ -555,7 +555,7 @@ fn a_batch_that_ends_its_run_reports_its_expiry() {
 
 #[test]
 fn a_decision_that_ends_no_run_reports_no_expiry() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.data_retention_ms = Some(HOUR as u64);
     let run = start(&mut store, 1);
     let decision = store.decide(
@@ -583,7 +583,7 @@ fn a_decision_that_ends_no_run_reports_no_expiry() {
 
 #[test]
 fn a_deleted_run_is_not_created_again() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.metadata_retention_ms = Some(MINUTE as u64);
     let run = start(&mut store, 1);
     end(&mut store, &run, END);
@@ -618,7 +618,7 @@ fn a_deleted_run_is_not_created_again() {
 
 #[test]
 fn a_run_id_without_a_time_is_never_created() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     for run in ["wrun_x", "wrun_00000000000000000000000001", "x"] {
         for event in [
             run_created(json!(null)),
@@ -639,7 +639,7 @@ fn a_run_id_without_a_time_is_never_created() {
 
 #[test]
 fn late_writes_to_a_deleted_run_are_answered_as_for_a_missing_run() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.metadata_retention_ms = Some(MINUTE as u64);
     let run = start(&mut store, 1);
     step(&mut store, &run);
@@ -707,7 +707,7 @@ fn late_writes_to_a_deleted_run_are_answered_as_for_a_missing_run() {
 
 #[test]
 fn concurrent_expiries_decide_the_same_and_the_second_commit_does_nothing() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     store.limits.data_retention_ms = Some(0);
     let run = start(&mut store, 1);
     end(&mut store, &run, END);
@@ -724,11 +724,11 @@ fn concurrent_expiries_decide_the_same_and_the_second_commit_does_nothing() {
 }
 
 /// Starts a spec 11 run of deployment `dpl_1`.
-fn start(store: &mut Store, n: u8) -> String {
+fn start(store: &mut MemoryWorld, n: u8) -> String {
     start_with(store, n, json!({}))
 }
 
-fn start_with(store: &mut Store, n: u8, attributes: Value) -> String {
+fn start_with(store: &mut MemoryWorld, n: u8, attributes: Value) -> String {
     let run = format!("wrun_01JQ8Z5K3M{:0>16}", n);
     store
         .call(
@@ -753,7 +753,7 @@ fn start_with(store: &mut Store, n: u8, attributes: Value) -> String {
 }
 
 /// Creates the step `step_1` with an input.
-fn step(store: &mut Store, run: &str) {
+fn step(store: &mut MemoryWorld, run: &str) {
     write(
         store,
         run,
@@ -764,7 +764,7 @@ fn step(store: &mut Store, run: &str) {
 }
 
 /// Gives a run `count` hooks, retaining their tokens until `until`.
-fn hooks(store: &mut Store, run: &str, count: u8, until: Option<i64>) {
+fn hooks(store: &mut MemoryWorld, run: &str, count: u8, until: Option<i64>) {
     for n in 0..count {
         let mut data = json!({"token": token(run, n)});
         if let Some(until) = until {
@@ -780,14 +780,20 @@ fn token(run: &str, n: u8) -> String {
     format!("token_{run}_{n}")
 }
 
-fn lock(store: &mut Store, run: &str, correlation_id: &str, key: &str, at: i64) -> EventResult {
+fn lock(
+    store: &mut MemoryWorld,
+    run: &str,
+    correlation_id: &str,
+    key: &str,
+    at: i64,
+) -> EventResult {
     let event = json!({"eventType": "lock_created", "correlationId": correlation_id,
         "specVersion": 11,
         "data": {"key": key, "concurrency": 1, "leaseTtlMs": LEASE_MS}});
     write(store, run, event, at)
 }
 
-fn release(store: &mut Store, run: &str, correlation_id: &str, at: i64) {
+fn release(store: &mut MemoryWorld, run: &str, correlation_id: &str, at: i64) {
     let token = store.lock_keys[&("db".into(), String::new())]
         .entries
         .iter()
@@ -800,7 +806,7 @@ fn release(store: &mut Store, run: &str, correlation_id: &str, at: i64) {
 }
 
 /// Completes a run, returning its result and its decision.
-fn end(store: &mut Store, run: &str, at: i64) -> (EventResult, RulesDecision) {
+fn end(store: &mut MemoryWorld, run: &str, at: i64) -> (EventResult, RulesDecision) {
     let WorldCall::EventsCreate(input) = create(
         run,
         json!({"eventType": "run_completed", "specVersion": 11, "data": {"output": "ZGV2bFs3XQ=="}}),
@@ -817,7 +823,7 @@ fn end(store: &mut Store, run: &str, at: i64) -> (EventResult, RulesDecision) {
 }
 
 /// Writes an in-band event at the run's in-band count.
-fn write(store: &mut Store, run: &str, event: Value, at: i64) -> EventResult {
+fn write(store: &mut MemoryWorld, run: &str, event: Value, at: i64) -> EventResult {
     let expected = store.runs[run].seq_in_band;
     match store.call(Timestamp(at), create(run, event, Some(expected))) {
         Ok(WorldResult::Event(result)) => *result,
@@ -866,7 +872,7 @@ fn delete_data_call(run: &str) -> RulesCall {
     })
 }
 
-fn delete_data(store: &mut Store, run: &str, at: i64) -> DeleteRunDataResult {
+fn delete_data(store: &mut MemoryWorld, run: &str, at: i64) -> DeleteRunDataResult {
     let decision = store.decide(Timestamp(at), delete_data_call(run));
     match decision.result {
         Some(WorldResult::RunDataDeleted(result)) => result,

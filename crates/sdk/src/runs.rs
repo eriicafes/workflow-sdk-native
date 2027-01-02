@@ -690,10 +690,8 @@ fn describe_run_ids(run_ids: &[RunId]) -> String {
 mod tests {
     use std::sync::Mutex;
 
-    use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
     use workflow_sdk_rs_core::protocol::queue::{QueueHandlerResult, QueueMeta};
     use workflow_sdk_rs_core::protocol::status::Status;
-    use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldResult};
 
     use super::*;
     use crate::children::Lineage;
@@ -701,7 +699,10 @@ mod tests {
     use crate::start::StartOptions;
     use crate::worlds::local::LocalWorld;
     use crate::worlds::{
-        BoxFuture, Features, Hook, HooksGetByTokenInput, Queue, Storage, WorldCapabilities,
+        BoxFuture, Events, EventsCreateInput, Features, Hook, Hooks, HooksGetByTokenInput,
+        HooksGetInput, HooksListInput, PaginatedResponse, Queue, QueueInput, QueueResult, Run,
+        Runs, RunsGetInput, RunsListInput, Steps, Storage, Streamer, Streams, World,
+        WorldCapabilities, WorldError,
     };
 
     /// Executes nothing, so the runs stay as their start left them.
@@ -726,24 +727,63 @@ mod tests {
         lookups: Arc<Mutex<Vec<String>>>,
     }
 
-    impl Batch {
-        fn dispatch(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
-            self.world.dispatch(call)
+    impl World for Batch {
+        fn capabilities(&self) -> WorldCapabilities {
+            self.world.capabilities()
         }
 
-        fn dispatch_client(
-            &self,
-            call: ClientCall,
-        ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
-            self.world.dispatch_client(call)
+        fn spec_version(&self) -> u32 {
+            self.world.spec_version()
         }
 
-        fn hook_by_token(
+        fn features(&self) -> Features {
+            Features {
+                cancel_many: true,
+                ..Features::default()
+            }
+        }
+    }
+
+    impl Queue for Batch {
+        fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
+            self.world.queue(input)
+        }
+    }
+
+    impl Storage for Batch {
+        fn runs(&self) -> &dyn Runs {
+            self
+        }
+
+        fn steps(&self) -> &dyn Steps {
+            self.world.steps()
+        }
+
+        fn events(&self) -> &dyn Events {
+            self.world.events()
+        }
+
+        fn hooks(&self) -> &dyn Hooks {
+            self
+        }
+    }
+
+    impl Streamer for Batch {
+        fn streams(&self) -> &dyn Streams {
+            self.world.streams()
+        }
+    }
+
+    impl Runs for Batch {
+        fn get(&self, input: RunsGetInput) -> BoxFuture<'_, Result<Run, WorldError>> {
+            self.world.runs().get(input)
+        }
+
+        fn list(
             &self,
-            input: HooksGetByTokenInput,
-        ) -> BoxFuture<'_, Result<Hook, WorldError>> {
-            self.lookups.lock().unwrap().push(input.token.clone());
-            self.world.hook_by_token(input)
+            input: RunsListInput,
+        ) -> BoxFuture<'_, Result<PaginatedResponse<Run>, WorldError>> {
+            self.world.runs().list(input)
         }
 
         fn cancel_many(
@@ -779,29 +819,26 @@ mod tests {
         }
     }
 
-    impl World for Batch {
-        fn capabilities(&self) -> WorldCapabilities {
-            self.world.capabilities()
+    impl Hooks for Batch {
+        fn get(&self, input: HooksGetInput) -> BoxFuture<'_, Result<Hook, WorldError>> {
+            self.world.hooks().get(input)
         }
 
-        fn spec_version(&self) -> u32 {
-            self.world.spec_version()
+        fn get_by_token(
+            &self,
+            input: HooksGetByTokenInput,
+        ) -> BoxFuture<'_, Result<Hook, WorldError>> {
+            self.lookups.lock().unwrap().push(input.token.clone());
+            self.world.hooks().get_by_token(input)
         }
 
-        crate::worlds::namespace_accessors!();
-    }
-
-    impl Queue for Batch {
-        crate::worlds::queue_calls!();
-    }
-
-    impl Batch {
-        fn base_features(&self) -> Features {
-            self.world.features()
+        fn list(
+            &self,
+            input: HooksListInput,
+        ) -> BoxFuture<'_, Result<PaginatedResponse<Hook>, WorldError>> {
+            self.world.hooks().list(input)
         }
     }
-
-    crate::worlds::serve_namespaces!(Batch, cancel_many = cancel_many);
 
     #[tokio::test(flavor = "multi_thread")]
     async fn bulk_cancels_notify_the_parents_of_runs_they_cancel() {
