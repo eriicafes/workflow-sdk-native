@@ -1,5 +1,22 @@
 # workflow-sdk-native
 
+## 0.6.0
+
+### Minor Changes
+
+- 1b13bb2: Removed `ClientCall::is_analytics`.
+- 34f0fa4: Removed `StoreConfig.conditions`, `StoreCommit.conditions` and `StoreCondition`: a delivery reads a run again before each write, so attributes set while it runs are kept.
+- 4909e6d: Renamed the protocol's `RulesRead` to `Lookup`, `RulesRecord` to `Match`, `RulesWrite` to `Write` and `StoreCommit` to `Changes`, whose `expire` and `reclaim` are now `expiry` and `releasePending`.
+- 6ec204c: Renamed the protocol's `StoreConfig` to `TransactionsOptions`, `RulesLimits` to `TransactionsLimits`, `StoreRequest` to `TransactionRequest` and `StoreAnswer` to `TransactionAnswer`, along with the message fields that hold them: reads carry `lookups`, answers carry `matches` and commits carry `changes`.
+- 3981e20: The Rust Postgres World runs on tokio-postgres instead of SQLx: `Config::pool` is a `deadpool_postgres::Pool` and needs a `direct_connection_string`.
+- 424c22a: Replaced the Rust `Store` trait with `Transactions` and `World::store` with `World::transactions`: a World answers its clients' writes with `worlds::worldkit` instead of `worlds::store::call`.
+
+### Patch Changes
+
+- bb21da4: A World may answer a read with a conflict, so a deadlock while the Rust Postgres World reads no longer fails the write.
+- 992808e: The Local World uses less CPU when many runs are active.
+- cdce954: Rust deliveries write through the Store of the Local and Postgres Worlds, and run steps while a write commits.
+
 ## 0.5.1
 
 ### Patch Changes
