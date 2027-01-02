@@ -5224,8 +5224,10 @@ type StoreAnswer struct {
 	Records *StoreAnswerRecords `cbor:"-"`
 	// The commit committed.
 	Committed *StoreAnswerCommitted `cbor:"-"`
-	// The commit did not commit: a record the transaction read changed
-	// since. The session decides the write again.
+	// The transaction is rolled back: a record it read changed before its
+	// commit, or another transaction kept it from reading or committing,
+	// such as by a deadlock. The session decides the write again from fresh
+	// reads, in a new transaction.
 	Conflict *StoreAnswerConflict `cbor:"-"`
 	// The Store failed; the transaction is rolled back.
 	Failed *StoreAnswerFailed `cbor:"-"`

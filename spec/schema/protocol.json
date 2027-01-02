@@ -13615,7 +13615,7 @@
           "required": [
             "type"
           ],
-          "description": "The commit did not commit: a record the transaction read changed\nsince. The session decides the write again."
+          "description": "The transaction is rolled back: a record it read changed before its\ncommit, or another transaction kept it from reading or committing,\nsuch as by a deadlock. The session decides the write again from fresh\nreads, in a new transaction."
         },
         {
           "type": "object",

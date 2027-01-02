@@ -102,7 +102,8 @@ a session, and the World serves the session's requests from its records:
 session = CallSession::start(CallStart{call, now, store})   # a client's write
 loop:
   match session.next():
-    Read{reads}      -> store.answer(Records{[read(read) for read in reads]})
+    Read{reads}      -> store.answer(Records{[read(read) for read in reads]}),
+                        or Conflict when the transaction can't go on
     Commit{commit}   -> append commit.events, apply commit.writes,
                         commit: Committed, or Conflict when a record read
                         changed
@@ -112,8 +113,10 @@ loop:
 - **Transactions.** Each decision is one Store transaction: its first
   `Read` opens it, more `Read`s follow, and its `Commit` closes it. Every
   transaction ends with a `Commit`, empty for a decision that writes
-  nothing. A Store answers `Conflict` when the commit would not hold, and
-  the session decides the write again from fresh reads, at most 64 times;
+  nothing. A Store answers a read or the commit with `Conflict` when the
+  transaction can't go on, such as by a deadlock, or its commit would not
+  hold. It rolls the transaction back, and the session decides the write
+  again from fresh reads in a new one, at most 64 times;
   `Failed` ends the write with the Store's error.
 - **`StoreConfig`.** `tag` and `limits` are what the rules decide by.
 - **A delivery's writes.** A delivery on a Store World

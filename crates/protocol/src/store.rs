@@ -44,7 +44,8 @@ pub struct StoreConfig {
 pub enum StoreRequest {
     /// Records to read, in the transaction the first read of a write opens.
     /// The Store answers [`StoreAnswer::Records`], one record per read, in
-    /// order.
+    /// order, or [`StoreAnswer::Conflict`] when another transaction kept it
+    /// from reading them.
     Read {
         /// The reads.
         reads: Vec<RulesRead>,
@@ -71,8 +72,10 @@ pub enum StoreAnswer {
     },
     /// The commit committed.
     Committed,
-    /// The commit did not commit: a record the transaction read changed
-    /// since. The session decides the write again.
+    /// The transaction is rolled back: a record it read changed before its
+    /// commit, or another transaction kept it from reading or committing,
+    /// such as by a deadlock. The session decides the write again from fresh
+    /// reads, in a new transaction.
     Conflict,
     /// The Store failed; the transaction is rolled back.
     Failed {

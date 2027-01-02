@@ -17,7 +17,7 @@
 //!   events after the writer's, and a client's write with the payloads of
 //!   the entities it answers with, read in the write's transaction;
 //! - decides the write again from fresh reads when the Store reports a
-//!   conflict;
+//!   conflict, on a read or on the commit;
 //! - once a write that ended a run commits, continues the run's release
 //!   with `runs.reclaim` until it ends, and adds the slots that handed on
 //!   to the write's answer; a `runs.expire` expires the run again after
@@ -244,7 +244,10 @@ impl StoreCall {
                 self.after_commit(*prepared);
                 Ok(())
             }
-            (Stage::Commit { .. }, StoreAnswer::Conflict) => {
+            (
+                Stage::Decide { .. } | Stage::Finish { .. } | Stage::Commit { .. },
+                StoreAnswer::Conflict,
+            ) => {
                 self.conflicts += 1;
                 if self.conflicts > MAX_CONFLICTS {
                     self.fail(errors::internal(format!(
