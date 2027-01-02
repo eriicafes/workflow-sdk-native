@@ -772,7 +772,7 @@ server's event feed when the server lists one.
 | Feature | What it adds |
 | --- | --- |
 | `local` | The Workflow SDK's Local World, which stores runs in SQLite; `LocalWorld::open_temp` opens one in a temporary directory for tests. |
-| `postgres` | The Workflow SDK's Postgres World, which stores runs in `@workflow/world-postgres`'s tables and delivers them with Graphile Worker. Needs Rust 1.94. |
+| `postgres` | The Workflow SDK's Postgres World, which stores runs in `@workflow/world-postgres`'s tables and delivers them with Graphile Worker. |
 | `vercel` | Vercel's World, as `@workflow/world-vercel` runs workflows on Vercel. |
 | `handlers` | The RPC and webhook handlers on `http` types; `local`, `postgres`, `vercel`, `server` and `remote` turn it on. |
 | `server` | Serves any World over World Remote on axum, and each World's `http` routes. |
@@ -1059,8 +1059,9 @@ one, set `Config::direct_connection_string` to the database's direct or
 session-mode URL. The World migrates and listens over it, and runs its other
 queries through the pooler. For a pooler that doesn't support prepared
 statements, such as Supabase's shared pooler, also set
-`Config::prepared_statements` to `Some(false)`. A `pool` you pass in must then
-have a `statement_cache_capacity` of 0.
+`Config::prepared_statements` to `Some(false)`. A `pool` you pass in, a
+`deadpool_postgres::Pool`, always needs a `direct_connection_string`, since a
+pool doesn't pass on notifications.
 
 When the connection string comes from the environment, so does the direct one:
 

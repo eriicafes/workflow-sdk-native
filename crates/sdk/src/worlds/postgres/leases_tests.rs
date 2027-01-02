@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
-use sqlx::Row;
 
 use crate::worlds::postgres::config::Settings;
 use crate::worlds::postgres::leases::{
@@ -57,64 +56,71 @@ fn locks(world: &PostgresWorld) -> JobLocks {
 /// Adds a job of the flows task, returning its ID.
 async fn add_job(world: &PostgresWorld, key: &str) -> i64 {
     let graphile = &world.config().graphile_schema;
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT (\"{graphile}\".add_job($1, $2::json, job_key => $3)).id"
-    )))
-    .bind(TASK)
-    .bind(json!({ "key": key }))
-    .bind(key)
-    .fetch_one(world.pool())
-    .await
-    .unwrap()
-    .get(0)
+    world
+        .pool()
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            &format!("SELECT (\"{graphile}\".add_job($1, $2::json, job_key => $3)).id"),
+            &[&TASK, &json!({ "key": key }), &key],
+        )
+        .await
+        .unwrap()
+        .get(0)
 }
 
 /// Locks a job for `worker`, as taken `ago` before now.
 async fn lock_job(world: &PostgresWorld, job: i64, worker: &str, ago: Duration) {
     let graphile = &world.config().graphile_schema;
-    sqlx::query(sqlx::AssertSqlSafe(format!(
+    world.pool().get().await.unwrap().execute(&format!(
         "UPDATE \"{graphile}\"._private_jobs SET locked_by = $2, locked_at = now() - make_interval(secs => $3) WHERE id = $1"
-    )))
-    .bind(job)
-    .bind(worker)
-    .bind(ago.as_secs_f64())
-    .execute(world.pool())
+    ), &[&job, &worker, &ago.as_secs_f64()])
     .await
     .unwrap();
 }
 
 async fn delete_job(world: &PostgresWorld, job: i64) {
     let graphile = &world.config().graphile_schema;
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "DELETE FROM \"{graphile}\"._private_jobs WHERE id = $1"
-    )))
-    .bind(job)
-    .execute(world.pool())
-    .await
-    .unwrap();
+    world
+        .pool()
+        .get()
+        .await
+        .unwrap()
+        .execute(
+            &format!("DELETE FROM \"{graphile}\"._private_jobs WHERE id = $1"),
+            &[&job],
+        )
+        .await
+        .unwrap();
 }
 
 /// The keys of the jobs waiting, in order.
 async fn job_keys(world: &PostgresWorld) -> Vec<String> {
     let graphile = &world.config().graphile_schema;
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT key FROM \"{graphile}\"._private_jobs WHERE key IS NOT NULL ORDER BY key"
-    )))
-    .fetch_all(world.pool())
-    .await
-    .unwrap()
-    .iter()
-    .map(|row| row.get(0))
-    .collect()
+    world
+        .pool()
+        .get()
+        .await
+        .unwrap()
+        .query(
+            &format!(
+                "SELECT key FROM \"{graphile}\"._private_jobs WHERE key IS NOT NULL ORDER BY key"
+            ),
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect()
 }
 
 async fn owner(world: &PostgresWorld, run: &str) -> Option<i64> {
     let schema = &world.config().schema;
-    sqlx::query(sqlx::AssertSqlSafe(format!(
+    world.pool().get().await.unwrap().query_opt(&format!(
         "SELECT owner_job_id FROM \"{schema}\".workflow_run_delivery_leases WHERE run_id = $1"
-    )))
-    .bind(run)
-    .fetch_optional(world.pool())
+    ), &[&run])
     .await
     .unwrap()
     .map(|row| row.get(0))
@@ -132,11 +138,13 @@ fn left(key: &str) -> LeftJob {
 async fn drop_world(world: PostgresWorld) {
     let config = world.config();
     for schema in [&config.schema, &config.graphile_schema] {
-        let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"
-        )))
-        .execute(world.pool())
-        .await;
+        let _ = world
+            .pool()
+            .get()
+            .await
+            .unwrap()
+            .batch_execute(&format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"))
+            .await;
     }
     world.close().await;
 }

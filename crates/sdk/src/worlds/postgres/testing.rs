@@ -3,10 +3,11 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sqlx::Row;
-
 use crate::worlds::postgres::Config;
 use crate::worlds::postgres::config::Settings;
+use crate::worlds::postgres::connection::Connector;
+use crate::worlds::postgres::schema::qualify;
+use crate::worlds::postgres::statement::statement;
 use crate::worlds::postgres::world::Storage;
 
 /// The database the tests run on, when `DATABASE_URL` names one.
@@ -14,6 +15,13 @@ pub(super) fn database_url() -> Option<String> {
     std::env::var("DATABASE_URL")
         .ok()
         .filter(|url| !url.trim().is_empty())
+}
+
+/// A connection to the database, outside of a World's pool.
+pub(super) async fn connect(url: &str) -> tokio_postgres::Client {
+    let (client, connection) = Connector::new(url).unwrap().connect().await.unwrap();
+    tokio::spawn(connection);
+    client
 }
 
 /// A schema no other test uses.
@@ -46,18 +54,16 @@ pub(super) async fn drop_storage(storage: Storage) {
         "DROP SCHEMA IF EXISTS {} CASCADE",
         crate::worlds::postgres::schema::ident(&storage.db.schema)
     );
-    let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-        .execute(&storage.db.pool)
-        .await;
-    storage.db.pool.close().await;
+    let pool = storage.db.queries.pool();
+    let _ = pool.get().await.unwrap().batch_execute(&sql).await;
+    pool.close();
 }
 
 /// Runs SQL that names the World's schema as `workflow.`.
 pub(super) async fn execute(world: &Storage, sql: &str) {
-    let mut text = world.db.sql();
-    text.push(sql);
-    sqlx::raw_sql(sqlx::AssertSqlSafe(text.into_string()))
-        .execute(&world.db.pool)
+    let connection = world.db.queries.pool().get().await.unwrap();
+    connection
+        .batch_execute(&qualify(sql, &world.db.schema))
         .await
         .unwrap_or_else(|error| panic!("{error}: {sql}"));
 }
@@ -65,10 +71,11 @@ pub(super) async fn execute(world: &Storage, sql: &str) {
 /// The text column a query reads, in SQL that names the World's schema as
 /// `workflow.`.
 pub(super) async fn texts(world: &Storage, sql: &str) -> Vec<String> {
-    let mut text = world.db.sql();
-    text.push(sql);
-    sqlx::raw_sql(sqlx::AssertSqlSafe(text.into_string()))
-        .fetch_all(&world.db.pool)
+    let sql = qualify(sql, &world.db.schema);
+    world
+        .db
+        .queries
+        .fetch_all(statement(sql))
         .await
         .unwrap()
         .iter()

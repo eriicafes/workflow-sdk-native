@@ -47,10 +47,14 @@ remote = [
     "handlers",
 ]
 # The Postgres World: runs stored in the tables of the Workflow SDK's
-# `@workflow/world-postgres`, delivered by Graphile Worker. Needs Rust
-# 1.94, which sqlx 0.9 requires.
+# `@workflow/world-postgres`, delivered by Graphile Worker.
 postgres = [
-    "dep:sqlx",
+    "dep:tokio-postgres",
+    "dep:tokio-postgres-rustls",
+    "dep:deadpool-postgres",
+    "dep:rustls",
+    "dep:webpki-roots",
+    "dep:percent-encoding",
     "dep:graphile_worker",
     "dep:graphile_worker_queries",
     "dep:reqwest",
@@ -79,10 +83,11 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 base64.workspace = true
 bytes = { version = "1", optional = true }
 ciborium = { workspace = true, optional = true }
+deadpool-postgres = { version = "0.14", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 getrandom = "0.3"
-graphile_worker = { version = "0.15", optional = true }
-graphile_worker_queries = { version = "0.3", optional = true }
+graphile_worker = { version = "0.15", default-features = false, features = ["runtime-tokio", "driver-tokio-postgres"], optional = true }
+graphile_worker_queries = { version = "0.3", default-features = false, features = ["runtime-tokio"], optional = true }
 hkdf = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 opentelemetry = { version = "0.31", default-features = false, features = ["trace", "metrics", "futures"], optional = true }
@@ -90,15 +95,19 @@ http = { version = "1", optional = true }
 hyper = { version = "1", default-features = false, features = ["http1", "server"], optional = true }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"], optional = true }
 linkme = "0.3"
+percent-encoding = { version = "2", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "json", "time"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 time = { version = "0.3", optional = true }
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1", "with-time-0_3"], optional = true }
+tokio-postgres-rustls = { version = "0.14", default-features = false, optional = true }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"], optional = true }
 tracing = "0.1"
+webpki-roots = { version = "1", optional = true }
 
 [dev-dependencies]
 workflow-sdk-rs = { path = ".", features = ["local", "vercel", "server", "remote", "opentelemetry", "testing"] }

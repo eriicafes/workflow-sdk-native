@@ -17,7 +17,6 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use sqlx::Row;
 use tokio::sync::broadcast;
 use workflow_sdk_rs_protocol::client::{
     StreamChunk, StreamChunksResponse, StreamInfoResponse, StreamsGetChunksInput,
@@ -25,8 +24,11 @@ use workflow_sdk_rs_protocol::client::{
 use workflow_sdk_rs_protocol::payload::Payload;
 
 use super::notify::{Note, Notifications};
+use super::queries::Transaction;
 use super::retention::STREAM_TOPIC;
-use super::store::{Db, Fail, Session};
+use super::sql::Columns;
+use super::statement::Sql;
+use super::store::{Db, Fail};
 use crate::worlds::streamer::WriterPosition;
 
 /// The page size of `streams.getChunks` when the call names none.
@@ -53,11 +55,11 @@ pub(super) async fn append(
     if chunks.is_empty() && !eof {
         return Ok(false);
     }
-    let mut session = Session::new(&db.pool).await?;
+    let mut session = db.queries.begin().await?;
     let result = append_in(db, &mut session, run_id, name, chunks, eof, writer).await;
     match result {
         Ok(Append::Commit(sql)) => {
-            session.commit(&sql).await?;
+            session.commit(sql).await?;
             Ok(false)
         }
         Ok(append) => {
@@ -74,7 +76,7 @@ pub(super) async fn append(
 /// What an append does once the stream is locked and read.
 enum Append {
     /// Commits with these statements.
-    Commit(String),
+    Commit(Sql),
     /// Writes nothing: the stream takes no more chunks.
     Dropped,
     /// Writes nothing: the writer has stored every chunk.
@@ -83,7 +85,7 @@ enum Append {
 
 async fn append_in(
     db: &Db,
-    session: &mut Session,
+    session: &mut Transaction,
     run_id: &str,
     name: &str,
     mut chunks: &[Payload],
@@ -93,27 +95,32 @@ async fn append_in(
     let mut sql = db.sql();
     sql.push("SELECT pg_advisory_xact_lock(hashtextextended(")
         .text(&format!("{}:s:{name}", db.schema))
-        .push(", 0))::text AS locked;\nSELECT (SELECT max(id) FROM workflow.workflow_stream_chunks WHERE stream_id = ")
+        .push(", 0));\nSELECT (SELECT max(id) FROM workflow.workflow_stream_chunks WHERE stream_id = ")
         .text(name)
-        .push(") AS head, EXISTS (SELECT 1 FROM workflow.workflow_stream_chunks WHERE stream_id = ")
+        .push("), EXISTS (SELECT 1 FROM workflow.workflow_stream_chunks WHERE stream_id = ")
         .text(name)
-        .push(" AND eof) AS ended, COALESCE((SELECT expired_at IS NOT NULL FROM workflow.workflow_runs WHERE id = ")
+        .push(" AND eof), COALESCE((SELECT expired_at IS NOT NULL FROM workflow.workflow_runs WHERE id = ")
         .text(run_id)
-        .push(" FOR SHARE), false) AS purged, COALESCE((SELECT stored FROM workflow.workflow_stream_writers WHERE stream_id = ")
+        .push(" FOR SHARE), false), COALESCE((SELECT stored FROM workflow.workflow_stream_writers WHERE stream_id = ")
         .text(name)
         .push(" AND writer_id = ")
         .text(writer.map_or("", |writer| writer.writer_id))
-        .push("), 0) AS stored;\nSELECT EXISTS (SELECT 1 FROM workflow.workflow_swept_runs WHERE run_id = ")
+        .push("), 0);\nSELECT EXISTS (SELECT 1 FROM workflow.workflow_swept_runs WHERE run_id = ")
         .text(run_id)
-        .push(") AS swept");
-    let rows = session.run(sql.as_str()).await?;
-    let [.., row, swept] = rows.as_slice() else {
+        .push(")");
+    let rows = session.run(sql).await?;
+    let [_, row, swept] = rows.as_slice() else {
         return Err(Fail::Store("the stream's head was not read".into()));
     };
-    let head: Option<String> = row.try_get("head")?;
-    let ended: bool = row.try_get("ended")?;
-    let purged: bool = row.try_get("purged")?;
-    let swept: bool = swept.try_get("swept")?;
+    let (Some(row), Some(swept)) = (row.first(), swept.first()) else {
+        return Err(Fail::Store("the stream's head was not read".into()));
+    };
+    let mut row = Columns::new(row);
+    let head: Option<String> = row.read()?;
+    let ended: bool = row.read()?;
+    let purged: bool = row.read()?;
+    let stored: i64 = row.read()?;
+    let swept: bool = Columns::new(swept).read()?;
     if ended || purged || swept {
         if purged || swept {
             tracing::debug!(
@@ -125,7 +132,7 @@ async fn append_in(
     }
     let mut sql = db.sql();
     if let Some(writer) = writer {
-        let duplicates = writer.duplicates(row.try_get("stored")?, chunks.len());
+        let duplicates = writer.duplicates(stored, chunks.len());
         if duplicates == chunks.len() {
             return Ok(Append::Duplicate);
         }
@@ -135,26 +142,19 @@ async fn append_in(
             .text(writer.writer_id)
             .push(", ")
             .text(run_id)
-            .push(&format!(
-                ", {}) ON CONFLICT (stream_id, writer_id) DO UPDATE SET stored = excluded.stored;\n",
-                writer.chunk_seq + chunks.len()
-            ));
+            .push(", ")
+            .int((writer.chunk_seq + chunks.len()) as i128)
+            .push(") ON CONFLICT (stream_id, writer_id) DO UPDATE SET stored = excluded.stored;\n");
         chunks = &chunks[duplicates..];
     }
     let count = chunks.len() + usize::from(eof);
     let ids = chunk_ids(head.as_deref(), count);
-    sql.push(
-        "INSERT INTO workflow.workflow_stream_chunks (id, stream_id, run_id, data, eof) VALUES ",
-    );
     for (index, id) in ids.iter().enumerate() {
-        if index > 0 {
-            sql.push(", ");
-        }
         let (data, end) = match chunks.get(index) {
             Some(chunk) => (chunk.as_bytes(), false),
             None => (&[][..], true),
         };
-        sql.push("(")
+        sql.push("INSERT INTO workflow.workflow_stream_chunks (id, stream_id, run_id, data, eof) VALUES (")
             .text(id)
             .push(", ")
             .text(name)
@@ -164,9 +164,9 @@ async fn append_in(
             .bytes(data)
             .push(", ")
             .bool(end)
-            .push(")");
+            .push(");\n");
     }
-    sql.push(";\nSELECT pg_notify(")
+    sql.push("SELECT pg_notify(")
         .text(STREAM_TOPIC)
         .push(", ")
         .text(
@@ -178,7 +178,7 @@ async fn append_in(
             .to_string(),
         )
         .push(")");
-    Ok(Append::Commit(sql.into_string()))
+    Ok(Append::Commit(sql))
 }
 
 /// `count` increasing chunk IDs above `head`: fresh ones when the clock is
@@ -217,30 +217,28 @@ fn increment(id: &str) -> String {
     format!("{id}0")
 }
 
-/// A stream's first EOF row's ID, its end.
-fn first_eof(name: &str, db: &Db) -> String {
-    let mut sql = db.sql();
-    sql.push("(SELECT min(id) FROM workflow.workflow_stream_chunks WHERE eof AND stream_id = ")
-        .text(name)
-        .push(")");
-    sql.into_string()
-}
+/// The ID of the first EOF row, the end, of the stream that a statement's
+/// first value names.
+const END: &str =
+    "(SELECT min(id) FROM workflow.workflow_stream_chunks WHERE eof AND stream_id = $1)";
 
 /// `streams.getInfo`: the index of the stream's last chunk and whether it
 /// ended.
 pub(super) async fn info(db: &Db, name: &str) -> Result<StreamInfoResponse, Fail> {
-    let end = first_eof(name, db);
     let mut sql = db.sql();
-    sql.push("SELECT (SELECT count(*) FROM workflow.workflow_stream_chunks WHERE NOT eof AND stream_id = ")
+    sql.push("SELECT (SELECT count(*) FROM workflow.workflow_stream_chunks WHERE stream_id = ")
         .text(name)
-        .push_raw(&format!(" AND ({end} IS NULL OR id < {end})) AS count, {end} IS NOT NULL AS done"));
-    let row = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
-        .fetch_one(&db.pool)
-        .await?;
-    let count: i64 = row.try_get("count")?;
+        .push(&format!(
+            " AND NOT eof AND ({END} IS NULL OR id < {END})), {END} IS NOT NULL"
+        ));
+    let rows = db.fetch(sql).await?;
+    let Some(row) = rows.first() else {
+        return Err(Fail::Store("the stream's end was not read".into()));
+    };
+    let mut row = Columns::new(row);
     Ok(StreamInfoResponse {
-        tail_index: count - 1,
-        done: row.try_get("done")?,
+        tail_index: row.read::<i64>()? - 1,
+        done: row.read()?,
     })
 }
 
@@ -272,16 +270,14 @@ pub(super) async fn read(
         };
         skip = base;
     }
-    let end = first_eof(&input.name, db);
     let mut sql = db.sql();
     // One statement reads the chunks and whether the stream ended, so an end
     // is never seen without the chunks written before it.
-    sql.push_raw(&format!(
-        "SELECT ended.done, chunks.id, chunks.data FROM (SELECT {end} IS NOT NULL AS done) ended"
-    ))
-    .push(" LEFT JOIN (SELECT id, data FROM workflow.workflow_stream_chunks WHERE NOT eof AND stream_id = ")
+    sql.push("SELECT ended.done, chunks.id, chunks.data FROM (SELECT EXISTS (SELECT 1 FROM workflow.workflow_stream_chunks WHERE eof AND stream_id = ")
         .text(&input.name)
-        .push_raw(&format!(" AND ({end} IS NULL OR id < {end})"));
+        .push(&format!(
+            ") AS done) ended LEFT JOIN (SELECT id, data FROM workflow.workflow_stream_chunks WHERE NOT eof AND stream_id = $1 AND ({END} IS NULL OR id < {END})"
+        ));
     if let Some(after) = &after {
         sql.push(" AND id > ").text(after);
     }
@@ -290,25 +286,21 @@ pub(super) async fn read(
         .push(" LIMIT ")
         .int(limit + 1)
         .push(") chunks ON true ORDER BY chunks.id");
-    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
-        .fetch_all(&db.pool)
-        .await?;
-    let done: bool = match rows.first() {
-        Some(row) => row.try_get("done")?,
-        None => false,
-    };
+    let rows = db.fetch(sql).await?;
     let has_more = rows.len() as i64 > limit;
+    let mut done = false;
     let mut data = Vec::new();
     let mut last_id = None;
     for row in rows.iter().take(limit as usize) {
+        let mut row = Columns::new(row);
+        done = row.read()?;
         // A stream with no chunks to read has one row, without any.
-        let Some(id) = row.try_get::<Option<String>, _>("id")? else {
+        let Some(id) = row.read::<Option<String>>()? else {
             break;
         };
-        let bytes: Vec<u8> = row.try_get("data")?;
         data.push(StreamChunk {
             index: (base + data.len() as i64) as u64,
-            data: Payload::from(bytes),
+            data: Payload::from(row.read::<Vec<u8>>()?),
         });
         last_id = Some(id);
     }
@@ -370,11 +362,9 @@ pub(super) async fn list(db: &Db, run_id: &str) -> Result<Vec<String>, Fail> {
     sql.push("SELECT DISTINCT stream_id FROM workflow.workflow_stream_chunks WHERE run_id = ")
         .text(run_id)
         .push(" ORDER BY stream_id");
-    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
-        .fetch_all(&db.pool)
-        .await?;
+    let rows = db.fetch(sql).await?;
     rows.iter()
-        .map(|row| row.try_get::<String, _>(0).map_err(Fail::from))
+        .map(|row| Columns::new(row).read().map_err(Fail::from))
         .collect()
 }
 

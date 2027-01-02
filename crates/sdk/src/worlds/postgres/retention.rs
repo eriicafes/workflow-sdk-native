@@ -10,15 +10,16 @@
 //! ended. Graphile Worker runs the sweep as a cron job.
 
 use ciborium::value::Value;
-use sqlx::Row;
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::rules::{RulesCall, RunsDeleteDataParams, RunsExpireParams};
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::LockHandoff;
 
-use super::codec::{self, Sql};
+use super::codec;
 use super::config::UNPINNED_DEPLOYMENT_ID;
-use super::store::Db;
+use super::sql::Columns;
+use super::statement::Sql;
+use super::store::{Db, Fail};
 use crate::wire::cbor_x;
 
 /// The runs one pass of the sweep handles at a time.
@@ -221,16 +222,11 @@ fn push_in_scope(sql: &mut Sql, scope: &str) {
 
 /// The IDs a query reads.
 async fn ids(db: &Db, sql: Sql) -> Result<Vec<String>, String> {
-    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
-        .fetch_all(&db.pool)
+    let rows = db
+        .fetch(sql)
         .await
-        .map_err(|error| error.to_string())?;
-    rows.iter()
-        .map(|row| {
-            row.try_get::<String, _>(0)
-                .map_err(|error| error.to_string())
-        })
-        .collect()
+        .map_err(|fail| Fail::into_world(fail).message)?;
+    rows.iter().map(|row| Columns::new(row).read()).collect()
 }
 
 #[cfg(test)]

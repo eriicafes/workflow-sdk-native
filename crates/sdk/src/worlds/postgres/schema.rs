@@ -21,7 +21,8 @@
 //! `hook_disposed` event, and a refused start hook admission is a rejected
 //! `workflow_start_hook_admissions` row.
 
-use sqlx::{Executor, PgPool};
+use super::queries::{DatabaseError, Queries};
+use super::statement::{Sql, statement};
 
 /// The migrations, in order, with `workflow.` standing for the World's
 /// schema. The index of a migration plus one is its version.
@@ -47,52 +48,49 @@ pub(super) fn qualify(sql: &str, schema: &str) -> String {
 /// Brings the World's schema up to [`SCHEMA_VERSION`] in one transaction,
 /// under an advisory lock so processes starting together migrate once, and
 /// refuses a database a newer release migrated.
-pub(super) async fn migrate(pool: &PgPool, schema: &str) -> Result<(), String> {
-    let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
-    let lock = format!(
-        "SELECT pg_advisory_xact_lock(hashtextextended({}, 0))",
-        super::codec::literal(&format!("workflow_postgres.migrate_database:{schema}"))
-    );
-    let setup = format!(
+pub(super) async fn migrate(queries: &Queries, schema: &str) -> Result<(), String> {
+    let failed = |error: DatabaseError| error.to_string();
+    let mut tx = queries.begin().await.map_err(failed)?;
+    let lock = format!("workflow_postgres.migrate_database:{schema}");
+    tx.fetch_optional(
+        statement("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))").bind(lock.as_str()),
+    )
+    .await
+    .map_err(failed)?;
+    tx.execute_script(&format!(
         "CREATE SCHEMA IF NOT EXISTS {s};
          CREATE TABLE IF NOT EXISTS {s}.workflow_schema_migrations (
              version integer PRIMARY KEY,
              applied_at timestamptz NOT NULL DEFAULT now()
          );",
         s = ident(schema)
-    );
-    let result: Result<(), sqlx::Error> = async {
-        tx.execute(sqlx::AssertSqlSafe(lock)).await?;
-        tx.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(setup))).await?;
-        let version: Option<i32> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT max(version) FROM {}.workflow_schema_migrations",
+    ))
+    .await
+    .map_err(failed)?;
+    let version = tx
+        .fetch_optional(statement(format!(
+            "SELECT COALESCE(max(version), 0) FROM {}.workflow_schema_migrations",
             ident(schema)
         )))
-        .fetch_one(&mut *tx)
-        .await?;
-        let version = version.unwrap_or(0).max(0) as usize;
-        if version > SCHEMA_VERSION {
-            return Err(sqlx::Error::Protocol(format!(
-                "the workflow database has schema {version}, newer than this Postgres World's schema {SCHEMA_VERSION}"
-            )));
-        }
-        for (index, migration) in MIGRATIONS.iter().enumerate().skip(version) {
-            let sql = format!(
-                "{}\nINSERT INTO {}.workflow_schema_migrations (version) VALUES ({});",
-                qualify(migration, schema),
-                ident(schema),
-                index + 1
-            );
-            tx.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql))).await?;
-        }
-        Ok(())
+        .await
+        .map_err(failed)?
+        .map_or(0, |row| row.get::<_, i32>(0));
+    let version = version.max(0) as usize;
+    if version > SCHEMA_VERSION {
+        tx.abort().await;
+        return Err(format!(
+            "the workflow database has schema {version}, newer than this Postgres World's schema {SCHEMA_VERSION}"
+        ));
     }
-    .await;
-    match result {
-        Ok(()) => tx.commit().await.map_err(|error| error.to_string()),
-        Err(error) => {
-            let _ = tx.rollback().await;
-            Err(error.to_string())
-        }
+    for (index, migration) in MIGRATIONS.iter().enumerate().skip(version) {
+        tx.execute_script(&format!(
+            "{}\nINSERT INTO {}.workflow_schema_migrations (version) VALUES ({});",
+            qualify(migration, schema),
+            ident(schema),
+            index + 1
+        ))
+        .await
+        .map_err(failed)?;
     }
+    tx.commit(Sql::new(schema)).await.map_err(failed)
 }

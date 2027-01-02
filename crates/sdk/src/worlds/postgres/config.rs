@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use sqlx::PgPool;
+use deadpool_postgres::Pool;
 use workflow_sdk_rs_core::protocol::SPEC_VERSION_LOCKS;
 
 use super::encryption_keys::{EncryptionKeyEntry, EncryptionKeyFn};
@@ -65,24 +65,25 @@ pub struct Config {
     /// `WORKFLOW_POSTGRES_DIRECT_URL` with any, `DATABASE_URL_UNPOOLED` with
     /// `DATABASE_URL`, and `POSTGRES_URL_NON_POOLING` with `POSTGRES_URL`, or
     /// with `DATABASE_URL` unless `POSTGRES_URL` differs. Without one, when
-    /// it is empty, or with `connection_string` or [`pool`](Self::pool) set
-    /// and this unset, both use the World's pool.
+    /// it is empty, or with `connection_string` set and this unset, both use
+    /// `connection_string`. A [`pool`](Self::pool) needs it.
     pub direct_connection_string: Option<String>,
     /// A pool to use instead of connecting with
     /// [`connection_string`](Self::connection_string). The World leaves it
-    /// open when it closes.
-    pub pool: Option<PgPool>,
+    /// open when it closes. A pool doesn't pass on notifications, so the
+    /// World listens for them on a connection of its own, which
+    /// [`direct_connection_string`](Self::direct_connection_string) must
+    /// name.
+    pub pool: Option<Pool>,
     /// Whether the World's queries use named prepared statements. `None`
     /// reads `WORKFLOW_POSTGRES_PREPARED_STATEMENTS`, which `0` or `false`
     /// turns off, and is `true` without it. Turn them off behind a
     /// transaction-mode pooler that doesn't support them, with a
-    /// [`direct_connection_string`](Self::direct_connection_string). A
-    /// [`pool`](Self::pool) must then have a
-    /// [`statement_cache_capacity`](sqlx::postgres::PgConnectOptions::statement_cache_capacity)
-    /// of 0.
+    /// [`direct_connection_string`](Self::direct_connection_string).
     pub prepared_statements: Option<bool>,
-    /// The most connections the World's own pool opens, or
-    /// `WORKFLOW_POSTGRES_MAX_POOL_SIZE`'s, or 10.
+    /// The most connections the World's own pool opens, beside the one that
+    /// listens for notifications, or `WORKFLOW_POSTGRES_MAX_POOL_SIZE`'s, or
+    /// 10.
     pub max_pool_size: Option<u32>,
     /// The schema of the World's tables, [`DEFAULT_SCHEMA`] by default.
     pub schema: Option<String>,
@@ -196,7 +197,7 @@ pub struct Config {
 pub(super) struct Settings {
     pub(super) connection_string: String,
     pub(super) direct_connection_string: Option<String>,
-    pub(super) pool: Option<PgPool>,
+    pub(super) pool: Option<Pool>,
     pub(super) prepared_statements: bool,
     pub(super) max_pool_size: u32,
     pub(super) schema: String,

@@ -1,19 +1,28 @@
-//! The transactions of calls that are cancelled: none stays open on a
-//! connection that goes back to the pool.
+//! The transactions of calls that are cancelled, of which none stays open on
+//! a connection that goes back to the pool, and the records a transaction
+//! reads and writes together.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
+use deadpool_postgres::Pool;
 use serde_json::json;
-use sqlx::postgres::PgPoolOptions;
-use sqlx::{Connection, PgConnection, PgPool, Row};
+use tokio_postgres::Client;
+use workflow_sdk_rs_protocol::entities::Step;
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::queue::{QueueInput, QueueOptions, QueuePayload};
+use workflow_sdk_rs_protocol::rules::{RulesRead, RulesRecord, RulesWrite};
+use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreRequest};
 use workflow_sdk_rs_protocol::world::WorldCall;
 
-use super::Session;
 use crate::worlds::postgres::config::Settings;
-use crate::worlds::postgres::testing::{database_url, schema};
+use crate::worlds::postgres::connection::Connector;
+use crate::worlds::postgres::queries::Queries;
+use crate::worlds::postgres::statement::Sql;
+use crate::worlds::postgres::testing::{connect, database_url, drop_storage, open, schema, texts};
+use crate::worlds::postgres::world::Storage;
 use crate::worlds::postgres::{Config, PostgresWorld};
+use crate::worlds::{Store, StoreTransaction};
 
 /// A call cancelled while its first statement waits leaves nothing on its
 /// connection: a message queued on it next is stored, whatever a later call
@@ -25,8 +34,7 @@ async fn a_message_queued_after_a_cancelled_call_is_kept() {
     };
     let config = Config {
         connection_string: Some(url.clone()),
-        // Its LISTEN connection, and one for the calls.
-        max_pool_size: Some(2),
+        max_pool_size: Some(1),
         schema: Some(schema("cancel")),
         graphile_schema: Some(schema("cancel_jobs")),
         skip_workers: true,
@@ -37,15 +45,15 @@ async fn a_message_queued_after_a_cancelled_call_is_kept() {
         .unwrap();
     let config = world.config();
     let (schema, jobs) = (config.schema.clone(), config.graphile_schema.clone());
-    let mut other = PgConnection::connect(&url).await.unwrap();
+    let other = connect(&url).await;
     let pid = backend(world.pool()).await;
 
     let run = format!("wrun_{}", crate::client::ulid());
     let key = format!("{schema}:r:{run}");
-    lock(&mut other, &key).await;
+    lock(&other, &key).await;
     let call = crate::worlds::call(&world, event(&run, "run_created"));
-    cancel_while_waiting(call, &mut other, pid).await;
-    unlock(&mut other, &key).await;
+    cancel_while_waiting(call, &other, pid).await;
+    unlock(&other, &key).await;
 
     let message = json!({ "runId": run });
     let input = QueueInput {
@@ -58,23 +66,24 @@ async fn a_message_queued_after_a_cancelled_call_is_kept() {
     let refused = crate::worlds::call(&world, event(&run, "step_started")).await;
     refused.unwrap_err();
 
-    let stored: i64 = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT count(*) FROM \"{jobs}\"._private_jobs"
-    )))
-    .fetch_one(&mut other)
-    .await
-    .unwrap()
-    .get(0);
+    let stored: i64 = other
+        .query_one(
+            &format!("SELECT count(*) FROM \"{jobs}\"._private_jobs"),
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
     assert_eq!(stored, 1, "the queued message was lost");
-    assert!(released(&mut other, pid).await, "a transaction stayed open");
+    assert!(released(&other, pid).await, "a transaction stayed open");
 
-    world.pool().close().await;
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "DROP SCHEMA \"{schema}\" CASCADE; DROP SCHEMA \"{jobs}\" CASCADE"
-    )))
-    .execute(&mut other)
-    .await
-    .unwrap();
+    world.close().await;
+    other
+        .batch_execute(&format!(
+            "DROP SCHEMA \"{schema}\" CASCADE; DROP SCHEMA \"{jobs}\" CASCADE"
+        ))
+        .await
+        .unwrap();
 }
 
 /// A transaction dropped at any point ends, on a pool an app made too.
@@ -83,45 +92,44 @@ async fn a_dropped_transaction_does_not_stay_open() {
     let Some(url) = database_url() else {
         return;
     };
-    let mut other = PgConnection::connect(&url).await.unwrap();
+    let other = connect(&url).await;
     let key = schema("dropped");
     let wait = format!("SELECT pg_advisory_xact_lock(hashtextextended('{key}', 0))");
     let mut left_open = Vec::new();
     let held = format!("SELECT pg_advisory_xact_lock(hashtextextended('{key}_held', 0))");
     for case in ["begin", "between", "statement", "commit", "failing commit"] {
-        let options = PgPoolOptions::new().max_connections(1);
-        let pool = options.connect(&url).await.unwrap();
+        let pool = Connector::new(&url).unwrap().pool(1).unwrap();
+        let queries = Queries::new(pool.clone(), true);
         let pid = backend(&pool).await;
-        lock(&mut other, &key).await;
-        let mut session = Session::new(&pool).await.unwrap();
+        lock(&other, &key).await;
+        let mut session = queries.begin().await.unwrap();
         if case != "begin" {
-            session.run(&held).await.unwrap();
+            session.run(sql(&held)).await.unwrap();
         }
         match case {
             "between" => drop(session),
             "begin" | "statement" => {
-                let wait = &wait;
+                let wait = sql(&wait);
                 let call = async move { session.run(wait).await };
-                cancel_while_waiting(call, &mut other, pid).await;
+                cancel_while_waiting(call, &other, pid).await;
             }
-            "commit" => cancel_while_waiting(session.commit(&wait), &mut other, pid).await,
+            "commit" => cancel_while_waiting(session.commit(sql(&wait)), &other, pid).await,
             _ => {
-                let failing = format!("{wait}; SELECT 1 / 0");
-                cancel_while_waiting(session.commit(&failing), &mut other, pid).await;
+                let failing = format!("{wait};\nSELECT 1 / 0");
+                cancel_while_waiting(session.commit(sql(&failing)), &other, pid).await;
             }
         }
-        unlock(&mut other, &key).await;
+        unlock(&other, &key).await;
         // The pool serves its next caller, outside of any transaction.
         for _ in 0..2 {
-            let served = sqlx::query("SELECT pg_backend_pid()").fetch_one(&pool);
-            served
-                .await
-                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            let connection = pool.get().await.unwrap();
+            let served = connection.simple_query("SELECT pg_backend_pid()").await;
+            served.unwrap_or_else(|error| panic!("{case}: {error}"));
         }
-        if !released(&mut other, pid).await {
+        if !released(&other, pid).await {
             left_open.push(case);
         }
-        pool.close().await;
+        pool.close();
     }
     assert!(left_open.is_empty(), "left open: {left_open:?}");
 }
@@ -132,20 +140,125 @@ async fn a_finished_transaction_keeps_its_connection() {
     let Some(url) = database_url() else {
         return;
     };
-    let options = PgPoolOptions::new().max_connections(1);
-    let pool = options.connect(&url).await.unwrap();
+    let pool = Connector::new(&url).unwrap().pool(1).unwrap();
+    let queries = Queries::new(pool.clone(), true);
     let pid = backend(&pool).await;
-    let session = async || Session::new(&pool).await.unwrap();
+    let session = async || queries.begin().await.unwrap();
     drop(session().await);
-    session().await.commit("SELECT 1").await.unwrap();
-    session().await.finish("SELECT 1", false).await.unwrap();
-    session().await.commit("SELECT 1 / 0").await.unwrap_err();
+    session().await.commit(sql("SELECT 1")).await.unwrap();
+    session()
+        .await
+        .commit(sql("SELECT 1 / 0"))
+        .await
+        .unwrap_err();
     session().await.abort().await;
     let mut open = session().await;
-    open.run("SELECT 1").await.unwrap();
+    open.run(sql("SELECT 1")).await.unwrap();
     open.abort().await;
     assert_eq!(backend(&pool).await, pid);
-    pool.close().await;
+    pool.close();
+}
+
+/// A round reads its steps together with its other records, each answered in
+/// its place, and a commit writes its steps together, keeping the payloads
+/// it leaves out.
+#[tokio::test(flavor = "multi_thread")]
+async fn steps_are_read_and_written_together() {
+    let Some(url) = database_url() else {
+        return;
+    };
+    let world = open(&url, "steps", Config::default()).await;
+    let run = RunId("wrun_it's".into());
+    let step = |id: &str, status: &str, input: Option<&str>| {
+        let step: Step = serde_json::from_value(json!({
+            "runId": run, "stepId": id, "stepName": "s", "status": status,
+            "input": input, "attempt": 1, "specVersion": 9,
+            "createdAt": 1000, "updatedAt": 2000,
+        }))
+        .unwrap();
+        step
+    };
+    let put = |step: Step| RulesWrite::PutStep {
+        step: Box::new(step),
+    };
+    let read = |id: &str| RulesRead::Step {
+        run_id: run.clone(),
+        step_id: id.into(),
+    };
+    let first = vec![
+        put(step("step_a", "running", Some("AQ=="))),
+        put(step("step_b, c", "running", Some("Ag=="))),
+    ];
+    transact(&world, Vec::new(), first).await;
+    let second = vec![
+        put(step("step_a", "completed", None)),
+        put(step("step_d", "pending", Some("Aw=="))),
+        put(step("step_b, c", "completed", None)),
+    ];
+    let reads = vec![
+        read("step_b, c"),
+        RulesRead::LastSlot {
+            run_id: run.clone(),
+        },
+        read("step_d"),
+        read("step_a"),
+    ];
+    let records = transact(&world, reads, second).await;
+    let status = |record: &RulesRecord| match record {
+        RulesRecord::Step { step } => format!("{} {:?}", step.step_id.0, step.status),
+        RulesRecord::None => "none".to_owned(),
+        record => panic!("unexpected {record:?}"),
+    };
+    let found: Vec<String> = records.iter().map(status).collect();
+    assert_eq!(
+        found,
+        ["step_b, c Running", "none", "none", "step_a Running"]
+    );
+    let rows = "SELECT concat_ws(' ', step_id, status, right(encode(input_cbor, 'hex'), 2)) FROM workflow.workflow_steps ORDER BY step_id";
+    assert_eq!(
+        texts(&world, rows).await,
+        [
+            "step_a completed 01",
+            "step_b, c completed 02",
+            "step_d pending 03"
+        ]
+    );
+    drop_storage(world).await;
+}
+
+/// Answers `reads` and commits `writes` in one transaction of the Store.
+async fn transact(
+    world: &Storage,
+    reads: Vec<RulesRead>,
+    writes: Vec<RulesWrite>,
+) -> Vec<RulesRecord> {
+    struct Transaction {
+        requests: VecDeque<StoreRequest>,
+        answers: Vec<StoreAnswer>,
+    }
+    impl StoreTransaction for Transaction {
+        fn request(&mut self) -> Option<StoreRequest> {
+            self.requests.pop_front()
+        }
+
+        fn answer(&mut self, answer: StoreAnswer) {
+            self.answers.push(answer);
+        }
+    }
+    let commit = serde_json::from_value(json!({ "writes": writes })).unwrap();
+    let mut tx = Transaction {
+        requests: [
+            StoreRequest::Read { reads },
+            StoreRequest::Commit { commit },
+        ]
+        .into(),
+        answers: Vec::new(),
+    };
+    Store::serve(&world.db, &mut tx).await;
+    match <[StoreAnswer; 2]>::try_from(tx.answers) {
+        Ok([StoreAnswer::Records { records }, StoreAnswer::Committed]) => records,
+        answers => panic!("the transaction did not commit: {answers:?}"),
+    }
 }
 
 /// The call that writes an event of `run`.
@@ -164,28 +277,32 @@ fn event(run: &str, event_type: &str) -> WorldCall {
     .unwrap()
 }
 
+/// The statements of `text`.
+fn sql(text: &str) -> Sql {
+    let mut sql = Sql::new("workflow");
+    sql.push(text);
+    sql
+}
+
 /// The server process of the pool's one connection.
-async fn backend(pool: &PgPool) -> i32 {
-    let row = sqlx::query("SELECT pg_backend_pid()").fetch_one(pool);
-    row.await.unwrap().get(0)
+async fn backend(pool: &Pool) -> i32 {
+    let connection = pool.get().await.unwrap();
+    let row = connection.query_one("SELECT pg_backend_pid()", &[]).await;
+    row.unwrap().get(0)
 }
 
-async fn lock(conn: &mut PgConnection, key: &str) {
+async fn lock(conn: &Client, key: &str) {
     let sql = "SELECT pg_advisory_lock(hashtextextended($1, 0))";
-    sqlx::query(sql).bind(key).execute(conn).await.unwrap();
+    conn.execute(sql, &[&key]).await.unwrap();
 }
 
-async fn unlock(conn: &mut PgConnection, key: &str) {
+async fn unlock(conn: &Client, key: &str) {
     let sql = "SELECT pg_advisory_unlock(hashtextextended($1, 0))";
-    sqlx::query(sql).bind(key).execute(conn).await.unwrap();
+    conn.execute(sql, &[&key]).await.unwrap();
 }
 
 /// Drops `call` once the server process `pid` waits for a lock in it.
-async fn cancel_while_waiting(
-    call: impl Future<Output: std::fmt::Debug>,
-    conn: &mut PgConnection,
-    pid: i32,
-) {
+async fn cancel_while_waiting(call: impl Future<Output: std::fmt::Debug>, conn: &Client, pid: i32) {
     let waiting = until(
         conn,
         "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted)",
@@ -199,7 +316,7 @@ async fn cancel_while_waiting(
 
 /// Whether the server process `pid` has no transaction open, and with it no
 /// lock.
-async fn released(conn: &mut PgConnection, pid: i32) -> bool {
+async fn released(conn: &Client, pid: i32) -> bool {
     until(
         conn,
         "SELECT NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND state LIKE 'idle in transaction%')
@@ -210,9 +327,9 @@ async fn released(conn: &mut PgConnection, pid: i32) -> bool {
 }
 
 /// Whether a condition on a server process holds within a few seconds.
-async fn until(conn: &mut PgConnection, sql: &'static str, pid: i32) -> bool {
+async fn until(conn: &Client, sql: &'static str, pid: i32) -> bool {
     for _ in 0..200 {
-        let row = sqlx::query(sql).bind(pid).fetch_one(&mut *conn).await;
+        let row = conn.query_one(sql, &[&pid]).await;
         if row.unwrap().get(0) {
             return true;
         }

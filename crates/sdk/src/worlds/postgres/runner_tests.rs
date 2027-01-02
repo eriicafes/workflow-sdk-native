@@ -5,13 +5,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use sqlx::Row;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio_postgres::config::{Host, SslMode};
 
 use super::{Runner, RunnerOptions};
 use crate::worlds::postgres::config::Settings;
+use crate::worlds::postgres::connection::Connector;
 use crate::worlds::postgres::leases::{JobLocks, LockPolicy};
 use crate::worlds::postgres::notify::Notifications;
 use crate::worlds::postgres::queries::Queries;
@@ -84,27 +84,41 @@ async fn deliveries(cut: Cut, first_succeeds: bool) -> Option<u32> {
         .await
         .unwrap();
     let graphile = world.config().graphile_schema.clone();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "SELECT \"{graphile}\".add_job('{TASK}', '{{}}'::json)"
-    )))
-    .execute(world.pool())
-    .await
-    .unwrap();
-
-    let server: PgConnectOptions = url.parse().unwrap();
-    let port = proxy(server.get_host().to_owned(), server.get_port(), cut).await;
-    // Each query is sent with its SQL, for the proxy to see.
-    let through_proxy = server
-        .host("127.0.0.1")
-        .port(port)
-        .ssl_mode(PgSslMode::Disable)
-        .statement_cache_capacity(0);
-    let pool = PgPoolOptions::new()
-        .max_connections(4)
-        .connect_with(through_proxy)
+    world
+        .pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!(
+            "SELECT \"{graphile}\".add_job('{TASK}', '{{}}'::json)"
+        ))
         .await
         .unwrap();
-    let queries = Queries::new(pool.clone(), true);
+
+    let server: tokio_postgres::Config = url.parse().unwrap();
+    let host = match &server.get_hosts()[0] {
+        Host::Tcp(host) => host.clone(),
+        host => panic!("the proxy needs a TCP host, not {host:?}"),
+    };
+    let port = server.get_ports().first().copied().unwrap_or(5432);
+    let port = proxy(host, port, cut).await;
+    let mut through_proxy = tokio_postgres::Config::new();
+    through_proxy
+        .host("127.0.0.1")
+        .port(port)
+        .ssl_mode(SslMode::Disable)
+        .user(server.get_user().unwrap())
+        .dbname(server.get_dbname().unwrap());
+    if let Some(password) = server.get_password() {
+        through_proxy.password(password);
+    }
+    let manager = deadpool_postgres::Manager::new(through_proxy, tokio_postgres::NoTls);
+    let pool = deadpool_postgres::Pool::builder(manager)
+        .max_size(4)
+        .build()
+        .unwrap();
+    // Each query is one request with its SQL, for the proxy to see.
+    let queries = Queries::new(pool.clone(), false);
     let delivered = Arc::new(AtomicU32::new(0));
     let counted = delivered.clone();
     let runner = Runner::start(
@@ -117,7 +131,7 @@ async fn deliveries(cut: Cut, first_succeeds: bool) -> Option<u32> {
             shutdown_grace: Duration::from_secs(1),
             lock_policy: LockPolicy::of(None),
             locks: JobLocks::new(queries, &graphile),
-            notifications: Notifications::start(world.pool()),
+            notifications: Notifications::start(Connector::new(&url).unwrap()),
         },
         Arc::new(move |_| {
             let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
@@ -134,11 +148,15 @@ async fn deliveries(cut: Cut, first_succeeds: bool) -> Option<u32> {
 
     let jobs = format!("SELECT count(*) FROM \"{graphile}\"._private_jobs");
     let completed = tokio::time::timeout(SOON, async {
-        while sqlx::raw_sql(sqlx::AssertSqlSafe(jobs.clone()))
-            .fetch_one(world.pool())
+        while world
+            .pool()
+            .get()
             .await
             .unwrap()
-            .get::<i64, _>(0)
+            .query_one(&jobs, &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
             > 0
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -146,13 +164,15 @@ async fn deliveries(cut: Cut, first_succeeds: bool) -> Option<u32> {
     })
     .await;
     runner.stop().await;
-    pool.close().await;
+    pool.close();
     for schema in [&world.config().schema, &graphile] {
-        let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"
-        )))
-        .execute(world.pool())
-        .await;
+        let _ = world
+            .pool()
+            .get()
+            .await
+            .unwrap()
+            .batch_execute(&format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"))
+            .await;
     }
     world.close().await;
     let delivered = delivered.load(Ordering::SeqCst);
@@ -177,14 +197,18 @@ async fn proxy(host: String, port: u16, cut: Cut) -> u16 {
 
 async fn forward(mut client: TcpStream, mut server: TcpStream, cut: Cut, left: Arc<Mutex<u32>>) {
     let (mut sent, mut answer) = (vec![0; 65536], vec![0; 65536]);
-    // Set once the query is prepared: its next request runs it.
-    let mut prepared = false;
     loop {
         tokio::select! {
             read = client.read(&mut sent) => {
                 let Ok(size @ 1..) = read else { return };
                 let request = &sent[..size];
-                if prepared {
+                let matches = request
+                    .windows(cut.sql.len())
+                    .any(|window| window == cut.sql.as_bytes());
+                if matches && take(&left) {
+                    if !cut.runs {
+                        return;
+                    }
                     server.write_all(request).await.unwrap();
                     // The server ends its answer once the query committed.
                     while let Ok(size @ 1..) = server.read(&mut answer).await {
@@ -193,15 +217,6 @@ async fn forward(mut client: TcpStream, mut server: TcpStream, cut: Cut, left: A
                         }
                     }
                     return;
-                }
-                let matches = request
-                    .windows(cut.sql.len())
-                    .any(|window| window == cut.sql.as_bytes());
-                if matches && take(&left) {
-                    if !cut.runs {
-                        return;
-                    }
-                    prepared = true;
                 }
                 if server.write_all(request).await.is_err() {
                     return;

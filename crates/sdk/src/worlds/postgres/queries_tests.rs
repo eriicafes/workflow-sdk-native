@@ -1,10 +1,11 @@
 //! The World's queries without named prepared statements, and the retention
 //! sweep's ticks.
 
-use sqlx::Row;
+use serde_json::json;
 use time::{Duration, OffsetDateTime};
 
 use crate::worlds::postgres::config::Settings;
+use crate::worlds::postgres::statement::statement;
 use crate::worlds::postgres::testing::{database_url, schema};
 use crate::worlds::postgres::world::next_sweep;
 use crate::worlds::postgres::{Config, PostgresWorld};
@@ -33,38 +34,82 @@ async fn world(name: &str, prepared_statements: bool) -> Option<PostgresWorld> {
 async fn drop_world(world: PostgresWorld) {
     let config = world.config();
     for schema in [&config.schema, &config.graphile_schema] {
-        let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"
-        )))
-        .execute(world.pool())
-        .await;
+        let _ = world
+            .pool()
+            .get()
+            .await
+            .unwrap()
+            .batch_execute(&format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"))
+            .await;
     }
     world.close().await;
 }
 
-/// Without prepared statements a query runs in a transaction of its own, and
-/// leaves no named statement on its connection.
+/// Without prepared statements a query leaves no named statement on its
+/// connection, in a transaction or outside of one.
 #[tokio::test(flavor = "multi_thread")]
-async fn queries_without_prepared_statements_run_in_a_transaction() {
+async fn queries_without_prepared_statements_leave_none() {
     for prepared in [true, false] {
         let Some(world) = world("prepared", prepared).await else {
             return;
         };
-        world
+        let row = world
             .queries()
-            .fetch_one(sqlx::query("SELECT $1::int").bind(1))
+            .fetch_one(
+                statement("SELECT $1::int4, $2::jsonb->>'a'")
+                    .bind(1)
+                    .bind(&json!({"a": "b"})),
+            )
             .await
             .unwrap();
-        // Postgres refuses a cursor outside a transaction block.
-        let cursor = sqlx::query("DECLARE one CURSOR FOR SELECT 1");
-        assert_eq!(world.queries().fetch_all(cursor).await.is_err(), prepared);
-        let named = sqlx::raw_sql("SELECT count(*) FROM pg_prepared_statements WHERE name <> ''")
-            .fetch_one(world.pool())
-            .await
-            .unwrap();
-        assert_eq!(named.get::<i64, _>(0) > 0, prepared);
+        assert_eq!((row.get::<_, i32>(0), row.get::<_, &str>(1)), (1, "b"));
+        let mut tx = world.queries().begin().await.unwrap();
+        let one = tx.fetch_optional(statement("SELECT $1::text").bind("one"));
+        assert_eq!(one.await.unwrap().unwrap().get::<_, &str>(0), "one");
+        tx.abort().await;
+        let named = "SELECT count(*) FROM pg_prepared_statements WHERE name <> ''";
+        let named = world.queries().fetch_one(statement(named)).await.unwrap();
+        assert_eq!(named.get::<_, i64>(0) > 0, prepared);
         drop_world(world).await;
     }
+}
+
+/// A statement prepared before a column changed its type runs after it, and a
+/// transaction's runs on its next attempt.
+#[tokio::test(flavor = "multi_thread")]
+async fn statements_outlive_a_change_of_their_columns() {
+    let Some(world) = world("altered", true).await else {
+        return;
+    };
+    let table = format!("\"{}\".altered", world.config().schema);
+    let execute = async |sql: String| {
+        let connection = world.pool().get().await.unwrap();
+        connection.batch_execute(&sql).await.unwrap();
+    };
+    let select = || statement(format!("SELECT a FROM {table}"));
+    execute(format!(
+        "CREATE TABLE {table} (a int4); INSERT INTO {table} VALUES (1)"
+    ))
+    .await;
+    world.queries().fetch_one(select()).await.unwrap();
+
+    execute(format!("ALTER TABLE {table} ALTER a TYPE text")).await;
+    let row = world.queries().fetch_one(select()).await.unwrap();
+    assert_eq!(row.get::<_, &str>(0), "1");
+
+    execute(format!(
+        "ALTER TABLE {table} ALTER a TYPE int8 USING a::int8"
+    ))
+    .await;
+    let mut tx = world.queries().begin().await.unwrap();
+    let error = tx.fetch_all(select()).await.unwrap_err();
+    assert!(error.is_stale_plan(), "{error}");
+    tx.abort().await;
+    let mut tx = world.queries().begin().await.unwrap();
+    let rows = tx.fetch_all(select()).await.unwrap();
+    assert_eq!(rows[0].get::<_, i64>(0), 1);
+    tx.abort().await;
+    drop_world(world).await;
 }
 
 /// A tick adds one job, whichever process adds it first.
@@ -79,16 +124,15 @@ async fn a_tick_adds_one_sweep() {
         world.jobs().add_cron("sweep", tick).await.unwrap();
     }
     let graphile = &world.config().graphile_schema;
-    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+    let rows = world.pool().get().await.unwrap().query(&format!(
         "SELECT payload::text, max_attempts::int4, extract(epoch FROM run_at)::int8 FROM \"{graphile}\"._private_jobs ORDER BY run_at"
-    )))
-    .fetch_all(world.pool())
+    ), &[])
     .await
     .unwrap();
     let jobs: Vec<(serde_json::Value, i32, i64)> = rows
         .iter()
         .map(|row| {
-            let payload = row.get::<String, _>(0);
+            let payload = row.get::<_, String>(0);
             (
                 serde_json::from_str(&payload).unwrap(),
                 row.get(1),

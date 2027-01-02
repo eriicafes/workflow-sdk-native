@@ -64,14 +64,23 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
         .await
         .unwrap();
     let writers = async || {
-        let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "SELECT count(*) FROM {}.workflow_stream_writers",
-            crate::worlds::postgres::schema::ident(&world.db.schema)
-        )))
-        .fetch_one(&world.db.pool)
-        .await
-        .unwrap();
-        sqlx::Row::get::<i64, _>(&rows, 0)
+        let rows = world
+            .db
+            .queries
+            .pool()
+            .get()
+            .await
+            .unwrap()
+            .query_one(
+                &format!(
+                    "SELECT count(*) FROM {}.workflow_stream_writers",
+                    crate::worlds::postgres::schema::ident(&world.db.schema)
+                ),
+                &[],
+            )
+            .await
+            .unwrap();
+        rows.get::<_, i64>(0)
     };
     let position = crate::worlds::streamer::WriterPosition {
         writer_id: "wrtr_1",
@@ -147,14 +156,13 @@ async fn retention_deletes_data_then_runs_and_refuses_late_writes() {
     };
     assert!(page.data.is_empty() && page.done);
     assert_eq!(writers().await, 0);
-    let events = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+    let events = world.db.queries.pool().get().await.unwrap().query_one(&format!(
         "SELECT count(*) FROM {}.workflow_events WHERE run_id = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA' AND type = 'run_completed' AND payload_cbor IS NOT NULL",
         crate::worlds::postgres::schema::ident(&world.db.schema)
-    )))
-    .fetch_one(&world.db.pool)
+    ), &[])
     .await
     .unwrap();
-    assert_eq!(sqlx::Row::get::<i64, _>(&events, 0), 0);
+    assert_eq!(events.get::<_, i64>(0), 0);
 
     // Past the metadata retention, the runs are deleted, and a late write
     // to one is refused as a write to an ended run.
@@ -232,18 +240,16 @@ async fn a_sweep_leaves_the_runs_of_other_apps() {
             ))
             .time(now - 10 * day)
             .push(&format!(
-                "); INSERT INTO workflow.workflow_hooks (run_id, hook_id, token, owner_id, project_id, environment, token_retention_until) VALUES ('{id}', 'hook_{n}', 'token_{n}', '', '', '', "
+                ");\nINSERT INTO workflow.workflow_hooks (run_id, hook_id, token, owner_id, project_id, environment, token_retention_until) VALUES ('{id}', 'hook_{n}', 'token_{n}', '', '', '', "
             ))
             .time(now - day)
-            .push("); ");
+            .push(");\n");
             if !is_own {
                 others.push(id);
             }
         }
-        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
-            .execute(&world.db.pool)
-            .await
-            .unwrap();
+        let tx = world.db.queries.begin().await.unwrap();
+        tx.commit(sql).await.unwrap();
 
         world.sweep(Timestamp(now), None).await.unwrap();
 

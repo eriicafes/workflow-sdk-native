@@ -198,15 +198,11 @@ async fn the_postgres_worlds_streams_conform() {
     .unwrap();
     let conforms = world_streams(&world).await;
     world.close().await;
-    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let client = connect(&url).await;
     for schema in schemas.into_iter().flatten() {
         let sql = format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE");
-        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-            .execute(&pool)
-            .await
-            .unwrap();
+        client.batch_execute(&sql).await.unwrap();
     }
-    pool.close().await;
     conforms.unwrap();
 }
 
@@ -260,15 +256,21 @@ async fn the_postgres_world_conforms() {
         }
     })
     .await;
-    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let client = connect(&url).await;
     let dropped: Vec<String> = schemas.lock().unwrap().drain(..).flatten().collect();
     for schema in dropped {
         let sql = format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE");
-        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-            .execute(&pool)
-            .await
-            .unwrap();
+        client.batch_execute(&sql).await.unwrap();
     }
-    pool.close().await;
     assert!(played.unwrap() > 40);
+}
+
+/// A connection to the database, outside of a World's pool.
+#[cfg(feature = "postgres")]
+async fn connect(url: &str) -> tokio_postgres::Client {
+    let (client, connection) = tokio_postgres::connect(url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+    client
 }

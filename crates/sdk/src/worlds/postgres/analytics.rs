@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Json;
-use sqlx::Row;
+use tokio_postgres::Row;
 use workflow_sdk_rs_core::rules::errors;
 use workflow_sdk_rs_protocol::client::{
     AnalyticsAttributeKey, AnalyticsEvent, AnalyticsHook, AnalyticsHookStatus, AnalyticsRun,
@@ -23,8 +23,8 @@ use workflow_sdk_rs_protocol::status::WaitStatus;
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::WorldError;
 
-use super::codec::Sql;
-use super::sql;
+use super::sql::{self, Columns};
+use super::statement::Sql;
 use super::store::{Db, Fail};
 
 /// `pagination.limit` when the call gives none.
@@ -200,8 +200,8 @@ struct Analytics<'a> {
 }
 
 impl Analytics<'_> {
-    async fn objects(&self, sql: Sql) -> Result<Vec<Json>> {
-        self.db.objects(sql).await.map_err(Fail::into_world)
+    async fn fetch(&self, sql: Sql) -> Result<Vec<Row>> {
+        self.db.fetch(sql).await.map_err(Fail::into_world)
     }
 
     /// `runs.get`.
@@ -210,11 +210,11 @@ impl Analytics<'_> {
         let mut sql = self.db.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_runs r WHERE r.id = ",
-            sql::run_object(false)
+            sql::run_columns(false)
         ))
         .text(run_id);
-        match self.objects(sql).await?.pop() {
-            Some(value) => Ok(analytics_run(read(sql::run(value))?)),
+        match self.fetch(sql).await?.first() {
+            Some(row) => Ok(analytics_run(read(sql::run(row))?)),
             None => Err(errors::run_not_found(run_id)),
         }
     }
@@ -232,7 +232,7 @@ impl Analytics<'_> {
         let mut sql = self.db.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_runs r WHERE true",
-            sql::run_object(false)
+            sql::run_columns(false)
         ));
         if let Some(name) = &input.workflow_name {
             sql.push(" AND r.name = ").text(name);
@@ -265,10 +265,10 @@ impl Analytics<'_> {
         ))
         .int(i64::from(limit) + 1);
         let runs = self
-            .objects(sql)
+            .fetch(sql)
             .await?
-            .into_iter()
-            .map(|value| read(sql::run(value)).map(analytics_run))
+            .iter()
+            .map(|row| read(sql::run(row)).map(analytics_run))
             .collect::<Result<Vec<_>>>()?;
         Ok(ClientResult::AnalyticsRuns(page(runs, limit, |run| {
             entity_cursor(run.created_at, &run.run_id.0)
@@ -285,11 +285,7 @@ impl Analytics<'_> {
         let limit = page_limit(method, &input.pagination, PAGE_LIMIT)?;
         let order = input.pagination.sort_order.unwrap_or(SortOrder::Asc);
         let mut sql = self.db.sql();
-        sql.push(&format!(
-            "SELECT jsonb_build_object('key', key, 'runCount', count(*), 'firstSeenAt', {}, 'lastSeenAt', {}) FROM workflow.workflow_runs r, jsonb_object_keys(r.attributes) AS key WHERE true",
-            super::codec::millis("min(r.created_at)"),
-            super::codec::millis("max(r.updated_at)"),
-        ));
+        sql.push("SELECT key, count(*), min(r.created_at), max(r.updated_at) FROM workflow.workflow_runs r, jsonb_object_keys(r.attributes) AS key WHERE true");
         if let Some(name) = &input.workflow_name {
             sql.push(" AND r.name = ").text(name);
         }
@@ -314,20 +310,16 @@ impl Analytics<'_> {
         ))
         .int(i64::from(limit) + 1);
         let keys = self
-            .objects(sql)
+            .fetch(sql)
             .await?
-            .into_iter()
-            .map(|value| {
+            .iter()
+            .map(|row| {
+                let mut row = Columns::new(row);
                 Ok(AnalyticsAttributeKey {
-                    key: value["key"].as_str().unwrap_or_default().to_owned(),
-                    run_count: value["runCount"].as_u64().unwrap_or(0),
-                    first_seen_at: Timestamp(value["firstSeenAt"].as_i64().unwrap_or(0)),
-                    last_seen_at: Timestamp(
-                        value["lastSeenAt"]
-                            .as_i64()
-                            .or(value["firstSeenAt"].as_i64())
-                            .unwrap_or(0),
-                    ),
+                    key: read(row.read())?,
+                    run_count: read(row.number(0))?,
+                    first_seen_at: read(row.time())?,
+                    last_seen_at: read(row.time())?,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -345,13 +337,13 @@ impl Analytics<'_> {
         let mut sql = self.db.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_steps s WHERE s.run_id = ",
-            sql::step_object(false)
+            sql::step_columns(false)
         ))
         .text(run_id)
         .push(" AND s.step_id = ")
         .text(step_id);
-        match self.objects(sql).await?.pop() {
-            Some(value) => Ok(analytics_step(read(sql::step(value))?)),
+        match self.fetch(sql).await?.first() {
+            Some(row) => Ok(analytics_step(read(sql::step(row))?)),
             None => Err(not_found(format!(
                 "Step {step_id} in run {run_id} not found"
             ))),
@@ -366,7 +358,7 @@ impl Analytics<'_> {
         let mut sql = self.db.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_steps s WHERE s.run_id = ",
-            sql::step_object(false)
+            sql::step_columns(false)
         ))
         .text(run_id);
         cursor_clause(
@@ -382,10 +374,10 @@ impl Analytics<'_> {
         ))
         .int(i64::from(limit) + 1);
         let steps = self
-            .objects(sql)
+            .fetch(sql)
             .await?
-            .into_iter()
-            .map(|value| read(sql::step(value)).map(analytics_step))
+            .iter()
+            .map(|row| read(sql::step(row)).map(analytics_step))
             .collect::<Result<Vec<_>>>()?;
         Ok(ClientResult::AnalyticsSteps(page(steps, limit, |step| {
             entity_cursor(step.created_at, &step.step_id.0)
@@ -394,35 +386,28 @@ impl Analytics<'_> {
 
     /// The run an event belongs to.
     async fn run_context(&self, run_id: &str) -> Result<Option<RunContext>> {
-        let row = self
-            .db
-            .queries
-            .fetch_optional(
-                sqlx::query(sqlx::AssertSqlSafe(super::schema::qualify(
-                    &format!(
-                        "SELECT name, deployment_id, {} FROM workflow.workflow_runs WHERE id = $1",
-                        super::codec::millis("created_at")
-                    ),
-                    &self.db.schema,
-                )))
-                .bind(run_id),
-            )
-            .await
-            .map_err(|error| Fail::from(error).into_world())?;
-        Ok(row.map(|row| RunContext {
+        let mut sql = self.db.sql();
+        sql.push("SELECT name, deployment_id, created_at FROM workflow.workflow_runs WHERE id = ")
+            .text(run_id);
+        let rows = self.fetch(sql).await?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let mut row = Columns::new(row);
+        Ok(Some(RunContext {
             run_id: run_id.to_owned(),
-            workflow_name: row.try_get(0).unwrap_or_default(),
-            deployment_id: row.try_get(1).unwrap_or_default(),
-            created_at: Timestamp(row.try_get(2).unwrap_or_default()),
+            workflow_name: read(row.read())?,
+            deployment_id: read(row.read())?,
+            created_at: read(row.time())?,
         }))
     }
 
     /// The events `sql` selects, with their data.
     async fn read_log(&self, sql: Sql) -> Result<Vec<Event>> {
-        self.objects(sql)
+        self.fetch(sql)
             .await?
-            .into_iter()
-            .map(|value| read(sql::event(value)))
+            .iter()
+            .map(|row| read(sql::event(row)))
             .collect()
     }
 
@@ -438,17 +423,14 @@ impl Analytics<'_> {
         if !ids.is_empty() {
             let ids: Vec<&str> = ids.into_iter().collect();
             let mut sql = self.db.sql();
-            sql.push("SELECT jsonb_build_object('stepId', step_id, 'stepName', step_name) FROM workflow.workflow_steps WHERE run_id = ")
+            sql.push("SELECT step_id, step_name FROM workflow.workflow_steps WHERE run_id = ")
                 .text(&run.run_id)
                 .push(" AND step_id = ANY(")
                 .text_array(&ids)
                 .push(")");
-            for value in self.objects(sql).await? {
-                if let (Some(id), Some(name)) =
-                    (value["stepId"].as_str(), value["stepName"].as_str())
-                {
-                    names.insert(id.to_owned(), name.to_owned());
-                }
+            for row in &self.fetch(sql).await? {
+                let mut row = Columns::new(row);
+                names.insert(read(row.read())?, read(row.read())?);
             }
         }
         Ok(events
@@ -468,7 +450,7 @@ impl Analytics<'_> {
         let mut sql = self.db.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
-            sql::event_object(true)
+            sql::EVENT_COLUMNS
         ))
         .text(run_id)
         .push(" AND e.id = ")
@@ -520,7 +502,7 @@ impl Analytics<'_> {
         let mut sql = self.db.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
-            sql::event_object(true)
+            sql::EVENT_COLUMNS
         ))
         .text(run_id)
         .push(" AND e.id = ANY(")
@@ -547,7 +529,7 @@ impl Analytics<'_> {
         let mut sql = self.db.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
-            sql::event_object(true)
+            sql::EVENT_COLUMNS
         ))
         .text(run_id);
         if let Some(correlation_id) = correlation_id {
@@ -583,7 +565,7 @@ impl Analytics<'_> {
         let mut sql = self.db.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
-            sql::event_object(true)
+            sql::EVENT_COLUMNS
         ))
         .text(run_id)
         .push(
@@ -633,22 +615,22 @@ impl Analytics<'_> {
     /// The run of a hook, found without its run's ID.
     async fn run_of_hook(&self, hook_id: &str) -> Result<Option<String>> {
         let mut sql = self.db.sql();
-        sql.push("SELECT to_jsonb(run_id) FROM (SELECT run_id FROM workflow.workflow_hooks WHERE hook_id = ")
+        sql.push("SELECT run_id FROM (SELECT run_id FROM workflow.workflow_hooks WHERE hook_id = ")
             .text(hook_id)
             .push(" UNION ALL SELECT run_id FROM workflow.workflow_events WHERE correlation_id = ")
             .text(hook_id)
             .push(" AND type IN ('hook_created', 'hook_conflict') LIMIT 1) found");
-        if let Some(Json::String(run_id)) = self.objects(sql).await?.pop() {
-            return Ok(Some(run_id));
+        if let Some(row) = self.fetch(sql).await?.first() {
+            return read(Columns::new(row).read()).map(Some);
         }
         // A start Hook's run: `wrun_` and the hook's ULID.
         if let Some(body) = hook_id.strip_prefix("hook_") {
             let run_id = format!("wrun_{body}");
             let mut sql = self.db.sql();
-            sql.push("SELECT to_jsonb(id) FROM workflow.workflow_runs WHERE id = ")
+            sql.push("SELECT id FROM workflow.workflow_runs WHERE id = ")
                 .text(&run_id)
                 .push(" AND start_hook_cbor IS NOT NULL");
-            if !self.objects(sql).await?.is_empty() {
+            if !self.fetch(sql).await?.is_empty() {
                 return Ok(Some(run_id));
             }
         }
@@ -660,7 +642,7 @@ impl Analytics<'_> {
         let mut sql = self.db.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
-            sql::event_object(true)
+            sql::EVENT_COLUMNS
         ))
         .text(run_id)
         .push(" AND e.type IN ('wait_created', 'wait_completed') ORDER BY e.id");

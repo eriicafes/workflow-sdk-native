@@ -3,9 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use graphile_worker::WorkerUtils;
-use sqlx::PgPool;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use deadpool_postgres::Pool;
+use graphile_worker::{Database, WorkerUtils};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
@@ -24,12 +23,14 @@ use workflow_sdk_rs_core::protocol::world::{
 use workflow_sdk_rs_core::rules::errors;
 
 use super::config::Settings;
+use super::connection::Connector;
 use super::encryption_keys::Keys;
 use super::leases::{JobLocks, LockPolicy, RunLeases};
-use super::queries::Queries;
+use super::queries::{DatabaseError, Queries};
 use super::queue::{Dedup, Delivery, Jobs, Target};
 use super::retention::Retention;
 use super::runner::{Runner, RunnerOptions};
+use super::statement::{Sql, statement};
 use super::store::Db;
 use super::{
     Config, analytics, events_feed, loopback, notify, queue, retention, schema, sql, store,
@@ -50,8 +51,6 @@ use crate::worlds::{
 #[derive(Clone)]
 pub(crate) struct Storage {
     pub(super) db: Db,
-    /// The pool of the connection that listens, unless it is one of `db`'s.
-    direct: Option<PgPool>,
     notifications: notify::Notifications,
     retention: Retention,
     keys: Keys,
@@ -59,56 +58,64 @@ pub(crate) struct Storage {
 
 /// The World's connections, before anything listens on them.
 struct Connections {
-    pool: PgPool,
-    /// The pool of the World's one direct connection, when it is configured,
-    /// which migrates and then listens.
-    direct: Option<PgPool>,
+    queries: Queries,
+    /// What migrates: [`queries`](Self::queries), or a connection of its own
+    /// with [`Config::direct_connection_string`](super::Config::direct_connection_string).
+    migrations: Queries,
+    /// Opens the connection that listens.
+    listener: Connector,
 }
 
 impl Connections {
     /// Connects to the database `config` names and migrates the World's
     /// tables.
     async fn open(config: &Settings) -> Result<Self, Error> {
-        let options = |url: &str| -> Result<PgConnectOptions, Error> {
-            let options: PgConnectOptions = url
-                .parse()
-                .map_err(|error| Error::new(format!("invalid Postgres URL: {error}")))?;
-            Ok(if config.prepared_statements {
-                options
-            } else {
-                options.statement_cache_capacity(0)
-            })
+        let connector = |url: &str| {
+            Connector::new(url)
+                .map_err(|error| Error::new(format!("invalid Postgres URL: {error}")))
         };
-        let pool = match &config.pool {
-            Some(pool) => pool.clone(),
-            None => PgPoolOptions::new()
-                .max_connections(config.max_pool_size)
-                .connect_with(options(&config.connection_string)?)
+        let pool = |connector: &Connector, size| {
+            connector
+                .pool(size)
+                .map_err(|error| Error::new(format!("connect to Postgres: {error}")))
+        };
+        let direct = config.direct_connection_string.as_deref();
+        let direct = direct.map(connector).transpose()?;
+        let (main, listener) = match (&config.pool, direct.clone()) {
+            (Some(pool), Some(direct)) => (pool.clone(), direct),
+            (Some(_), None) => {
+                return Err(Error::new(
+                    "the Postgres World's `pool` needs a `direct_connection_string`, which it listens for notifications on",
+                ));
+            }
+            (None, direct) => {
+                let main = connector(&config.connection_string)?;
+                (pool(&main, config.max_pool_size)?, direct.unwrap_or(main))
+            }
+        };
+        let queries = Queries::new(main, config.prepared_statements);
+        queries
+            .ping()
+            .await
+            .map_err(|error| Error::new(format!("connect to Postgres: {error}")))?;
+        let migrations = match &direct {
+            Some(direct) => Queries::new(pool(direct, 1)?, config.prepared_statements),
+            None => queries.clone(),
+        };
+        if direct.is_some() {
+            migrations
+                .ping()
                 .await
-                .map_err(|error| Error::new(format!("connect to Postgres: {error}")))?,
-        };
-        let direct = match &config.direct_connection_string {
-            Some(url) => Some(
-                PgPoolOptions::new()
-                    .max_connections(1)
-                    .connect_with(options(url)?)
-                    .await
-                    .map_err(|error| {
-                        Error::new(format!("connect to Postgres directly: {error}"))
-                    })?,
-            ),
-            None => None,
-        };
-        let connections = Connections { pool, direct };
-        schema::migrate(connections.direct(), &config.schema)
+                .map_err(|error| Error::new(format!("connect to Postgres directly: {error}")))?;
+        }
+        schema::migrate(&migrations, &config.schema)
             .await
             .map_err(|error| Error::new(format!("migrate the Postgres World's tables: {error}")))?;
-        Ok(connections)
-    }
-
-    /// The pool to migrate and listen on.
-    fn direct(&self) -> &PgPool {
-        self.direct.as_ref().unwrap_or(&self.pool)
+        Ok(Connections {
+            queries,
+            migrations,
+            listener,
+        })
     }
 }
 
@@ -124,8 +131,7 @@ impl Storage {
         Self::new(config, keys, Connections::open(config).await?)
     }
 
-    /// The storage on `connections`, whose direct connection it listens on
-    /// from now on.
+    /// The storage on `connections`, which it listens with from now on.
     fn new(config: &Settings, keys: Keys, connections: Connections) -> Result<Self, Error> {
         let job_prefix = config.effective_job_prefix()?;
         let retention = Retention {
@@ -133,11 +139,9 @@ impl Storage {
             metadata_ms: config.metadata_retention.map(|d| d.as_millis() as u64),
         };
         Ok(Storage {
-            notifications: notify::Notifications::start(connections.direct()),
-            direct: connections.direct,
+            notifications: notify::Notifications::start(connections.listener),
             db: Db {
-                queries: Queries::new(connections.pool.clone(), config.prepared_statements),
-                pool: connections.pool,
+                queries: connections.queries,
                 schema: config.schema.clone(),
                 scope: config.job_prefix.clone(),
                 job_prefix,
@@ -259,14 +263,11 @@ impl Storage {
     /// The runs whose orchestrator message a worker is delivering now, of
     /// the World's own queue prefix, or `None` when the jobs can't be read.
     async fn locked_orchestrator_run_ids(&self, jobs: &Jobs) -> Option<Vec<String>> {
-        use sqlx::Row;
-        let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        let locked = statement(format!(
             "SELECT payload FROM {}._private_jobs WHERE locked_at IS NOT NULL",
             schema::ident(&jobs.graphile_schema)
-        )))
-        .fetch_all(&self.db.pool)
-        .await;
-        let rows = match rows {
+        ));
+        let rows = match self.db.queries.fetch_all(locked).await {
             Ok(rows) => rows,
             Err(error) => {
                 tracing::warn!(
@@ -277,7 +278,7 @@ impl Storage {
         };
         let mut run_ids = std::collections::BTreeSet::new();
         for row in rows {
-            let Ok(payload) = row.try_get::<serde_json::Value, _>(0) else {
+            let Ok(payload) = row.try_get::<_, serde_json::Value>(0) else {
                 continue;
             };
             if let Some(run_id) = queue::orchestrator_run_of_job(payload, &jobs.own_prefix) {
@@ -297,7 +298,7 @@ impl Storage {
         let mut sql = self.db.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_runs r WHERE r.status IN ('pending', 'running') AND (r.job_prefix = ",
-            sql::run_object(false)
+            sql::run_columns(false)
         ))
         .text(&self.db.job_prefix)
         .push(" OR r.job_prefix IS NULL)");
@@ -308,29 +309,23 @@ impl Storage {
                 .push(")) AND r.wake_pending = false AND r.spec_version::int4 > 1 AND (EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id) OR EXISTS (SELECT 1 FROM workflow.workflow_waits w WHERE w.run_id = r.id AND w.status = 'waiting')) AND NOT EXISTS (SELECT 1 FROM workflow.workflow_steps s WHERE s.run_id = r.id AND s.status IN ('pending', 'running')) AND NOT EXISTS (SELECT 1 FROM workflow.workflow_waits w WHERE w.run_id = r.id AND w.status = 'waiting' AND w.resume_at <= now())))");
         }
         sql.push(" ORDER BY r.created_at, r.id");
-        let runs = self
-            .db
-            .objects(sql)
-            .await
-            .map_err(|error| {
-                Error::new(format!(
-                    "list the runs to recover: {}",
-                    error.into_world().message
-                ))
-            })?
-            .into_iter()
-            .filter_map(|value| {
-                let text = |name: &str| value[name].as_str().unwrap_or_default().to_owned();
-                let (run_id, status) = (text("runId"), text("status"));
-                sql::run(value)
-                    .inspect_err(|error| {
-                        tracing::error!(
-                            run_id,
-                            "[world-postgres] Skipping run {run_id} in startup recovery: its row (status {status:?}) is invalid: {error}"
-                        );
-                    })
-                    .ok()
-            });
+        let rows = self.db.fetch(sql).await.map_err(|error| {
+            Error::new(format!(
+                "list the runs to recover: {}",
+                error.into_world().message
+            ))
+        })?;
+        let runs = rows.iter().filter_map(|row| {
+            sql::run(row)
+                .inspect_err(|error| {
+                    let (run_id, status) = (row.get::<_, &str>(0), row.get::<_, &str>(2));
+                    tracing::error!(
+                        run_id,
+                        "[world-postgres] Skipping run {run_id} in startup recovery: its row (status {status:?}) is invalid: {error}"
+                    );
+                })
+                .ok()
+        });
         for run in runs {
             let recorded = match run.execution_context.get(crate::runs::QUEUE_NAMESPACE) {
                 Some(workflow_sdk_rs_core::protocol::value::Value::String(namespace))
@@ -474,7 +469,7 @@ impl PostgresWorld {
         )?;
         let connections = Connections::open(&config).await?;
         WorkerUtils::new(
-            connections.direct().clone(),
+            Database::new(connections.migrations.clone()),
             config.graphile_schema.as_str(),
         )
         .migrate()
@@ -621,8 +616,8 @@ impl PostgresWorld {
     }
 
     /// The pool the World's tables are read and written through.
-    pub fn pool(&self) -> &PgPool {
-        &self.inner.storage.db.pool
+    pub fn pool(&self) -> &Pool {
+        self.inner.storage.db.queries.pool()
     }
 
     /// The Graphile worker IDs of the worker's slots, while it runs.
@@ -669,11 +664,9 @@ impl PostgresWorld {
         if closed.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
         }
-        if let Some(direct) = &self.inner.storage.direct {
-            direct.close().await;
-        }
+        self.inner.storage.notifications.stop();
         if self.inner.config.pool.is_none() {
-            self.inner.storage.db.pool.close().await;
+            self.pool().close();
         }
     }
 
@@ -706,24 +699,17 @@ impl PostgresWorld {
 }
 
 /// The queue key the database keeps, made by the first World opened on it.
-async fn queue_key(queries: &Queries, schema: &str) -> Result<String, sqlx::Error> {
-    use sqlx::Row;
-    queries
-        .fetch_all(
-            sqlx::query(sqlx::AssertSqlSafe(schema::qualify(
-                "INSERT INTO workflow.workflow_settings (name, value) VALUES ('queue_auth_key', $1) ON CONFLICT (name) DO NOTHING",
-                schema,
-            )))
-            .bind(flow_route::new_key()),
-        )
+async fn queue_key(queries: &Queries, schema: &str) -> Result<String, DatabaseError> {
+    let mut sql = Sql::new(schema);
+    sql.push("INSERT INTO workflow.workflow_settings (name, value) VALUES ('queue_auth_key', ")
+        .text(&flow_route::new_key())
+        .push(") ON CONFLICT (name) DO NOTHING");
+    queries.fetch(sql).await?;
+    let select = "SELECT value FROM workflow.workflow_settings WHERE name = 'queue_auth_key'";
+    let row = queries
+        .fetch_one(statement(schema::qualify(select, schema)))
         .await?;
-    queries
-        .fetch_one(sqlx::query(sqlx::AssertSqlSafe(schema::qualify(
-            "SELECT value FROM workflow.workflow_settings WHERE name = 'queue_auth_key'",
-            schema,
-        ))))
-        .await?
-        .try_get(0)
+    Ok(row.try_get(0)?)
 }
 
 fn rand_byte() -> u8 {
