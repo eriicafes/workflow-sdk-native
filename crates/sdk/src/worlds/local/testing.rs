@@ -11,6 +11,7 @@ use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 
 use super::db::{Config, Error, Storage};
 use crate::clock::Clock;
+use crate::worlds::dispatch::{storage_call, storage_client_call};
 
 /// A [`Storage`] whose calls never wait, as the only one that uses its data
 /// directory, each at the time it names.
@@ -36,8 +37,7 @@ impl Blocking {
 
     pub(super) fn call(&self, now: Timestamp, call: WorldCall) -> Result<WorldResult, WorldError> {
         self.millis.store(now.0 as u64, Ordering::SeqCst);
-        self.storage
-            .call(call)
+        storage_call(&self.storage, call)
             .now_or_never()
             .expect("the call waited")
     }
@@ -48,8 +48,7 @@ impl Blocking {
         call: ClientCall,
     ) -> Result<ClientResult, WorldError> {
         self.millis.store(now.0 as u64, Ordering::SeqCst);
-        self.storage
-            .client_call(call)
+        storage_client_call(&self.storage, Some(&self.storage), call)
             .now_or_never()
             .expect("the call waited")
     }

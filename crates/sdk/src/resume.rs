@@ -416,16 +416,18 @@ mod world_tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
-    use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
     use workflow_sdk_rs_core::protocol::entities::{HookForceClaim, HookResumeContext};
-    use workflow_sdk_rs_core::protocol::event::Event;
     use workflow_sdk_rs_core::protocol::ids::{EventId, HookId};
-    use workflow_sdk_rs_core::protocol::queue::QueueResult;
     use workflow_sdk_rs_core::protocol::time::Timestamp;
-    use workflow_sdk_rs_core::protocol::world::{EventResult, WorldCall, WorldResult};
 
     use super::*;
-    use crate::worlds::{BoxFuture, Features, Queue, World, WorldCapabilities, unsupported};
+    use crate::worlds::{
+        BoxFuture, Event, EventListResponse, EventResult, Events, EventsCreateInput,
+        EventsGetInput, EventsListByCorrelationIdInput, EventsListInput, Hook, Hooks,
+        HooksGetByTokenInput, HooksGetInput, HooksListInput, PaginatedResponse, Queue, QueueInput,
+        QueueResult, Runs, Steps, Storage, Streamer, Streams, World, WorldCapabilities, WorldError,
+        WorldErrorCode, unsupported, world_error,
+    };
 
     /// A World that answers hook lookups, event writes and queueings as it
     /// is scripted to, and records the writes and queueings.
@@ -446,77 +448,6 @@ mod world_tests {
         queued: Vec<QueueInput>,
     }
 
-    impl Scripted {
-        fn dispatch(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
-            let mut state = self.state.lock().unwrap();
-            let result = match call {
-                WorldCall::EventsCreate(input) => {
-                    let input = *input;
-                    state.written.push(input.clone());
-                    match state.writes.pop_front() {
-                        Some(error) => Err(error),
-                        None => Ok(WorldResult::Event(Box::new(EventResult {
-                            event: Some(Event {
-                                run_id: input.run_id,
-                                event_id: EventId("evnt_1".to_owned()),
-                                kind: input.event.kind,
-                                correlation_id: input.event.correlation_id,
-                                created_at: Timestamp(0),
-                                occurred_at: None,
-                                resume_id: input.options.resume_id,
-                                spec_version: SPEC_VERSION,
-                                consumed_through: None,
-                            }),
-                            events: Vec::new(),
-                            has_more: false,
-                            cursor: None,
-                            run: None,
-                            step: None,
-                            hook: None,
-                            wait: None,
-                            step_created: false,
-                            allocated: None,
-                            max_events: None,
-                            lock_handoffs: Vec::new(),
-                            lock_tick: None,
-                        }))),
-                    }
-                }
-                WorldCall::Queue(input) => {
-                    state.queued.push(*input);
-                    match state.queues.pop_front() {
-                        Some(error) => Err(error),
-                        None => Ok(WorldResult::Queued(QueueResult::default())),
-                    }
-                }
-                _ => Err(unsupported("call")),
-            };
-            Box::pin(std::future::ready(result))
-        }
-
-        fn dispatch_client(
-            &self,
-            _: ClientCall,
-        ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
-            Box::pin(std::future::ready(Err(unsupported("client"))))
-        }
-
-        fn hook_by_token(
-            &self,
-            _: HooksGetByTokenInput,
-        ) -> BoxFuture<'_, Result<Hook, WorldError>> {
-            let mut state = self.state.lock().unwrap();
-            let hook = if state.hooks.len() > 1 {
-                state.hooks.pop_front()
-            } else {
-                state.hooks.front().cloned()
-            };
-            Box::pin(std::future::ready(
-                hook.ok_or_else(|| world_error(WorldErrorCode::NotFound, "no hook")),
-            ))
-        }
-    }
-
     impl World for Scripted {
         fn capabilities(&self) -> WorldCapabilities {
             WorldCapabilities {
@@ -528,21 +459,139 @@ mod world_tests {
         fn spec_version(&self) -> u32 {
             SPEC_VERSION
         }
-
-        crate::worlds::namespace_accessors!();
     }
 
     impl Queue for Scripted {
-        crate::worlds::queue_calls!();
-    }
-
-    impl Scripted {
-        fn base_features(&self) -> Features {
-            Features::default()
+        fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
+            let mut state = self.state.lock().unwrap();
+            state.queued.push(input);
+            let result = match state.queues.pop_front() {
+                Some(error) => Err(error),
+                None => Ok(QueueResult::default()),
+            };
+            Box::pin(std::future::ready(result))
         }
     }
 
-    crate::worlds::serve_namespaces!(Scripted);
+    impl Storage for Scripted {
+        fn runs(&self) -> &dyn Runs {
+            unreachable!("resumes read no runs")
+        }
+
+        fn steps(&self) -> &dyn Steps {
+            unreachable!("resumes read no steps")
+        }
+
+        fn events(&self) -> &dyn Events {
+            self
+        }
+
+        fn hooks(&self) -> &dyn Hooks {
+            self
+        }
+    }
+
+    impl Streamer for Scripted {
+        fn streams(&self) -> &dyn Streams {
+            unreachable!("resumes use no streams")
+        }
+    }
+
+    impl Events for Scripted {
+        fn create(
+            &self,
+            input: EventsCreateInput,
+        ) -> BoxFuture<'_, Result<EventResult, WorldError>> {
+            let mut state = self.state.lock().unwrap();
+            state.written.push(input.clone());
+            let result = match state.writes.pop_front() {
+                Some(error) => Err(error),
+                None => Ok(EventResult {
+                    event: Some(Event {
+                        run_id: input.run_id,
+                        event_id: EventId("evnt_1".to_owned()),
+                        kind: input.event.kind,
+                        correlation_id: input.event.correlation_id,
+                        created_at: Timestamp(0),
+                        occurred_at: None,
+                        resume_id: input.options.resume_id,
+                        spec_version: SPEC_VERSION,
+                        consumed_through: None,
+                    }),
+                    events: Vec::new(),
+                    has_more: false,
+                    cursor: None,
+                    run: None,
+                    step: None,
+                    hook: None,
+                    wait: None,
+                    step_created: false,
+                    allocated: None,
+                    max_events: None,
+                    lock_handoffs: Vec::new(),
+                    lock_tick: None,
+                }),
+            };
+            Box::pin(std::future::ready(result))
+        }
+
+        fn get(&self, input: EventsGetInput) -> BoxFuture<'_, Result<EventResult, WorldError>> {
+            let _ = input;
+            unscripted()
+        }
+
+        fn list(
+            &self,
+            input: EventsListInput,
+        ) -> BoxFuture<'_, Result<EventListResponse, WorldError>> {
+            let _ = input;
+            unscripted()
+        }
+
+        fn list_by_correlation_id(
+            &self,
+            input: EventsListByCorrelationIdInput,
+        ) -> BoxFuture<'_, Result<PaginatedResponse<Event>, WorldError>> {
+            let _ = input;
+            unscripted()
+        }
+    }
+
+    impl Hooks for Scripted {
+        fn get(&self, input: HooksGetInput) -> BoxFuture<'_, Result<Hook, WorldError>> {
+            let _ = input;
+            unscripted()
+        }
+
+        fn get_by_token(
+            &self,
+            input: HooksGetByTokenInput,
+        ) -> BoxFuture<'_, Result<Hook, WorldError>> {
+            let _ = input;
+            let mut state = self.state.lock().unwrap();
+            let hook = if state.hooks.len() > 1 {
+                state.hooks.pop_front()
+            } else {
+                state.hooks.front().cloned()
+            };
+            Box::pin(std::future::ready(
+                hook.ok_or_else(|| world_error(WorldErrorCode::NotFound, "no hook")),
+            ))
+        }
+
+        fn list(
+            &self,
+            input: HooksListInput,
+        ) -> BoxFuture<'_, Result<PaginatedResponse<Hook>, WorldError>> {
+            let _ = input;
+            unscripted()
+        }
+    }
+
+    /// The answer of a call the World has no script for.
+    fn unscripted<T: Send + 'static>() -> BoxFuture<'static, Result<T, WorldError>> {
+        Box::pin(std::future::ready(Err(unsupported("call"))))
+    }
 
     fn hook(run: &str, hook: &str) -> Hook {
         Hook {

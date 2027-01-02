@@ -22,16 +22,14 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use workflow_sdk_rs_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
 use rusqlite::Connection;
 use rusqlite::config::DbConfig;
 use tokio::sync::watch;
-use workflow_sdk_rs_protocol::client::{ClientCall, ClientResult, DeleteDataOutcome};
 use workflow_sdk_rs_protocol::entities::Hook;
 use workflow_sdk_rs_protocol::event::Event;
 use workflow_sdk_rs_protocol::time::Timestamp;
-use workflow_sdk_rs_protocol::world::{Active, EventResult, WorldCall, WorldError, WorldResult};
+use workflow_sdk_rs_protocol::world::{Active, WorldError};
 
 use workflow_sdk_rs_core::rules::errors;
 
@@ -39,7 +37,7 @@ use super::events::{self, Fail, Limits};
 use super::records::{Store, StoreError};
 use super::schema::{MIGRATIONS, SCHEMA_VERSION};
 use crate::clock::Clock;
-use crate::worlds::{Executor, WorldCapabilities, env, worldkit};
+use crate::worlds::{Executor, WorldCapabilities, env};
 
 /// The data directory world-local uses when none is set.
 pub const DEFAULT_DATA_DIR: &str = ".workflow-data";
@@ -171,10 +169,11 @@ impl From<StoreError> for Error {
 }
 
 /// The Local World's storage: a connection for reads, and one every write
-/// goes through, one at a time.
+/// goes through, one at a time. Clones share them.
+#[derive(Clone)]
 pub struct Storage {
-    reader: std::sync::Mutex<Database>,
-    writer: tokio::sync::Mutex<Database>,
+    reader: Arc<std::sync::Mutex<Database>>,
+    writer: Arc<tokio::sync::Mutex<Database>>,
     pub(super) config: Arc<Settings>,
     pub(super) limits: Limits,
     /// The time writes are decided by.
@@ -182,7 +181,19 @@ pub struct Storage {
     /// Counts the writes this process committed, which waiters watch. Each
     /// counter is shared by the runs and streams whose names hash to it, so
     /// a write wakes few of the waiters of others.
-    changes: [watch::Sender<u64>; 64],
+    changes: Arc<[watch::Sender<u64>; 64]>,
+    /// The data directory of a temporary World, which whatever uses the
+    /// storage keeps.
+    pub(super) temporary: Option<Arc<TempDir>>,
+}
+
+/// A directory removed when dropped.
+pub(super) struct TempDir(pub(super) PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// One connection to a data directory's database.
@@ -207,12 +218,13 @@ impl Storage {
         let writer = Database::connect(&config)?;
         migrate(&writer.db)?;
         Ok(Storage {
-            reader: std::sync::Mutex::new(Database::connect(&config)?),
+            reader: Arc::new(std::sync::Mutex::new(Database::connect(&config)?)),
             limits: writer.limits.clone(),
-            writer: tokio::sync::Mutex::new(writer),
+            writer: Arc::new(tokio::sync::Mutex::new(writer)),
             config,
             clock,
-            changes: std::array::from_fn(|_| watch::channel(0).0),
+            changes: Arc::new(std::array::from_fn(|_| watch::channel(0).0)),
+            temporary: None,
         })
     }
 
@@ -287,74 +299,6 @@ impl Storage {
         name.hash(&mut hasher);
         &self.changes[hasher.finish() as usize % self.changes.len()]
     }
-
-    /// Answers a World call. Queue calls and `runs.getEncryptionKey` are the
-    /// host's: the Local World holds no queue and encrypts nothing.
-    pub async fn call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
-        match call {
-            WorldCall::EventsCreate(input) => worldkit::events_create(self, *input)
-                .await
-                .map(|result| WorldResult::Event(Box::new(result))),
-            WorldCall::EventsCreateBatch(input) => worldkit::events_create_batch(self, input)
-                .await
-                .map(WorldResult::EventBatch),
-            WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
-                run_id,
-                name,
-                chunks,
-            }) => {
-                if !chunks.is_empty() {
-                    let now = self.now();
-                    self.writer()
-                        .await
-                        .append_stream(now, &run_id.0, &name, &chunks, false, None)
-                        .map_err(store_error)?;
-                    self.signal(&name);
-                }
-                Ok(WorldResult::Done)
-            }
-            call => self.read(|database| database.call(call)),
-        }
-    }
-
-    /// Answers a client call, as world-local's storage, streamer and analytics answer it.
-    /// `streams.getChunks` answers at once; it never waits.
-    pub async fn client_call(&self, call: ClientCall) -> Result<ClientResult, WorldError> {
-        let now = self.now();
-        match call {
-            ClientCall::RunsSetAttributes(input) => {
-                let attributes = self.writer().await.set_attributes(now, &input)?;
-                self.signal(&input.run_id.0);
-                Ok(ClientResult::Attributes(attributes))
-            }
-            ClientCall::RunsDeleteDataMany(input) => {
-                let deleted = worldkit::runs_delete_data_many(self, input).await?;
-                if deleted.results.iter().any(|result| {
-                    matches!(
-                        result.outcome,
-                        DeleteDataOutcome::Deleted | DeleteDataOutcome::AlreadyDeleted
-                    )
-                }) {
-                    self.writer().await.checkpoint();
-                }
-                Ok(ClientResult::DeletedData(deleted))
-            }
-            ClientCall::StreamsClose(stream) => {
-                self.writer()
-                    .await
-                    .close_stream(now, &stream.run_id.0, &stream.name)
-                    .map_err(store_error)?;
-                self.signal(&stream.name);
-                Ok(ClientResult::Done)
-            }
-            // It creates its index the first time.
-            call @ ClientCall::AnalyticsHooksList(_) => self
-                .writer()
-                .await
-                .snapshot(|database| database.client_call(now, call)),
-            call => self.read(|database| database.client_call(now, call)),
-        }
-    }
 }
 
 impl Database {
@@ -393,7 +337,7 @@ impl Database {
 
     /// Runs `read` in one transaction, so all its statements see the
     /// database as of its first.
-    fn snapshot<T, E: From<StoreError>>(
+    pub(super) fn snapshot<T, E: From<StoreError>>(
         &self,
         read: impl FnOnce(&Database) -> Result<T, E>,
     ) -> Result<T, E> {
@@ -402,43 +346,6 @@ impl Database {
         let result = read(self)?;
         transaction.commit().map_err(StoreError::from)?;
         Ok(result)
-    }
-
-    /// Answers a World call that reads.
-    fn call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
-        match call {
-            WorldCall::RunsGet(RunsGetInput {
-                run_id,
-                resolve_data,
-            }) => {
-                let mut row = self
-                    .store()
-                    .get_run(&run_id.0)
-                    .map_err(store_error)?
-                    .ok_or_else(|| errors::run_not_found(&run_id.0))?;
-                if resolve_data.is_none() {
-                    row.run.strip_data();
-                }
-                Ok(WorldResult::Run(Box::new(row.run)))
-            }
-            WorldCall::EventsList(input) => self.list_events(input).map(WorldResult::Events),
-            WorldCall::EventsGet(EventsGetInput { run_id, event_id }) => {
-                let store = self.store();
-                let event = match event_id.slot() {
-                    Some(seq) => store.get_event_at(&run_id.0, seq).map_err(store_error)?,
-                    None => None,
-                };
-                let event = event.ok_or_else(|| {
-                    errors::world_error(
-                        404,
-                        "",
-                        format!("Event {event_id} in run {run_id} not found"),
-                    )
-                })?;
-                Ok(WorldResult::Event(Box::new(event_result(event))))
-            }
-            other => Err(errors::unimplemented(other.method())),
-        }
     }
 
     /// Up to `limit` of a run's events after the slot `after`, in log order
@@ -491,24 +398,6 @@ fn migrate(db: &Connection) -> Result<(), Error> {
             let _ = db.execute_batch("ROLLBACK");
             Err(error)
         }
-    }
-}
-
-fn event_result(event: Event) -> EventResult {
-    EventResult {
-        event: Some(event),
-        events: Vec::new(),
-        has_more: false,
-        cursor: None,
-        run: None,
-        step: None,
-        hook: None,
-        wait: None,
-        step_created: false,
-        allocated: None,
-        max_events: None,
-        lock_handoffs: Vec::new(),
-        lock_tick: None,
     }
 }
 

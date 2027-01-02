@@ -6,32 +6,52 @@ use super::*;
 /// Makes a call the core or the RPC server names by its protocol form.
 pub(crate) async fn call(world: &dyn World, call: WorldCall) -> Result<WorldResult, WorldError> {
     match call {
-        WorldCall::RunsGet(input) => world
-            .runs()
-            .get(input)
-            .await
-            .map(|x| WorldResult::Run(Box::new(x))),
         WorldCall::RunsGetEncryptionKey(input) => world
             .get_encryption_key_for_run(input)
             .await
             .map(WorldResult::EncryptionKey),
-        WorldCall::EventsCreate(input) => world
+        WorldCall::LocksTick(input) => world
+            .locks()
+            .ok_or_else(|| unsupported("locks.tick"))?
+            .tick(input)
+            .await
+            .map(WorldResult::LockTick),
+        WorldCall::Queue(input) => world.queue(*input).await.map(WorldResult::Queued),
+        WorldCall::QueueBatch(input) => {
+            world.queue_batch(input).await.map(WorldResult::QueuedBatch)
+        }
+        call => storage_call(world, call).await,
+    }
+}
+
+/// [`call`] for the calls a World's storage and streams answer alone.
+pub(crate) async fn storage_call<S: Storage + Streamer + ?Sized>(
+    storage: &S,
+    call: WorldCall,
+) -> Result<WorldResult, WorldError> {
+    match call {
+        WorldCall::RunsGet(input) => storage
+            .runs()
+            .get(input)
+            .await
+            .map(|x| WorldResult::Run(Box::new(x))),
+        WorldCall::EventsCreate(input) => storage
             .events()
             .create(*input)
             .await
             .map(|x| WorldResult::Event(Box::new(x))),
-        WorldCall::EventsCreateBatch(input) => world
+        WorldCall::EventsCreateBatch(input) => storage
             .events()
             .create_batch(input)
             .await
             .map(WorldResult::EventBatch),
-        WorldCall::EventsGet(input) => world
+        WorldCall::EventsGet(input) => storage
             .events()
             .get(input)
             .await
             .map(|x| WorldResult::Event(Box::new(x))),
-        WorldCall::EventsList(input) => world.events().list(input).await.map(WorldResult::Events),
-        WorldCall::EventsListByCorrelationId(input) => world
+        WorldCall::EventsList(input) => storage.events().list(input).await.map(WorldResult::Events),
+        WorldCall::EventsListByCorrelationId(input) => storage
             .events()
             .list_by_correlation_id(input)
             .await
@@ -44,31 +64,24 @@ pub(crate) async fn call(world: &dyn World, call: WorldCall) -> Result<WorldResu
                     max_events: None,
                 })
             }),
-        WorldCall::StreamsWriteMulti(input) => world
+        WorldCall::StreamsWriteMulti(input) => storage
             .streams()
             .write_multi(input)
             .await
             .map(|()| WorldResult::Done),
-        WorldCall::StreamsClose(input) => world
+        WorldCall::StreamsClose(input) => storage
             .streams()
             .close(input)
             .await
             .map(|()| WorldResult::Done),
-        WorldCall::HooksGetByToken(input) => world
+        WorldCall::HooksGetByToken(input) => storage
             .hooks()
             .get_by_token(input)
             .await
             .map(|x| WorldResult::Hook(Box::new(x))),
-        WorldCall::LocksTick(input) => world
-            .locks()
-            .ok_or_else(|| unsupported("locks.tick"))?
-            .tick(input)
-            .await
-            .map(WorldResult::LockTick),
-        WorldCall::Queue(input) => world.queue(*input).await.map(WorldResult::Queued),
-        WorldCall::QueueBatch(input) => {
-            world.queue_batch(input).await.map(WorldResult::QueuedBatch)
-        }
+        other => Err(workflow_sdk_rs_core::rules::errors::unimplemented(
+            other.method(),
+        )),
     }
 }
 
@@ -78,141 +91,139 @@ pub(crate) async fn client_call(
     world: &dyn World,
     call: ClientCall,
 ) -> Result<ClientResult, WorldError> {
+    storage_client_call(world, world.analytics(), call).await
+}
+
+/// [`client_call`] for a World's storage and streams, and the analytics it
+/// serves.
+#[cfg(feature = "handlers")]
+pub(crate) async fn storage_client_call<S: Storage + Streamer + ?Sized>(
+    storage: &S,
+    analytics: Option<&dyn Analytics>,
+    call: ClientCall,
+) -> Result<ClientResult, WorldError> {
     match call {
-        ClientCall::RunsList(input) => world.runs().list(input).await.map(ClientResult::Runs),
-        ClientCall::RunsSetAttributes(input) => world
+        ClientCall::RunsList(input) => storage.runs().list(input).await.map(ClientResult::Runs),
+        ClientCall::RunsSetAttributes(input) => storage
             .runs()
             .set_attributes(input)
             .await
             .map(ClientResult::Attributes),
-        ClientCall::RunsDeleteDataMany(input) => world
+        ClientCall::RunsDeleteDataMany(input) => storage
             .runs()
             .delete_data_many(input)
             .await
             .map(ClientResult::DeletedData),
-        ClientCall::StepsGet(input) => world
+        ClientCall::StepsGet(input) => storage
             .steps()
             .get(input)
             .await
             .map(|x| ClientResult::Step(Box::new(x))),
-        ClientCall::StepsList(input) => world.steps().list(input).await.map(ClientResult::Steps),
-        ClientCall::EventsListByCorrelationId(input) => world
+        ClientCall::StepsList(input) => storage.steps().list(input).await.map(ClientResult::Steps),
+        ClientCall::EventsListByCorrelationId(input) => storage
             .events()
             .list_by_correlation_id(input)
             .await
             .map(ClientResult::CorrelatedEvents),
-        ClientCall::HooksGet(input) => world
+        ClientCall::HooksGet(input) => storage
             .hooks()
             .get(input)
             .await
             .map(|x| ClientResult::Hook(Box::new(x))),
-        ClientCall::HooksList(input) => world.hooks().list(input).await.map(ClientResult::Hooks),
-        ClientCall::StreamsClose(input) => world
+        ClientCall::HooksList(input) => storage.hooks().list(input).await.map(ClientResult::Hooks),
+        ClientCall::StreamsClose(input) => storage
             .streams()
             .close(input)
             .await
             .map(|()| ClientResult::Done),
-        ClientCall::StreamsGetChunks(input) => world
+        ClientCall::StreamsGetChunks(input) => storage
             .streams()
             .get_chunks(input)
             .await
             .map(ClientResult::StreamChunks),
-        ClientCall::StreamsGetInfo(input) => world
+        ClientCall::StreamsGetInfo(input) => storage
             .streams()
             .get_info(input)
             .await
             .map(ClientResult::StreamInfo),
-        ClientCall::StreamsList(input) => world
+        ClientCall::StreamsList(input) => storage
             .streams()
             .list(input)
             .await
             .map(ClientResult::StreamNames),
-        ClientCall::AnalyticsRunsGet(input) => world
-            .analytics()
+        ClientCall::AnalyticsRunsGet(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .runs()
             .get(input)
             .await
             .map(|x| ClientResult::AnalyticsRun(Box::new(x))),
-        ClientCall::AnalyticsRunsList(input) => world
-            .analytics()
+        ClientCall::AnalyticsRunsList(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .runs()
             .list(input)
             .await
             .map(ClientResult::AnalyticsRuns),
-        ClientCall::AnalyticsAttributesList(input) => world
-            .analytics()
+        ClientCall::AnalyticsAttributesList(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .attributes()
             .list(input)
             .await
             .map(ClientResult::AnalyticsAttributes),
-        ClientCall::AnalyticsStepsGet(input) => world
-            .analytics()
+        ClientCall::AnalyticsStepsGet(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .steps()
             .get(input)
             .await
             .map(|x| ClientResult::AnalyticsStep(Box::new(x))),
-        ClientCall::AnalyticsStepsList(input) => world
-            .analytics()
+        ClientCall::AnalyticsStepsList(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .steps()
             .list(input)
             .await
             .map(ClientResult::AnalyticsSteps),
-        ClientCall::AnalyticsEventsGet(input) => world
-            .analytics()
+        ClientCall::AnalyticsEventsGet(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .events()
             .get(input)
             .await
             .map(|x| ClientResult::AnalyticsEvent(Box::new(x))),
-        ClientCall::AnalyticsEventsGetMany(input) => world
-            .analytics()
+        ClientCall::AnalyticsEventsGetMany(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .events()
             .get_many(input)
             .await
             .map(ClientResult::AnalyticsEventsByIds),
-        ClientCall::AnalyticsEventsList(input) => world
-            .analytics()
+        ClientCall::AnalyticsEventsList(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .events()
             .list(input)
             .await
             .map(ClientResult::AnalyticsEvents),
-        ClientCall::AnalyticsEventsListByCorrelationId(input) => world
-            .analytics()
+        ClientCall::AnalyticsEventsListByCorrelationId(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .events()
             .list_by_correlation_id(input)
             .await
             .map(ClientResult::AnalyticsEvents),
-        ClientCall::AnalyticsHooksGet(input) => world
-            .analytics()
+        ClientCall::AnalyticsHooksGet(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .hooks()
             .get(input)
             .await
             .map(|x| ClientResult::AnalyticsHook(Box::new(x))),
-        ClientCall::AnalyticsHooksList(input) => world
-            .analytics()
+        ClientCall::AnalyticsHooksList(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .hooks()
             .list(input)
             .await
             .map(ClientResult::AnalyticsHooks),
-        ClientCall::AnalyticsWaitsGet(input) => world
-            .analytics()
+        ClientCall::AnalyticsWaitsGet(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .waits()
             .get(input)
             .await
             .map(|x| ClientResult::AnalyticsWait(Box::new(x))),
-        ClientCall::AnalyticsWaitsList(input) => world
-            .analytics()
+        ClientCall::AnalyticsWaitsList(input) => analytics
             .ok_or_else(|| unsupported("analytics"))?
             .waits()
             .list(input)
@@ -240,12 +251,7 @@ pub(crate) async fn client_call(
 /// only when its backend does, as the Remote World does, names it with
 /// `if listed`, such as `get_many = get_runs if listed`: the flag is then
 /// the one its `base_features` report.
-#[cfg(any(
-    feature = "local",
-    feature = "vercel",
-    feature = "remote",
-    feature = "postgres"
-))]
+#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
 macro_rules! serve_namespaces {
     (
         $world:ty
@@ -947,23 +953,13 @@ macro_rules! serve_namespaces {
         }
     };
 }
-#[cfg(any(
-    feature = "local",
-    feature = "vercel",
-    feature = "remote",
-    feature = "postgres"
-))]
+#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
 pub(crate) use serve_namespaces;
 
 /// The flag of a batch or feed member [`serve_namespaces`] was given: off
 /// when it was not named, on when it was, and the given flag when it was
 /// named `if listed`.
-#[cfg(any(
-    feature = "local",
-    feature = "vercel",
-    feature = "remote",
-    feature = "postgres"
-))]
+#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
 macro_rules! served_flag {
     () => {
         false
@@ -975,12 +971,7 @@ macro_rules! served_flag {
         $flag
     };
 }
-#[cfg(any(
-    feature = "local",
-    feature = "vercel",
-    feature = "remote",
-    feature = "postgres"
-))]
+#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
 pub(crate) use served_flag;
 
 /// The features and the lock and analytics accessors of a World whose
@@ -988,12 +979,7 @@ pub(crate) use served_flag;
 /// those of its inherent `base_features()`, with the flags of the batch and
 /// feed members its namespaces serve, so a World can't serve one without
 /// listing it.
-#[cfg(any(
-    feature = "local",
-    feature = "vercel",
-    feature = "remote",
-    feature = "postgres"
-))]
+#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
 macro_rules! namespace_accessors {
     () => {
         fn features(&self) -> crate::worlds::Features {
@@ -1028,23 +1014,13 @@ macro_rules! namespace_accessors {
         }
     };
 }
-#[cfg(any(
-    feature = "local",
-    feature = "vercel",
-    feature = "remote",
-    feature = "postgres"
-))]
+#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
 pub(crate) use namespace_accessors;
 
 /// The queue calls of a World whose type serves its namespaces with
 /// [`serve_namespaces`], made with its inherent `dispatch(WorldCall)`, for
 /// its [`Queue`] implementation.
-#[cfg(any(
-    feature = "local",
-    feature = "vercel",
-    feature = "remote",
-    feature = "postgres"
-))]
+#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
 macro_rules! queue_calls {
     () => {
         fn queue(
@@ -1087,12 +1063,7 @@ macro_rules! queue_calls {
         }
     };
 }
-#[cfg(any(
-    feature = "local",
-    feature = "vercel",
-    feature = "remote",
-    feature = "postgres"
-))]
+#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
 pub(crate) use queue_calls;
 
 /// Queues a batch's messages one at a time.

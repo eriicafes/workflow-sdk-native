@@ -42,6 +42,7 @@ mod analytics;
 mod codec;
 mod db;
 mod events;
+mod events_feed;
 mod handler;
 mod queue_auth;
 mod records;

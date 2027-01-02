@@ -919,15 +919,18 @@ fn base64_encode(bytes: &[u8]) -> String {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
-    use workflow_sdk_rs_core::protocol::entities::Hook;
     use workflow_sdk_rs_core::protocol::queue::{QueueHandlerResult, QueueMeta};
-    use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldResult};
 
     use super::*;
     use crate::runtime::{Executor, Runtime};
     use crate::worlds::local::LocalWorld;
-    use crate::worlds::{Features, HooksGetByTokenInput, Queue, Storage, WorldCapabilities};
+    use crate::worlds::{
+        BoxFuture, Event, EventBatchResult, EventListResponse, EventResult, Events,
+        EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListByCorrelationIdInput,
+        EventsListInput, Features, Hooks, PaginatedResponse, Queue, QueueInput, QueueResult, Runs,
+        Steps, Storage, Streamer, Streams, World, WorldCapabilities, WorldError, WorldErrorCode,
+        world_error,
+    };
 
     /// Executes nothing, so the runs stay as the start left them.
     struct Idle;
@@ -970,42 +973,13 @@ mod tests {
             }
         }
 
-        fn dispatch(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
-            let failing = {
-                let mut failures = self.failures.lock().unwrap();
-                let left = match &call {
-                    WorldCall::Queue(_) => {
-                        failures.queued += 1;
-                        &mut failures.queues
-                    }
-                    WorldCall::EventsCreate(_) => &mut failures.creates,
-                    _ => &mut 0,
-                };
-                let failing = *left > 0;
-                *left = left.saturating_sub(1);
-                failing
-            };
-            if failing {
-                return Box::pin(std::future::ready(Err(world_error(
-                    WorldErrorCode::Internal,
-                    "unavailable",
-                ))));
+        /// Fails a write while `left` counts any, and counts it down.
+        fn fail(left: &mut u32) -> Result<(), WorldError> {
+            if *left == 0 {
+                return Ok(());
             }
-            self.world.dispatch(call)
-        }
-
-        fn dispatch_client(
-            &self,
-            call: ClientCall,
-        ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
-            self.world.dispatch_client(call)
-        }
-
-        fn hook_by_token(
-            &self,
-            input: HooksGetByTokenInput,
-        ) -> BoxFuture<'_, Result<Hook, WorldError>> {
-            self.world.hook_by_token(input)
+            *left -= 1;
+            Err(world_error(WorldErrorCode::Internal, "unavailable"))
         }
     }
 
@@ -1018,20 +992,87 @@ mod tests {
             self.world.spec_version()
         }
 
-        crate::worlds::namespace_accessors!();
-    }
-
-    impl Queue for Flaky {
-        crate::worlds::queue_calls!();
-    }
-
-    impl Flaky {
-        fn base_features(&self) -> Features {
-            self.world.features()
+        fn features(&self) -> Features {
+            Features {
+                events_feed: false,
+                ..self.world.features()
+            }
         }
     }
 
-    crate::worlds::serve_namespaces!(Flaky);
+    impl Queue for Flaky {
+        fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
+            Box::pin(async move {
+                {
+                    let mut failures = self.failures.lock().unwrap();
+                    failures.queued += 1;
+                    Flaky::fail(&mut failures.queues)?;
+                }
+                self.world.queue(input).await
+            })
+        }
+    }
+
+    impl Storage for Flaky {
+        fn runs(&self) -> &dyn Runs {
+            self.world.runs()
+        }
+
+        fn steps(&self) -> &dyn Steps {
+            self.world.steps()
+        }
+
+        fn events(&self) -> &dyn Events {
+            self
+        }
+
+        fn hooks(&self) -> &dyn Hooks {
+            self.world.hooks()
+        }
+    }
+
+    impl Streamer for Flaky {
+        fn streams(&self) -> &dyn Streams {
+            self.world.streams()
+        }
+    }
+
+    impl Events for Flaky {
+        fn create(
+            &self,
+            input: EventsCreateInput,
+        ) -> BoxFuture<'_, Result<EventResult, WorldError>> {
+            Box::pin(async move {
+                Flaky::fail(&mut self.failures.lock().unwrap().creates)?;
+                self.world.events().create(input).await
+            })
+        }
+
+        fn create_batch(
+            &self,
+            input: EventsCreateBatchInput,
+        ) -> BoxFuture<'_, Result<EventBatchResult, WorldError>> {
+            self.world.events().create_batch(input)
+        }
+
+        fn get(&self, input: EventsGetInput) -> BoxFuture<'_, Result<EventResult, WorldError>> {
+            self.world.events().get(input)
+        }
+
+        fn list(
+            &self,
+            input: EventsListInput,
+        ) -> BoxFuture<'_, Result<EventListResponse, WorldError>> {
+            self.world.events().list(input)
+        }
+
+        fn list_by_correlation_id(
+            &self,
+            input: EventsListByCorrelationIdInput,
+        ) -> BoxFuture<'_, Result<PaginatedResponse<Event>, WorldError>> {
+            self.world.events().list_by_correlation_id(input)
+        }
+    }
 
     fn options(token: &str) -> StartOptions {
         StartOptions::new().hook(token)

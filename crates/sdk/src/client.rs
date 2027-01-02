@@ -780,17 +780,16 @@ mod tests {
     mod outcomes {
         use std::sync::Mutex;
 
-        use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
-        use workflow_sdk_rs_core::protocol::entities::Hook;
         use workflow_sdk_rs_core::protocol::queue::{QueueHandlerResult, QueueMeta, QueuePayload};
-        use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldResult};
 
         use super::*;
         use crate::children::Lineage;
         use crate::runtime::{Executor, Runtime};
         use crate::worlds::local::LocalWorld;
         use crate::worlds::{
-            BoxFuture, Features, HooksGetByTokenInput, Queue, WorldCapabilities, world_error,
+            BoxFuture, Events, Hooks, PaginatedResponse, Payload, Queue, QueueInput, QueueResult,
+            Run, Runs, RunsGetEncryptionKeyInput, RunsGetInput, RunsListInput, Steps, Storage,
+            Streamer, Streams, World, WorldCapabilities, WorldError, WorldErrorCode, world_error,
         };
 
         struct Idle;
@@ -827,49 +826,6 @@ mod tests {
             Err(world_error(WorldErrorCode::Internal, "unavailable"))
         }
 
-        impl Ended {
-            fn base_features(&self) -> Features {
-                self.world.features()
-            }
-
-            fn dispatch(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
-                Box::pin(async move {
-                    match &call {
-                        WorldCall::RunsGet(input) if input.resolve_data == ResolveData::All => {
-                            fail(&self.reads)?;
-                        }
-                        WorldCall::RunsGetEncryptionKey(_) => {
-                            fail(&self.keys)?;
-                            return Ok(WorldResult::EncryptionKey(None));
-                        }
-                        _ => {}
-                    }
-                    let mut result = self.world.dispatch(call).await?;
-                    if let WorldResult::Run(run) = &mut result {
-                        run.status = self.status;
-                        run.encryption_public_key = "key".to_owned();
-                        run.output = Some(Payload(b"devl[7]".to_vec().into()));
-                        run.error = Some(Payload(br#"devl["boom"]"#.to_vec().into()));
-                    }
-                    Ok(result)
-                })
-            }
-
-            fn dispatch_client(
-                &self,
-                call: ClientCall,
-            ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
-                self.world.dispatch_client(call)
-            }
-
-            fn hook_by_token(
-                &self,
-                input: HooksGetByTokenInput,
-            ) -> BoxFuture<'_, Result<Hook, WorldError>> {
-                self.world.hook_by_token(input)
-            }
-        }
-
         impl World for Ended {
             fn capabilities(&self) -> WorldCapabilities {
                 self.world.capabilities()
@@ -879,14 +835,67 @@ mod tests {
                 self.world.spec_version()
             }
 
-            crate::worlds::namespace_accessors!();
+            fn get_encryption_key_for_run(
+                &self,
+                input: RunsGetEncryptionKeyInput,
+            ) -> BoxFuture<'_, Result<Option<Payload>, WorldError>> {
+                let _ = input;
+                Box::pin(std::future::ready(fail(&self.keys).map(|()| None)))
+            }
         }
 
         impl Queue for Ended {
-            crate::worlds::queue_calls!();
+            fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
+                self.world.queue(input)
+            }
         }
 
-        crate::worlds::serve_namespaces!(Ended);
+        impl Storage for Ended {
+            fn runs(&self) -> &dyn Runs {
+                self
+            }
+
+            fn steps(&self) -> &dyn Steps {
+                self.world.steps()
+            }
+
+            fn events(&self) -> &dyn Events {
+                self.world.events()
+            }
+
+            fn hooks(&self) -> &dyn Hooks {
+                self.world.hooks()
+            }
+        }
+
+        impl Streamer for Ended {
+            fn streams(&self) -> &dyn Streams {
+                self.world.streams()
+            }
+        }
+
+        impl Runs for Ended {
+            fn get(&self, input: RunsGetInput) -> BoxFuture<'_, Result<Run, WorldError>> {
+                Box::pin(async move {
+                    if input.resolve_data == ResolveData::All {
+                        fail(&self.reads)?;
+                    }
+                    let mut run = self.world.runs().get(input).await?;
+                    run.status = self.status;
+                    run.encryption_public_key = "key".to_owned();
+                    run.output = Some(Payload(b"devl[7]".to_vec().into()));
+                    run.error = Some(Payload(br#"devl["boom"]"#.to_vec().into()));
+                    Ok(run)
+                })
+            }
+
+            fn list(
+                &self,
+                input: RunsListInput,
+            ) -> BoxFuture<'_, Result<PaginatedResponse<Run>, WorldError>> {
+                self.world.runs().list(input)
+            }
+        }
 
         /// Awaits a run that ended with `status`, whose payloads and key
         /// fail to be read `reads` and `keys` times.

@@ -14,7 +14,8 @@ use tokio::net::TcpListener;
 use workflow::worlds::local::{self, Config, LocalWorld};
 use workflow::worlds::{
     BoxFuture, EventsListInput, EventsSubscribeInput, Executor, QueueHandlerResult, QueueMeta,
-    QueuePayload, ResolveData, RunsWaitForTerminalStatusInput, Runtime, Storage, World,
+    QueuePayload, ResolveData, RunsWaitForTerminalStatusInput, Runtime, Storage, Streamer,
+    StreamsCreateWriteSessionInput, World,
 };
 use workflow::{Registry, StartOptions, workflow};
 use workflow_sdk_rs_core::protocol::event::EventType;
@@ -313,6 +314,25 @@ async fn close_waits_for_running_deliveries_and_refuses_later_messages() {
         panic!("a closed World queues nothing");
     };
     assert!(error.to_string().contains("closed"), "{error}");
+}
+
+#[tokio::test]
+async fn a_temporary_worlds_directory_lasts_while_it_is_used() {
+    let world = LocalWorld::open_temp(Registry::registered());
+    let dir = world.data_dir().to_owned();
+    let session = world
+        .streams()
+        .create_write_session(StreamsCreateWriteSessionInput {
+            run_id: RunId("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX".into()),
+            name: "out".into(),
+            writer_id: "wrtr_1".into(),
+        });
+    let mut session = session.await.unwrap().unwrap();
+    drop(world);
+    assert!(dir.exists());
+    session.write(vec![b"a".to_vec().into()]).await.unwrap();
+    drop(session);
+    assert!(!dir.exists());
 }
 
 fn data_dir(name: &str) -> PathBuf {

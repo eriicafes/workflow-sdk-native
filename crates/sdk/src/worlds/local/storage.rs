@@ -1,29 +1,28 @@
-//! The client calls, as world-local's storage answers them: listings of
-//! runs, steps, events and hooks, attribute writes and data deletion. The
-//! analytics calls are in `analytics` and the stream calls in `streamer`.
+//! The World's runs, steps, events and hooks, as world-local's storage
+//! serves them.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use rusqlite::{Connection, TransactionBehavior, params_from_iter};
-use workflow_sdk_rs_protocol::client::{
-    ClientCall, ClientResult, PaginatedResponse, PaginationOptions, ResolveData, RunsListInput,
-    RunsSetAttributesInput, SortOrder, StreamInfoResponse,
-};
-use workflow_sdk_rs_protocol::entities::{Hook, Run, Step};
-use workflow_sdk_rs_protocol::event::Event;
-use workflow_sdk_rs_protocol::time::Timestamp;
-use workflow_sdk_rs_protocol::world::{
-    EventListResponse, EventLogSnapshot, EventsListInput, WorldError,
-};
-
 use workflow_sdk_rs_core::rules::{self, errors};
+use workflow_sdk_rs_protocol::client::DeleteDataOutcome;
+use workflow_sdk_rs_protocol::time::Timestamp;
+use workflow_sdk_rs_protocol::world::EventLogSnapshot;
 
-use super::db::{BUSY_TIMEOUT, Database, fail_error, store_error};
+use super::db::{BUSY_TIMEOUT, Database, Storage, fail_error, store_error};
 use super::records::{self, Store, StoreResult};
-use super::streamer::stream_info;
-use super::{analytics, codec, events};
-use crate::worlds::{RunsGetManyInput, worldkit};
+use super::{codec, events, events_feed};
+use crate::worlds::errors::hook_token_not_found;
+use crate::worlds::{
+    BoxFuture, DeleteRunsDataResult, Event, EventBatchResult, EventFeed, EventListResponse,
+    EventResult, Events, EventsCreateBatchInput, EventsCreateInput, EventsGetInput,
+    EventsListByCorrelationIdInput, EventsListInput, EventsSubscribeInput, Hook, Hooks,
+    HooksGetByTokenInput, HooksGetInput, HooksListInput, PaginatedResponse, PaginationOptions,
+    ResolveData, Run, Runs, RunsDeleteDataManyInput, RunsGetInput, RunsGetManyInput, RunsListInput,
+    RunsSetAttributesInput, RunsWaitForTerminalStatusInput, SortOrder, Step, Steps, StepsGetInput,
+    StepsListInput, WorldError, worldkit,
+};
 
 /// The page size of `runs.list` when the call names none.
 const RUNS_PAGE_LIMIT: u32 = 200;
@@ -35,144 +34,180 @@ const DEFAULT_PAGE_LIMIT: u32 = 20;
 /// The fewest hook rows `hooks.list` reads at a time.
 const HOOKS_READ_BATCH: u32 = 100;
 
-impl Database {
-    /// Answers a client call that reads.
-    pub(super) fn client_call(
+impl crate::worlds::Storage for Storage {
+    fn runs(&self) -> &dyn Runs {
+        self
+    }
+
+    fn steps(&self) -> &dyn Steps {
+        self
+    }
+
+    fn events(&self) -> &dyn Events {
+        self
+    }
+
+    fn hooks(&self) -> &dyn Hooks {
+        self
+    }
+}
+
+impl Runs for Storage {
+    fn get(&self, input: RunsGetInput) -> BoxFuture<'_, Result<Run, WorldError>> {
+        Box::pin(async move { self.read(|database| database.get_run(&input)) })
+    }
+
+    fn list(
         &self,
-        now: Timestamp,
-        call: ClientCall,
-    ) -> Result<ClientResult, WorldError> {
-        if call.is_analytics() {
-            return analytics::call(&self.db, self.config.tag.as_deref(), call).map_err(fail_error);
-        }
-        match call {
-            ClientCall::RunsList(input) => self.list_runs(input).map(ClientResult::Runs),
-            ClientCall::StepsGet(input) => {
-                check_id("runId", &input.run_id.0)?;
-                check_id("stepId", &input.step_id.0)?;
-                let mut step = self
-                    .store()
-                    .get_step(&input.run_id.0, &input.step_id.0)
-                    .map_err(store_error)?
-                    .ok_or_else(|| {
-                        errors::internal(format!(
-                            "Step {} in run {} not found",
-                            input.step_id, input.run_id
-                        ))
-                    })?;
-                if input.resolve_data.is_none() {
-                    step.strip_data();
-                }
-                Ok(ClientResult::Step(Box::new(step)))
-            }
-            ClientCall::StepsList(input) => {
-                check_id("runId", &input.run_id.0)?;
-                let (rows, has_more) = entity_rows(
-                    &self.db,
-                    "steps",
-                    "step_id",
-                    &["run_id = ?"],
-                    vec![input.run_id.0.into()],
-                    &input.pagination,
-                    DEFAULT_PAGE_LIMIT,
-                    SortOrder::Desc,
+        input: RunsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Run>, WorldError>> {
+        Box::pin(async move { self.read(|database| database.list_runs(input)) })
+    }
+
+    fn get_many(
+        &self,
+        input: RunsGetManyInput,
+    ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
+        Box::pin(async move { self.read(|database| database.get_many_runs(&input)) })
+    }
+
+    fn wait_for_terminal_status(
+        &self,
+        input: RunsWaitForTerminalStatusInput,
+    ) -> BoxFuture<'_, Result<Run, WorldError>> {
+        Box::pin(events_feed::wait_for_terminal_status(self, input))
+    }
+
+    fn set_attributes(
+        &self,
+        input: RunsSetAttributesInput,
+    ) -> BoxFuture<'_, Result<BTreeMap<String, String>, WorldError>> {
+        Box::pin(async move {
+            let now = self.now();
+            let attributes = self.writer().await.set_attributes(now, &input)?;
+            self.signal(&input.run_id.0);
+            Ok(attributes)
+        })
+    }
+
+    fn delete_data_many(
+        &self,
+        input: RunsDeleteDataManyInput,
+    ) -> BoxFuture<'_, Result<DeleteRunsDataResult, WorldError>> {
+        Box::pin(async move {
+            let deleted = worldkit::runs_delete_data_many(self, input).await?;
+            if deleted.results.iter().any(|result| {
+                matches!(
+                    result.outcome,
+                    DeleteDataOutcome::Deleted | DeleteDataOutcome::AlreadyDeleted
                 )
-                .map_err(store_error)?;
-                let data = rows
-                    .iter()
-                    .map(|(doc, _, _)| records::decode_entity(doc))
-                    .collect::<StoreResult<Vec<Step>>>()
-                    .map_err(store_error)?;
-                let mut page = page_of(data, has_more);
-                if input.resolve_data.is_none() {
-                    page.data.iter_mut().for_each(Step::strip_data);
-                }
-                set_entity_cursor(&mut page, |step| (step.created_at, &step.step_id.0));
-                Ok(ClientResult::Steps(page))
+            }) {
+                self.writer().await.checkpoint();
             }
-            ClientCall::EventsListByCorrelationId(input) => {
-                check_id("runId", &input.run_id.0)?;
-                check_id("correlationId", &input.correlation_id)?;
-                let pagination = &input.pagination;
-                let (mut data, has_more) = events::page(
-                    &self.store(),
-                    &input.run_id.0,
-                    Some(&input.correlation_id),
-                    pagination.cursor.as_deref(),
-                    pagination.limit.unwrap_or(DEFAULT_PAGE_LIMIT),
-                    pagination.sort_order == Some(SortOrder::Desc),
-                )
-                .map_err(fail_error)?;
-                strip_events(&mut data, input.resolve_data);
-                Ok(ClientResult::CorrelatedEvents(PaginatedResponse {
-                    cursor: data
-                        .last()
-                        .map(|event| events::event_cursor(&event.event_id)),
-                    data,
-                    has_more,
-                    page_info: None,
-                }))
+            Ok(deleted)
+        })
+    }
+}
+
+impl Steps for Storage {
+    fn get(&self, input: StepsGetInput) -> BoxFuture<'_, Result<Step, WorldError>> {
+        Box::pin(async move { self.read(|database| database.get_step(input)) })
+    }
+
+    fn list(
+        &self,
+        input: StepsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Step>, WorldError>> {
+        Box::pin(async move { self.read(|database| database.list_steps(input)) })
+    }
+}
+
+impl Events for Storage {
+    fn create(&self, input: EventsCreateInput) -> BoxFuture<'_, Result<EventResult, WorldError>> {
+        Box::pin(worldkit::events_create(self, input))
+    }
+
+    fn create_batch(
+        &self,
+        input: EventsCreateBatchInput,
+    ) -> BoxFuture<'_, Result<EventBatchResult, WorldError>> {
+        Box::pin(worldkit::events_create_batch(self, input))
+    }
+
+    fn get(&self, input: EventsGetInput) -> BoxFuture<'_, Result<EventResult, WorldError>> {
+        Box::pin(async move {
+            self.read(|database| database.get_event(&input))
+                .map(event_result)
+        })
+    }
+
+    fn list(&self, input: EventsListInput) -> BoxFuture<'_, Result<EventListResponse, WorldError>> {
+        Box::pin(async move { self.read(|database| database.list_events(input)) })
+    }
+
+    fn list_by_correlation_id(
+        &self,
+        input: EventsListByCorrelationIdInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Event>, WorldError>> {
+        Box::pin(async move { self.read(|database| database.list_correlated_events(input)) })
+    }
+
+    fn subscribe(
+        &self,
+        input: EventsSubscribeInput,
+    ) -> BoxFuture<'_, Result<Option<EventFeed>, WorldError>> {
+        Box::pin(async move { Ok(Some(events_feed::subscribe(self.clone(), input))) })
+    }
+}
+
+impl Hooks for Storage {
+    fn get(&self, input: HooksGetInput) -> BoxFuture<'_, Result<Hook, WorldError>> {
+        Box::pin(async move {
+            let now = self.now();
+            self.read(|database| database.get_hook(now, input))
+        })
+    }
+
+    fn get_by_token(&self, input: HooksGetByTokenInput) -> BoxFuture<'_, Result<Hook, WorldError>> {
+        Box::pin(async move {
+            let found = self
+                .read(|database| database.hook_by_token(&input.token))
+                .map_err(|error| errors::internal(error.to_string()))?;
+            let mut hook = found.ok_or_else(|| hook_token_not_found(&input.token))?;
+            if input.resolve_data.is_none() {
+                hook.strip_data();
             }
-            ClientCall::HooksGet(input) => {
-                check_id("hookId", &input.hook_id.0)?;
-                let store = self.store();
-                let hook = store.get_hook(&input.hook_id.0).map_err(store_error)?;
-                let hook = match hook {
-                    Some(hook) if is_available(&store, now, &hook).map_err(store_error)? => hook,
-                    _ => return Err(errors::hook_not_found()),
-                };
-                let mut hook = events::with_context(&store, hook).map_err(store_error)?;
-                if input.resolve_data.is_none() {
-                    hook.strip_data();
-                }
-                Ok(ClientResult::Hook(Box::new(hook)))
-            }
-            ClientCall::HooksList(input) => {
-                let run_id = input.run_id.filter(|run_id| !run_id.0.is_empty());
-                self.list_hooks(
-                    now,
-                    run_id.as_ref().map(|id| id.0.as_str()),
-                    &input.pagination,
-                    input.resolve_data,
-                )
-                .map(ClientResult::Hooks)
+            Ok(hook)
+        })
+    }
+
+    fn list(
+        &self,
+        input: HooksListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Hook>, WorldError>> {
+        Box::pin(async move {
+            let now = self.now();
+            self.read(|database| database.list_hooks(now, input))
                 .map_err(store_error)
-            }
-            ClientCall::StreamsGetChunks(input) => self
-                .read_chunks(&input)
-                .map(ClientResult::StreamChunks)
-                .map_err(store_error),
-            ClientCall::StreamsGetInfo(stream) => {
-                let (count, done) = stream_info(&self.db, &stream.name).map_err(store_error)?;
-                Ok(ClientResult::StreamInfo(StreamInfoResponse {
-                    tail_index: count - 1,
-                    done,
-                }))
-            }
-            ClientCall::StreamsList(run) => {
-                let names = self
-                    .db
-                    .prepare_cached(
-                        "SELECT DISTINCT name FROM stream_chunks WHERE run_id = ? ORDER BY name",
-                    )
-                    .and_then(|mut select| {
-                        select
-                            .query_map([&run.run_id.0], |row| row.get(0))?
-                            .collect::<Result<Vec<String>, _>>()
-                    })
-                    .map_err(|error| store_error(error.into()))?;
-                Ok(ClientResult::StreamNames(names))
-            }
-            other => Err(errors::unimplemented(other.method())),
+        })
+    }
+}
+
+impl Database {
+    /// `runs.get`.
+    fn get_run(&self, input: &RunsGetInput) -> Result<Run, WorldError> {
+        let run_id = &input.run_id.0;
+        let row = self.store().get_run(run_id).map_err(store_error)?;
+        let mut run = row.ok_or_else(|| errors::run_not_found(run_id))?.run;
+        if input.resolve_data.is_none() {
+            run.strip_data();
         }
+        Ok(run)
     }
 
     /// `runs.getMany`: the runs in one read, in the order asked, `None` for
     /// each that doesn't exist.
-    pub(crate) fn get_many_runs(
-        &self,
-        input: &RunsGetManyInput,
-    ) -> Result<Vec<Option<Run>>, WorldError> {
+    fn get_many_runs(&self, input: &RunsGetManyInput) -> Result<Vec<Option<Run>>, WorldError> {
         let store = self.store();
         input
             .run_ids
@@ -194,12 +229,73 @@ impl Database {
             .collect()
     }
 
+    /// `steps.get`.
+    fn get_step(&self, input: StepsGetInput) -> Result<Step, WorldError> {
+        check_id("runId", &input.run_id.0)?;
+        check_id("stepId", &input.step_id.0)?;
+        let mut step = self
+            .store()
+            .get_step(&input.run_id.0, &input.step_id.0)
+            .map_err(store_error)?
+            .ok_or_else(|| {
+                errors::internal(format!(
+                    "Step {} in run {} not found",
+                    input.step_id, input.run_id
+                ))
+            })?;
+        if input.resolve_data.is_none() {
+            step.strip_data();
+        }
+        Ok(step)
+    }
+
+    /// `steps.list`: a run's steps, newest first unless asked otherwise.
+    fn list_steps(&self, input: StepsListInput) -> Result<PaginatedResponse<Step>, WorldError> {
+        check_id("runId", &input.run_id.0)?;
+        let (rows, has_more) = entity_rows(
+            &self.db,
+            "steps",
+            "step_id",
+            &["run_id = ?"],
+            vec![input.run_id.0.into()],
+            &input.pagination,
+            DEFAULT_PAGE_LIMIT,
+            SortOrder::Desc,
+        )
+        .map_err(store_error)?;
+        let data = rows
+            .iter()
+            .map(|(doc, _, _)| records::decode_entity(doc))
+            .collect::<StoreResult<Vec<Step>>>()
+            .map_err(store_error)?;
+        let mut page = page_of(data, has_more);
+        if input.resolve_data.is_none() {
+            page.data.iter_mut().for_each(Step::strip_data);
+        }
+        set_entity_cursor(&mut page, |step| (step.created_at, &step.step_id.0));
+        Ok(page)
+    }
+
+    /// `events.get`.
+    fn get_event(&self, input: &EventsGetInput) -> Result<Event, WorldError> {
+        let EventsGetInput { run_id, event_id } = input;
+        let store = self.store();
+        let event = match event_id.slot() {
+            Some(seq) => store.get_event_at(&run_id.0, seq).map_err(store_error)?,
+            None => None,
+        };
+        event.ok_or_else(|| {
+            errors::world_error(
+                404,
+                "",
+                format!("Event {event_id} in run {run_id} not found"),
+            )
+        })
+    }
+
     /// `events.list`: a page of a run's events, with the log's counts as of
     /// the read.
-    pub(crate) fn list_events(
-        &self,
-        input: EventsListInput,
-    ) -> Result<EventListResponse, WorldError> {
+    fn list_events(&self, input: EventsListInput) -> Result<EventListResponse, WorldError> {
         check_id("runId", &input.run_id.0)?;
         let store = self.store();
         // Read before the page: a load that follows its cursor to
@@ -232,6 +328,34 @@ impl Database {
             has_more,
             snapshot: Some(snapshot),
             max_events: row.map(|row| events::max_events_for(&row.run, &self.limits)),
+        })
+    }
+
+    /// `events.listByCorrelationId`.
+    fn list_correlated_events(
+        &self,
+        input: EventsListByCorrelationIdInput,
+    ) -> Result<PaginatedResponse<Event>, WorldError> {
+        check_id("runId", &input.run_id.0)?;
+        check_id("correlationId", &input.correlation_id)?;
+        let pagination = &input.pagination;
+        let (mut data, has_more) = events::page(
+            &self.store(),
+            &input.run_id.0,
+            Some(&input.correlation_id),
+            pagination.cursor.as_deref(),
+            pagination.limit.unwrap_or(DEFAULT_PAGE_LIMIT),
+            pagination.sort_order == Some(SortOrder::Desc),
+        )
+        .map_err(fail_error)?;
+        strip_events(&mut data, input.resolve_data);
+        Ok(PaginatedResponse {
+            cursor: data
+                .last()
+                .map(|event| events::event_cursor(&event.event_id)),
+            data,
+            has_more,
+            page_info: None,
         })
     }
 
@@ -317,22 +441,38 @@ impl Database {
         let _ = self.db.busy_timeout(BUSY_TIMEOUT);
     }
 
+    /// `hooks.get`.
+    fn get_hook(&self, now: Timestamp, input: HooksGetInput) -> Result<Hook, WorldError> {
+        check_id("hookId", &input.hook_id.0)?;
+        let store = self.store();
+        let hook = store.get_hook(&input.hook_id.0).map_err(store_error)?;
+        let hook = match hook {
+            Some(hook) if is_available(&store, now, &hook).map_err(store_error)? => hook,
+            _ => return Err(errors::hook_not_found()),
+        };
+        let mut hook = events::with_context(&store, hook).map_err(store_error)?;
+        if input.resolve_data.is_none() {
+            hook.strip_data();
+        }
+        Ok(hook)
+    }
+
     /// `hooks.list`: available hooks, of one run when given, oldest first
     /// unless asked otherwise.
     fn list_hooks(
         &self,
         now: Timestamp,
-        run_id: Option<&str>,
-        pagination: &PaginationOptions,
-        resolve_data: ResolveData,
+        input: HooksListInput,
     ) -> StoreResult<PaginatedResponse<Hook>> {
+        let run_id = input.run_id.filter(|run_id| !run_id.0.is_empty());
+        let pagination = &input.pagination;
         let order = pagination.sort_order.unwrap_or(SortOrder::Asc);
         let limit = pagination.limit.unwrap_or(DEFAULT_PAGE_LIMIT).max(1);
         let mut clauses = Vec::new();
         let mut values: Vec<rusqlite::types::Value> = Vec::new();
         if let Some(run_id) = run_id {
             clauses.push("run_id = ?".to_owned());
-            values.push(run_id.to_owned().into());
+            values.push(run_id.0.into());
         }
         if let Some((sql, params)) =
             entity_cursor_clause(pagination.cursor.as_deref(), order, "created_at", "hook_id")
@@ -379,7 +519,7 @@ impl Database {
             .into_iter()
             .map(|hook| events::with_context(&store, hook))
             .collect::<StoreResult<Vec<_>>>()?;
-        if resolve_data.is_none() {
+        if input.resolve_data.is_none() {
             data.iter_mut().for_each(Hook::strip_data);
         }
         let mut page = page_of(data, has_more);
@@ -525,6 +665,24 @@ pub(crate) fn where_clause(clauses: &[String]) -> String {
 /// `assertSafeEntityId`, as an error.
 fn check_id(kind: &str, value: &str) -> Result<(), WorldError> {
     events::check_id(kind, value).map_err(fail_error)
+}
+
+fn event_result(event: Event) -> EventResult {
+    EventResult {
+        event: Some(event),
+        events: Vec::new(),
+        has_more: false,
+        cursor: None,
+        run: None,
+        step: None,
+        hook: None,
+        wait: None,
+        step_created: false,
+        allocated: None,
+        max_events: None,
+        lock_handoffs: Vec::new(),
+        lock_tick: None,
+    }
 }
 
 fn strip_events(events: &mut [Event], resolve_data: ResolveData) {

@@ -144,14 +144,14 @@ pub async fn create_stream_write_session(
     Ok(direct_write_session(world, input))
 }
 
-/// Returns a writer that writes through `world`'s
+/// Returns a writer that writes through `streamer`'s
 /// [`Streams::write_multi`] and [`Streams::close`].
 pub(crate) fn direct_write_session(
-    world: Arc<dyn World>,
+    streamer: Arc<dyn Streamer>,
     input: StreamsCreateWriteSessionInput,
 ) -> Box<dyn StreamWriteSession> {
     Box::new(DirectWriteSession {
-        world,
+        streamer,
         stream: StreamsCloseInput {
             run_id: input.run_id,
             name: input.name,
@@ -189,16 +189,16 @@ impl WriterPosition<'_> {
 type WriteDedupe =
     Box<dyn Fn(usize, Vec<Payload>) -> BoxFuture<'static, Result<bool, WorldError>> + Send>;
 
-/// Returns `world`'s direct writer as a [`StreamWriteDeduper`] that writes
+/// Returns `streamer`'s direct writer as a [`StreamWriteDeduper`] that writes
 /// with `write_dedupe`.
 #[cfg(any(feature = "local", feature = "postgres"))]
 pub(crate) fn deduping_write_session(
-    world: Arc<dyn World>,
+    streamer: Arc<dyn Streamer>,
     input: StreamsCreateWriteSessionInput,
     write_dedupe: WriteDedupe,
 ) -> Box<dyn StreamWriteSession> {
     Box::new(DedupingWriteSession {
-        direct: direct_write_session(world, input),
+        direct: direct_write_session(streamer, input),
         write_dedupe,
     })
 }
@@ -245,7 +245,7 @@ impl StreamWriteDeduper for DedupingWriteSession {
 
 /// A writer through a World's stateless stream calls.
 struct DirectWriteSession {
-    world: Arc<dyn World>,
+    streamer: Arc<dyn Streamer>,
     stream: StreamsCloseInput,
     done: bool,
 }
@@ -264,7 +264,7 @@ impl StreamWriteSession for DirectWriteSession {
                 name: self.stream.name.clone(),
                 chunks,
             };
-            self.world.streams().write_multi(input).await
+            self.streamer.streams().write_multi(input).await
         })
     }
 
@@ -282,7 +282,7 @@ impl StreamWriteSession for DirectWriteSession {
             if self.done {
                 return Err(writer_done());
             }
-            self.world.streams().close(self.stream.clone()).await?;
+            self.streamer.streams().close(self.stream.clone()).await?;
             self.done = true;
             Ok(())
         })

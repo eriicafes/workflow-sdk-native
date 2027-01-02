@@ -12,10 +12,11 @@ use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{WorldCall, WorldResult};
 
 use crate::clock::Clock;
-use crate::worlds::Transactions;
+use crate::worlds::dispatch::storage_call;
 use crate::worlds::local::db::{Config, DATABASE_FILE_NAME, Storage};
 use crate::worlds::local::records::{StoreError, StoreResult};
 use crate::worlds::local::streamer::stream_info;
+use crate::worlds::{Streamer, Transactions};
 
 const RUN: &str = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
 const NOW: Timestamp = Timestamp(1_742_984_105_076);
@@ -26,9 +27,9 @@ const PAUSE: Duration = Duration::from_millis(50);
 #[tokio::test]
 async fn reads_go_on_while_a_transaction_is_open() {
     let (_, storage) = open("reads");
-    storage.call(create()).await.unwrap();
+    storage_call(&storage, create()).await.unwrap();
     let transaction = storage.begin().await.unwrap();
-    let run = storage.call(get()).await.unwrap();
+    let run = storage_call(&storage, get()).await.unwrap();
     assert!(matches!(run, WorldResult::Run(_)), "{run:?}");
     transaction.rollback().await.unwrap();
 }
@@ -37,7 +38,7 @@ async fn reads_go_on_while_a_transaction_is_open() {
 async fn a_write_waits_for_the_open_transaction() {
     let (_, storage) = open("writes");
     let transaction = storage.begin().await.unwrap();
-    let mut write = std::pin::pin!(storage.call(create()));
+    let mut write = std::pin::pin!(storage_call(&storage, create()));
     tokio::time::timeout(PAUSE, &mut write).await.unwrap_err();
     drop(transaction);
     write.await.unwrap();
@@ -48,7 +49,7 @@ async fn a_write_waits_for_another_processs_transaction() {
     let (dir, storage) = open("processes");
     let other = Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let mut write = std::pin::pin!(storage.call(create()));
+    let mut write = std::pin::pin!(storage_call(&storage, create()));
     tokio::time::timeout(PAUSE, &mut write).await.unwrap_err();
     other.execute_batch("ROLLBACK").unwrap();
     write.await.unwrap();
@@ -89,19 +90,19 @@ async fn a_write_signals_the_waiters_of_its_run_or_stream() {
     let (_, storage) = open("signals");
     let run = storage.changes(RUN);
     let other = storage.changes("wrun_other");
-    storage.call(create()).await.unwrap();
+    storage_call(&storage, create()).await.unwrap();
     assert!(run.has_changed().unwrap());
 
     let stream = storage.changes("out");
-    let write = json!({"method": "streams.writeMulti", "input": {"runId": RUN, "name": "out", "chunks": ["AQ=="]}});
+    let write = json!({"runId": RUN, "name": "out", "chunks": ["AQ=="]});
     let write = serde_json::from_value(write).unwrap();
-    storage.call(write).await.unwrap();
+    storage.streams().write_multi(write).await.unwrap();
     assert!(stream.has_changed().unwrap());
 
     let stream = storage.changes("out");
-    let close = json!({"method": "streams.close", "input": {"runId": RUN, "name": "out"}});
+    let close = json!({"runId": RUN, "name": "out"});
     let close = serde_json::from_value(close).unwrap();
-    storage.client_call(close).await.unwrap();
+    storage.streams().close(close).await.unwrap();
     assert!(stream.has_changed().unwrap());
     assert!(!other.has_changed().unwrap());
 }
