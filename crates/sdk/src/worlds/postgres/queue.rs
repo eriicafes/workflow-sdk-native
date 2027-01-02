@@ -43,7 +43,6 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use sqlx::Row;
 use tokio::sync::watch;
 use workflow_sdk_rs_core::protocol::queue::{
     QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult,
@@ -53,8 +52,9 @@ use workflow_sdk_rs_core::protocol::world::WorldError;
 
 use super::config::Settings;
 use super::leases::{Claim, Continuation, LeftJob, LeftKind, RunLeases};
-use super::queries::Queries;
+use super::queries::{DatabaseError, Queries};
 use super::runner::Claimed;
+use super::statement::statement;
 use crate::runtime::{BoundExecutor, now};
 use crate::wire::delivery::{self, decode_message, encode_message};
 use crate::worlds::flow_route;
@@ -188,9 +188,9 @@ impl Jobs {
         let task = job.task.clone().unwrap_or_else(|| self.flows_task.clone());
         let payload = serde_json::to_value(&job.data).map_err(|error| error.to_string())?;
         let graphile = super::schema::ident(&self.graphile_schema);
-        self.queries.fetch_one(sqlx::query(sqlx::AssertSqlSafe(format!(
+        self.queries.fetch_one(statement(format!(
             "SELECT ({graphile}.add_job(identifier => $1, payload => $2::json, run_at => $3::timestamptz, max_attempts => $4::int, job_key => $5, priority => $6::int, job_key_mode => $7)).id"
-        )))
+        ))
         .bind(&task)
         .bind(&payload)
         .bind(job.run_at())
@@ -199,7 +199,7 @@ impl Jobs {
         .bind(job.priority.map(i32::from))
         .bind(job.mode))
         .await
-        .and_then(|row| row.try_get(0))
+        .and_then(|row| Ok(row.try_get(0)?))
         .map_err(|error| format!("adding a Graphile Worker job: {error}"))
     }
 
@@ -209,13 +209,13 @@ impl Jobs {
         &self,
         task: &str,
         tick: time::OffsetDateTime,
-    ) -> Result<(), sqlx::Error> {
+    ) -> Result<(), DatabaseError> {
         let graphile = super::schema::ident(&self.graphile_schema);
         self.queries
             .fetch_all(
-                sqlx::query(sqlx::AssertSqlSafe(format!(
+                statement(format!(
                     "WITH tick AS (INSERT INTO {graphile}._private_known_crontabs AS known (identifier, known_since, last_execution) VALUES ($1, $2, $2) ON CONFLICT (identifier) DO UPDATE SET last_execution = excluded.last_execution WHERE known.last_execution IS NULL OR known.last_execution < excluded.last_execution RETURNING known.identifier, known.last_execution) SELECT {graphile}.add_job(identifier => tick.identifier, payload => json_build_object('_cron', json_build_object('ts', to_char(tick.last_execution AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'backfilled', false)), run_at => tick.last_execution, max_attempts => 1) FROM tick"
-                )))
+                ))
                 .bind(task)
                 .bind(tick),
             )
@@ -533,15 +533,15 @@ impl Delivery {
             .jobs
             .queries
             .fetch_optional(
-                sqlx::query(sqlx::AssertSqlSafe(super::schema::qualify(
+                statement(super::schema::qualify(
                     "SELECT spec_version::int4 FROM workflow.workflow_runs WHERE id = $1",
                     &schema,
-                )))
+                ))
                 .bind(&invoke.run_id.0),
             )
             .await
             .map_err(|error| format!("reading a run's spec version: {error}"))?
-            .and_then(|row| row.try_get::<Option<i32>, _>(0).ok().flatten());
+            .and_then(|row| row.try_get::<_, Option<i32>>(0).ok().flatten());
         let Some(spec) = spec.filter(|spec| *spec >= SPEC_VERSION_SINGLE_ORCHESTRATOR as i32)
         else {
             return Ok(false);
@@ -752,10 +752,10 @@ impl Delivery {
                 {
                     // The run consumed the wakes it had: startup recovery may
                     // treat it as parked again. Best effort.
-                    let cleared = self.jobs.queries.fetch_all(sqlx::query(sqlx::AssertSqlSafe(super::schema::qualify(
+                    let cleared = self.jobs.queries.fetch_all(statement(super::schema::qualify(
                         "UPDATE workflow.workflow_runs SET wake_pending = false WHERE id = $1 AND wake_pending IS TRUE",
                         &self.leases_schema(),
-                    )))
+                    ))
                     .bind(run_id))
                     .await;
                     if let Err(error) = cleared {

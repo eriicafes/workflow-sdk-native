@@ -56,7 +56,7 @@ pub(crate) fn current_carrier() -> BTreeMap<String, String> {
 }
 
 pub(crate) use imp::{
-    DeliveryTrace, RunSpan, StepSpan, hook_resume, step_code, stream_span, workflow_start,
+    CallSpan, DeliveryTrace, RunSpan, StepSpan, hook_resume, step_code, stream_span, workflow_start,
 };
 
 /// The value of a stream span's attribute.
@@ -87,6 +87,7 @@ mod imp {
     use workflow_sdk_rs_core::protocol::queue::{
         QueueMeta, QueuePayload, WorkflowInvokePayload, queue_workflow_name,
     };
+    use workflow_sdk_rs_core::protocol::store::StoreCommit;
     use workflow_sdk_rs_core::protocol::worker::{
         DeliveryOutcome, LingerTimes, ReplayResult, RunInfo, StepInvocation, StepOutcome,
     };
@@ -378,7 +379,26 @@ mod imp {
 
         /// Starts the span of a World call the delivery makes.
         pub(crate) fn call(&self, call: &WorldCall) -> CallSpan {
-            let (name, kind, mut attributes) = describe(call);
+            self.described(describe(call))
+        }
+
+        /// Starts the span of a commit on the World's Store, which is that
+        /// of the call that writes its events. `None` for one without any.
+        pub(crate) fn commit(&self, commit: &StoreCommit) -> Option<CallSpan> {
+            let first = commit.events.first()?;
+            let mut attributes = vec![KeyValue::new("workflow.run.id", first.run_id.0.clone())];
+            let name = if commit.events.len() == 1 {
+                format!("world.events.create {}", first.kind.event_type().as_str())
+            } else {
+                let count = commit.events.len() as i64;
+                attributes.push(KeyValue::new("workflow.events.count", count));
+                "world.events.createBatch".to_owned()
+            };
+            Some(self.described((name, SpanKind::Internal, attributes)))
+        }
+
+        fn described(&self, described: (String, SpanKind, Vec<KeyValue>)) -> CallSpan {
+            let (name, kind, mut attributes) = described;
             attributes.push(KeyValue::new("rpc.method", name.clone()));
             let tracer = tracer();
             let span = tracer
@@ -532,7 +552,7 @@ mod imp {
         }
 
         /// Ends the delivery's span with how the delivery ended.
-        pub(crate) fn end(self, outcome: &DeliveryOutcome) {
+        pub(crate) fn end(&self, outcome: &DeliveryOutcome) {
             let span = self.cx.span();
             span.set_attribute(KeyValue::new(
                 "workflow.trace.propagated",
@@ -931,6 +951,7 @@ mod imp {
     use workflow_sdk_rs_core::protocol::entities::Hook;
     use workflow_sdk_rs_core::protocol::ids::RunId;
     use workflow_sdk_rs_core::protocol::queue::{QueueMeta, QueuePayload};
+    use workflow_sdk_rs_core::protocol::store::StoreCommit;
     use workflow_sdk_rs_core::protocol::worker::{
         DeliveryOutcome, LingerTimes, ReplayResult, RunInfo, StepInvocation, StepOutcome,
     };
@@ -951,6 +972,10 @@ mod imp {
         }
 
         pub(crate) fn prepare(&self, _: &mut WorldCall) {}
+
+        pub(crate) fn commit(&self, _: &StoreCommit) -> Option<CallSpan> {
+            None
+        }
 
         pub(crate) fn call(&self, _: &WorldCall) -> CallSpan {
             CallSpan
@@ -978,7 +1003,7 @@ mod imp {
         ) {
         }
 
-        pub(crate) fn end(self, _: &DeliveryOutcome) {}
+        pub(crate) fn end(&self, _: &DeliveryOutcome) {}
     }
 
     /// A World call's span, which records nothing.

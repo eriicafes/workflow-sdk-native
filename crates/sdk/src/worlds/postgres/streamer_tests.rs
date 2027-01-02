@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use sqlx::Row;
 use workflow_sdk_rs_protocol::client::{
     ClientCall, ClientResult, StreamInfoResponse, StreamsCloseInput, StreamsGetChunksInput,
     StreamsGetInfoInput, StreamsListInput,
@@ -14,7 +13,7 @@ use workflow_sdk_rs_protocol::world::{StreamsWriteMultiInput, WorldCall};
 use crate::worlds::postgres::Config;
 use crate::worlds::postgres::retention::{delete_run_sql, purge_run_sql};
 use crate::worlds::postgres::schema::ident;
-use crate::worlds::postgres::store::Session;
+use crate::worlds::postgres::statement::{Sql, statement};
 use crate::worlds::postgres::streamer::{Append, append, append_in};
 use crate::worlds::postgres::testing::{database_url, drop_storage, open};
 use crate::worlds::postgres::world::Storage;
@@ -223,7 +222,7 @@ enum Deletion {
 }
 
 impl Deletion {
-    fn sql(self, world: &Storage, run_id: &str) -> String {
+    fn sql(self, world: &Storage, run_id: &str) -> Sql {
         let mut sql = world.db.sql();
         match self {
             Deletion::Data => {
@@ -234,8 +233,7 @@ impl Deletion {
             }
             Deletion::Run => delete_run_sql(&mut sql, run_id),
         }
-        sql.push("SELECT 1");
-        sql.into_string()
+        sql
     }
 }
 
@@ -246,7 +244,7 @@ async fn a_deletion_that_waits_for_a_stream_write_deletes_its_chunks() {
         let Some((world, run_id, name)) = world_with_run().await else {
             return;
         };
-        let mut writer = Session::new(&world.db.pool).await.unwrap();
+        let mut writer = world.db.queries.begin().await.unwrap();
         let chunks = [b"late".to_vec().into()];
         let append = append_in(
             &world.db,
@@ -261,11 +259,11 @@ async fn a_deletion_that_waits_for_a_stream_write_deletes_its_chunks() {
             panic!("{deletion:?}: the write was refused");
         };
 
-        let deleting = Session::new(&world.db.pool).await.unwrap();
+        let deleting = world.db.queries.begin().await.unwrap();
         let deletion_sql = deletion.sql(&world, &run_id);
-        let deleting = tokio::spawn(async move { deleting.commit(&deletion_sql).await });
+        let deleting = tokio::spawn(async move { deleting.commit(deletion_sql).await });
         waiting(&world).await;
-        writer.commit(&sql).await.unwrap();
+        writer.commit(sql).await.unwrap();
         deleting.await.unwrap().unwrap();
 
         assert_eq!(left(&world, &run_id).await, (0, 0), "{deletion:?}");
@@ -281,8 +279,8 @@ async fn a_stream_write_that_waits_for_a_deletion_is_dropped() {
             let Some((world, run_id, name)) = world_with_run().await else {
                 return;
             };
-            let mut deleting = Session::new(&world.db.pool).await.unwrap();
-            deleting.run(&deletion.sql(&world, &run_id)).await.unwrap();
+            let mut deleting = world.db.queries.begin().await.unwrap();
+            deleting.run(deletion.sql(&world, &run_id)).await.unwrap();
             let writing = tokio::spawn({
                 let (world, run_id) = (world.clone(), run_id.clone());
                 async move {
@@ -293,7 +291,7 @@ async fn a_stream_write_that_waits_for_a_deletion_is_dropped() {
                 }
             });
             waiting(&world).await;
-            deleting.commit("SELECT 1").await.unwrap();
+            deleting.commit(world.db.sql()).await.unwrap();
             assert_eq!(writing.await.unwrap(), Some(false));
 
             assert_eq!(left(&world, &run_id).await, (0, 0), "{deletion:?} {eof}");
@@ -353,8 +351,10 @@ async fn left(world: &Storage, run_id: &str) -> (i64, i64) {
 }
 
 async fn count(world: &Storage, sql: &str) -> i64 {
-    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
-        .fetch_one(&world.db.pool)
+    world
+        .db
+        .queries
+        .fetch_one(statement(sql))
         .await
         .unwrap()
         .get(0)

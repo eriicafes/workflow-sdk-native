@@ -198,6 +198,10 @@ impl<W: World + ?Sized> World for Arc<W> {
         (**self).analytics()
     }
 
+    fn store(&self) -> Option<&dyn Store> {
+        (**self).store()
+    }
+
     fn record_step_execution(&self, step_id: &str) {
         (**self).record_step_execution(step_id)
     }

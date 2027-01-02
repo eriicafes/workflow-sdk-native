@@ -5,14 +5,14 @@
 //!
 //! Each round of the rules' reads is one round trip: a statement that takes
 //! the transaction-scoped advisory lock of every record the round reads
-//! that the transaction doesn't hold yet, and one that reads them all, as
-//! `jsonb` objects. The lock comes first, so the read's snapshot sees every
-//! write committed by a transaction that held it. Each write takes the
-//! locks of the records it writes, so the records a decision read stay as
-//! it read them until it commits. The decision's events and writes then go
-//! in one more round trip with the `COMMIT`. A transaction that deadlocks
-//! on the locks, or loses a race on a unique index, answers a conflict, and
-//! the session decides the write again.
+//! that the transaction doesn't hold yet, and one for each record. The lock
+//! comes first, so the reads' snapshots see every write committed by a
+//! transaction that held it. Each write takes the locks of the records it
+//! writes, so the records a decision read stay as it read them until it
+//! commits. The decision's events and writes then go in one more round trip
+//! with the `COMMIT`. A transaction that deadlocks on the locks, or loses a
+//! race on a unique index, answers a conflict, and the session decides the
+//! write again.
 //!
 //! The locks are keyed by record kind: a run's (`r`) covers its record,
 //! events, steps, waits, resumes, start hook admission and lock calls; a
@@ -21,30 +21,29 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use serde_json::Value as Json;
-use sqlx::pool::PoolConnection;
-use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Postgres, Row};
+use tokio_postgres::Row;
 use workflow_sdk_rs_core::rules::errors;
-use workflow_sdk_rs_protocol::entities::Hook;
+use workflow_sdk_rs_protocol::entities::{Hook, Step};
 use workflow_sdk_rs_protocol::event::{Event, EventKind, EventType};
+use workflow_sdk_rs_protocol::ids::{HookId, RunId, StepId};
 use workflow_sdk_rs_protocol::rules::{
-    HookDisposal, HookResume, RulesCall, RulesLimits, RulesRead, RulesRecord, RulesWrite,
-    RunRecord, StartHookRejection, TokenOwner,
+    HookDisposal, HookResume, RateKeyState, RulesCall, RulesLimits, RulesRead, RulesRecord,
+    RulesWrite, RunRecord, StartHookRejection, TokenOwner,
 };
 use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreCommit, StoreConfig, StoreRequest};
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{LockHandoff, WorldError, WorldResult};
 
-use super::codec::{self, Sql};
-use super::queries::Queries;
-use super::sql;
+use super::codec;
+use super::notify::{RUN_EVENTS_TOPIC, RUN_STATUS_TOPIC};
+use super::queries::{DatabaseError, Queries, Transaction};
+use super::sql::{self, Columns};
+use super::statement::Sql;
 use crate::worlds::{BoxFuture, StoreTransaction};
 
 /// The database the World stores runs in.
 #[derive(Clone)]
 pub(super) struct Db {
-    pub(super) pool: PgPool,
     pub(super) queries: Queries,
     /// The World's schema.
     pub(super) schema: String,
@@ -59,19 +58,21 @@ pub(super) struct Db {
 
 /// A failure of the database, or a refusal that ends a call.
 pub(super) enum Fail {
-    Db(sqlx::Error),
-    Refuse(WorldError),
+    Db(DatabaseError),
+    Refuse(Box<WorldError>),
     Store(String),
 }
 
-impl From<sqlx::Error> for Fail {
-    fn from(error: sqlx::Error) -> Self {
+impl From<DatabaseError> for Fail {
+    fn from(error: DatabaseError) -> Self {
         // The World rules take an `attr_set` from a step or another writer
         // whatever its correlation ID; the index refuses a repeated one.
-        if let sqlx::Error::Database(database) = &error
-            && database.constraint() == Some("workflow_events_entity_creation_unique")
+        if let Some(refused) = error.server()
+            && refused.constraint() == Some("workflow_events_entity_creation_unique")
         {
-            return Fail::Refuse(errors::entity_conflict(database.message().to_owned()));
+            return Fail::Refuse(Box::new(errors::entity_conflict(
+                refused.message().to_owned(),
+            )));
         }
         Fail::Db(error)
     }
@@ -86,101 +87,35 @@ impl From<String> for Fail {
 impl Fail {
     /// Whether a new attempt may succeed.
     fn retryable(&self) -> bool {
-        let Fail::Db(sqlx::Error::Database(error)) = self else {
+        let Fail::Db(error) = self else {
             return false;
         };
-        matches!(error.code().as_deref(), Some("40P01" | "40001" | "23505"))
+        if error.is_stale_plan() {
+            return true;
+        }
+        let code = error.server().map(|error| error.code().code());
+        matches!(code, Some("40P01" | "40001" | "23505"))
     }
 
     /// The error a World call answers.
     pub(super) fn into_world(self) -> WorldError {
         match self {
-            Fail::Refuse(error) => error,
+            Fail::Refuse(error) => *error,
             Fail::Db(error) => errors::internal(error.to_string()),
-            Fail::Store(error) => errors::internal(error.to_string()),
-        }
-    }
-}
-
-/// A transaction on one connection, begun by its first statement. One that
-/// is dropped before it ends, as when its call is cancelled, closes its
-/// connection.
-pub(super) struct Session {
-    conn: PoolConnection<Postgres>,
-    /// Whether the transaction may be open on the server.
-    open: bool,
-}
-
-impl Session {
-    /// A connection to begin a transaction on.
-    pub(super) async fn new(pool: &PgPool) -> Result<Self, sqlx::Error> {
-        Ok(Session {
-            conn: pool.acquire().await?,
-            open: false,
-        })
-    }
-
-    /// Runs SQL text in the transaction, beginning it first, and returns
-    /// the rows of its statements.
-    pub(super) async fn run(&mut self, sql: &str) -> Result<Vec<PgRow>, sqlx::Error> {
-        let text = if self.open {
-            sql.to_owned()
-        } else {
-            self.open = true;
-            format!(
-                "BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL standard_conforming_strings = on; {sql}"
-            )
-        };
-        sqlx::raw_sql(sqlx::AssertSqlSafe(text))
-            .fetch_all(&mut *self.conn)
-            .await
-    }
-
-    /// Commits the transaction with the SQL text, which runs first.
-    pub(super) async fn commit(self, sql: &str) -> Result<(), sqlx::Error> {
-        self.finish(sql, true).await.map(|_| ())
-    }
-
-    /// Runs the SQL text in the transaction, then commits it or rolls it
-    /// back, in one round trip, and returns the text's rows.
-    pub(super) async fn finish(
-        mut self,
-        sql: &str,
-        commit: bool,
-    ) -> Result<Vec<PgRow>, sqlx::Error> {
-        let end = if commit { "COMMIT" } else { "ROLLBACK" };
-        let result = self.run(&format!("{sql};\n{end}")).await;
-        match result {
-            Ok(_) => self.open = false,
-            Err(_) => self.abort().await,
-        }
-        result
-    }
-
-    /// Ends the transaction without committing it. A connection that can't
-    /// roll back is closed.
-    pub(super) async fn abort(mut self) {
-        if self.open {
-            let rollback = sqlx::raw_sql("ROLLBACK").execute(&mut *self.conn);
-            self.open = rollback.await.is_err();
-        }
-    }
-}
-
-impl Drop for Session {
-    /// SQLx doesn't know of a transaction begun with SQL text, and would
-    /// return the connection to its pool with the transaction open.
-    fn drop(&mut self) {
-        if self.open {
-            self.conn.close_on_drop();
+            Fail::Store(error) => errors::internal(error),
         }
     }
 }
 
 impl Db {
-    /// Empty SQL text for the World's schema.
+    /// No statements, for the World's schema.
     pub(super) fn sql(&self) -> Sql {
         Sql::new(&self.schema)
+    }
+
+    /// Runs the one statement of `sql` and returns its rows.
+    pub(super) async fn fetch(&self, sql: Sql) -> Result<Vec<Row>, Fail> {
+        Ok(self.queries.fetch(sql).await?)
     }
 
     /// The key of an advisory lock.
@@ -223,11 +158,11 @@ impl Db {
     /// commits what it asks to commit. A deadlock, a serialization failure
     /// or a unique violation answers a conflict, after a short pause.
     async fn serve_tx(&self, tx: &mut (dyn StoreTransaction + Send)) {
-        let mut session = match Session::new(&self.pool).await {
+        let mut session = match self.queries.begin().await {
             Ok(session) => session,
             Err(error) => {
                 return tx.answer(StoreAnswer::Failed {
-                    error: Box::new(Fail::Db(error).into_world()),
+                    error: Box::new(Fail::from(error).into_world()),
                 });
             }
         };
@@ -255,11 +190,13 @@ impl Db {
                 Ok(true)
             }
             Ok(Some(commit)) => match store.commit(&mut session, &commit).await {
-                Ok(sql) => session
-                    .commit(&sql)
-                    .await
-                    .map(|()| true)
-                    .map_err(Fail::from),
+                Ok(sql) => match session.commit(sql).await {
+                    Ok(()) => {
+                        self.announce(&commit).await;
+                        Ok(true)
+                    }
+                    Err(error) => Err(error.into()),
+                },
                 Err(fail) => {
                     session.abort().await;
                     Err(fail)
@@ -285,6 +222,55 @@ impl Db {
             Err(fail) => tx.answer(StoreAnswer::Failed {
                 error: Box::new(fail.into_world()),
             }),
+        }
+    }
+
+    /// Announces what a committed decision did: each run of spec 9 or later
+    /// it wrote events of, on [`RUN_EVENTS_TOPIC`], and each run it ended, on
+    /// [`RUN_STATUS_TOPIC`]. Announcements are best effort, as
+    /// world-postgres's are, and sent after the commit, which a `NOTIFY` in
+    /// its transaction could fail: a reader that misses one finds the change
+    /// when it next polls. The write waits for a run's end to be announced,
+    /// not for its events.
+    async fn announce(&self, decision: &StoreCommit) {
+        let events: BTreeSet<&str> = decision
+            .events
+            .iter()
+            .filter(|event| event.spec_version >= 9)
+            .map(|event| event.run_id.0.as_str())
+            .collect();
+        let ended = decision.writes.iter().filter_map(|write| match write {
+            RulesWrite::PutRun { record } if record.run.status.is_terminal() => {
+                Some(record.run.run_id.0.as_str())
+            }
+            _ => None,
+        });
+        let (topics, run_ids): (Vec<&str>, Vec<&str>) = events
+            .into_iter()
+            .map(|run_id| (RUN_EVENTS_TOPIC, run_id))
+            .chain(ended.map(|run_id| (RUN_STATUS_TOPIC, run_id)))
+            .unzip();
+        if topics.is_empty() {
+            return;
+        }
+        let wait = topics.contains(&RUN_STATUS_TOPIC);
+        let mut sql = self.sql();
+        sql.push("SELECT pg_notify(n.channel, n.payload) FROM unnest(")
+            .text_array(&topics)
+            .push(", ")
+            .text_array(&run_ids)
+            .push(") AS n(channel, payload)");
+        let queries = self.queries.clone();
+        let send = async move {
+            if let Ok(Err(error)) = tokio::time::timeout(ANNOUNCE_TIMEOUT, queries.fetch(sql)).await
+            {
+                tracing::debug!(%error, "[world-postgres] failed to announce a write");
+            }
+        };
+        if wait {
+            send.await;
+        } else {
+            tokio::spawn(send);
         }
     }
 }
@@ -314,113 +300,95 @@ impl Store<'_> {
     /// round trip.
     async fn read(
         &mut self,
-        session: &mut Session,
+        session: &mut Transaction,
         reads: &[RulesRead],
     ) -> Result<Vec<RulesRecord>, Fail> {
         let mut locks = Vec::new();
-        let mut selects = Vec::new();
-        for (index, read) in reads.iter().enumerate() {
+        for read in reads {
             if let Some((kind, key)) = lock_of(read) {
                 locks.push(self.db.lock_key(kind, &key));
             }
-            if let Some(select) = self.select(read) {
-                selects.push(format!("SELECT {index}::int4 AS i, ({select}) AS r"));
-            }
         }
         let mut sql = self.lock_sql(locks);
-        if !selects.is_empty() {
-            sql.push_str(&selects.join("\nUNION ALL\n"));
+        let locked = sql.len();
+        let mut asked = Vec::with_capacity(reads.len());
+        for read in reads {
+            let select = self.select(read);
+            asked.push(select.is_some());
+            if let Some(select) = select {
+                sql.append(select);
+            }
         }
-        let rows = if sql.is_empty() {
-            Vec::new()
-        } else {
-            session.run(&sql).await?
+        let answers = match sql.len() {
+            0 => Vec::new(),
+            _ => session.run(sql).await?,
         };
-        let mut found: Vec<Option<Json>> = vec![None; reads.len()];
-        for row in rows {
-            if row.len() != 2 {
-                continue;
-            }
-            let index: i32 = row.try_get("i")?;
-            let value: Option<sqlx::types::Json<Json>> = row.try_get("r")?;
-            if let Some(slot) = found.get_mut(index as usize) {
-                *slot = value.map(|value| value.0).filter(|value| !value.is_null());
-            }
+        let mut answers = answers.into_iter().skip(locked);
+        let mut records = Vec::with_capacity(reads.len());
+        for (read, asked) in reads.iter().zip(asked) {
+            let rows = if asked { answers.next() } else { None };
+            records.push(self.record(read, &rows.unwrap_or_default())?);
         }
-        let mut answers = Vec::with_capacity(reads.len());
-        for (read, value) in reads.iter().zip(found) {
-            answers.push(self.record(read, value)?);
-        }
-        Ok(answers)
+        Ok(records)
     }
 
     /// The statement that takes the locks the transaction doesn't hold yet,
     /// in order, or nothing.
-    fn lock_sql(&mut self, keys: Vec<String>) -> String {
+    fn lock_sql(&mut self, keys: Vec<String>) -> Sql {
         let new: BTreeSet<String> = keys
             .into_iter()
             .filter(|key| !self.locked.contains(key))
             .collect();
-        if new.is_empty() {
-            return String::new();
-        }
         let mut sql = self.db.sql();
+        if new.is_empty() {
+            return sql;
+        }
         sql.push("SELECT count(pg_advisory_xact_lock(hashtextextended(k, 0))) FROM unnest(");
         let keys: Vec<&str> = new.iter().map(String::as_str).collect();
         sql.text_array(&keys);
         sql.push(") AS k;\n");
         self.locked.extend(new);
-        sql.into_string()
+        sql
     }
 
-    /// The SQL that reads a record as one `jsonb` value, or `None` for a
-    /// read that has no record.
-    fn select(&self, read: &RulesRead) -> Option<String> {
+    /// The statement that reads a record, or `None` for a read that has no
+    /// record.
+    fn select(&self, read: &RulesRead) -> Option<Sql> {
         let mut sql = self.db.sql();
         match read {
             RulesRead::Run { run_id } | RulesRead::RunAnyTag { run_id } => {
+                // A run that isn't there may have been swept, which its
+                // tombstone tells.
                 sql.push(&format!(
-                    "COALESCE((SELECT {} FROM workflow.workflow_runs r WHERE r.id = ",
-                    sql::run_record_object(false)
+                    "SELECT {}, CASE WHEN r.id IS NULL THEN EXISTS (SELECT 1 FROM workflow.workflow_swept_runs w WHERE w.run_id = k.id) ELSE false END FROM (SELECT ",
+                    sql::run_record_columns(false)
                 ))
                 .text(&run_id.0)
-                .push("), (SELECT '{\"swept\": true}'::jsonb FROM workflow.workflow_swept_runs WHERE run_id = ")
-                .text(&run_id.0)
-                .push("))");
-            }
-            RulesRead::LastSlot { run_id } => {
-                sql.push("SELECT to_jsonb(substr(max(id), 6)::int8) FROM workflow.workflow_events WHERE run_id = ")
-                    .text(&run_id.0);
+                .push("::varchar AS id) k LEFT JOIN workflow.workflow_runs r ON r.id = k.id");
             }
             RulesRead::Step { run_id, step_id } => {
-                sql.push(&format!(
-                    "SELECT {} FROM workflow.workflow_steps s WHERE s.step_id = ",
-                    sql::step_object(false)
-                ))
-                .text(&step_id.0)
-                .push(" AND s.run_id = ")
+                self.select_step(&mut sql, run_id, step_id, false);
+            }
+            RulesRead::LastSlot { run_id } => {
+                sql.push(
+                    "SELECT substr(max(id), 6)::int8 FROM workflow.workflow_events WHERE run_id = ",
+                )
                 .text(&run_id.0);
             }
             RulesRead::RunPayloads { run_id } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_runs r WHERE r.id = ",
-                    sql::run_object(true)
+                    sql::run_columns(true)
                 ))
                 .text(&run_id.0);
             }
             RulesRead::StepPayloads { run_id, step_id } => {
-                sql.push(&format!(
-                    "SELECT {} FROM workflow.workflow_steps s WHERE s.step_id = ",
-                    sql::step_object(true)
-                ))
-                .text(&step_id.0)
-                .push(" AND s.run_id = ")
-                .text(&run_id.0);
+                self.select_step(&mut sql, run_id, step_id, true);
             }
             RulesRead::HookPayloads { hook_id } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_hooks h WHERE h.hook_id = ",
-                    sql::hook_object(true)
+                    sql::hook_columns(true)
                 ))
                 .text(&hook_id.0);
             }
@@ -430,50 +398,48 @@ impl Store<'_> {
             } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_waits w WHERE w.wait_id = ",
-                    sql::wait_object()
+                    sql::WAIT_COLUMNS
                 ))
                 .text(&format!("{run_id}-{correlation_id}"));
             }
             RulesRead::Hook { hook_id } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_hooks h WHERE h.hook_id = ",
-                    sql::hook_object(false)
+                    sql::hook_columns(false)
                 ))
                 .text(&hook_id.0);
             }
             RulesRead::RunHooks { run_id } => {
                 sql.push(&format!(
-                    "SELECT COALESCE(jsonb_agg({} ORDER BY h.hook_id), '[]'::jsonb) FROM workflow.workflow_hooks h WHERE h.run_id = ",
-                    sql::hook_object(false)
+                    "SELECT {} FROM workflow.workflow_hooks h WHERE h.run_id = ",
+                    sql::hook_columns(false)
                 ))
-                .text(&run_id.0);
+                .text(&run_id.0)
+                .push(" ORDER BY h.hook_id");
             }
             RulesRead::Token { token } => {
-                sql.push(&format!(
-                    "SELECT jsonb_strip_nulls(jsonb_build_object('hookId', hook_id, 'runId', run_id, 'retentionUntil', {})) FROM workflow.workflow_hooks WHERE claims_token AND token = ",
-                    codec::millis("token_retention_until")
-                ))
+                sql.push("SELECT hook_id, run_id, token_retention_until FROM workflow.workflow_hooks WHERE claims_token AND token = ")
                 .text(token);
             }
             RulesRead::Disposal { hook_id } => {
-                sql.push("SELECT jsonb_build_object('runId', run_id, 'data', encode(payload_cbor, 'base64')) FROM workflow.workflow_events WHERE type = 'hook_disposed' AND correlation_id = ")
+                sql.push("SELECT run_id, payload_cbor FROM workflow.workflow_events WHERE type = 'hook_disposed' AND correlation_id = ")
                     .text(&hook_id.0)
                     .push(" ORDER BY created_at DESC, id DESC LIMIT 1");
             }
             RulesRead::Resume { run_id, resume_id } => {
-                sql.push("SELECT jsonb_strip_nulls(jsonb_build_object('hookId', correlation_id, 'slot', substr(id, 6)::int8, 'payloadDigest', resume_payload_digest)) FROM workflow.workflow_events WHERE type = 'hook_received' AND run_id = ")
+                sql.push("SELECT correlation_id, substr(id, 6)::int8, resume_payload_digest FROM workflow.workflow_events WHERE type = 'hook_received' AND run_id = ")
                     .text(&run_id.0)
                     .push(" AND resume_id = ")
                     .text(resume_id);
             }
             RulesRead::StartHookRejection { run_id } => {
-                sql.push("SELECT jsonb_build_object('token', token, 'conflictingRunId', COALESCE(conflicting_run_id, '')) FROM workflow.workflow_start_hook_admissions WHERE decision = 'rejected' AND run_id = ")
+                sql.push("SELECT token, conflicting_run_id FROM workflow.workflow_start_hook_admissions WHERE decision = 'rejected' AND run_id = ")
                     .text(&run_id.0);
             }
             RulesRead::EventAt { run_id, slot } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
-                    sql::event_object(true)
+                    sql::EVENT_COLUMNS
                 ))
                 .text(&run_id.0)
                 .push(" AND e.id = ")
@@ -486,7 +452,7 @@ impl Store<'_> {
             } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
-                    sql::event_object(true)
+                    sql::EVENT_COLUMNS
                 ))
                 .text(&run_id.0)
                 .push(" AND e.correlation_id = ")
@@ -500,13 +466,15 @@ impl Store<'_> {
                 correlation_id,
                 after,
             } => {
-                sql.push("SELECT to_jsonb(substr(id, 6)::int8) FROM workflow.workflow_events WHERE run_id = ")
-                    .text(&run_id.0)
-                    .push(" AND correlation_id = ")
-                    .text(correlation_id)
-                    .push(" AND id > ")
-                    .text(&sql::event_id(*after))
-                    .push(" ORDER BY id LIMIT 1");
+                sql.push(
+                    "SELECT substr(id, 6)::int8 FROM workflow.workflow_events WHERE run_id = ",
+                )
+                .text(&run_id.0)
+                .push(" AND correlation_id = ")
+                .text(correlation_id)
+                .push(" AND id > ")
+                .text(&sql::event_id(*after))
+                .push(" ORDER BY id LIMIT 1");
             }
             RulesRead::Events {
                 run_id,
@@ -514,14 +482,15 @@ impl Store<'_> {
                 before,
             } => {
                 sql.push(&format!(
-                    "SELECT COALESCE(jsonb_agg({} ORDER BY e.id), '[]'::jsonb) FROM workflow.workflow_events e WHERE e.run_id = ",
-                    sql::event_object(true)
+                    "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
+                    sql::EVENT_COLUMNS
                 ))
                 .text(&run_id.0)
                 .push(" AND e.id > ")
                 .text(&sql::event_id(*after))
                 .push(" AND e.id < ")
-                .text(&sql::event_id(*before));
+                .text(&sql::event_id(*before))
+                .push(" ORDER BY e.id");
             }
             RulesRead::LockKey { key, .. } => {
                 sql.push("SELECT state FROM workflow.workflow_lock_keys WHERE scope = ")
@@ -535,7 +504,7 @@ impl Store<'_> {
             } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_lock_calls c WHERE c.run_id = ",
-                    sql::lock_call_object()
+                    sql::LOCK_CALL_COLUMNS
                 ))
                 .text(&run_id.0)
                 .push(" AND c.correlation_id = ")
@@ -543,148 +512,163 @@ impl Store<'_> {
             }
             RulesRead::RunLockCalls { run_id } => {
                 sql.push(&format!(
-                    "SELECT COALESCE(jsonb_agg({} ORDER BY c.correlation_id), '[]'::jsonb) FROM workflow.workflow_lock_calls c WHERE c.run_id = ",
-                    sql::lock_call_object()
+                    "SELECT {} FROM workflow.workflow_lock_calls c WHERE c.run_id = ",
+                    sql::LOCK_CALL_COLUMNS
                 ))
-                .text(&run_id.0);
+                .text(&run_id.0)
+                .push(" ORDER BY c.correlation_id");
             }
             RulesRead::RateKey { key } => {
-                sql.push("SELECT jsonb_build_object('tatUs', tat_us) FROM workflow.workflow_rate_limits WHERE tat_us IS NOT NULL AND scope = ")
+                sql.push("SELECT tat_us FROM workflow.workflow_rate_limits WHERE tat_us IS NOT NULL AND scope = ")
                     .text(&self.db.scope)
                     .push(" AND key = ")
                     .text(key);
             }
-            // The World runs no lock ticks.
+            // A round reads its steps together, and the World runs no lock
+            // ticks.
             RulesRead::LockTick { .. } => return None,
         }
-        Some(sql.into_string())
+        Some(sql)
     }
 
-    /// The record a read's value answers.
-    fn record(&mut self, read: &RulesRead, value: Option<Json>) -> Result<RulesRecord, Fail> {
-        let Some(value) = value else {
-            return Ok(match read {
-                RulesRead::RunHooks { .. } => RulesRecord::Hooks { hooks: Vec::new() },
-                RulesRead::Events { .. } => RulesRecord::Events { events: Vec::new() },
-                RulesRead::RunLockCalls { .. } => RulesRecord::LockCalls { calls: Vec::new() },
-                _ => RulesRecord::None,
-            });
+    /// Appends the statement that reads a step.
+    fn select_step(&self, sql: &mut Sql, run_id: &RunId, step_id: &StepId, payloads: bool) {
+        sql.push(&format!(
+            "SELECT {} FROM workflow.workflow_steps s WHERE s.step_id = ",
+            sql::step_columns(payloads)
+        ))
+        .text(&step_id.0)
+        .push(" AND s.run_id = ")
+        .text(&run_id.0);
+    }
+
+    /// The record a read's rows answer.
+    fn record(&mut self, read: &RulesRead, rows: &[Row]) -> Result<RulesRecord, Fail> {
+        match read {
+            RulesRead::RunHooks { .. } => {
+                let hooks = rows
+                    .iter()
+                    .map(sql::hook)
+                    .collect::<Result<Vec<Hook>, _>>()?;
+                for hook in &hooks {
+                    self.hook_runs
+                        .insert(hook.hook_id.0.clone(), hook.run_id.0.clone());
+                }
+                return Ok(RulesRecord::Hooks { hooks });
+            }
+            RulesRead::Events { .. } => {
+                let events = rows.iter().map(sql::event).collect::<Result<_, _>>()?;
+                return Ok(RulesRecord::Events { events });
+            }
+            RulesRead::RunLockCalls { .. } => {
+                let calls = rows.iter().map(sql::lock_call).collect::<Result<_, _>>()?;
+                return Ok(RulesRecord::LockCalls { calls });
+            }
+            _ => {}
+        }
+        let Some(row) = rows.first() else {
+            return Ok(RulesRecord::None);
         };
+        let mut columns = Columns::new(row);
         Ok(match read {
             RulesRead::Run { .. } | RulesRead::RunAnyTag { .. } => {
-                if value.get("swept").is_some() {
-                    return Ok(RulesRecord::Swept);
-                }
-                RulesRecord::Run {
-                    record: Box::new(sql::run_record(value)?),
+                if columns.read::<Option<&str>>()?.is_some() {
+                    RulesRecord::Run {
+                        record: Box::new(sql::run_record(row)?),
+                    }
+                } else if sql::last::<bool>(row)? {
+                    RulesRecord::Swept
+                } else {
+                    RulesRecord::None
                 }
             }
             RulesRead::RunPayloads { .. } => RulesRecord::Run {
                 record: Box::new(RunRecord {
-                    run: sql::run(value)?,
+                    run: sql::run(row)?,
                     event_count: 0,
                     seq_in_band: 0,
                     data_purged: false,
                 }),
             },
             RulesRead::LastSlot { .. } | RulesRead::CorrelationAfter { .. } => {
-                match value.as_u64().filter(|slot| *slot > 0) {
-                    Some(slot) => RulesRecord::Slot { slot },
-                    None => RulesRecord::None,
+                match columns.number(0)? {
+                    0 => RulesRecord::None,
+                    slot => RulesRecord::Slot { slot },
                 }
             }
             RulesRead::Step { .. } | RulesRead::StepPayloads { .. } => RulesRecord::Step {
-                step: Box::new(sql::step(value)?),
+                step: Box::new(sql::step(row)?),
             },
             RulesRead::Wait { .. } => RulesRecord::Wait {
-                wait: sql::wait(value)?,
+                wait: sql::wait(row)?,
             },
             RulesRead::Hook { .. } | RulesRead::HookPayloads { .. } => {
-                let hook = sql::hook(value)?;
+                let hook = sql::hook(row)?;
                 self.hook_runs
                     .insert(hook.hook_id.0.clone(), hook.run_id.0.clone());
                 RulesRecord::Hook {
                     hook: Box::new(hook),
                 }
             }
-            RulesRead::RunHooks { .. } => {
-                let hooks = array(value)
-                    .into_iter()
-                    .map(sql::hook)
-                    .collect::<Result<Vec<Hook>, String>>()?;
-                for hook in &hooks {
-                    self.hook_runs
-                        .insert(hook.hook_id.0.clone(), hook.run_id.0.clone());
-                }
-                RulesRecord::Hooks { hooks }
-            }
             RulesRead::Token { .. } => RulesRecord::Token {
-                owner: codec::from_json::<TokenOwner>(value, "token owner")?,
+                owner: TokenOwner {
+                    hook_id: HookId(columns.read()?),
+                    run_id: RunId(columns.read()?),
+                    retention_until: columns.opt_time()?,
+                },
             },
-            RulesRead::Disposal { .. } => {
-                let run_id = value
-                    .get("runId")
-                    .and_then(Json::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                let mut data =
-                    serde_json::json!({ "data": value.get("data").cloned().unwrap_or(Json::Null) });
-                codec::cbor_field(&mut data, "data")?;
-                let force_claimed_by = data
-                    .get("data")
-                    .and_then(|data| data.get("forceClaimedBy"))
-                    .cloned()
-                    .map(|by| codec::from_json(by, "hook disposal"))
-                    .transpose()?;
-                RulesRecord::Disposal {
-                    disposal: HookDisposal {
-                        run_id: workflow_sdk_rs_protocol::ids::RunId(run_id),
-                        force_claimed_by,
-                    },
-                }
-            }
+            RulesRead::Disposal { .. } => RulesRecord::Disposal {
+                disposal: HookDisposal {
+                    run_id: RunId(columns.read()?),
+                    force_claimed_by: columns
+                        .cbor()?
+                        .and_then(|mut data| Some(data.get_mut("forceClaimedBy")?.take()))
+                        .map(|by| codec::from_json(by, "hook disposal"))
+                        .transpose()?,
+                },
+            },
             RulesRead::Resume { .. } => RulesRecord::Resume {
-                resume: codec::from_json::<HookResume>(value, "hook resume")?,
+                resume: HookResume {
+                    hook_id: HookId(columns.text()?),
+                    slot: columns.number(0)?,
+                    payload_digest: columns.read()?,
+                },
             },
             RulesRead::StartHookRejection { .. } => RulesRecord::StartHookRejection {
-                rejection: codec::from_json::<StartHookRejection>(value, "start hook rejection")?,
+                rejection: StartHookRejection {
+                    token: columns.read()?,
+                    conflicting_run_id: RunId(columns.text()?),
+                },
             },
             RulesRead::EventAt { .. } | RulesRead::FindEvent { .. } => RulesRecord::Event {
-                event: Box::new(sql::event(value)?),
-            },
-            RulesRead::Events { .. } => RulesRecord::Events {
-                events: array(value)
-                    .into_iter()
-                    .map(sql::event)
-                    .collect::<Result<Vec<Event>, String>>()?,
+                event: Box::new(sql::event(row)?),
             },
             RulesRead::LockKey { .. } => RulesRecord::LockKey {
-                state: sql::lock_state(value)?,
+                state: sql::lock_state(columns.read()?)?,
             },
             RulesRead::LockCall { .. } => RulesRecord::LockCall {
-                call: sql::lock_call(value)?,
-            },
-            RulesRead::RunLockCalls { .. } => RulesRecord::LockCalls {
-                calls: array(value)
-                    .into_iter()
-                    .map(sql::lock_call)
-                    .collect::<Result<Vec<_>, String>>()?,
+                call: sql::lock_call(row)?,
             },
             RulesRead::RateKey { .. } => RulesRecord::RateKey {
-                state: codec::from_json(value, "rate limit key")?,
+                state: RateKeyState {
+                    tat_us: columns.read()?,
+                },
             },
-            RulesRead::LockTick { .. } => RulesRecord::None,
+            RulesRead::RunHooks { .. }
+            | RulesRead::Events { .. }
+            | RulesRead::RunLockCalls { .. }
+            | RulesRead::LockTick { .. } => RulesRecord::None,
         })
     }
 
     /// Writes a decision: the locks of what it writes, the scrubbed payloads
-    /// of a purge, then its events and its writes in order. Returns the SQL
-    /// text that commits it.
+    /// of a purge, then its events and its writes in order. Returns the
+    /// statements that commit it.
     async fn commit(
         &mut self,
-        session: &mut Session,
+        session: &mut Transaction,
         decision: &StoreCommit,
-    ) -> Result<String, Fail> {
+    ) -> Result<Sql, Fail> {
         let mut locks = Vec::new();
         for event in &decision.events {
             locks.push(self.db.lock_key('r', &event.run_id.0));
@@ -718,7 +702,7 @@ impl Store<'_> {
         let mut sql = self.db.sql();
         if !purged.is_empty() || !late.is_empty() {
             let mut select = self.db.sql();
-            select.push_raw(&lock_sql);
+            select.append(lock_sql);
             select.push("SELECT run_id, id, type, payload_cbor FROM workflow.workflow_events WHERE payload_cbor IS NOT NULL AND (run_id = ANY(");
             select.text_array(&purged);
             select.push(")");
@@ -731,15 +715,17 @@ impl Store<'_> {
                     .push(")");
             }
             select.push(")");
-            let rows = session.run(select.as_str()).await?;
-            for row in rows {
+            let rows = session.run(select).await?;
+            for row in rows.into_iter().flatten() {
+                // The locks' rows hold one column.
                 if row.len() != 4 {
                     continue;
                 }
-                let run_id: String = row.try_get(0)?;
-                let id: String = row.try_get(1)?;
-                let event_type: String = row.try_get(2)?;
-                let data: Vec<u8> = row.try_get(3)?;
+                let mut row = Columns::new(&row);
+                let run_id: String = row.read()?;
+                let id: String = row.read()?;
+                let event_type: String = row.read()?;
+                let data: Vec<u8> = row.read()?;
                 if let Some(scrubbed) = super::retention::scrub_event_data(&event_type, &data) {
                     sql.push("UPDATE workflow.workflow_events SET payload_cbor = ")
                         .opt_bytes(scrubbed.as_deref())
@@ -751,7 +737,7 @@ impl Store<'_> {
                 }
             }
         } else {
-            sql.push_raw(&lock_sql);
+            sql.append(lock_sql);
         }
         let mut digests: HashMap<(String, String), Option<String>> = HashMap::new();
         for write in &decision.writes {
@@ -799,9 +785,9 @@ impl Store<'_> {
                 .text(&id)
                 .push(";\n");
         }
-        sql.push_raw(tokens.as_str());
-        announce(&mut sql, decision);
-        Ok(sql.into_string())
+        sql.append(tokens);
+        wake(&mut sql, decision);
+        Ok(sql)
     }
 
     /// The locks a write takes: those of the records it writes.
@@ -910,37 +896,7 @@ impl Store<'_> {
                 .int(record.seq_in_band.min(i32::MAX as u64))
                 .push(") ON CONFLICT (run_id) DO UPDATE SET seq_in_band = EXCLUDED.seq_in_band;\n");
             }
-            RulesWrite::PutStep { step } => {
-                sql.push("INSERT INTO workflow.workflow_steps (run_id, step_id, step_name, status, input_cbor, output_cbor, error_cbor, attempt, started_at, completed_at, created_at, updated_at, retry_after, spec_version) VALUES (")
-                    .text(&step.run_id.0)
-                    .push(", ")
-                    .text(&step.step_id.0)
-                    .push(", ")
-                    .text(&step.step_name)
-                    .push(", ")
-                    .text(errors::status_name(step.status))
-                    .push(", ")
-                    .opt_bytes(codec::opt_payload(step.input.as_ref()).as_deref())
-                    .push(", ")
-                    .opt_bytes(codec::opt_payload(step.output.as_ref()).as_deref())
-                    .push(", ")
-                    .opt_bytes(codec::opt_payload(step.error.as_ref()).as_deref())
-                    .push(", ")
-                    .int(step.attempt)
-                    .push(", ")
-                    .opt_time(step.started_at.map(|at| at.0))
-                    .push(", ")
-                    .opt_time(step.completed_at.map(|at| at.0))
-                    .push(", ")
-                    .time(step.created_at.0)
-                    .push(", ")
-                    .time(step.updated_at.0)
-                    .push(", ")
-                    .opt_time(step.retry_after.map(|at| at.0))
-                    .push(", ")
-                    .int(step.spec_version)
-                    .push(") ON CONFLICT (step_id) DO UPDATE SET run_id = EXCLUDED.run_id, step_name = EXCLUDED.step_name, status = EXCLUDED.status, input_cbor = COALESCE(EXCLUDED.input_cbor, workflow_steps.input_cbor), output_cbor = COALESCE(EXCLUDED.output_cbor, workflow_steps.output_cbor), error_cbor = COALESCE(EXCLUDED.error_cbor, workflow_steps.error_cbor), attempt = EXCLUDED.attempt, started_at = EXCLUDED.started_at, completed_at = EXCLUDED.completed_at, created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at, retry_after = EXCLUDED.retry_after, spec_version = EXCLUDED.spec_version;\n");
-            }
+            RulesWrite::PutStep { step } => insert_step(sql, step),
             RulesWrite::PutWait { wait, .. } => {
                 sql.push("INSERT INTO workflow.workflow_waits (wait_id, run_id, status, resume_at, completed_at, created_at, updated_at, spec_version) VALUES (")
                     .text(&wait.wait_id)
@@ -1108,47 +1064,22 @@ const WAKING_EVENTS: [EventType; 6] = [
     EventType::HookDisposed,
 ];
 
-/// Appends what a decision's commit announces and marks: `wake_pending` on
-/// the runs its events wake, a `NOTIFY` on
-/// [`RUN_EVENTS_TOPIC`](super::notify::RUN_EVENTS_TOPIC) for each run of
-/// spec 9 or later it writes events of, and one on
-/// [`RUN_STATUS_TOPIC`](super::notify::RUN_STATUS_TOPIC) for each run it
-/// ends. Postgres delivers a transaction's notifications once it commits.
-fn announce(sql: &mut Sql, decision: &StoreCommit) {
-    let mut woken = BTreeSet::new();
-    let mut written = BTreeSet::new();
-    for event in &decision.events {
-        if WAKING_EVENTS.contains(&event.kind.event_type()) {
-            woken.insert(event.run_id.0.as_str());
-        }
-        if event.spec_version >= 9 {
-            written.insert(event.run_id.0.as_str());
-        }
-    }
+/// How long an announcement may take.
+const ANNOUNCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Appends the statements that set `wake_pending` on the runs a decision's
+/// events wake.
+fn wake(sql: &mut Sql, decision: &StoreCommit) {
+    let woken: BTreeSet<&str> = decision
+        .events
+        .iter()
+        .filter(|event| WAKING_EVENTS.contains(&event.kind.event_type()))
+        .map(|event| event.run_id.0.as_str())
+        .collect();
     for run_id in woken {
         sql.push("UPDATE workflow.workflow_runs SET wake_pending = true WHERE id = ")
             .text(run_id)
             .push(" AND wake_pending IS NOT TRUE;\n");
-    }
-    for run_id in written {
-        sql.push(&format!("NOTIFY {}, ", super::notify::RUN_EVENTS_TOPIC))
-            .text(run_id)
-            .push(";\n");
-    }
-    let ended: BTreeSet<&str> = decision
-        .writes
-        .iter()
-        .filter_map(|write| match write {
-            RulesWrite::PutRun { record } if record.run.status.is_terminal() => {
-                Some(record.run.run_id.0.as_str())
-            }
-            _ => None,
-        })
-        .collect();
-    for run_id in ended {
-        sql.push(&format!("NOTIFY {}, ", super::notify::RUN_STATUS_TOPIC))
-            .text(run_id)
-            .push(";\n");
     }
 }
 
@@ -1182,14 +1113,6 @@ fn lock_of(read: &RulesRead) -> Option<(char, String)> {
     })
 }
 
-/// The items of a `jsonb` array.
-fn array(value: Json) -> Vec<Json> {
-    match value {
-        Json::Array(items) => items,
-        _ => Vec::new(),
-    }
-}
-
 /// An event's data as world-postgres's `payload_cbor` holds it: the SDK's
 /// `eventData`, or `None` for an event without data.
 pub(super) fn event_data(kind: &EventKind) -> Option<Vec<u8>> {
@@ -1201,7 +1124,7 @@ pub(super) fn event_data(kind: &EventKind) -> Option<Vec<u8>> {
     Some(codec::encode(&codec::sdk_value(data, None)))
 }
 
-/// Appends the insert of an event.
+/// Appends the statement that stores an event.
 fn insert_event(sql: &mut Sql, event: &Event, data: Option<&[u8]>, digest: Option<&str>) {
     sql.push("INSERT INTO workflow.workflow_events (id, type, correlation_id, created_at, run_id, payload_cbor, spec_version, resume_id, resume_payload_digest, consumed_through) VALUES (")
         .text(&event.event_id.to_string())
@@ -1222,8 +1145,46 @@ fn insert_event(sql: &mut Sql, event: &Event, data: Option<&[u8]>, digest: Optio
         .push(", ")
         .opt_text(digest)
         .push(", ")
-        .opt_int(event.consumed_through.map(|through| through.min(i32::MAX as u64)))
+        .opt_int(
+            event
+                .consumed_through
+                .map(|through| through.min(i32::MAX as u64)),
+        )
         .push(");\n");
+}
+
+/// Appends the statement that stores a step, keeping the payloads it leaves
+/// out.
+fn insert_step(sql: &mut Sql, step: &Step) {
+    sql.push("INSERT INTO workflow.workflow_steps (run_id, step_id, step_name, status, input_cbor, output_cbor, error_cbor, attempt, started_at, completed_at, created_at, updated_at, retry_after, spec_version) VALUES (")
+        .text(&step.run_id.0)
+        .push(", ")
+        .text(&step.step_id.0)
+        .push(", ")
+        .text(&step.step_name)
+        .push(", ")
+        .text(errors::status_name(step.status))
+        .push(", ")
+        .opt_bytes(codec::opt_payload(step.input.as_ref()).as_deref())
+        .push(", ")
+        .opt_bytes(codec::opt_payload(step.output.as_ref()).as_deref())
+        .push(", ")
+        .opt_bytes(codec::opt_payload(step.error.as_ref()).as_deref())
+        .push(", ")
+        .int(step.attempt)
+        .push(", ")
+        .opt_time(step.started_at.map(|at| at.0))
+        .push(", ")
+        .opt_time(step.completed_at.map(|at| at.0))
+        .push(", ")
+        .time(step.created_at.0)
+        .push(", ")
+        .time(step.updated_at.0)
+        .push(", ")
+        .opt_time(step.retry_after.map(|at| at.0))
+        .push(", ")
+        .int(step.spec_version)
+        .push(") ON CONFLICT (step_id) DO UPDATE SET run_id = EXCLUDED.run_id, step_name = EXCLUDED.step_name, status = EXCLUDED.status, input_cbor = COALESCE(EXCLUDED.input_cbor, workflow_steps.input_cbor), output_cbor = COALESCE(EXCLUDED.output_cbor, workflow_steps.output_cbor), error_cbor = COALESCE(EXCLUDED.error_cbor, workflow_steps.error_cbor), attempt = EXCLUDED.attempt, started_at = EXCLUDED.started_at, completed_at = EXCLUDED.completed_at, created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at, retry_after = EXCLUDED.retry_after, spec_version = EXCLUDED.spec_version;\n");
 }
 
 #[cfg(test)]

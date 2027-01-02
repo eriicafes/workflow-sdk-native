@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sqlx::{Connection, PgConnection, Row};
+use tokio_postgres::NoTls;
+
+use crate::worlds::postgres::testing::connect;
 
 const DEPRECATED_COLUMN: &str = "world-postgres reads it only in rows of earlier releases";
 
@@ -70,30 +72,22 @@ async fn schema_of(
     name: &str,
     migrations: &[String],
 ) -> BTreeMap<String, (String, String)> {
-    let mut admin = PgConnection::connect(url).await.unwrap();
+    let admin = connect(url).await;
     let database = format!("workflow_test_{name}_{}", std::process::id());
     for statement in [
         format!("DROP DATABASE IF EXISTS {database}"),
         format!("CREATE DATABASE {database}"),
     ] {
-        sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
-            .execute(&mut admin)
-            .await
-            .unwrap();
+        admin.batch_execute(&statement).await.unwrap();
     }
-    let options = url
-        .parse::<sqlx::postgres::PgConnectOptions>()
-        .unwrap()
-        .database(&database);
-    let mut connection = PgConnection::connect_with(&options).await.unwrap();
+    let mut config: tokio_postgres::Config = url.parse().unwrap();
+    let (connection, messages) = config.dbname(&database).connect(NoTls).await.unwrap();
+    let messages = tokio::spawn(messages);
     for migration in migrations {
-        sqlx::raw_sql(sqlx::AssertSqlSafe(migration.clone()))
-            .execute(&mut connection)
-            .await
-            .unwrap();
+        connection.batch_execute(migration).await.unwrap();
     }
-    let objects = sqlx::query(OBJECTS)
-        .fetch_all(&mut connection)
+    let objects = connection
+        .query(OBJECTS, &[])
         .await
         .unwrap()
         .iter()
@@ -103,9 +97,10 @@ async fn schema_of(
             (row.get(1), (row.get(0), definition))
         })
         .collect();
-    connection.close().await.unwrap();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP DATABASE {database}")))
-        .execute(&mut admin)
+    drop(connection);
+    messages.await.unwrap().unwrap();
+    admin
+        .batch_execute(&format!("DROP DATABASE {database} WITH (FORCE)"))
         .await
         .unwrap();
     objects

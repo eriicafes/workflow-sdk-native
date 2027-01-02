@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use sqlx::Row;
 use workflow::worlds::postgres::{
     self, Config, EncryptionKeyEntry, EncryptionKeyFn, KeyFrom, PostgresWorld, RootKey,
     derive_run_key,
@@ -117,16 +116,15 @@ async fn runs_are_delivered_by_graphile_worker() {
         "HELLO ADA!".to_owned()
     );
     assert_eq!(run.status().await.unwrap(), WorkflowRunStatus::Completed);
-    let row = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+    let row = world.pool().get().await.unwrap().query_one(&format!(
         "SELECT status::text, (SELECT count(*) FROM {schema}.workflow_steps WHERE run_id = r.id), (SELECT count(*) FROM {schema}.workflow_events WHERE run_id = r.id) FROM {schema}.workflow_runs r WHERE id = '{}'",
         run.run_id()
-    )))
-    .fetch_one(world.pool())
+    ), &[])
     .await
     .unwrap();
-    assert_eq!(row.get::<String, _>(0), "completed");
-    assert_eq!(row.get::<i64, _>(1), 1);
-    assert!(row.get::<i64, _>(2) >= 6);
+    assert_eq!(row.get::<_, String>(0), "completed");
+    assert_eq!(row.get::<_, i64>(1), 1);
+    assert!(row.get::<_, i64>(2) >= 6);
     world.close().await;
 }
 
@@ -197,14 +195,13 @@ async fn messages_are_jobs_in_world_postgres_shape() {
     let run = workflow::start_on(&world, greet, "bo".to_owned())
         .await
         .unwrap();
-    let row = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+    let row = world.pool().get().await.unwrap().query_one(&format!(
         "SELECT t.identifier, j.payload, j.key, j.max_attempts, q.queue_name FROM {graphile}._private_jobs j JOIN {graphile}._private_tasks t ON t.id = j.task_id LEFT JOIN {graphile}._private_job_queues q ON q.id = j.job_queue_id"
-    )))
-    .fetch_one(world.pool())
+    ), &[])
     .await
     .unwrap();
-    assert_eq!(row.get::<String, _>(0), "workflow_flows");
-    let payload: serde_json::Value = row.get::<sqlx::types::Json<_>, _>(1).0;
+    assert_eq!(row.get::<_, String>(0), "workflow_flows");
+    let payload: serde_json::Value = row.get(1);
     assert!(
         payload["id"].as_str().unwrap().ends_with("greet"),
         "{payload}"
@@ -213,11 +210,11 @@ async fn messages_are_jobs_in_world_postgres_shape() {
     assert_eq!(payload["attempt"], 1);
     let message_id = payload["messageId"].as_str().unwrap();
     assert!(message_id.starts_with("msg_"), "{payload}");
-    assert_eq!(row.get::<Option<String>, _>(2).as_deref(), Some(message_id));
-    assert_eq!(row.get::<i16, _>(3), 73);
+    assert_eq!(row.get::<_, Option<String>>(2).as_deref(), Some(message_id));
+    assert_eq!(row.get::<_, i16>(3), 73);
     // As in world-postgres, a run's orchestrator jobs are in no Graphile
     // queue: the run's delivery lease serializes them.
-    assert_eq!(row.get::<Option<String>, _>(4), None);
+    assert_eq!(row.get::<_, Option<String>>(4), None);
     use base64::Engine;
     let data = base64::engine::general_purpose::STANDARD
         .decode(payload["data"].as_str().unwrap())
@@ -381,12 +378,13 @@ async fn opening_queues_runs_that_have_not_ended() {
         .await
         .unwrap();
     // The run's job is lost.
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "DELETE FROM {graphile}._private_jobs"
-    )))
-    .execute(idle.pool())
-    .await
-    .unwrap();
+    idle.pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!("DELETE FROM {graphile}._private_jobs"))
+        .await
+        .unwrap();
 
     let world = PostgresWorld::open(Config {
         executor: Some(Arc::new(Registry::registered())),
@@ -424,18 +422,17 @@ async fn the_sweep_deletes_the_data_of_ended_runs() {
     world.sweep().await.unwrap();
     // A run is deleted only once its ID's window has closed, a day after
     // it was created: the storage's tests cover that.
-    let row = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+    let row = world.pool().get().await.unwrap().query_one(&format!(
         "SELECT expired_at IS NOT NULL, input_cbor IS NULL AND output_cbor IS NULL, (SELECT count(*) FROM {schema}.workflow_steps s WHERE s.run_id = r.id AND (s.input_cbor IS NOT NULL OR s.output_cbor IS NOT NULL)) FROM {schema}.workflow_runs r WHERE id = '{}'",
         run.run_id()
-    )))
-    .fetch_one(world.pool())
+    ), &[])
     .await
     .unwrap();
     assert_eq!(
         (
-            row.get::<bool, _>(0),
-            row.get::<bool, _>(1),
-            row.get::<i64, _>(2)
+            row.get::<_, bool>(0),
+            row.get::<_, bool>(1),
+            row.get::<_, i64>(2)
         ),
         (true, true, 0)
     );
@@ -464,8 +461,12 @@ async fn lists_have_world_postgres_default_page_sizes() {
         INSERT INTO {schema}.workflow_events (id, run_id, type, correlation_id) SELECT 'evnt_' || lpad(n::text, 26, '0'), '{0}', 'step_started', 'step_1' FROM generate_series(1000, 1199) n",
         run_id.0
     );
-    sqlx::raw_sql(sqlx::AssertSqlSafe(rows))
-        .execute(world.pool())
+    world
+        .pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&rows)
         .await
         .unwrap();
     let runs = world.runs().list(RunsListInput::default()).await.unwrap();
@@ -518,10 +519,9 @@ fn test_root_key() -> String {
 
 /// Whether the run's input and output are stored encrypted (`encr`).
 async fn stored_encrypted(world: &PostgresWorld, schema: &str, run_id: &str) -> (bool, bool) {
-    let row = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+    let row = world.pool().get().await.unwrap().query_one(&format!(
         "SELECT position('\\x656e6372'::bytea in input_cbor) > 0, position('\\x656e6372'::bytea in output_cbor) > 0 FROM {schema}.workflow_runs WHERE id = '{run_id}'"
-    )))
-    .fetch_one(world.pool())
+    ), &[])
     .await
     .unwrap();
     (row.get(0), row.get(1))
@@ -730,10 +730,9 @@ async fn deployments_have_their_own_tasks_and_route_pinned_messages() {
             .await
             .unwrap();
     }
-    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+    let rows = world.pool().get().await.unwrap().query(&format!(
         "SELECT t.identifier, j.key FROM {graphile}._private_jobs j JOIN {graphile}._private_tasks t ON t.id = j.task_id ORDER BY j.key"
-    )))
-    .fetch_all(world.pool())
+    ), &[])
     .await
     .unwrap();
     let tasks: Vec<(String, String)> = rows.iter().map(|row| (row.get(0), row.get(1))).collect();
@@ -780,13 +779,17 @@ async fn analytics_reads_runs_steps_events_and_waits() {
         .await
         .unwrap();
     timeout(other.return_value()).await.unwrap();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "UPDATE {schema}.workflow_runs SET attributes = '{{\"team\": \"a\"}}' WHERE id = '{}'",
-        run.run_id()
-    )))
-    .execute(world.pool())
-    .await
-    .unwrap();
+    world
+        .pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!(
+            "UPDATE {schema}.workflow_runs SET attributes = '{{\"team\": \"a\"}}' WHERE id = '{}'",
+            run.run_id()
+        ))
+        .await
+        .unwrap();
     let analytics = world.analytics().expect("analytics");
     let run_id = RunId(run.run_id().to_owned());
 
@@ -1082,28 +1085,39 @@ async fn a_world_without_workers_starts_none_and_recovers_nothing() {
     let pending = |world: PostgresWorld, run: String| {
         let schema = schema.clone();
         async move {
-            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-                "SELECT wake_pending FROM {schema}.workflow_runs WHERE id = '{run}'"
-            )))
-            .fetch_one(world.pool())
-            .await
-            .unwrap()
-            .get::<bool, _>(0)
+            world
+                .pool()
+                .get()
+                .await
+                .unwrap()
+                .query_one(
+                    &format!("SELECT wake_pending FROM {schema}.workflow_runs WHERE id = '{run}'"),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .get::<_, bool>(0)
         }
     };
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "DELETE FROM {graphile}._private_jobs"
-    )))
-    .execute(idle.pool())
-    .await
-    .unwrap();
-    let jobs = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "SELECT count(*) FROM {graphile}._private_jobs"
-    )))
-    .fetch_one(idle.pool())
-    .await
-    .unwrap()
-    .get::<i64, _>(0);
+    idle.pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!("DELETE FROM {graphile}._private_jobs"))
+        .await
+        .unwrap();
+    let jobs = idle
+        .pool()
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            &format!("SELECT count(*) FROM {graphile}._private_jobs"),
+            &[],
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0);
     assert_eq!(jobs, 0, "a process without workers recovers nothing");
 
     // A run of another job prefix is not recovered by this one.
@@ -1118,12 +1132,13 @@ async fn a_world_without_workers_starts_none_and_recovers_nothing() {
     let foreign = workflow::start_on(&other, greet, "fo".to_owned())
         .await
         .unwrap();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "DELETE FROM {graphile}._private_jobs"
-    )))
-    .execute(idle.pool())
-    .await
-    .unwrap();
+    idle.pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!("DELETE FROM {graphile}._private_jobs"))
+        .await
+        .unwrap();
 
     let world = PostgresWorld::open(Config {
         executor: Some(Arc::new(Registry::registered())),
@@ -1144,13 +1159,12 @@ async fn a_world_without_workers_starts_none_and_recovers_nothing() {
         assert!(Instant::now() < deadline, "the wake stays pending");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let foreign_jobs = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+    let foreign_jobs = world.pool().get().await.unwrap().query_one(&format!(
         "SELECT count(*) FROM {graphile}._private_jobs j JOIN {graphile}._private_tasks t ON t.id = j.task_id WHERE t.identifier = 'other_flows'"
-    )))
-    .fetch_one(world.pool())
+    ), &[])
     .await
     .unwrap()
-    .get::<i64, _>(0);
+    .get::<_, i64>(0);
     assert_eq!(foreign_jobs, 0, "{} is another prefix's", foreign.run_id());
     world.close().await;
     assert!(world.worker_ids().await.is_empty());
@@ -1177,12 +1191,13 @@ async fn runs_are_recovered_onto_their_recorded_namespace() {
     })
     .await
     .unwrap();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "DELETE FROM {graphile}._private_jobs"
-    )))
-    .execute(idle.pool())
-    .await
-    .unwrap();
+    idle.pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!("DELETE FROM {graphile}._private_jobs"))
+        .await
+        .unwrap();
     // Recovery queues the run's wake on the namespace it recorded, and
     // stamps the job with that queue prefix.
     let (executor, mut delivered) = Recorder::new();
@@ -1225,14 +1240,17 @@ async fn a_run_with_an_invalid_row_is_left_out_of_recovery() {
     let valid = workflow::start_on(&idle, greet, "ok".to_owned())
         .await
         .unwrap();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "UPDATE {schema}.workflow_runs SET execution_context_cbor = '\\xff' WHERE id = '{}';
+    idle.pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!(
+            "UPDATE {schema}.workflow_runs SET execution_context_cbor = '\\xff' WHERE id = '{}';
          DELETE FROM {graphile}._private_jobs",
-        invalid.run_id()
-    )))
-    .execute(idle.pool())
-    .await
-    .unwrap();
+            invalid.run_id()
+        ))
+        .await
+        .unwrap();
     let (executor, mut delivered) = Recorder::new();
     let world = PostgresWorld::open(Config {
         executor: Some(Arc::new(executor)),
@@ -1268,22 +1286,22 @@ async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
         .unwrap();
     // Both runs wait on a wait due in an hour, with no wake pending.
     for run in [parked.run_id(), delivering.run_id()] {
-        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        idle.pool().get().await.unwrap().batch_execute(&format!(
             "UPDATE {schema}.workflow_runs SET status = 'running', wake_pending = false WHERE id = '{run}';
              INSERT INTO {schema}.workflow_waits (wait_id, run_id, status, resume_at) VALUES ('wait_{run}', '{run}', 'waiting', now() + interval '1 hour')"
-        )))
-        .execute(idle.pool())
+        ))
         .await
         .unwrap();
     }
     // The runs' jobs are gone, but a worker of another process is
     // delivering the second run's orchestrator message.
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "DELETE FROM {graphile}._private_jobs"
-    )))
-    .execute(idle.pool())
-    .await
-    .unwrap();
+    idle.pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!("DELETE FROM {graphile}._private_jobs"))
+        .await
+        .unwrap();
     idle.queue(QueueInput {
         queue_name: "__wkf_workflow_greet".into(),
         message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
@@ -1294,12 +1312,15 @@ async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
     })
     .await
     .unwrap();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "UPDATE {graphile}._private_jobs SET locked_at = now(), locked_by = 'elsewhere'"
-    )))
-    .execute(idle.pool())
-    .await
-    .unwrap();
+    idle.pool()
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&format!(
+            "UPDATE {graphile}._private_jobs SET locked_at = now(), locked_by = 'elsewhere'"
+        ))
+        .await
+        .unwrap();
 
     let (executor, mut delivered) = Recorder::new();
     let world = PostgresWorld::open(Config {
@@ -1310,15 +1331,22 @@ async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
     .unwrap();
     let (run_id, _, _) = timeout(delivered.recv()).await.unwrap();
     assert_eq!(run_id, delivering.run_id());
-    let keys: Vec<String> = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "SELECT key FROM {graphile}._private_jobs WHERE key LIKE 'startup-recovery:%'"
-    )))
-    .fetch_all(world.pool())
-    .await
-    .unwrap()
-    .iter()
-    .map(|row| row.get(0))
-    .collect();
+    let keys: Vec<String> = world
+        .pool()
+        .get()
+        .await
+        .unwrap()
+        .query(
+            &format!(
+                "SELECT key FROM {graphile}._private_jobs WHERE key LIKE 'startup-recovery:%'"
+            ),
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
     assert!(
         keys.iter().all(|key| key.ends_with(delivering.run_id())),
         "only the delivering run is recovered: {keys:?}"
@@ -1449,12 +1477,18 @@ async fn the_flow_route_serves_only_deliveries_with_the_databases_queue_key() {
     };
     let schema = config.schema.clone().unwrap();
     let one = PostgresWorld::open(config.clone()).await.unwrap();
-    let key: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT value FROM {schema}.workflow_settings WHERE name = 'queue_auth_key'"
-    )))
-    .fetch_one(one.pool())
-    .await
-    .unwrap();
+    let key: String = one
+        .pool()
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            &format!("SELECT value FROM {schema}.workflow_settings WHERE name = 'queue_auth_key'"),
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
     assert_eq!(key.len(), 43);
     let two = PostgresWorld::open(config).await.unwrap();
     for world in [one, two] {
@@ -1513,7 +1547,8 @@ async fn direct_connections_migrate_and_listen() {
         return;
     };
     let url = config.connection_string.clone().unwrap();
-    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let manager = deadpool_postgres::Manager::new(url.parse().unwrap(), tokio_postgres::NoTls);
+    let pool = deadpool_postgres::Pool::builder(manager).build().unwrap();
     let name = config.schema.clone().unwrap();
     let separator = if url.contains('?') { '&' } else { '?' };
     let config = Config {
@@ -1525,13 +1560,18 @@ async fn direct_connections_migrate_and_listen() {
         ..config
     };
     let connections = async |filter: &str| -> i64 {
-        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1{filter}"
-        )))
-        .bind(&name)
-        .fetch_one(&pool)
-        .await
-        .unwrap()
+        pool.get()
+            .await
+            .unwrap()
+            .query_one(
+                &format!(
+                    "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1{filter}"
+                ),
+                &[&name],
+            )
+            .await
+            .unwrap()
+            .get(0)
     };
     let world = timeout(PostgresWorld::open(config.clone())).await.unwrap();
     timeout(async {
@@ -1553,9 +1593,20 @@ async fn direct_connections_migrate_and_listen() {
     let missing = format!("{url}{separator}dbname={name}");
     let refused = PostgresWorld::open(Config {
         direct_connection_string: Some(missing),
-        ..config
+        ..config.clone()
     });
     assert!(timeout(refused).await.is_err());
+
+    // A pool alone gives the World nothing to listen on.
+    let refused = PostgresWorld::open(Config {
+        direct_connection_string: None,
+        ..config
+    });
+    let error = timeout(refused).await.err().unwrap();
+    assert!(
+        error.to_string().contains("direct_connection_string"),
+        "{error}"
+    );
 }
 
 /// A configuration on the database `DATABASE_URL` names, in schemas no

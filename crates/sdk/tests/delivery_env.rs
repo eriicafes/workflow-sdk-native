@@ -103,14 +103,15 @@ async fn postgres(requests: &mut tokio::sync::mpsc::UnboundedReceiver<String>) {
         .await
         .unwrap();
         unset("GRAPHILE_WORKER_SCHEMA");
-        let pool = sqlx::PgPool::connect(&std::env::var("DATABASE_URL").unwrap())
+        let client = connect(&std::env::var("DATABASE_URL").unwrap()).await;
+        let migrated: bool = client
+            .query_one(
+                "SELECT to_regclass($1) IS NOT NULL",
+                &[&format!("{graphile}._private_jobs")],
+            )
             .await
-            .unwrap();
-        let migrated: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
-            .bind(format!("{graphile}._private_jobs"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+            .unwrap()
+            .get(0);
         assert!(migrated);
         world.queue(message()).await.unwrap();
         assert_eq!(next(requests).await, format!("/app{FLOW_ROUTE}"));
@@ -206,4 +207,14 @@ impl Executor for Done {
     ) -> BoxFuture<'a, Result<QueueHandlerResult, workflow::Error>> {
         Box::pin(std::future::ready(Ok(QueueHandlerResult::default())))
     }
+}
+
+/// A connection to the database, outside of a World's pool.
+#[cfg(feature = "postgres")]
+async fn connect(url: &str) -> tokio_postgres::Client {
+    let (client, connection) = tokio_postgres::connect(url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+    client
 }

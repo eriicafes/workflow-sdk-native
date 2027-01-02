@@ -64,6 +64,7 @@
 mod analytics;
 mod codec;
 mod config;
+mod connection;
 mod encryption_keys;
 mod events_feed;
 mod handler;
@@ -78,6 +79,7 @@ mod schema;
 #[cfg(test)]
 mod sdk_schema_tests;
 mod sql;
+mod statement;
 mod storage;
 mod store;
 mod streamer;

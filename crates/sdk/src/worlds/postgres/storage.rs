@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Json;
-use sqlx::Row;
+use tokio_postgres::Row;
 use workflow_sdk_rs_core::rules::{self, attributes, errors};
 use workflow_sdk_rs_protocol::client::{
     ClientCall, ClientResult, DeleteDataOutcome, DeleteDataSummary, DeleteRunDataResult,
@@ -21,9 +21,9 @@ use workflow_sdk_rs_protocol::world::{
     WorldResult,
 };
 
-use super::codec::Sql;
-use super::store::{Db, Fail, Session};
-use super::{notify, sql, streamer};
+use super::statement::Sql;
+use super::store::{Db, Fail};
+use super::{codec, notify, sql, streamer};
 
 /// The page size of `runs.list` and `steps.list` when the call names none,
 /// as world-postgres's.
@@ -37,32 +37,16 @@ const LONG_PAGE_LIMIT: u32 = 100;
 const DELETE_RUNS_DATA_MAX_RUN_IDS: usize = 100;
 
 impl Db {
-    /// Reads rows of one `jsonb` column.
-    pub(super) async fn objects(&self, sql: Sql) -> Result<Vec<Json>, Fail> {
-        let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
-            .fetch_all(&self.pool)
-            .await?;
-        rows.iter()
-            .map(|row| {
-                row.try_get::<sqlx::types::Json<Json>, _>(0)
-                    .map(|value| value.0)
-                    .map_err(Fail::from)
-            })
-            .collect()
-    }
-
     /// A run's record, with its payloads.
     pub(super) async fn run_record(&self, run_id: &str) -> Result<Option<RunRecord>, Fail> {
         let mut sql = self.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_runs r WHERE r.id = ",
-            sql::run_record_object(true)
+            sql::run_record_columns(true)
         ))
         .text(run_id);
-        match self.objects(sql).await?.pop() {
-            Some(value) => Ok(Some(sql::run_record(value)?)),
-            None => Ok(None),
-        }
+        let rows = self.fetch(sql).await?;
+        Ok(rows.first().map(sql::run_record).transpose()?)
     }
 
     /// `runs.get`.
@@ -87,13 +71,13 @@ impl Db {
         let mut sql = self.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_runs r WHERE r.id = ANY(",
-            sql::run_object(true)
+            sql::run_columns(true)
         ))
         .text_array(&ids)
         .push(")");
         let mut runs: BTreeMap<String, Run> = BTreeMap::new();
-        for value in self.objects(sql).await.map_err(Fail::into_world)? {
-            let mut run = sql::run(value).map_err(|e| Fail::Store(e).into_world())?;
+        for row in self.fetch(sql).await.map_err(Fail::into_world)? {
+            let mut run = sql::run(&row).map_err(|e| Fail::Store(e).into_world())?;
             if input.resolve_data.is_none() {
                 run.strip_data();
             }
@@ -107,13 +91,11 @@ impl Db {
         let mut sql = self.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_hooks h WHERE h.claims_token AND h.token = ",
-            sql::hook_object(true)
+            sql::hook_columns(true)
         ))
         .text(token);
-        match self.objects(sql).await?.pop() {
-            Some(value) => Ok(Some(sql::hook(value)?)),
-            None => Ok(None),
-        }
+        let rows = self.fetch(sql).await?;
+        Ok(rows.first().map(sql::hook).transpose()?)
     }
 
     /// `events.get`.
@@ -122,13 +104,13 @@ impl Db {
         let mut sql = self.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
-            sql::event_object(true)
+            sql::EVENT_COLUMNS
         ))
         .text(&run_id.0)
         .push(" AND e.id = ")
         .text(&event_id.to_string());
-        let event = match self.objects(sql).await.map_err(Fail::into_world)?.pop() {
-            Some(value) => sql::event(value).map_err(|e| Fail::Store(e).into_world())?,
+        let event = match self.fetch(sql).await.map_err(Fail::into_world)?.first() {
+            Some(row) => sql::event(row).map_err(|e| Fail::Store(e).into_world())?,
             None => {
                 return Err(errors::world_error(
                     404,
@@ -152,11 +134,11 @@ impl Db {
         let mut sql = self.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_runs r WHERE r.id = ",
-            sql::run_record_object(false)
+            sql::run_record_columns(false)
         ))
         .text(&input.run_id.0);
-        let record = match self.objects(sql).await.map_err(Fail::into_world)?.pop() {
-            Some(value) => Some(sql::run_record(value).map_err(|e| Fail::Store(e).into_world())?),
+        let record = match self.fetch(sql).await.map_err(Fail::into_world)?.first() {
+            Some(row) => Some(sql::run_record(row).map_err(|e| Fail::Store(e).into_world())?),
             None => None,
         };
         let snapshot = EventLogSnapshot {
@@ -204,7 +186,7 @@ impl Db {
         let mut sql = self.sql();
         sql.push(&format!(
             "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
-            sql::event_object(true)
+            sql::EVENT_COLUMNS
         ))
         .text(run_id);
         if let Some(correlation_id) = correlation_id {
@@ -224,10 +206,9 @@ impl Db {
             " ORDER BY e.id LIMIT "
         })
         .int(limit + 1);
-        let mut events = self
-            .objects(sql)
-            .await?
-            .into_iter()
+        let rows = self.fetch(sql).await?;
+        let mut events = rows
+            .iter()
             .map(sql::event)
             .collect::<Result<Vec<_>, String>>()?;
         let has_more = events.len() as i64 > limit;
@@ -266,24 +247,19 @@ impl Db {
                 let mut sql = self.sql();
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_steps s WHERE s.step_id = ",
-                    sql::step_object(true)
+                    sql::step_columns(true)
                 ))
                 .text(&input.step_id.0)
                 .push(" AND s.run_id = ")
                 .text(&input.run_id.0);
-                let value = self
-                    .objects(sql)
-                    .await
-                    .map_err(fail)?
-                    .pop()
-                    .ok_or_else(|| {
-                        errors::world_error(
-                            404,
-                            "",
-                            format!("Step {} in run {} not found", input.step_id, input.run_id),
-                        )
-                    })?;
-                let mut step = sql::step(value).map_err(|e| fail(Fail::Store(e)))?;
+                let row = self.fetch(sql).await.map_err(fail)?.pop().ok_or_else(|| {
+                    errors::world_error(
+                        404,
+                        "",
+                        format!("Step {} in run {} not found", input.step_id, input.run_id),
+                    )
+                })?;
+                let mut step = sql::step(&row).map_err(|e| fail(Fail::Store(e)))?;
                 if input.resolve_data.is_none() {
                     step.strip_data();
                 }
@@ -291,20 +267,21 @@ impl Db {
             }
             ClientCall::StepsList(input) => {
                 errors::check_id("runId", &input.run_id.0)?;
-                let mut filter = self.sql();
-                filter.push("s.run_id = ").text(&input.run_id.0);
-                let (values, has_more) = self
+                let filter = |sql: &mut Sql| {
+                    sql.push("s.run_id = ").text(&input.run_id.0);
+                };
+                let (rows, has_more) = self
                     .entity_page(
-                        &format!("{} FROM workflow.workflow_steps s", sql::step_object(true)),
+                        &format!("{} FROM workflow.workflow_steps s", sql::step_columns(true)),
                         "s.step_id",
-                        Some(filter),
+                        filter,
                         &input.pagination,
                         DEFAULT_PAGE_LIMIT,
                     )
                     .await
                     .map_err(fail)?;
-                let mut data = values
-                    .into_iter()
+                let mut data = rows
+                    .iter()
                     .map(sql::step)
                     .collect::<Result<Vec<Step>, String>>()
                     .map_err(|e| fail(Fail::Store(e)))?;
@@ -340,48 +317,48 @@ impl Db {
             }
             ClientCall::HooksGet(input) => {
                 errors::check_id("hookId", &input.hook_id.0)?;
-                let mut filter = self.sql();
-                filter.push("h.hook_id = ").text(&input.hook_id.0);
                 let mut sql = self.sql();
                 sql.push(&format!(
-                    "SELECT {} FROM workflow.workflow_hooks h WHERE ",
-                    sql::hook_object(true)
+                    "SELECT {} FROM workflow.workflow_hooks h WHERE h.hook_id = ",
+                    sql::hook_columns(true)
                 ))
-                .push_raw(filter.as_str())
+                .text(&input.hook_id.0)
                 .push(" AND ");
                 available(&mut sql, now);
-                let value = self
-                    .objects(sql)
+                let row = self
+                    .fetch(sql)
                     .await
                     .map_err(fail)?
                     .pop()
                     .ok_or_else(errors::hook_not_found)?;
-                let mut hook = sql::hook(value).map_err(|e| fail(Fail::Store(e)))?;
+                let mut hook = sql::hook(&row).map_err(|e| fail(Fail::Store(e)))?;
                 if input.resolve_data.is_none() {
                     hook.strip_data();
                 }
                 Ok(ClientResult::Hook(Box::new(hook)))
             }
             ClientCall::HooksList(input) => {
-                let mut filter = self.sql();
-                available(&mut filter, now);
-                if let Some(run_id) = input.run_id.filter(|run_id| !run_id.0.is_empty()) {
-                    filter.push(" AND h.run_id = ").text(&run_id.0);
-                }
+                let run_id = input.run_id.filter(|run_id| !run_id.0.is_empty());
+                let filter = |sql: &mut Sql| {
+                    available(sql, now);
+                    if let Some(run_id) = &run_id {
+                        sql.push(" AND h.run_id = ").text(&run_id.0);
+                    }
+                };
                 let mut pagination = input.pagination.clone();
                 pagination.sort_order.get_or_insert(SortOrder::Asc);
-                let (values, has_more) = self
+                let (rows, has_more) = self
                     .entity_page(
-                        &format!("{} FROM workflow.workflow_hooks h", sql::hook_object(true)),
+                        &format!("{} FROM workflow.workflow_hooks h", sql::hook_columns(true)),
                         "h.hook_id",
-                        Some(filter),
+                        filter,
                         &pagination,
                         LONG_PAGE_LIMIT,
                     )
                     .await
                     .map_err(fail)?;
-                let mut data = values
-                    .into_iter()
+                let mut data = rows
+                    .iter()
                     .map(sql::hook)
                     .collect::<Result<Vec<Hook>, String>>()
                     .map_err(|e| fail(Fail::Store(e)))?;
@@ -421,38 +398,44 @@ impl Db {
     /// `runs.list`: runs by ID, the last first unless asked otherwise. Run
     /// IDs are ULIDs, so that is newest first.
     async fn list_runs(&self, input: RunsListInput) -> Result<PaginatedResponse<Run>, WorldError> {
-        let mut filter = self.sql();
-        filter.push("true");
-        if let Some(name) = input.workflow_name.filter(|name| !name.is_empty()) {
-            filter.push(" AND r.name = ").text(&name);
+        if input.status.as_ref().is_some_and(Vec::is_empty) {
+            return Ok(PaginatedResponse::default());
         }
-        if let Some(statuses) = input.status {
-            if statuses.is_empty() {
-                return Ok(PaginatedResponse::default());
+        let filter = |sql: &mut Sql| {
+            sql.push("true");
+            if let Some(name) = input
+                .workflow_name
+                .as_deref()
+                .filter(|name| !name.is_empty())
+            {
+                sql.push(" AND r.name = ").text(name);
             }
             // Compared as the enum, so the index on it serves the list: a
             // text array would need a cast of the column.
-            filter.push(" AND r.status IN (");
-            for (index, status) in statuses.iter().enumerate() {
-                if index > 0 {
-                    filter.push(", ");
-                }
-                filter.text(errors::status_name(*status));
+            for (index, status) in input.status.iter().flatten().enumerate() {
+                sql.push(if index == 0 {
+                    " AND r.status IN ("
+                } else {
+                    ", "
+                })
+                .text(errors::status_name(*status));
             }
-            filter.push(")");
-        }
-        let (values, has_more) = self
+            if input.status.is_some() {
+                sql.push(")");
+            }
+        };
+        let (rows, has_more) = self
             .entity_page(
-                &format!("{} FROM workflow.workflow_runs r", sql::run_object(true)),
+                &format!("{} FROM workflow.workflow_runs r", sql::run_columns(true)),
                 "r.id",
-                Some(filter),
+                filter,
                 &input.pagination,
                 DEFAULT_PAGE_LIMIT,
             )
             .await
             .map_err(Fail::into_world)?;
-        let mut data = values
-            .into_iter()
+        let mut data = rows
+            .iter()
             .map(sql::run)
             .collect::<Result<Vec<Run>, String>>()
             .map_err(|e| Fail::Store(e).into_world())?;
@@ -472,10 +455,10 @@ impl Db {
         &self,
         select: &str,
         id: &str,
-        filter: Option<Sql>,
+        filter: impl FnOnce(&mut Sql),
         pagination: &PaginationOptions,
         default_limit: u32,
-    ) -> Result<(Vec<Json>, bool), Fail> {
+    ) -> Result<(Vec<Row>, bool), Fail> {
         let order = pagination.sort_order.unwrap_or(SortOrder::Desc);
         let limit = i64::from(pagination.limit.unwrap_or(default_limit).max(1));
         let direction = if order == SortOrder::Asc {
@@ -486,20 +469,17 @@ impl Db {
         let op = if order == SortOrder::Asc { ">" } else { "<" };
         let mut sql = self.sql();
         sql.push("SELECT ").push(select).push(" WHERE ");
-        match filter {
-            Some(filter) => sql.push_raw(filter.as_str()),
-            None => sql.push("true"),
-        };
+        filter(&mut sql);
         let cursor = pagination.cursor.as_deref();
         if let Some(cursor) = cursor.filter(|cursor| !cursor.is_empty()) {
             sql.push(&format!(" AND {id} {op} ")).text(cursor);
         }
         sql.push(&format!(" ORDER BY {id} {direction} LIMIT "))
             .int(limit + 1);
-        let mut values = self.objects(sql).await?;
-        let has_more = values.len() as i64 > limit;
-        values.truncate(limit as usize);
-        Ok((values, has_more))
+        let mut rows = self.fetch(sql).await?;
+        let has_more = rows.len() as i64 > limit;
+        rows.truncate(limit as usize);
+        Ok((rows, has_more))
     }
 
     /// `experimentalSetAttributes`: validates and applies the changes under
@@ -512,52 +492,53 @@ impl Db {
         allow_reserved: bool,
     ) -> Result<BTreeMap<String, String>, WorldError> {
         errors::check_id("runId", run_id)?;
-        let mut session = Session::new(&self.pool)
+        self.update_attributes(now, run_id, changes, allow_reserved)
             .await
-            .map_err(|e| Fail::from(e).into_world())?;
-        let result = async {
-            let mut sql = self.sql();
-            sql.push("SELECT count(pg_advisory_xact_lock(hashtextextended(")
-                .text(&format!("{}:r:{run_id}", self.schema))
-                .push(", 0)));\nSELECT attributes FROM workflow.workflow_runs WHERE id = ")
-                .text(run_id);
-            let rows = session.run(sql.as_str()).await.map_err(Fail::from)?;
-            let Some(row) = rows.iter().find(|row| {
-                row.columns()
-                    .first()
-                    .is_some_and(|column| sqlx::Column::name(column) == "attributes")
-            }) else {
-                return Err(Fail::Refuse(errors::run_not_found(run_id)));
-            };
-            let stored: sqlx::types::Json<BTreeMap<String, String>> =
-                row.try_get(0).map_err(Fail::from)?;
-            let mut stored = stored.0;
-            attributes::validate(changes, Some(&stored), allow_reserved)
-                .map_err(|error| Fail::Refuse(errors::attribute_invalid(error)))?;
-            attributes::apply(&mut stored, changes);
-            let mut sql = self.sql();
-            sql.push("UPDATE workflow.workflow_runs SET attributes = ")
-                .json(&serde_json::to_value(&stored).unwrap_or_default())
-                .push(", updated_at = ")
-                .time(now.0)
-                .push(" WHERE id = ")
-                .text(run_id);
-            Ok((stored, sql.into_string()))
-        }
-        .await;
-        match result {
-            Ok((attributes, sql)) => {
-                session
-                    .commit(&sql)
-                    .await
-                    .map_err(|e| Fail::from(e).into_world())?;
-                Ok(attributes)
-            }
+            .map_err(Fail::into_world)
+    }
+
+    async fn update_attributes(
+        &self,
+        now: Timestamp,
+        run_id: &str,
+        changes: &[AttributeChange],
+        allow_reserved: bool,
+    ) -> Result<BTreeMap<String, String>, Fail> {
+        let mut session = self.queries.begin().await?;
+        let mut sql = self.sql();
+        sql.push("SELECT count(pg_advisory_xact_lock(hashtextextended(")
+            .text(&format!("{}:r:{run_id}", self.schema))
+            .push(", 0)));\nSELECT attributes FROM workflow.workflow_runs WHERE id = ")
+            .text(run_id);
+        let changed = match session.run(sql).await?.pop().unwrap_or_default().first() {
+            Some(row) => sql::last::<Json>(row)
+                .and_then(|stored| codec::from_json(stored, "run's attributes"))
+                .map_err(Fail::from)
+                .and_then(|mut stored: BTreeMap<String, String>| {
+                    attributes::validate(changes, Some(&stored), allow_reserved).map_err(
+                        |error| Fail::Refuse(Box::new(errors::attribute_invalid(error))),
+                    )?;
+                    attributes::apply(&mut stored, changes);
+                    Ok(stored)
+                }),
+            None => Err(Fail::Refuse(Box::new(errors::run_not_found(run_id)))),
+        };
+        let attributes = match changed {
+            Ok(attributes) => attributes,
             Err(fail) => {
                 session.abort().await;
-                Err(fail.into_world())
+                return Err(fail);
             }
-        }
+        };
+        let mut sql = self.sql();
+        sql.push("UPDATE workflow.workflow_runs SET attributes = ")
+            .json(&serde_json::to_value(&attributes).unwrap_or_default())
+            .push(", updated_at = ")
+            .time(now.0)
+            .push(" WHERE id = ")
+            .text(run_id);
+        session.commit(sql).await?;
+        Ok(attributes)
     }
 
     /// `deleteDataMany`: deletes the data of each finished run, each in its

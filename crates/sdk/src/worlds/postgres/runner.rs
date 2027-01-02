@@ -112,14 +112,10 @@ fn worker_id() -> String {
 
 /// Registers the worker's tasks.
 async fn task_details(options: &RunnerOptions) -> Result<TaskDetails, String> {
-    let error = |error: DbError| error.to_string();
-    let queries = options.queries.graphile().await.map_err(error)?;
     let schema = options.graphile_schema.as_str();
-    let details = get_tasks_details(&queries, schema, options.tasks.clone())
+    get_tasks_details(&options.queries, schema, options.tasks.clone())
         .await
-        .map_err(|error| error.to_string())?;
-    queries.commit().await.map_err(error)?;
-    Ok(details)
+        .map_err(|error| error.to_string())
 }
 
 /// Takes the next due job.
@@ -129,12 +125,7 @@ async fn claim(
     schema: &str,
     worker_id: &str,
 ) -> Result<Option<Job>, GraphileWorkerError> {
-    let queries = queries.graphile().await?;
-    let job =
-        graphile_worker_queries::get_job::get_job(&queries, details, schema, worker_id, &[], None)
-            .await?;
-    queries.commit().await?;
-    Ok(job)
+    graphile_worker_queries::get_job::get_job(queries, details, schema, worker_id, &[], None).await
 }
 
 /// Fails a job with `message`, for a retry.
@@ -144,17 +135,15 @@ async fn fail(
     schema: &str,
     message: &str,
 ) -> Result<(), GraphileWorkerError> {
-    let queries = queries.graphile().await?;
     graphile_worker_queries::fail_job::single::fail_job(
-        &queries,
+        queries,
         &claimed.job,
         schema,
         &claimed.worker_id,
         message,
         None,
     )
-    .await?;
-    Ok(queries.commit().await?)
+    .await
 }
 
 /// The worker's loop: hands free slots the next due jobs until stopped.
