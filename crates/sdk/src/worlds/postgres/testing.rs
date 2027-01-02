@@ -11,6 +11,7 @@ use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 
 use crate::clock::Clock;
+use crate::worlds::dispatch::{storage_call, storage_client_call};
 use crate::worlds::postgres::Config;
 use crate::worlds::postgres::config::Settings;
 use crate::worlds::postgres::connection::Connector;
@@ -32,7 +33,13 @@ impl TestStorage {
         call: WorldCall,
     ) -> Result<WorldResult, WorldError> {
         self.set(now);
-        self.storage.call(call).await
+        match call {
+            WorldCall::RunsGetEncryptionKey(input) => {
+                let key = self.storage.run_key(input).await?;
+                Ok(WorldResult::EncryptionKey(key))
+            }
+            call => storage_call(&self.storage, call).await,
+        }
     }
 
     pub(super) async fn client_call(
@@ -41,7 +48,7 @@ impl TestStorage {
         call: ClientCall,
     ) -> Result<ClientResult, WorldError> {
         self.set(now);
-        self.storage.client_call(call).await
+        storage_client_call(&self.storage, Some(&self.storage), call).await
     }
 
     /// One pass of the retention sweep, which wakes no run.

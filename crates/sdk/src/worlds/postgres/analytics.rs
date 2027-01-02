@@ -11,11 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value as Json;
 use tokio_postgres::Row;
 use workflow_sdk_rs_core::rules::errors;
-use workflow_sdk_rs_protocol::client::{
-    AnalyticsAttributeKey, AnalyticsEvent, AnalyticsHook, AnalyticsHookStatus, AnalyticsRun,
-    AnalyticsStep, AnalyticsWait, ClientCall, ClientResult, PaginatedResponse, PaginationOptions,
-    SortOrder,
-};
+use workflow_sdk_rs_protocol::client::AnalyticsHookStatus;
 use workflow_sdk_rs_protocol::entities::{Run, Step};
 use workflow_sdk_rs_protocol::event::{Event, EventType};
 use workflow_sdk_rs_protocol::ids::{EventId, HookId, RunId};
@@ -26,6 +22,17 @@ use workflow_sdk_rs_protocol::world::WorldError;
 use super::db::{Db, Fail};
 use super::sql::{self, Columns};
 use super::statement::Sql;
+use super::world::Storage;
+use crate::worlds::{
+    AnalyticsAttributeKey, AnalyticsAttributes, AnalyticsAttributesListInput, AnalyticsEvent,
+    AnalyticsEvents, AnalyticsEventsGetInput, AnalyticsEventsGetManyInput,
+    AnalyticsEventsListByCorrelationIdInput, AnalyticsEventsListInput, AnalyticsHook,
+    AnalyticsHooks, AnalyticsHooksGetInput, AnalyticsHooksListInput, AnalyticsRun, AnalyticsRuns,
+    AnalyticsRunsGetInput, AnalyticsRunsListInput, AnalyticsStep, AnalyticsSteps,
+    AnalyticsStepsGetInput, AnalyticsStepsListInput, AnalyticsWait, AnalyticsWaits,
+    AnalyticsWaitsGetInput, AnalyticsWaitsListInput, BoxFuture, PaginatedResponse,
+    PaginationOptions, SortOrder,
+};
 
 /// `pagination.limit` when the call gives none.
 const DEFAULT_PAGE_LIMIT: u32 = 40;
@@ -50,141 +57,225 @@ const ATTRIBUTE_VALUE_MAX_BYTES: usize = 256;
 
 type Result<T> = std::result::Result<T, WorldError>;
 
-/// Answers an analytics call, or `None` for any other call.
-pub(super) async fn call(db: &Db, call: &ClientCall) -> Option<Result<ClientResult>> {
-    let analytics = Analytics { db };
-    Some(match call {
-        ClientCall::AnalyticsRunsGet(input) => analytics
-            .run(&input.run_id.0)
-            .await
-            .map(|run| ClientResult::AnalyticsRun(Box::new(run))),
-        ClientCall::AnalyticsRunsList(input) => analytics.runs(input).await,
-        ClientCall::AnalyticsAttributesList(input) => analytics.attributes(input).await,
-        ClientCall::AnalyticsStepsGet(input) => analytics
-            .step(&input.run_id.0, &input.step_id.0)
-            .await
-            .map(|step| ClientResult::AnalyticsStep(Box::new(step))),
-        ClientCall::AnalyticsStepsList(input) => {
-            analytics.steps(&input.run_id.0, &input.pagination).await
-        }
-        ClientCall::AnalyticsEventsGet(input) => analytics
-            .event(&input.run_id.0, &input.event_id)
-            .await
-            .map(|event| ClientResult::AnalyticsEvent(Box::new(event))),
-        ClientCall::AnalyticsEventsGetMany(input) => analytics
-            .events_by_ids(&input.run_id.0, &input.event_ids)
-            .await
-            .map(ClientResult::AnalyticsEventsByIds),
-        ClientCall::AnalyticsEventsList(input) => {
-            let method = "analytics.events.list";
-            match check_run(&input.run_id.0).and_then(|()| {
-                if let Some(id) = &input.correlation_id {
-                    errors::check_id("correlationId", id)?;
-                }
-                page_limit(method, &input.pagination, RUN_SCOPED_PAGE_LIMIT)
-            }) {
-                Ok(limit) => analytics
-                    .read_events(
-                        &input.run_id.0,
-                        input.correlation_id.as_deref(),
-                        input.event_type,
-                        &input.pagination,
-                        limit,
-                    )
-                    .await
-                    .map(ClientResult::AnalyticsEvents),
-                Err(error) => Err(error),
+impl crate::worlds::Analytics for Storage {
+    fn runs(&self) -> &dyn AnalyticsRuns {
+        self
+    }
+
+    fn attributes(&self) -> &dyn AnalyticsAttributes {
+        self
+    }
+
+    fn steps(&self) -> &dyn AnalyticsSteps {
+        self
+    }
+
+    fn events(&self) -> &dyn AnalyticsEvents {
+        self
+    }
+
+    fn hooks(&self) -> &dyn AnalyticsHooks {
+        self
+    }
+
+    fn waits(&self) -> &dyn AnalyticsWaits {
+        self
+    }
+}
+
+impl AnalyticsRuns for Storage {
+    fn get(&self, input: AnalyticsRunsGetInput) -> BoxFuture<'_, Result<AnalyticsRun>> {
+        Box::pin(async move { self.analytics().run(&input.run_id.0).await })
+    }
+
+    fn list(
+        &self,
+        input: AnalyticsRunsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsRun>>> {
+        Box::pin(async move { self.analytics().runs(&input).await })
+    }
+}
+
+impl AnalyticsAttributes for Storage {
+    fn list(
+        &self,
+        input: AnalyticsAttributesListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsAttributeKey>>> {
+        Box::pin(async move { self.analytics().attributes(&input).await })
+    }
+}
+
+impl AnalyticsSteps for Storage {
+    fn get(&self, input: AnalyticsStepsGetInput) -> BoxFuture<'_, Result<AnalyticsStep>> {
+        Box::pin(async move {
+            self.analytics()
+                .step(&input.run_id.0, &input.step_id.0)
+                .await
+        })
+    }
+
+    fn list(
+        &self,
+        input: AnalyticsStepsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsStep>>> {
+        Box::pin(async move {
+            self.analytics()
+                .steps(&input.run_id.0, &input.pagination)
+                .await
+        })
+    }
+}
+
+impl AnalyticsEvents for Storage {
+    fn get(&self, input: AnalyticsEventsGetInput) -> BoxFuture<'_, Result<AnalyticsEvent>> {
+        Box::pin(async move {
+            self.analytics()
+                .event(&input.run_id.0, &input.event_id)
+                .await
+        })
+    }
+
+    fn get_many(
+        &self,
+        input: AnalyticsEventsGetManyInput,
+    ) -> BoxFuture<'_, Result<Vec<AnalyticsEvent>>> {
+        Box::pin(async move {
+            self.analytics()
+                .events_by_ids(&input.run_id.0, &input.event_ids)
+                .await
+        })
+    }
+
+    fn list(
+        &self,
+        input: AnalyticsEventsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsEvent>>> {
+        Box::pin(async move {
+            check_run(&input.run_id.0)?;
+            if let Some(id) = &input.correlation_id {
+                errors::check_id("correlationId", id)?;
             }
-        }
-        ClientCall::AnalyticsEventsListByCorrelationId(input) => {
-            let method = "analytics.events.listByCorrelationId";
-            match check_run(&input.run_id.0).and_then(|()| {
-                errors::check_id("correlationId", &input.correlation_id)?;
-                page_limit(method, &input.pagination, RUN_SCOPED_PAGE_LIMIT)
-            }) {
-                Ok(limit) => analytics
-                    .read_events(
-                        &input.run_id.0,
-                        Some(&input.correlation_id),
-                        None,
-                        &input.pagination,
-                        limit,
-                    )
-                    .await
-                    .map(ClientResult::AnalyticsEvents),
-                Err(error) => Err(error),
-            }
-        }
-        ClientCall::AnalyticsHooksGet(input) => analytics
-            .hook(
-                &input.hook_id.0,
-                input.run_id.as_ref().map(|id| id.0.as_str()),
-            )
-            .await
-            .map(|hook| ClientResult::AnalyticsHook(Box::new(hook))),
-        ClientCall::AnalyticsHooksList(input) => {
-            let method = "analytics.hooks.list";
-            match check_run(&input.run_id.0)
-                .and_then(|()| page_limit(method, &input.pagination, PAGE_LIMIT))
-            {
-                Ok(limit) => analytics.run_hooks(&input.run_id.0).await.map(|hooks| {
-                    let pagination = PaginationOptions {
-                        sort_order: Some(input.pagination.sort_order.unwrap_or(SortOrder::Asc)),
-                        ..input.pagination.clone()
-                    };
-                    ClientResult::AnalyticsHooks(page_in_memory(
-                        hooks,
-                        |hook| (hook.created_at, hook.hook_id.0.as_str()),
-                        &pagination,
-                        limit,
+            let limit = page_limit(
+                "analytics.events.list",
+                &input.pagination,
+                RUN_SCOPED_PAGE_LIMIT,
+            )?;
+            self.analytics()
+                .read_events(
+                    &input.run_id.0,
+                    input.correlation_id.as_deref(),
+                    input.event_type,
+                    &input.pagination,
+                    limit,
+                )
+                .await
+        })
+    }
+
+    fn list_by_correlation_id(
+        &self,
+        input: AnalyticsEventsListByCorrelationIdInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsEvent>>> {
+        Box::pin(async move {
+            check_run(&input.run_id.0)?;
+            errors::check_id("correlationId", &input.correlation_id)?;
+            let limit = page_limit(
+                "analytics.events.listByCorrelationId",
+                &input.pagination,
+                RUN_SCOPED_PAGE_LIMIT,
+            )?;
+            self.analytics()
+                .read_events(
+                    &input.run_id.0,
+                    Some(&input.correlation_id),
+                    None,
+                    &input.pagination,
+                    limit,
+                )
+                .await
+        })
+    }
+}
+
+impl AnalyticsHooks for Storage {
+    fn get(&self, input: AnalyticsHooksGetInput) -> BoxFuture<'_, Result<AnalyticsHook>> {
+        Box::pin(async move {
+            self.analytics()
+                .hook(
+                    &input.hook_id.0,
+                    input.run_id.as_ref().map(|id| id.0.as_str()),
+                )
+                .await
+        })
+    }
+
+    fn list(
+        &self,
+        input: AnalyticsHooksListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsHook>>> {
+        Box::pin(async move {
+            check_run(&input.run_id.0)?;
+            let limit = page_limit("analytics.hooks.list", &input.pagination, PAGE_LIMIT)?;
+            let hooks = self.analytics().run_hooks(&input.run_id.0).await?;
+            let mut pagination = input.pagination;
+            pagination.sort_order.get_or_insert(SortOrder::Asc);
+            Ok(page_in_memory(
+                hooks,
+                |hook| (hook.created_at, hook.hook_id.0.as_str()),
+                &pagination,
+                limit,
+            ))
+        })
+    }
+}
+
+impl AnalyticsWaits for Storage {
+    fn get(&self, input: AnalyticsWaitsGetInput) -> BoxFuture<'_, Result<AnalyticsWait>> {
+        Box::pin(async move {
+            check_run(&input.run_id.0)?;
+            errors::check_id("waitId", &input.wait_id)?;
+            let waits = self.analytics().run_waits(&input.run_id.0).await?;
+            waits
+                .into_iter()
+                .find(|wait| wait.wait_id == input.wait_id)
+                .ok_or_else(|| {
+                    not_found(format!(
+                        "Wait {} in run {} not found",
+                        input.wait_id, input.run_id
                     ))
-                }),
-                Err(error) => Err(error),
+                })
+        })
+    }
+
+    fn list(
+        &self,
+        input: AnalyticsWaitsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsWait>>> {
+        Box::pin(async move {
+            check_run(&input.run_id.0)?;
+            let limit = page_limit(
+                "analytics.waits.list",
+                &input.pagination,
+                RUN_SCOPED_PAGE_LIMIT,
+            )?;
+            let mut waits = self.analytics().run_waits(&input.run_id.0).await?;
+            if let Some(status) = input.status {
+                waits.retain(|wait| wait.status == status);
             }
-        }
-        ClientCall::AnalyticsWaitsGet(input) => {
-            match check_run(&input.run_id.0)
-                .and_then(|()| errors::check_id("waitId", &input.wait_id))
-            {
-                Ok(()) => analytics
-                    .run_waits(&input.run_id.0)
-                    .await
-                    .and_then(|waits| {
-                        waits
-                            .into_iter()
-                            .find(|wait| wait.wait_id == input.wait_id)
-                            .map(|wait| ClientResult::AnalyticsWait(Box::new(wait)))
-                            .ok_or_else(|| {
-                                not_found(format!(
-                                    "Wait {} in run {} not found",
-                                    input.wait_id, input.run_id
-                                ))
-                            })
-                    }),
-                Err(error) => Err(error),
-            }
-        }
-        ClientCall::AnalyticsWaitsList(input) => {
-            let method = "analytics.waits.list";
-            match check_run(&input.run_id.0)
-                .and_then(|()| page_limit(method, &input.pagination, RUN_SCOPED_PAGE_LIMIT))
-            {
-                Ok(limit) => analytics.run_waits(&input.run_id.0).await.map(|mut waits| {
-                    if let Some(status) = input.status {
-                        waits.retain(|wait| wait.status == status);
-                    }
-                    ClientResult::AnalyticsWaits(page_in_memory(
-                        waits,
-                        |wait| (wait.created_at, wait.wait_id.as_str()),
-                        &input.pagination,
-                        limit,
-                    ))
-                }),
-                Err(error) => Err(error),
-            }
-        }
-        _ => return None,
-    })
+            Ok(page_in_memory(
+                waits,
+                |wait| (wait.created_at, wait.wait_id.as_str()),
+                &input.pagination,
+                limit,
+            ))
+        })
+    }
+}
+
+impl Storage {
+    fn analytics(&self) -> Analytics<'_> {
+        Analytics { db: &self.db }
+    }
 }
 
 /// What an event of a run needs from the run.
@@ -222,8 +313,8 @@ impl Analytics<'_> {
     /// `runs.list`: newest first unless asked otherwise.
     async fn runs(
         &self,
-        input: &workflow_sdk_rs_protocol::client::AnalyticsRunsListInput,
-    ) -> Result<ClientResult> {
+        input: &AnalyticsRunsListInput,
+    ) -> Result<PaginatedResponse<AnalyticsRun>> {
         let method = "analytics.runs.list";
         let window = date_window(method, input.start_time, input.end_time)?;
         let limit = page_limit(method, &input.pagination, PAGE_LIMIT)?;
@@ -270,16 +361,16 @@ impl Analytics<'_> {
             .iter()
             .map(|row| read(sql::run(row)).map(analytics_run))
             .collect::<Result<Vec<_>>>()?;
-        Ok(ClientResult::AnalyticsRuns(page(runs, limit, |run| {
+        Ok(page(runs, limit, |run| {
             entity_cursor(run.created_at, &run.run_id.0)
-        })))
+        }))
     }
 
     /// `attributes.list`: the attribute keys of the runs, by key.
     async fn attributes(
         &self,
-        input: &workflow_sdk_rs_protocol::client::AnalyticsAttributesListInput,
-    ) -> Result<ClientResult> {
+        input: &AnalyticsAttributesListInput,
+    ) -> Result<PaginatedResponse<AnalyticsAttributeKey>> {
         let method = "analytics.attributes.list";
         let window = date_window(method, input.start_time, input.end_time)?;
         let limit = page_limit(method, &input.pagination, PAGE_LIMIT)?;
@@ -323,11 +414,7 @@ impl Analytics<'_> {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(ClientResult::AnalyticsAttributes(page(
-            keys,
-            limit,
-            |last| last.key.clone(),
-        )))
+        Ok(page(keys, limit, |last| last.key.clone()))
     }
 
     /// `steps.get`.
@@ -351,7 +438,11 @@ impl Analytics<'_> {
     }
 
     /// `steps.list`: newest first unless asked otherwise.
-    async fn steps(&self, run_id: &str, pagination: &PaginationOptions) -> Result<ClientResult> {
+    async fn steps(
+        &self,
+        run_id: &str,
+        pagination: &PaginationOptions,
+    ) -> Result<PaginatedResponse<AnalyticsStep>> {
         check_run(run_id)?;
         let limit = page_limit("analytics.steps.list", pagination, RUN_SCOPED_PAGE_LIMIT)?;
         let order = pagination.sort_order.unwrap_or(SortOrder::Desc);
@@ -379,9 +470,9 @@ impl Analytics<'_> {
             .iter()
             .map(|row| read(sql::step(row)).map(analytics_step))
             .collect::<Result<Vec<_>>>()?;
-        Ok(ClientResult::AnalyticsSteps(page(steps, limit, |step| {
+        Ok(page(steps, limit, |step| {
             entity_cursor(step.created_at, &step.step_id.0)
-        })))
+        }))
     }
 
     /// The run an event belongs to.

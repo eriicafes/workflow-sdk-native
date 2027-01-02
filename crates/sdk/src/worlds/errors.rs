@@ -3,7 +3,7 @@
 use super::*;
 
 /// Returns the error a call answered with a result of another call.
-#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
+#[cfg(any(feature = "vercel", feature = "remote"))]
 pub(crate) fn unexpected(method: &str) -> WorldError {
     world_error(
         WorldErrorCode::Internal,

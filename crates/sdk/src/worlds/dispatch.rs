@@ -251,7 +251,7 @@ pub(crate) async fn storage_client_call<S: Storage + Streamer + ?Sized>(
 /// only when its backend does, as the Remote World does, names it with
 /// `if listed`, such as `get_many = get_runs if listed`: the flag is then
 /// the one its `base_features` report.
-#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
+#[cfg(any(feature = "vercel", feature = "remote"))]
 macro_rules! serve_namespaces {
     (
         $world:ty
@@ -953,13 +953,13 @@ macro_rules! serve_namespaces {
         }
     };
 }
-#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
+#[cfg(any(feature = "vercel", feature = "remote"))]
 pub(crate) use serve_namespaces;
 
 /// The flag of a batch or feed member [`serve_namespaces`] was given: off
 /// when it was not named, on when it was, and the given flag when it was
 /// named `if listed`.
-#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
+#[cfg(any(feature = "vercel", feature = "remote"))]
 macro_rules! served_flag {
     () => {
         false
@@ -971,7 +971,7 @@ macro_rules! served_flag {
         $flag
     };
 }
-#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
+#[cfg(any(feature = "vercel", feature = "remote"))]
 pub(crate) use served_flag;
 
 /// The features and the lock and analytics accessors of a World whose
@@ -979,7 +979,7 @@ pub(crate) use served_flag;
 /// those of its inherent `base_features()`, with the flags of the batch and
 /// feed members its namespaces serve, so a World can't serve one without
 /// listing it.
-#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
+#[cfg(any(feature = "vercel", feature = "remote"))]
 macro_rules! namespace_accessors {
     () => {
         fn features(&self) -> crate::worlds::Features {
@@ -1014,13 +1014,13 @@ macro_rules! namespace_accessors {
         }
     };
 }
-#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
+#[cfg(any(feature = "vercel", feature = "remote"))]
 pub(crate) use namespace_accessors;
 
 /// The queue calls of a World whose type serves its namespaces with
 /// [`serve_namespaces`], made with its inherent `dispatch(WorldCall)`, for
 /// its [`Queue`] implementation.
-#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
+#[cfg(any(feature = "vercel", feature = "remote"))]
 macro_rules! queue_calls {
     () => {
         fn queue(
@@ -1063,7 +1063,7 @@ macro_rules! queue_calls {
         }
     };
 }
-#[cfg(any(feature = "vercel", feature = "remote", feature = "postgres"))]
+#[cfg(any(feature = "vercel", feature = "remote"))]
 pub(crate) use queue_calls;
 
 /// Queues a batch's messages one at a time.

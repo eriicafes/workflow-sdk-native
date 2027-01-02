@@ -7,23 +7,18 @@ use deadpool_postgres::Pool;
 use graphile_worker::{Database, WorkerUtils};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
-use workflow_sdk_rs_core::protocol::entities::{Hook, Run};
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
 use workflow_sdk_rs_core::protocol::rules::TransactionsLimits;
 use workflow_sdk_rs_core::protocol::world::Active;
-use workflow_sdk_rs_core::protocol::world::{
-    EventsGetInput, Features, RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
-    WorldCall, WorldError, WorldResult,
-};
+use workflow_sdk_rs_core::protocol::world::{Features, RunsGetEncryptionKeyInput, WorldError};
 use workflow_sdk_rs_core::rules::errors;
 
 use super::config::Settings;
 use super::connection::Connector;
-use super::db::{Db, Fail};
+use super::db::Db;
 use super::encryption_keys::Keys;
 use super::leases::{JobLocks, LockPolicy, RunLeases};
 use super::queries::{DatabaseError, Queries};
@@ -31,17 +26,13 @@ use super::queue::{Dedup, Delivery, Jobs, Target};
 use super::retention::Retention;
 use super::runner::{Runner, RunnerOptions};
 use super::statement::{Sql, statement};
-use super::{
-    Config, analytics, events_feed, loopback, notify, queue, retention, schema, sql, streamer,
-};
+use super::{Config, events_feed, loopback, notify, queue, retention, schema, sql};
 use crate::Error;
 use crate::handlers::FLOW_PATH;
-use crate::worlds::streamer::{WriterPosition, deduping_write_session};
 use crate::worlds::urls::delivery_base_url;
 use crate::worlds::{
-    BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, RunsGetManyInput,
-    RunsWaitForTerminalStatusInput, Runtime, StreamWriteSession, StreamsCreateWriteSessionInput,
-    World, WorldCapabilities, flow_route, worldkit,
+    BoundExecutor, BoxFuture, Events, Hooks, QueueResult, Runs, Runtime, Steps, Streamer, Streams,
+    World, WorldCapabilities, flow_route,
 };
 
 /// The World's storage: its database, and the listening connection its
@@ -49,7 +40,9 @@ use crate::worlds::{
 #[derive(Clone)]
 pub(crate) struct Storage {
     pub(super) db: Db,
-    notifications: notify::Notifications,
+    pub(super) notifications: notify::Notifications,
+    /// The live event feeds.
+    pub(super) feeds: events_feed::Feeds,
     retention: Retention,
     keys: Keys,
 }
@@ -138,6 +131,7 @@ impl Storage {
         };
         Ok(Storage {
             notifications: notify::Notifications::start(connections.listener),
+            feeds: events_feed::Feeds::new(config.queue_concurrency),
             db: Db {
                 queries: connections.queries,
                 schema: config.schema.clone(),
@@ -163,63 +157,21 @@ impl Storage {
         })
     }
 
-    /// Answers a World call other than the queue's.
-    pub(super) async fn call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
-        match call {
-            WorldCall::RunsGet(RunsGetInput {
-                run_id,
-                resolve_data,
-            }) => self.db.get_run(&run_id.0).await.map(|mut run| {
-                if resolve_data.is_none() {
-                    run.strip_data();
-                }
-                WorldResult::Run(Box::new(run))
-            }),
-            WorldCall::EventsList(input) => {
-                self.db.list_events(input).await.map(WorldResult::Events)
-            }
-            WorldCall::EventsGet(input) => self
-                .db
-                .get_event(EventsGetInput { ..input })
-                .await
-                .map(|result| WorldResult::Event(Box::new(result))),
-            WorldCall::EventsCreate(input) => worldkit::events_create(&self.db, *input)
-                .await
-                .map(|result| WorldResult::Event(Box::new(result))),
-            WorldCall::EventsCreateBatch(input) => worldkit::events_create_batch(&self.db, input)
-                .await
-                .map(WorldResult::EventBatch),
-            WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
-                run_id,
-                deployment_id,
-            }) => match self.keys.run_key(&run_id.0, &deployment_id).await {
-                Ok(key) => Ok(WorldResult::EncryptionKey(
-                    key.map(|key| Payload::from(key.to_vec())),
-                )),
-                Err(error) => Err(errors::internal(format!(
-                    "resolve the encryption key of run \"{run_id}\": {error}"
-                ))),
-            },
-            WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
-                run_id,
-                name,
-                chunks,
-            }) => {
-                streamer::append(&self.db, &run_id.0, &name, &chunks, false, None)
-                    .await
-                    .map_err(Fail::into_world)?;
-                Ok(WorldResult::Done)
-            }
-            other => Err(errors::unimplemented(other.method())),
+    /// The key a run's payloads are encrypted with, when the World has keys.
+    pub(super) async fn run_key(
+        &self,
+        input: RunsGetEncryptionKeyInput,
+    ) -> Result<Option<Payload>, WorldError> {
+        let RunsGetEncryptionKeyInput {
+            run_id,
+            deployment_id,
+        } = input;
+        match self.keys.run_key(&run_id.0, &deployment_id).await {
+            Ok(key) => Ok(key.map(|key| Payload::from(key.to_vec()))),
+            Err(error) => Err(errors::internal(format!(
+                "resolve the encryption key of run \"{run_id}\": {error}"
+            ))),
         }
-    }
-
-    /// Answers a client call.
-    pub(super) async fn client_call(&self, call: ClientCall) -> Result<ClientResult, WorldError> {
-        if let Some(result) = analytics::call(&self.db, &call).await {
-            return result;
-        }
-        self.db.client_call(&self.notifications, call).await
     }
 
     /// One pass of the retention sweep. The runs whose lock slots
@@ -369,8 +321,6 @@ struct Inner {
     starting: tokio::sync::Mutex<Option<(oneshot::Sender<()>, JoinHandle<()>)>>,
     /// The running worker.
     worker: tokio::sync::Mutex<Option<Running>>,
-    /// The live event feeds.
-    feeds: events_feed::Feeds,
     /// Whether the World closed its pool.
     closed: std::sync::atomic::AtomicBool,
 }
@@ -493,7 +443,6 @@ impl PostgresWorld {
                     ..WorldCapabilities::default()
                 },
                 spec_version: config.spec_version,
-                feeds: events_feed::Feeds::new(config.queue_concurrency),
                 config,
                 storage,
                 jobs,
@@ -730,7 +679,28 @@ impl World for PostgresWorld {
         Some(&self.inner.storage.db)
     }
 
-    crate::worlds::namespace_accessors!();
+    fn features(&self) -> Features {
+        Features {
+            set_attributes: true,
+            delete_data: true,
+            analytics: true,
+            create_batch: true,
+            get_many: true,
+            events_feed: true,
+            ..Features::default()
+        }
+    }
+
+    fn analytics(&self) -> Option<&dyn crate::worlds::Analytics> {
+        Some(&self.inner.storage)
+    }
+
+    fn get_encryption_key_for_run(
+        &self,
+        input: RunsGetEncryptionKeyInput,
+    ) -> BoxFuture<'_, Result<Option<Payload>, WorldError>> {
+        Box::pin(self.inner.storage.run_key(input))
+    }
 }
 
 impl crate::worlds::Queue for PostgresWorld {
@@ -738,143 +708,31 @@ impl crate::worlds::Queue for PostgresWorld {
         self.inner.config.reported_deployment_id().to_owned()
     }
 
-    crate::worlds::queue_calls!();
-}
-
-impl PostgresWorld {
-    /// The World's features apart from its batch reads and event feed.
-    fn base_features(&self) -> Features {
-        Features {
-            set_attributes: true,
-            delete_data: true,
-            analytics: true,
-            create_batch: true,
-            ..Features::default()
-        }
-    }
-
-    pub(crate) fn dispatch(
-        &self,
-        call: WorldCall,
-    ) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
-        Box::pin(async move {
-            match call {
-                WorldCall::Queue(message) => self
-                    .inner
-                    .jobs
-                    .queue(*message, None)
-                    .await
-                    .map(WorldResult::Queued),
-                WorldCall::QueueBatch(batch) => {
-                    let mut results = Vec::with_capacity(batch.items.len());
-                    for item in batch.items {
-                        let input = QueueInput {
-                            queue_name: batch.queue_name.clone(),
-                            message: item.message,
-                            opts: item.opts,
-                        };
-                        results.push(self.inner.jobs.queue(input, None).await);
-                    }
-                    Ok(WorldResult::QueuedBatch(results))
-                }
-                call => self.inner.storage.call(call).await,
-            }
-        })
-    }
-
-    pub(crate) fn dispatch_client(
-        &self,
-        call: ClientCall,
-    ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
-        Box::pin(self.inner.storage.client_call(call))
-    }
-
-    pub(crate) fn hook_by_token(
-        &self,
-        input: crate::worlds::HooksGetByTokenInput,
-    ) -> BoxFuture<'_, Result<Hook, WorldError>> {
-        Box::pin(async move {
-            let token = input.token;
-            match self.inner.storage.db.hook_by_token(&token).await {
-                Ok(Some(hook)) => Ok(hook),
-                Ok(None) => Err(crate::worlds::errors::hook_token_not_found(&token)),
-                Err(error) => Err(error.into_world()),
-            }
-        })
-    }
-
-    /// `streams.createWriteSession`: a writer whose writes sent again store
-    /// nothing twice.
-    fn write_session(
-        &self,
-        input: StreamsCreateWriteSessionInput,
-    ) -> Option<Box<dyn StreamWriteSession>> {
-        let (world, stream) = (self.clone(), input.clone());
-        let write = move |chunk_seq, chunks: Vec<Payload>| -> BoxFuture<'static, _> {
-            let (world, stream) = (world.clone(), stream.clone());
-            Box::pin(async move {
-                let writer = WriterPosition {
-                    writer_id: &stream.writer_id,
-                    chunk_seq,
-                };
-                streamer::append(
-                    &world.inner.storage.db,
-                    &stream.run_id.0,
-                    &stream.name,
-                    &chunks,
-                    false,
-                    Some(writer),
-                )
-                .await
-                .map_err(Fail::into_world)
-            })
-        };
-        Some(deduping_write_session(
-            Arc::new(self.clone()),
-            input,
-            Box::new(write),
-        ))
-    }
-
-    /// `runs.getMany`: the runs in one query, in the order asked, `None`
-    /// for each that doesn't exist.
-    fn get_many_runs(
-        &self,
-        input: RunsGetManyInput,
-    ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
-        Box::pin(self.inner.storage.db.get_many_runs(input))
-    }
-
-    /// `runs.waitForTerminalStatus`, woken by the `NOTIFY` of the run's end.
-    fn wait_for_run(
-        &self,
-        input: RunsWaitForTerminalStatusInput,
-    ) -> BoxFuture<'_, Result<Run, WorldError>> {
-        Box::pin(events_feed::wait_for_terminal_status(
-            &self.inner.storage.db,
-            &self.inner.storage.notifications,
-            input,
-        ))
-    }
-
-    /// `events.subscribe`: a live feed of the run's events.
-    fn subscribe_events(
-        &self,
-        input: EventsSubscribeInput,
-    ) -> BoxFuture<'_, Result<Option<EventFeed>, WorldError>> {
-        let feed = self.inner.feeds.subscribe(
-            &self.inner.storage.db,
-            &self.inner.storage.notifications,
-            input,
-        );
-        Box::pin(std::future::ready(Ok(feed)))
+    fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
+        Box::pin(self.inner.jobs.queue(input, None))
     }
 }
 
-crate::worlds::serve_namespaces!(
-    PostgresWorld,
-    write_session = write_session,
-    get_many = get_many_runs,
-    wait_for_terminal_status = wait_for_run,
-    subscribe = subscribe_events
-);
+impl crate::worlds::Storage for PostgresWorld {
+    fn runs(&self) -> &dyn Runs {
+        &self.inner.storage
+    }
+
+    fn steps(&self) -> &dyn Steps {
+        &self.inner.storage
+    }
+
+    fn events(&self) -> &dyn Events {
+        &self.inner.storage
+    }
+
+    fn hooks(&self) -> &dyn Hooks {
+        &self.inner.storage
+    }
+}
+
+impl Streamer for PostgresWorld {
+    fn streams(&self) -> &dyn Streams {
+        &self.inner.storage
+    }
+}
