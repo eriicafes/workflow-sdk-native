@@ -13,7 +13,7 @@
 //! one, and names the next tick at now while some are left.
 
 use crate::protocol::ids::RunId;
-use crate::protocol::rules::{LockEntryStatus, LockKeyState, LockTickRecord, RulesRead};
+use crate::protocol::rules::{LockEntryStatus, LockKeyState, LockTickRecord, Lookup};
 use crate::protocol::time::Timestamp;
 use crate::protocol::world::{LockTickRef, LockTickResult, LocksTickInput};
 
@@ -42,7 +42,7 @@ pub(crate) fn decide(tx: &mut Tx<'_>, input: &LocksTickInput) -> Result<LockTick
     } else {
         Vec::new()
     };
-    tx.need(in_use.iter().map(|(run_id, _)| RulesRead::RunAnyTag {
+    tx.need(in_use.iter().map(|(run_id, _)| Lookup::RunAnyTag {
         run_id: RunId(run_id.clone()),
     }))?;
     let mut ended = Vec::new();
@@ -54,7 +54,7 @@ pub(crate) fn decide(tx: &mut Tx<'_>, input: &LocksTickInput) -> Result<LockTick
     }
     let now_ms = tx.now.0;
     let full = locks::decide_tick(&state, &ended, now_ms);
-    tx.need(full.closed.iter().map(|call| RulesRead::LockCall {
+    tx.need(full.closed.iter().map(|call| Lookup::LockCall {
         run_id: RunId(call.run_id.clone()),
         correlation_id: call.correlation_id.clone(),
     }))?;

@@ -16,8 +16,8 @@ use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{
     QueueHandlerResult, QueueMeta, QueuePayload, QueueResult,
 };
-use workflow_sdk_rs_core::protocol::rules::{RulesRecord, RulesWrite};
-use workflow_sdk_rs_core::protocol::store::{StoreAnswer, StoreCommit, StoreRequest};
+use workflow_sdk_rs_core::protocol::rules::{Match, Write};
+use workflow_sdk_rs_core::protocol::store::{Changes, StoreAnswer, StoreRequest};
 use workflow_sdk_rs_core::protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_core::protocol::worker::{
     Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Host, Job, LogLevel, LogRecord,
@@ -254,7 +254,7 @@ struct DeliveryWrite {
     /// What the session asks of the Store next.
     asked: Option<StoreRequest>,
     /// The commit asked for.
-    commit: Option<StoreCommit>,
+    commit: Option<Changes>,
     /// The commit's span.
     span: Option<telemetry::CallSpan>,
     /// The answer that ended the transaction.
@@ -306,7 +306,7 @@ impl StoreTransaction for DeliveryWrite {
             return;
         };
         for record in records {
-            if let RulesRecord::Events { events } = record
+            if let Match::Events { events } = record
                 && !events.is_empty()
             {
                 self.watch
@@ -346,12 +346,12 @@ impl StoreTransaction for DeliveryWrite {
 
 /// A commit's events as the answer the host observes: each appended event
 /// with the run the commit wrote, by run.
-fn committed(commit: StoreCommit) -> Vec<WorldResult> {
+fn committed(commit: Changes) -> Vec<WorldResult> {
     let runs: std::collections::HashMap<RunId, Run> = commit
         .writes
         .iter()
         .filter_map(|write| match write {
-            RulesWrite::PutRun { record } => Some((record.run.run_id.clone(), record.run.clone())),
+            Write::PutRun { record } => Some((record.run.run_id.clone(), record.run.clone())),
             _ => None,
         })
         .collect();

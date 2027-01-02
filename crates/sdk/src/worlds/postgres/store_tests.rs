@@ -11,7 +11,7 @@ use tokio_postgres::Client;
 use workflow_sdk_rs_protocol::entities::Step;
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::queue::{QueueInput, QueueOptions, QueuePayload};
-use workflow_sdk_rs_protocol::rules::{RulesRead, RulesRecord, RulesWrite};
+use workflow_sdk_rs_protocol::rules::{Lookup, Match, Write};
 use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreRequest};
 use workflow_sdk_rs_protocol::world::WorldCall;
 
@@ -178,10 +178,10 @@ async fn steps_are_read_and_written_together() {
         .unwrap();
         step
     };
-    let put = |step: Step| RulesWrite::PutStep {
+    let put = |step: Step| Write::PutStep {
         step: Box::new(step),
     };
-    let read = |id: &str| RulesRead::Step {
+    let read = |id: &str| Lookup::Step {
         run_id: run.clone(),
         step_id: id.into(),
     };
@@ -197,16 +197,16 @@ async fn steps_are_read_and_written_together() {
     ];
     let reads = vec![
         read("step_b, c"),
-        RulesRead::LastSlot {
+        Lookup::LastSlot {
             run_id: run.clone(),
         },
         read("step_d"),
         read("step_a"),
     ];
     let records = transact(&world, reads, second).await;
-    let status = |record: &RulesRecord| match record {
-        RulesRecord::Step { step } => format!("{} {:?}", step.step_id.0, step.status),
-        RulesRecord::None => "none".to_owned(),
+    let status = |record: &Match| match record {
+        Match::Step { step } => format!("{} {:?}", step.step_id.0, step.status),
+        Match::None => "none".to_owned(),
         record => panic!("unexpected {record:?}"),
     };
     let found: Vec<String> = records.iter().map(status).collect();
@@ -227,11 +227,7 @@ async fn steps_are_read_and_written_together() {
 }
 
 /// Answers `reads` and commits `writes` in one transaction of the Store.
-async fn transact(
-    world: &Storage,
-    reads: Vec<RulesRead>,
-    writes: Vec<RulesWrite>,
-) -> Vec<RulesRecord> {
+async fn transact(world: &Storage, reads: Vec<Lookup>, writes: Vec<Write>) -> Vec<Match> {
     struct Transaction {
         requests: VecDeque<StoreRequest>,
         answers: Vec<StoreAnswer>,

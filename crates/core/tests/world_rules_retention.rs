@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use workflow_sdk_rs_core::protocol::client::{DeleteDataOutcome, DeleteRunDataResult};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::rules::{
-    RulesCall, RulesDecision, RulesWrite, RunExpireResult, RunsDeleteDataParams, RunsExpireParams,
-    RunsReclaimParams,
+    RulesCall, RulesDecision, RunExpireResult, RunsDeleteDataParams, RunsExpireParams,
+    RunsReclaimParams, Write,
 };
 use workflow_sdk_rs_core::protocol::status::Status;
 use workflow_sdk_rs_core::protocol::time::Timestamp;
@@ -58,7 +58,7 @@ fn delete_data_answers_each_outcome() {
     end(&mut store, &run, END);
     let decision = store.decide(Timestamp(T0 + 20), delete_data_call(&run));
     assert_eq!(outcome(&decision), DeleteDataOutcome::Deleted);
-    assert!(decision.writes.contains(&RulesWrite::PurgeRun {
+    assert!(decision.writes.contains(&Write::PurgeRun {
         run_id: RunId(run.clone()),
         purged_before: false,
     }));
@@ -75,7 +75,7 @@ fn delete_data_answers_each_outcome() {
     assert_eq!(outcome(&again), DeleteDataOutcome::AlreadyDeleted);
     assert_eq!(
         again.writes,
-        vec![RulesWrite::PurgeRun {
+        vec![Write::PurgeRun {
             run_id: RunId(run.clone()),
             purged_before: true,
         }]
@@ -146,7 +146,7 @@ fn expire_deletes_a_runs_data_once_its_expired_at_passed() {
     );
     assert_eq!(
         due.writes.last(),
-        Some(&RulesWrite::PurgeRun {
+        Some(&Write::PurgeRun {
             run_id: RunId(run.clone()),
             purged_before: false,
         })
@@ -213,7 +213,7 @@ fn expire_deletes_a_run_once_its_metadata_retention_passed() {
     );
     assert_eq!(
         due.writes,
-        vec![RulesWrite::DeleteRun {
+        vec![Write::DeleteRun {
             run_id: RunId(run.clone())
         }]
     );
@@ -367,7 +367,7 @@ fn expire_deletes_a_run_whose_release_fits_in_the_same_decision() {
     assert_eq!(decision.lock_handoffs[0].run_id.0, b);
     assert_eq!(
         decision.writes.last(),
-        Some(&RulesWrite::DeleteRun {
+        Some(&Write::DeleteRun {
             run_id: RunId(a.clone())
         })
     );

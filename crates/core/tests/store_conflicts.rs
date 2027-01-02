@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde_json::json;
 use workflow_sdk_rs_core::protocol::event::EventType;
 use workflow_sdk_rs_core::protocol::payload::Payload;
-use workflow_sdk_rs_core::protocol::rules::{RulesCall, RulesRead, RulesRecord};
+use workflow_sdk_rs_core::protocol::rules::{Lookup, Match, RulesCall};
 use workflow_sdk_rs_core::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::worker::{Action, Answer, DeliveryStart, Feed, Host};
@@ -28,18 +28,18 @@ const INPUT: &str = "ZGV2bFsxXQ==";
 #[derive(Default)]
 struct Conflicting {
     store: Store,
-    conflicted: Vec<Vec<RulesRead>>,
+    conflicted: Vec<Vec<Lookup>>,
 }
 
 impl Conflicting {
-    fn read(&mut self, reads: &[RulesRead]) -> StoreAnswer {
+    fn read(&mut self, reads: &[Lookup]) -> StoreAnswer {
         if !self.conflicted.iter().any(|seen| seen == reads) {
             self.conflicted.push(reads.to_vec());
             return StoreAnswer::Conflict;
         }
-        let record = |read: &RulesRead| {
+        let record = |read: &Lookup| {
             let mut record = self.store.read(read);
-            if let (RulesRead::Run { .. }, RulesRecord::Run { record }) = (read, &mut record) {
+            if let (Lookup::Run { .. }, Match::Run { record }) = (read, &mut record) {
                 record.run.input = None;
             }
             record
@@ -52,13 +52,13 @@ impl Conflicting {
     /// Checks that both a read of the rules and one of the answer's payloads
     /// conflicted.
     fn assert_both_stages(&self) {
-        let conflicted = |wanted: fn(&RulesRead) -> bool| {
+        let conflicted = |wanted: fn(&Lookup) -> bool| {
             self.conflicted.iter().any(|reads| reads.iter().any(wanted))
         };
-        assert!(conflicted(|read| matches!(read, RulesRead::Run { .. })));
+        assert!(conflicted(|read| matches!(read, Lookup::Run { .. })));
         assert!(conflicted(|read| matches!(
             read,
-            RulesRead::RunPayloads { .. }
+            Lookup::RunPayloads { .. }
         )));
     }
 

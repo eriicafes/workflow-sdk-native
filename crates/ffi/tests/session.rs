@@ -121,7 +121,7 @@ fn vectors_over_the_c_abi() {
 /// the event.
 #[test]
 fn a_call_over_the_c_abi() {
-    use workflow_sdk_rs_protocol::rules::{RulesRecord, RulesWrite};
+    use workflow_sdk_rs_protocol::rules::{Match, Write};
     use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer};
     use workflow_sdk_rs_protocol::world::WorldResult;
 
@@ -149,7 +149,7 @@ fn a_call_over_the_c_abi() {
         let result = loop {
             let answer = match reply(output) {
                 CallNext::Read { reads } => StoreAnswer::Records {
-                    records: reads.iter().map(|_| RulesRecord::None).collect(),
+                    records: reads.iter().map(|_| Match::None).collect(),
                 },
                 CallNext::Commit { commit } => {
                     committed = Some(commit);
@@ -170,7 +170,7 @@ fn a_call_over_the_c_abi() {
         );
         assert!(matches!(
             commit.writes.as_slice(),
-            [RulesWrite::PutRun { record }] if record.event_count == 1 && record.seq_in_band == 1
+            [Write::PutRun { record }] if record.event_count == 1 && record.seq_in_band == 1
         ));
         assert!(matches!(result, Ok(WorldResult::Event(result)) if result.event.is_some()));
     }

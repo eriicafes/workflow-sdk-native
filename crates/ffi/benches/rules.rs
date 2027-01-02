@@ -22,8 +22,8 @@ use workflow_sdk_rs_protocol::event::{
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::payload::Payload;
 use workflow_sdk_rs_protocol::rules::{
-    RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesRead, RulesRecord,
-    RulesStart, RulesWrite, RunRecord,
+    Lookup, Match, RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesStart,
+    RunRecord, Write,
 };
 use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
 use workflow_sdk_rs_protocol::time::Timestamp;
@@ -268,44 +268,42 @@ impl World {
         }
     }
 
-    fn answer(&self, reads: &[RulesRead]) -> RulesAnswer {
+    fn answer(&self, reads: &[Lookup]) -> RulesAnswer {
         let answers = reads
             .iter()
             .map(|read| match read {
-                RulesRead::Run { run_id }
-                | RulesRead::RunAnyTag { run_id }
-                | RulesRead::RunPayloads { run_id } => match self.runs.get(&run_id.0) {
-                    Some(record) => RulesRecord::Run {
+                Lookup::Run { run_id }
+                | Lookup::RunAnyTag { run_id }
+                | Lookup::RunPayloads { run_id } => match self.runs.get(&run_id.0) {
+                    Some(record) => Match::Run {
                         record: Box::new(record.clone()),
                     },
-                    None => RulesRecord::None,
+                    None => Match::None,
                 },
-                RulesRead::Step { step_id, .. } | RulesRead::StepPayloads { step_id, .. } => {
+                Lookup::Step { step_id, .. } | Lookup::StepPayloads { step_id, .. } => {
                     match self.steps.get(&step_id.0) {
-                        Some(step) => RulesRecord::Step {
+                        Some(step) => Match::Step {
                             step: Box::new(step.clone()),
                         },
-                        None => RulesRecord::None,
+                        None => Match::None,
                     }
                 }
-                RulesRead::LastSlot { .. } if self.events > 0 => {
-                    RulesRecord::Slot { slot: self.events }
-                }
-                RulesRead::Events { .. } => RulesRecord::Events { events: Vec::new() },
-                _ => RulesRecord::None,
+                Lookup::LastSlot { .. } if self.events > 0 => Match::Slot { slot: self.events },
+                Lookup::Events { .. } => Match::Events { events: Vec::new() },
+                _ => Match::None,
             })
             .collect();
         RulesAnswer { answers }
     }
 
-    fn commit(&mut self, events: usize, writes: Vec<RulesWrite>) {
+    fn commit(&mut self, events: usize, writes: Vec<Write>) {
         self.events += events as u64;
         for write in writes {
             match write {
-                RulesWrite::PutRun { record } => {
+                Write::PutRun { record } => {
                     self.runs.insert(record.run.run_id.0.clone(), *record);
                 }
-                RulesWrite::PutStep { step } => {
+                Write::PutStep { step } => {
                     let step = Step {
                         input: None,
                         output: None,

@@ -10,7 +10,7 @@ use workflow_sdk_rs_core::rules::{self, errors};
 use workflow_sdk_rs_protocol::entities::{Hook, Run};
 use workflow_sdk_rs_protocol::event::Event;
 use workflow_sdk_rs_protocol::ids::EventId;
-use workflow_sdk_rs_protocol::rules::{RulesRead, RulesRecord, RulesWrite};
+use workflow_sdk_rs_protocol::rules::{Lookup, Match, Write};
 use workflow_sdk_rs_protocol::world::WorldError;
 
 use super::records::{Store, StoreError, StoreResult};
@@ -84,134 +84,132 @@ pub(crate) fn serve(
 }
 
 /// Answers one of the rules' reads.
-fn read(store: &Store<'_>, read: &RulesRead) -> StoreResult<RulesRecord> {
+fn read(store: &Store<'_>, read: &Lookup) -> StoreResult<Match> {
     let record = match read {
-        RulesRead::Run { run_id } => store.get_run(&run_id.0)?.map(|record| RulesRecord::Run {
+        Lookup::Run { run_id } => store.get_run(&run_id.0)?.map(|record| Match::Run {
             record: Box::new(record),
         }),
-        RulesRead::RunAnyTag { run_id } | RulesRead::RunPayloads { run_id } => store
-            .get_run_any_tag(&run_id.0)?
-            .map(|record| RulesRecord::Run {
+        Lookup::RunAnyTag { run_id } | Lookup::RunPayloads { run_id } => {
+            store.get_run_any_tag(&run_id.0)?.map(|record| Match::Run {
                 record: Box::new(record),
-            }),
-        RulesRead::LastSlot { run_id } => {
-            let slot = store.top_seq(&run_id.0)?;
-            (slot > 0).then_some(RulesRecord::Slot { slot })
+            })
         }
-        RulesRead::Step { run_id, step_id } | RulesRead::StepPayloads { run_id, step_id } => store
+        Lookup::LastSlot { run_id } => {
+            let slot = store.top_seq(&run_id.0)?;
+            (slot > 0).then_some(Match::Slot { slot })
+        }
+        Lookup::Step { run_id, step_id } | Lookup::StepPayloads { run_id, step_id } => store
             .get_step(&run_id.0, &step_id.0)?
-            .map(|step| RulesRecord::Step {
+            .map(|step| Match::Step {
                 step: Box::new(step),
             }),
-        RulesRead::Wait {
+        Lookup::Wait {
             run_id,
             correlation_id,
         } => store
             .get_wait(&run_id.0, correlation_id)?
-            .map(|wait| RulesRecord::Wait { wait }),
-        RulesRead::Hook { hook_id } | RulesRead::HookPayloads { hook_id } => {
-            store.get_hook(&hook_id.0)?.map(|hook| RulesRecord::Hook {
+            .map(|wait| Match::Wait { wait }),
+        Lookup::Hook { hook_id } | Lookup::HookPayloads { hook_id } => {
+            store.get_hook(&hook_id.0)?.map(|hook| Match::Hook {
                 hook: Box::new(hook),
             })
         }
-        RulesRead::RunHooks { run_id } => Some(RulesRecord::Hooks {
+        Lookup::RunHooks { run_id } => Some(Match::Hooks {
             hooks: store.run_hooks(&run_id.0)?,
         }),
-        RulesRead::Token { token } => store
+        Lookup::Token { token } => store
             .get_token_owner(token)?
-            .map(|owner| RulesRecord::Token { owner }),
-        RulesRead::Disposal { hook_id } => store
+            .map(|owner| Match::Token { owner }),
+        Lookup::Disposal { hook_id } => store
             .get_disposal(&hook_id.0)?
-            .map(|disposal| RulesRecord::Disposal { disposal }),
-        RulesRead::Resume { run_id, resume_id } => store
+            .map(|disposal| Match::Disposal { disposal }),
+        Lookup::Resume { run_id, resume_id } => store
             .get_resume(&run_id.0, resume_id)?
-            .map(|resume| RulesRecord::Resume { resume }),
-        RulesRead::StartHookRejection { run_id } => store
+            .map(|resume| Match::Resume { resume }),
+        Lookup::StartHookRejection { run_id } => store
             .get_rejection(&run_id.0)?
-            .map(|rejection| RulesRecord::StartHookRejection { rejection }),
-        RulesRead::EventAt { run_id, slot } => {
-            store.get_event_at(&run_id.0, *slot)?.map(event_record)
-        }
-        RulesRead::FindEvent {
+            .map(|rejection| Match::StartHookRejection { rejection }),
+        Lookup::EventAt { run_id, slot } => store.get_event_at(&run_id.0, *slot)?.map(event_record),
+        Lookup::FindEvent {
             run_id,
             correlation_id,
             event_type,
         } => store
             .find_event(&run_id.0, correlation_id, event_type.as_str())?
             .map(event_record),
-        RulesRead::CorrelationAfter {
+        Lookup::CorrelationAfter {
             run_id,
             correlation_id,
             after,
         } => store
             .correlation_after(&run_id.0, correlation_id, *after)?
-            .map(|slot| RulesRecord::Slot { slot }),
-        RulesRead::Events {
+            .map(|slot| Match::Slot { slot }),
+        Lookup::Events {
             run_id,
             after,
             before,
-        } => Some(RulesRecord::Events {
+        } => Some(Match::Events {
             events: store.events_between(&run_id.0, *after, *before)?,
         }),
-        RulesRead::LockKey { key, tag } => store
+        Lookup::LockKey { key, tag } => store
             .get_lock_state(key, tag)?
-            .map(|state| RulesRecord::LockKey { state }),
-        RulesRead::LockCall {
+            .map(|state| Match::LockKey { state }),
+        Lookup::LockCall {
             run_id,
             correlation_id,
         } => store
             .get_lock_call(&run_id.0, correlation_id)?
-            .map(|call| RulesRecord::LockCall { call }),
-        RulesRead::RunLockCalls { run_id } => Some(RulesRecord::LockCalls {
+            .map(|call| Match::LockCall { call }),
+        Lookup::RunLockCalls { run_id } => Some(Match::LockCalls {
             calls: store.list_lock_calls(&run_id.0)?,
         }),
-        RulesRead::RateKey { key } => store
+        Lookup::RateKey { key } => store
             .get_rate_key(key)?
-            .map(|state| RulesRecord::RateKey { state }),
+            .map(|state| Match::RateKey { state }),
         // The Local World runs no lock ticks, so it names none.
-        RulesRead::LockTick { .. } => None,
+        Lookup::LockTick { .. } => None,
     };
-    Ok(record.unwrap_or(RulesRecord::None))
+    Ok(record.unwrap_or(Match::None))
 }
 
 /// Applies one of a decision's writes.
-fn apply(store: &Store<'_>, write: &RulesWrite) -> StoreResult<()> {
+fn apply(store: &Store<'_>, write: &Write) -> StoreResult<()> {
     match write {
-        RulesWrite::PutRun { record } => store.put_run(record),
-        RulesWrite::PutStep { step } => store.put_step(step),
-        RulesWrite::PutWait {
+        Write::PutRun { record } => store.put_run(record),
+        Write::PutStep { step } => store.put_step(step),
+        Write::PutWait {
             correlation_id,
             wait,
         } => store.put_wait(correlation_id, wait),
-        RulesWrite::DeleteRunWaits { run_id } => store.delete_run_waits(&run_id.0),
-        RulesWrite::PutHook { hook } => store.upsert_hook(hook),
-        RulesWrite::DeleteHook { hook_id } => store.delete_hook(&hook_id.0),
-        RulesWrite::PutToken { token, owner } => store.set_token_owner(token, owner),
-        RulesWrite::DeleteToken { token } => store.delete_token(token),
-        RulesWrite::PutDisposal { hook_id, disposal } => store.put_disposal(&hook_id.0, disposal),
-        RulesWrite::PutResume {
+        Write::DeleteRunWaits { run_id } => store.delete_run_waits(&run_id.0),
+        Write::PutHook { hook } => store.upsert_hook(hook),
+        Write::DeleteHook { hook_id } => store.delete_hook(&hook_id.0),
+        Write::PutToken { token, owner } => store.set_token_owner(token, owner),
+        Write::DeleteToken { token } => store.delete_token(token),
+        Write::PutDisposal { hook_id, disposal } => store.put_disposal(&hook_id.0, disposal),
+        Write::PutResume {
             run_id,
             resume_id,
             resume,
         } => store.put_resume(&run_id.0, resume_id, resume),
-        RulesWrite::PutStartHookRejection { run_id, rejection } => {
+        Write::PutStartHookRejection { run_id, rejection } => {
             store.put_rejection(&run_id.0, rejection)
         }
-        RulesWrite::PutLockKey { key, tag, state } => store.set_lock_state(key, tag, state),
-        RulesWrite::PutLockCall { call } => store.put_lock_call(call),
-        RulesWrite::PutRateKey { key, state } => store.set_rate_tat(key, state.tat_us),
-        RulesWrite::PurgeRun {
+        Write::PutLockKey { key, tag, state } => store.set_lock_state(key, tag, state),
+        Write::PutLockCall { call } => store.put_lock_call(call),
+        Write::PutRateKey { key, state } => store.set_rate_tat(key, state.tat_us),
+        Write::PurgeRun {
             run_id,
             purged_before,
         } => retention::purge_run(store.db, &run_id.0, *purged_before),
-        RulesWrite::PurgeStepWrite {
+        Write::PurgeStepWrite {
             run_id,
             step_id,
             slot,
         } => retention::purge_late_step_write(store.db, &run_id.0, &step_id.0, *slot),
-        RulesWrite::DeleteRun { run_id } => retention::delete_run(store.db, &run_id.0),
+        Write::DeleteRun { run_id } => retention::delete_run(store.db, &run_id.0),
         // The Local World runs no lock ticks, so the session names none.
-        RulesWrite::PutLockTick { .. } => Ok(()),
+        Write::PutLockTick { .. } => Ok(()),
     }
 }
 
@@ -285,8 +283,8 @@ pub(crate) fn parse_event_cursor(cursor: Option<&str>) -> Option<u64> {
     EventId::from(id).slot()
 }
 
-fn event_record(event: Event) -> RulesRecord {
-    RulesRecord::Event {
+fn event_record(event: Event) -> Match {
+    Match::Event {
         event: Box::new(event),
     }
 }

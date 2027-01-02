@@ -27,10 +27,10 @@ use workflow_sdk_rs_protocol::entities::{Hook, Step};
 use workflow_sdk_rs_protocol::event::{Event, EventKind, EventType};
 use workflow_sdk_rs_protocol::ids::{HookId, RunId, StepId};
 use workflow_sdk_rs_protocol::rules::{
-    HookDisposal, HookResume, RateKeyState, RulesCall, RulesLimits, RulesRead, RulesRecord,
-    RulesWrite, RunRecord, StartHookRejection, TokenOwner,
+    HookDisposal, HookResume, Lookup, Match, RateKeyState, RulesCall, RulesLimits, RunRecord,
+    StartHookRejection, TokenOwner, Write,
 };
-use workflow_sdk_rs_protocol::store::{StoreAnswer, StoreCommit, StoreConfig, StoreRequest};
+use workflow_sdk_rs_protocol::store::{Changes, StoreAnswer, StoreConfig, StoreRequest};
 use workflow_sdk_rs_protocol::time::Timestamp;
 use workflow_sdk_rs_protocol::world::{LockHandoff, WorldError, WorldResult};
 
@@ -229,7 +229,7 @@ impl Db {
     /// its transaction could fail: a reader that misses one finds the change
     /// when it next polls. The write waits for a run's end to be announced,
     /// not for its events.
-    async fn announce(&self, decision: &StoreCommit) {
+    async fn announce(&self, decision: &Changes) {
         let events: BTreeSet<&str> = decision
             .events
             .iter()
@@ -237,7 +237,7 @@ impl Db {
             .map(|event| event.run_id.0.as_str())
             .collect();
         let ended = decision.writes.iter().filter_map(|write| match write {
-            RulesWrite::PutRun { record } if record.run.status.is_terminal() => {
+            Write::PutRun { record } if record.run.status.is_terminal() => {
                 Some(record.run.run_id.0.as_str())
             }
             _ => None,
@@ -298,8 +298,8 @@ impl Store<'_> {
     async fn read(
         &mut self,
         session: &mut Transaction,
-        reads: &[RulesRead],
-    ) -> Result<Vec<RulesRecord>, Fail> {
+        reads: &[Lookup],
+    ) -> Result<Vec<Match>, Fail> {
         let mut locks = Vec::new();
         for read in reads {
             if let Some((kind, key)) = lock_of(read) {
@@ -350,10 +350,10 @@ impl Store<'_> {
 
     /// The statement that reads a record, or `None` for a read that has no
     /// record.
-    fn select(&self, read: &RulesRead) -> Option<Sql> {
+    fn select(&self, read: &Lookup) -> Option<Sql> {
         let mut sql = self.db.sql();
         match read {
-            RulesRead::Run { run_id } | RulesRead::RunAnyTag { run_id } => {
+            Lookup::Run { run_id } | Lookup::RunAnyTag { run_id } => {
                 // A run that isn't there may have been swept, which its
                 // tombstone tells.
                 sql.push(&format!(
@@ -363,33 +363,33 @@ impl Store<'_> {
                 .text(&run_id.0)
                 .push("::varchar AS id) k LEFT JOIN workflow.workflow_runs r ON r.id = k.id");
             }
-            RulesRead::Step { run_id, step_id } => {
+            Lookup::Step { run_id, step_id } => {
                 self.select_step(&mut sql, run_id, step_id, false);
             }
-            RulesRead::LastSlot { run_id } => {
+            Lookup::LastSlot { run_id } => {
                 sql.push(
                     "SELECT substr(max(id), 6)::int8 FROM workflow.workflow_events WHERE run_id = ",
                 )
                 .text(&run_id.0);
             }
-            RulesRead::RunPayloads { run_id } => {
+            Lookup::RunPayloads { run_id } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_runs r WHERE r.id = ",
                     sql::run_columns(true)
                 ))
                 .text(&run_id.0);
             }
-            RulesRead::StepPayloads { run_id, step_id } => {
+            Lookup::StepPayloads { run_id, step_id } => {
                 self.select_step(&mut sql, run_id, step_id, true);
             }
-            RulesRead::HookPayloads { hook_id } => {
+            Lookup::HookPayloads { hook_id } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_hooks h WHERE h.hook_id = ",
                     sql::hook_columns(true)
                 ))
                 .text(&hook_id.0);
             }
-            RulesRead::Wait {
+            Lookup::Wait {
                 run_id,
                 correlation_id,
             } => {
@@ -399,14 +399,14 @@ impl Store<'_> {
                 ))
                 .text(&format!("{run_id}-{correlation_id}"));
             }
-            RulesRead::Hook { hook_id } => {
+            Lookup::Hook { hook_id } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_hooks h WHERE h.hook_id = ",
                     sql::hook_columns(false)
                 ))
                 .text(&hook_id.0);
             }
-            RulesRead::RunHooks { run_id } => {
+            Lookup::RunHooks { run_id } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_hooks h WHERE h.run_id = ",
                     sql::hook_columns(false)
@@ -414,26 +414,26 @@ impl Store<'_> {
                 .text(&run_id.0)
                 .push(" ORDER BY h.hook_id");
             }
-            RulesRead::Token { token } => {
+            Lookup::Token { token } => {
                 sql.push("SELECT hook_id, run_id, token_retention_until FROM workflow.workflow_hooks WHERE claims_token AND token = ")
                 .text(token);
             }
-            RulesRead::Disposal { hook_id } => {
+            Lookup::Disposal { hook_id } => {
                 sql.push("SELECT run_id, payload_cbor FROM workflow.workflow_events WHERE type = 'hook_disposed' AND correlation_id = ")
                     .text(&hook_id.0)
                     .push(" ORDER BY created_at DESC, id DESC LIMIT 1");
             }
-            RulesRead::Resume { run_id, resume_id } => {
+            Lookup::Resume { run_id, resume_id } => {
                 sql.push("SELECT correlation_id, substr(id, 6)::int8, resume_payload_digest FROM workflow.workflow_events WHERE type = 'hook_received' AND run_id = ")
                     .text(&run_id.0)
                     .push(" AND resume_id = ")
                     .text(resume_id);
             }
-            RulesRead::StartHookRejection { run_id } => {
+            Lookup::StartHookRejection { run_id } => {
                 sql.push("SELECT token, conflicting_run_id FROM workflow.workflow_start_hook_admissions WHERE decision = 'rejected' AND run_id = ")
                     .text(&run_id.0);
             }
-            RulesRead::EventAt { run_id, slot } => {
+            Lookup::EventAt { run_id, slot } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
                     sql::EVENT_COLUMNS
@@ -442,7 +442,7 @@ impl Store<'_> {
                 .push(" AND e.id = ")
                 .text(&sql::event_id(*slot));
             }
-            RulesRead::FindEvent {
+            Lookup::FindEvent {
                 run_id,
                 correlation_id,
                 event_type,
@@ -458,7 +458,7 @@ impl Store<'_> {
                 .text(event_type.as_str())
                 .push(" ORDER BY e.id LIMIT 1");
             }
-            RulesRead::CorrelationAfter {
+            Lookup::CorrelationAfter {
                 run_id,
                 correlation_id,
                 after,
@@ -473,7 +473,7 @@ impl Store<'_> {
                 .text(&sql::event_id(*after))
                 .push(" ORDER BY id LIMIT 1");
             }
-            RulesRead::Events {
+            Lookup::Events {
                 run_id,
                 after,
                 before,
@@ -489,13 +489,13 @@ impl Store<'_> {
                 .text(&sql::event_id(*before))
                 .push(" ORDER BY e.id");
             }
-            RulesRead::LockKey { key, .. } => {
+            Lookup::LockKey { key, .. } => {
                 sql.push("SELECT state FROM workflow.workflow_lock_keys WHERE scope = ")
                     .text(&self.db.scope)
                     .push(" AND key = ")
                     .text(key);
             }
-            RulesRead::LockCall {
+            Lookup::LockCall {
                 run_id,
                 correlation_id,
             } => {
@@ -507,7 +507,7 @@ impl Store<'_> {
                 .push(" AND c.correlation_id = ")
                 .text(correlation_id);
             }
-            RulesRead::RunLockCalls { run_id } => {
+            Lookup::RunLockCalls { run_id } => {
                 sql.push(&format!(
                     "SELECT {} FROM workflow.workflow_lock_calls c WHERE c.run_id = ",
                     sql::LOCK_CALL_COLUMNS
@@ -515,7 +515,7 @@ impl Store<'_> {
                 .text(&run_id.0)
                 .push(" ORDER BY c.correlation_id");
             }
-            RulesRead::RateKey { key } => {
+            Lookup::RateKey { key } => {
                 sql.push("SELECT tat_us FROM workflow.workflow_rate_limits WHERE tat_us IS NOT NULL AND scope = ")
                     .text(&self.db.scope)
                     .push(" AND key = ")
@@ -523,7 +523,7 @@ impl Store<'_> {
             }
             // A round reads its steps together, and the World runs no lock
             // ticks.
-            RulesRead::LockTick { .. } => return None,
+            Lookup::LockTick { .. } => return None,
         }
         Some(sql)
     }
@@ -540,9 +540,9 @@ impl Store<'_> {
     }
 
     /// The record a read's rows answer.
-    fn record(&mut self, read: &RulesRead, rows: &[Row]) -> Result<RulesRecord, Fail> {
+    fn record(&mut self, read: &Lookup, rows: &[Row]) -> Result<Match, Fail> {
         match read {
-            RulesRead::RunHooks { .. } => {
+            Lookup::RunHooks { .. } => {
                 let hooks = rows
                     .iter()
                     .map(sql::hook)
@@ -551,35 +551,35 @@ impl Store<'_> {
                     self.hook_runs
                         .insert(hook.hook_id.0.clone(), hook.run_id.0.clone());
                 }
-                return Ok(RulesRecord::Hooks { hooks });
+                return Ok(Match::Hooks { hooks });
             }
-            RulesRead::Events { .. } => {
+            Lookup::Events { .. } => {
                 let events = rows.iter().map(sql::event).collect::<Result<_, _>>()?;
-                return Ok(RulesRecord::Events { events });
+                return Ok(Match::Events { events });
             }
-            RulesRead::RunLockCalls { .. } => {
+            Lookup::RunLockCalls { .. } => {
                 let calls = rows.iter().map(sql::lock_call).collect::<Result<_, _>>()?;
-                return Ok(RulesRecord::LockCalls { calls });
+                return Ok(Match::LockCalls { calls });
             }
             _ => {}
         }
         let Some(row) = rows.first() else {
-            return Ok(RulesRecord::None);
+            return Ok(Match::None);
         };
         let mut columns = Columns::new(row);
         Ok(match read {
-            RulesRead::Run { .. } | RulesRead::RunAnyTag { .. } => {
+            Lookup::Run { .. } | Lookup::RunAnyTag { .. } => {
                 if columns.read::<Option<&str>>()?.is_some() {
-                    RulesRecord::Run {
+                    Match::Run {
                         record: Box::new(sql::run_record(row)?),
                     }
                 } else if sql::last::<bool>(row)? {
-                    RulesRecord::Swept
+                    Match::Swept
                 } else {
-                    RulesRecord::None
+                    Match::None
                 }
             }
-            RulesRead::RunPayloads { .. } => RulesRecord::Run {
+            Lookup::RunPayloads { .. } => Match::Run {
                 record: Box::new(RunRecord {
                     run: sql::run(row)?,
                     event_count: 0,
@@ -587,34 +587,34 @@ impl Store<'_> {
                     data_purged: false,
                 }),
             },
-            RulesRead::LastSlot { .. } | RulesRead::CorrelationAfter { .. } => {
+            Lookup::LastSlot { .. } | Lookup::CorrelationAfter { .. } => {
                 match columns.number(0)? {
-                    0 => RulesRecord::None,
-                    slot => RulesRecord::Slot { slot },
+                    0 => Match::None,
+                    slot => Match::Slot { slot },
                 }
             }
-            RulesRead::Step { .. } | RulesRead::StepPayloads { .. } => RulesRecord::Step {
+            Lookup::Step { .. } | Lookup::StepPayloads { .. } => Match::Step {
                 step: Box::new(sql::step(row)?),
             },
-            RulesRead::Wait { .. } => RulesRecord::Wait {
+            Lookup::Wait { .. } => Match::Wait {
                 wait: sql::wait(row)?,
             },
-            RulesRead::Hook { .. } | RulesRead::HookPayloads { .. } => {
+            Lookup::Hook { .. } | Lookup::HookPayloads { .. } => {
                 let hook = sql::hook(row)?;
                 self.hook_runs
                     .insert(hook.hook_id.0.clone(), hook.run_id.0.clone());
-                RulesRecord::Hook {
+                Match::Hook {
                     hook: Box::new(hook),
                 }
             }
-            RulesRead::Token { .. } => RulesRecord::Token {
+            Lookup::Token { .. } => Match::Token {
                 owner: TokenOwner {
                     hook_id: HookId(columns.read()?),
                     run_id: RunId(columns.read()?),
                     retention_until: columns.opt_time()?,
                 },
             },
-            RulesRead::Disposal { .. } => RulesRecord::Disposal {
+            Lookup::Disposal { .. } => Match::Disposal {
                 disposal: HookDisposal {
                     run_id: RunId(columns.read()?),
                     force_claimed_by: columns
@@ -624,48 +624,44 @@ impl Store<'_> {
                         .transpose()?,
                 },
             },
-            RulesRead::Resume { .. } => RulesRecord::Resume {
+            Lookup::Resume { .. } => Match::Resume {
                 resume: HookResume {
                     hook_id: HookId(columns.text()?),
                     slot: columns.number(0)?,
                     payload_digest: columns.read()?,
                 },
             },
-            RulesRead::StartHookRejection { .. } => RulesRecord::StartHookRejection {
+            Lookup::StartHookRejection { .. } => Match::StartHookRejection {
                 rejection: StartHookRejection {
                     token: columns.read()?,
                     conflicting_run_id: RunId(columns.text()?),
                 },
             },
-            RulesRead::EventAt { .. } | RulesRead::FindEvent { .. } => RulesRecord::Event {
+            Lookup::EventAt { .. } | Lookup::FindEvent { .. } => Match::Event {
                 event: Box::new(sql::event(row)?),
             },
-            RulesRead::LockKey { .. } => RulesRecord::LockKey {
+            Lookup::LockKey { .. } => Match::LockKey {
                 state: sql::lock_state(columns.read()?)?,
             },
-            RulesRead::LockCall { .. } => RulesRecord::LockCall {
+            Lookup::LockCall { .. } => Match::LockCall {
                 call: sql::lock_call(row)?,
             },
-            RulesRead::RateKey { .. } => RulesRecord::RateKey {
+            Lookup::RateKey { .. } => Match::RateKey {
                 state: RateKeyState {
                     tat_us: columns.read()?,
                 },
             },
-            RulesRead::RunHooks { .. }
-            | RulesRead::Events { .. }
-            | RulesRead::RunLockCalls { .. }
-            | RulesRead::LockTick { .. } => RulesRecord::None,
+            Lookup::RunHooks { .. }
+            | Lookup::Events { .. }
+            | Lookup::RunLockCalls { .. }
+            | Lookup::LockTick { .. } => Match::None,
         })
     }
 
     /// Writes a decision: the locks of what it writes, the scrubbed payloads
     /// of a purge, then its events and its writes in order. Returns the
     /// statements that commit it.
-    async fn commit(
-        &mut self,
-        session: &mut Transaction,
-        decision: &StoreCommit,
-    ) -> Result<Sql, Fail> {
+    async fn commit(&mut self, session: &mut Transaction, decision: &Changes) -> Result<Sql, Fail> {
         let mut locks = Vec::new();
         for event in &decision.events {
             locks.push(self.db.lock_key('r', &event.run_id.0));
@@ -682,7 +678,7 @@ impl Store<'_> {
             .writes
             .iter()
             .filter_map(|write| match write {
-                RulesWrite::PurgeRun { run_id, .. } => Some(run_id.0.as_str()),
+                Write::PurgeRun { run_id, .. } => Some(run_id.0.as_str()),
                 _ => None,
             })
             .collect();
@@ -690,7 +686,7 @@ impl Store<'_> {
             .writes
             .iter()
             .filter_map(|write| match write {
-                RulesWrite::PurgeStepWrite { run_id, slot, .. } => {
+                Write::PurgeStepWrite { run_id, slot, .. } => {
                     Some((run_id.0.as_str(), sql::event_id(*slot)))
                 }
                 _ => None,
@@ -738,7 +734,7 @@ impl Store<'_> {
         }
         let mut digests: HashMap<(String, String), Option<String>> = HashMap::new();
         for write in &decision.writes {
-            if let RulesWrite::PutResume { run_id, resume, .. } = write {
+            if let Write::PutResume { run_id, resume, .. } = write {
                 digests.insert(
                     (run_id.0.clone(), sql::event_id(resume.slot)),
                     resume.payload_digest.clone(),
@@ -788,47 +784,47 @@ impl Store<'_> {
     }
 
     /// The locks a write takes: those of the records it writes.
-    fn write_locks(&self, write: &RulesWrite) -> Vec<(char, String)> {
+    fn write_locks(&self, write: &Write) -> Vec<(char, String)> {
         match write {
-            RulesWrite::PutRun { record } => vec![('r', record.run.run_id.0.clone())],
-            RulesWrite::PutStep { step } => vec![('r', step.run_id.0.clone())],
-            RulesWrite::PutWait { wait, .. } => vec![('r', wait.run_id.0.clone())],
-            RulesWrite::DeleteRunWaits { run_id }
-            | RulesWrite::PutResume { run_id, .. }
-            | RulesWrite::PutStartHookRejection { run_id, .. }
-            | RulesWrite::PurgeRun { run_id, .. }
-            | RulesWrite::PurgeStepWrite { run_id, .. }
-            | RulesWrite::DeleteRun { run_id } => vec![('r', run_id.0.clone())],
-            RulesWrite::PutHook { hook } => {
+            Write::PutRun { record } => vec![('r', record.run.run_id.0.clone())],
+            Write::PutStep { step } => vec![('r', step.run_id.0.clone())],
+            Write::PutWait { wait, .. } => vec![('r', wait.run_id.0.clone())],
+            Write::DeleteRunWaits { run_id }
+            | Write::PutResume { run_id, .. }
+            | Write::PutStartHookRejection { run_id, .. }
+            | Write::PurgeRun { run_id, .. }
+            | Write::PurgeStepWrite { run_id, .. }
+            | Write::DeleteRun { run_id } => vec![('r', run_id.0.clone())],
+            Write::PutHook { hook } => {
                 vec![('h', hook.hook_id.0.clone()), ('r', hook.run_id.0.clone())]
             }
-            RulesWrite::DeleteHook { hook_id } => {
+            Write::DeleteHook { hook_id } => {
                 let mut locks = vec![('h', hook_id.0.clone())];
                 if let Some(run_id) = self.hook_runs.get(&hook_id.0) {
                     locks.push(('r', run_id.clone()));
                 }
                 locks
             }
-            RulesWrite::PutDisposal { hook_id, disposal } => {
+            Write::PutDisposal { hook_id, disposal } => {
                 vec![('h', hook_id.0.clone()), ('r', disposal.run_id.0.clone())]
             }
-            RulesWrite::PutToken { token, .. } | RulesWrite::DeleteToken { token } => {
+            Write::PutToken { token, .. } | Write::DeleteToken { token } => {
                 vec![('t', token.clone())]
             }
-            RulesWrite::PutLockKey { key, .. } => vec![('l', key.clone())],
-            RulesWrite::PutLockCall { call } => vec![('r', call.run_id.0.clone())],
-            RulesWrite::PutRateKey { key, .. } => vec![('q', key.clone())],
-            RulesWrite::PutLockTick { .. } => Vec::new(),
+            Write::PutLockKey { key, .. } => vec![('l', key.clone())],
+            Write::PutLockCall { call } => vec![('r', call.run_id.0.clone())],
+            Write::PutRateKey { key, .. } => vec![('q', key.clone())],
+            Write::PutLockTick { .. } => Vec::new(),
         }
     }
 
     /// Appends the statements of one write. Token writes go to `tokens`,
     /// which follow the rest, since they update hook rows other writes of
     /// the decision may insert.
-    fn write(&self, sql: &mut Sql, tokens: &mut Sql, write: &RulesWrite) {
+    fn write(&self, sql: &mut Sql, tokens: &mut Sql, write: &Write) {
         let scope = self.db.scope.as_str();
         match write {
-            RulesWrite::PutRun { record } => {
+            Write::PutRun { record } => {
                 let run = &record.run;
                 sql.push("INSERT INTO workflow.workflow_runs (id, deployment_id, status, name, spec_version, execution_context_cbor, input_cbor, output_cbor, error_cbor, error_code, attributes, encryption_public_key, job_prefix, app_prefix, start_hook_cbor, created_at, updated_at, completed_at, started_at, expired_at) VALUES (")
                     .text(&run.run_id.0)
@@ -893,8 +889,8 @@ impl Store<'_> {
                 .int(record.seq_in_band.min(i32::MAX as u64))
                 .push(") ON CONFLICT (run_id) DO UPDATE SET seq_in_band = EXCLUDED.seq_in_band;\n");
             }
-            RulesWrite::PutStep { step } => insert_step(sql, step),
-            RulesWrite::PutWait { wait, .. } => {
+            Write::PutStep { step } => insert_step(sql, step),
+            Write::PutWait { wait, .. } => {
                 sql.push("INSERT INTO workflow.workflow_waits (wait_id, run_id, status, resume_at, completed_at, created_at, updated_at, spec_version) VALUES (")
                     .text(&wait.wait_id)
                     .push(", ")
@@ -916,12 +912,12 @@ impl Store<'_> {
                     .int(wait.spec_version)
                     .push(") ON CONFLICT (wait_id) DO UPDATE SET run_id = EXCLUDED.run_id, status = EXCLUDED.status, resume_at = EXCLUDED.resume_at, completed_at = EXCLUDED.completed_at, created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at, spec_version = EXCLUDED.spec_version;\n");
             }
-            RulesWrite::DeleteRunWaits { run_id } => {
+            Write::DeleteRunWaits { run_id } => {
                 sql.push("DELETE FROM workflow.workflow_waits WHERE run_id = ")
                     .text(&run_id.0)
                     .push(";\n");
             }
-            RulesWrite::PutHook { hook } => {
+            Write::PutHook { hook } => {
                 sql.push("INSERT INTO workflow.workflow_hooks (run_id, hook_id, token, owner_id, project_id, environment, created_at, token_retention_until, metadata_cbor, spec_version, is_webhook, is_system, resume_context, claimed_from) VALUES (")
                     .text(&hook.run_id.0)
                     .push(", ")
@@ -951,12 +947,12 @@ impl Store<'_> {
                     )
                     .push(") ON CONFLICT (hook_id) DO UPDATE SET run_id = EXCLUDED.run_id, token = EXCLUDED.token, created_at = EXCLUDED.created_at, token_retention_until = EXCLUDED.token_retention_until, metadata_cbor = COALESCE(EXCLUDED.metadata_cbor, workflow_hooks.metadata_cbor), spec_version = EXCLUDED.spec_version, is_webhook = EXCLUDED.is_webhook, is_system = EXCLUDED.is_system, resume_context = EXCLUDED.resume_context, claimed_from = EXCLUDED.claimed_from;\n");
             }
-            RulesWrite::DeleteHook { hook_id } => {
+            Write::DeleteHook { hook_id } => {
                 sql.push("DELETE FROM workflow.workflow_hooks WHERE hook_id = ")
                     .text(&hook_id.0)
                     .push(";\n");
             }
-            RulesWrite::PutToken { token, owner } => {
+            Write::PutToken { token, owner } => {
                 tokens
                     .push("UPDATE workflow.workflow_hooks SET claims_token = false WHERE claims_token AND token = ")
                     .text(token)
@@ -968,7 +964,7 @@ impl Store<'_> {
                     .text(&owner.hook_id.0)
                     .push(";\n");
             }
-            RulesWrite::DeleteToken { token } => {
+            Write::DeleteToken { token } => {
                 tokens
                     .push("UPDATE workflow.workflow_hooks SET claims_token = false WHERE claims_token AND token = ")
                     .text(token)
@@ -976,11 +972,11 @@ impl Store<'_> {
             }
             // A disposal is its hook's hook_disposed event, which the
             // decision appends.
-            RulesWrite::PutDisposal { .. } => {}
+            Write::PutDisposal { .. } => {}
             // A resume is its hook_received event, which records its
             // digest.
-            RulesWrite::PutResume { .. } => {}
-            RulesWrite::PutStartHookRejection { run_id, rejection } => {
+            Write::PutResume { .. } => {}
+            Write::PutStartHookRejection { run_id, rejection } => {
                 sql.push("INSERT INTO workflow.workflow_start_hook_admissions (run_id, token, decision, conflicting_run_id) VALUES (")
                     .text(&run_id.0)
                     .push(", ")
@@ -989,7 +985,7 @@ impl Store<'_> {
                     .text(&rejection.conflicting_run_id.0)
                     .push(") ON CONFLICT (run_id) DO UPDATE SET token = EXCLUDED.token, decision = EXCLUDED.decision, conflicting_run_id = EXCLUDED.conflicting_run_id;\n");
             }
-            RulesWrite::PutLockKey { key, state, .. } => {
+            Write::PutLockKey { key, state, .. } => {
                 sql.push("INSERT INTO workflow.workflow_lock_keys (scope, key, state) VALUES (")
                     .text(scope)
                     .push(", ")
@@ -998,7 +994,7 @@ impl Store<'_> {
                     .json(&sql::lock_state_json(state))
                     .push(") ON CONFLICT (scope, key) DO UPDATE SET state = EXCLUDED.state;\n");
             }
-            RulesWrite::PutLockCall { call } => {
+            Write::PutLockCall { call } => {
                 let closed = call.closed.as_ref();
                 sql.push("INSERT INTO workflow.workflow_lock_calls (run_id, correlation_id, scope, key, concurrency, lease_ttl_ms, closed_reason, fencing_token, closed_at_ms) VALUES (")
                     .text(&call.run_id.0)
@@ -1020,7 +1016,7 @@ impl Store<'_> {
                     .opt_int(closed.map(|closed| closed.closed_at_ms))
                     .push(") ON CONFLICT (run_id, correlation_id) DO UPDATE SET scope = EXCLUDED.scope, key = EXCLUDED.key, concurrency = EXCLUDED.concurrency, lease_ttl_ms = EXCLUDED.lease_ttl_ms, closed_reason = EXCLUDED.closed_reason, fencing_token = EXCLUDED.fencing_token, closed_at_ms = EXCLUDED.closed_at_ms;\n");
             }
-            RulesWrite::PutRateKey { key, state } => {
+            Write::PutRateKey { key, state } => {
                 sql.push("INSERT INTO workflow.workflow_rate_limits (scope, key, tat_us) VALUES (")
                     .text(scope)
                     .push(", ")
@@ -1029,10 +1025,10 @@ impl Store<'_> {
                     .int(state.tat_us)
                     .push(") ON CONFLICT (scope, key) DO UPDATE SET tat_us = EXCLUDED.tat_us;\n");
             }
-            RulesWrite::PurgeRun { run_id, .. } => {
+            Write::PurgeRun { run_id, .. } => {
                 super::retention::purge_run_sql(sql, &run_id.0);
             }
-            RulesWrite::PurgeStepWrite {
+            Write::PurgeStepWrite {
                 run_id, step_id, ..
             } => {
                 sql.push("UPDATE workflow.workflow_steps SET output_cbor = NULL, error_cbor = NULL WHERE run_id = ")
@@ -1041,10 +1037,10 @@ impl Store<'_> {
                     .text(&step_id.0)
                     .push(";\n");
             }
-            RulesWrite::DeleteRun { run_id } => {
+            Write::DeleteRun { run_id } => {
                 super::retention::delete_run_sql(sql, &run_id.0);
             }
-            RulesWrite::PutLockTick { .. } => {}
+            Write::PutLockTick { .. } => {}
         }
     }
 }
@@ -1066,7 +1062,7 @@ const ANNOUNCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Appends the statements that set `wake_pending` on the runs a decision's
 /// events wake.
-fn wake(sql: &mut Sql, decision: &StoreCommit) {
+fn wake(sql: &mut Sql, decision: &Changes) {
     let woken: BTreeSet<&str> = decision
         .events
         .iter()
@@ -1081,32 +1077,32 @@ fn wake(sql: &mut Sql, decision: &StoreCommit) {
 }
 
 /// The lock a read takes: the kind and key of the record it reads.
-fn lock_of(read: &RulesRead) -> Option<(char, String)> {
+fn lock_of(read: &Lookup) -> Option<(char, String)> {
     Some(match read {
-        RulesRead::Run { run_id }
-        | RulesRead::RunAnyTag { run_id }
-        | RulesRead::LastSlot { run_id }
-        | RulesRead::Step { run_id, .. }
-        | RulesRead::Wait { run_id, .. }
-        | RulesRead::RunHooks { run_id }
-        | RulesRead::Resume { run_id, .. }
-        | RulesRead::StartHookRejection { run_id }
-        | RulesRead::EventAt { run_id, .. }
-        | RulesRead::FindEvent { run_id, .. }
-        | RulesRead::CorrelationAfter { run_id, .. }
-        | RulesRead::Events { run_id, .. }
-        | RulesRead::LockCall { run_id, .. }
-        | RulesRead::RunLockCalls { run_id } => ('r', run_id.0.clone()),
-        RulesRead::Hook { hook_id } | RulesRead::Disposal { hook_id } => ('h', hook_id.0.clone()),
+        Lookup::Run { run_id }
+        | Lookup::RunAnyTag { run_id }
+        | Lookup::LastSlot { run_id }
+        | Lookup::Step { run_id, .. }
+        | Lookup::Wait { run_id, .. }
+        | Lookup::RunHooks { run_id }
+        | Lookup::Resume { run_id, .. }
+        | Lookup::StartHookRejection { run_id }
+        | Lookup::EventAt { run_id, .. }
+        | Lookup::FindEvent { run_id, .. }
+        | Lookup::CorrelationAfter { run_id, .. }
+        | Lookup::Events { run_id, .. }
+        | Lookup::LockCall { run_id, .. }
+        | Lookup::RunLockCalls { run_id } => ('r', run_id.0.clone()),
+        Lookup::Hook { hook_id } | Lookup::Disposal { hook_id } => ('h', hook_id.0.clone()),
         // Payloads are read for an answer, in a transaction that already
         // holds the locks of what it wrote.
-        RulesRead::RunPayloads { .. }
-        | RulesRead::StepPayloads { .. }
-        | RulesRead::HookPayloads { .. } => return None,
-        RulesRead::Token { token } => ('t', token.clone()),
-        RulesRead::LockKey { key, .. } => ('l', key.clone()),
-        RulesRead::RateKey { key } => ('q', key.clone()),
-        RulesRead::LockTick { .. } => return None,
+        Lookup::RunPayloads { .. } | Lookup::StepPayloads { .. } | Lookup::HookPayloads { .. } => {
+            return None;
+        }
+        Lookup::Token { token } => ('t', token.clone()),
+        Lookup::LockKey { key, .. } => ('l', key.clone()),
+        Lookup::RateKey { key } => ('q', key.clone()),
+        Lookup::LockTick { .. } => return None,
     })
 }
 

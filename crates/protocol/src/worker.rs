@@ -78,9 +78,9 @@ use crate::ids::{EventId, HookId, RunId, StepId, WaitId};
 use crate::payload::{EncodedValue, Payload};
 use crate::pure::Codec;
 use crate::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
-use crate::rules::RulesRead;
+use crate::rules::Lookup;
 use crate::sandbox::{SandboxResult, WorkflowVm};
-use crate::store::{StoreAnswer, StoreCommit, StoreConfig};
+use crate::store::{Changes, StoreAnswer, StoreConfig};
 use crate::time::{Millis, Timestamp};
 use crate::world::{Capabilities, DeclaredCapabilities, WorldCall, WorldError, WorldResult};
 
@@ -669,13 +669,13 @@ pub enum Action {
     /// with [`Answer::Store`].
     Read {
         /// The reads.
-        reads: Vec<RulesRead>,
+        reads: Vec<Lookup>,
     },
     /// A write to commit on the Store, closing its transaction. The host
     /// answers with [`Answer::Store`].
     Commit {
         /// The commit.
-        commit: StoreCommit,
+        commit: Changes,
     },
     /// Workflow code to run: jobs to apply, in order, before running the
     /// workflow until it can make no more progress. The host answers with

@@ -20,7 +20,7 @@ use crate::protocol::ids::{EventId, HookId, RunId, StepId};
 use crate::protocol::payload::Payload;
 use crate::protocol::rules::{
     HookDisposal, HookResume, LockCallClosed, LockCallRecord, LockClosedReason, LockKeyState,
-    LockWake, RulesLimits, RulesRead, RulesWrite, RunRecord, StartHookRejection, TokenOwner,
+    LockWake, Lookup, RulesLimits, RunRecord, StartHookRejection, TokenOwner, Write,
 };
 use crate::protocol::status::{Status, WaitStatus};
 use crate::protocol::time::Timestamp;
@@ -883,7 +883,7 @@ fn create_in_transaction(
             ..written.clone()
         };
         tx.put_step(scrubbed.clone());
-        tx.purge(RulesWrite::PurgeStepWrite {
+        tx.purge(Write::PurgeStepWrite {
             run_id: RunId(run_id.into()),
             step_id: written.step_id.clone(),
             slot,
@@ -1044,8 +1044,8 @@ pub(crate) fn preload_cursor(events: &[Event]) -> Option<String> {
 
 /// The read of a `run_started`'s preload: the run's first `maxEvents`
 /// slots, which the rules prefetch with the run.
-pub(crate) fn preload_read(run_id: &RunId, limits: &RulesLimits) -> RulesRead {
-    RulesRead::Events {
+pub(crate) fn preload_read(run_id: &RunId, limits: &RulesLimits) -> Lookup {
+    Lookup::Events {
         run_id: run_id.clone(),
         after: 0,
         before: u64::from(limits.max_events) + 1,

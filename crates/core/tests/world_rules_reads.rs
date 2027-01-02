@@ -7,7 +7,7 @@ mod rules_store;
 
 use serde_json::{Value, json};
 use workflow_sdk_rs_core::protocol::rules::{
-    RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesRead, RulesStart,
+    Lookup, RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesStart,
 };
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::WorldCall;
@@ -234,7 +234,7 @@ fn run(store: &Store, call: RulesCall) -> (RulesDecision, Reads) {
     }
 }
 
-fn read_kind(read: &RulesRead) -> String {
+fn read_kind(read: &Lookup) -> String {
     let debug = format!("{read:?}");
     debug
         .split([' ', '{', '('])

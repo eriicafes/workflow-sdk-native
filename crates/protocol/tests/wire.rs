@@ -50,15 +50,15 @@ fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T) {
 }
 
 /// The Store session's messages round-trip.
-fn store_round_trip(writes: &[workflow_sdk_rs_protocol::rules::RulesWrite], run_id: &str) {
-    use workflow_sdk_rs_protocol::store::{CallNext, CallStart, StoreAnswer, StoreCommit};
+fn store_round_trip(writes: &[workflow_sdk_rs_protocol::rules::Write], run_id: &str) {
+    use workflow_sdk_rs_protocol::store::{CallNext, CallStart, Changes, StoreAnswer};
     use workflow_sdk_rs_protocol::worker::{Action, Answer, Feed};
 
-    let commit: StoreCommit = serde_json::from_value(json!({
+    let commit: Changes = serde_json::from_value(json!({
         "events": [step_created_event()],
         "writes": writes,
-        "expire": {"runId": run_id, "at": 1_760_000_065_000_i64},
-        "reclaim": run_id
+        "expiry": {"runId": run_id, "expiresAt": 1_760_000_065_000_i64},
+        "releasePending": run_id
     }))
     .unwrap();
     round_trip(&commit);
@@ -1450,7 +1450,7 @@ fn an_event_read_without_its_payload_has_empty_data() {
 #[test]
 fn world_rules_round_trip() {
     use workflow_sdk_rs_protocol::rules::{
-        RulesAnswer, RulesDecision, RulesNext, RulesRead, RulesRecord, RulesStart, RulesWrite,
+        Lookup, Match, RulesAnswer, RulesDecision, RulesNext, RulesStart, Write,
     };
 
     let run_id = "wrun_01JAAAAAAAAAAAAAAAAAAAAAAA";
@@ -1557,7 +1557,7 @@ fn world_rules_round_trip() {
         serde_json::from_value(json!({"maxEvents": 1, "hookRetentionDays": 30})).unwrap();
     assert_eq!(limits.hook_retention_days, 30.0);
 
-    let reads: Vec<RulesRead> = serde_json::from_value(json!([
+    let reads: Vec<Lookup> = serde_json::from_value(json!([
         {"type": "run", "runId": run_id},
         {"type": "runAnyTag", "runId": run_id},
         {"type": "lastSlot", "runId": run_id},
@@ -1591,7 +1591,7 @@ fn world_rules_round_trip() {
     });
     round_trip(&workflow_sdk_rs_protocol::worker::Action::Read { reads });
 
-    let answers: Vec<RulesRecord> = serde_json::from_value(json!([
+    let answers: Vec<Match> = serde_json::from_value(json!([
         {"type": "none"},
         {"type": "run", "record": {"run": run, "eventCount": 4, "seqInBand": 2}},
         {"type": "run", "record": {"run": run, "eventCount": 4, "seqInBand": 2, "dataPurged": true}},
@@ -1619,7 +1619,7 @@ fn world_rules_round_trip() {
     });
     round_trip(&RulesAnswer { answers });
 
-    let writes: Vec<RulesWrite> = serde_json::from_value(json!([
+    let writes: Vec<Write> = serde_json::from_value(json!([
         {"type": "putRun", "record": {"run": run, "eventCount": 4, "seqInBand": 2}},
         {"type": "putStep", "step": step},
         {"type": "putWait", "correlationId": "wait_1", "wait": wait},

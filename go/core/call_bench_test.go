@@ -106,17 +106,17 @@ func (s *memoryStore) create(event protocol.CreateEventRequest, options *protoco
 	}
 }
 
-func (s *memoryStore) read(read protocol.RulesRead) protocol.RulesRecord {
-	none := protocol.RulesRecord{None: &protocol.RulesRecordNone{}}
-	run := func(id protocol.RunID) protocol.RulesRecord {
+func (s *memoryStore) read(read protocol.Lookup) protocol.Match {
+	none := protocol.Match{None: &protocol.MatchNone{}}
+	run := func(id protocol.RunID) protocol.Match {
 		if run, ok := s.runs[id]; ok {
-			return protocol.RulesRecord{Run: &protocol.RulesRecordRun{Record: run}}
+			return protocol.Match{Run: &protocol.MatchRun{Record: run}}
 		}
 		return none
 	}
-	step := func(id protocol.StepID) protocol.RulesRecord {
+	step := func(id protocol.StepID) protocol.Match {
 		if step, ok := s.steps[id]; ok {
-			return protocol.RulesRecord{Step: &protocol.RulesRecordStep{Step: step}}
+			return protocol.Match{Step: &protocol.MatchStep{Step: step}}
 		}
 		return none
 	}
@@ -129,19 +129,19 @@ func (s *memoryStore) read(read protocol.RulesRead) protocol.RulesRecord {
 		return run(read.RunPayloads.RunID)
 	case read.LastSlot != nil:
 		if len(s.log) > 0 {
-			return protocol.RulesRecord{Slot: &protocol.RulesRecordSlot{Slot: uint64(len(s.log))}}
+			return protocol.Match{Slot: &protocol.MatchSlot{Slot: uint64(len(s.log))}}
 		}
 	case read.Step != nil:
 		return step(read.Step.StepID)
 	case read.StepPayloads != nil:
 		return step(read.StepPayloads.StepID)
 	case read.Events != nil:
-		return protocol.RulesRecord{Events: &protocol.RulesRecordEvents{}}
+		return protocol.Match{Events: &protocol.MatchEvents{}}
 	}
 	return none
 }
 
-func (s *memoryStore) commit(commit protocol.StoreCommit) {
+func (s *memoryStore) commit(commit protocol.Changes) {
 	s.tb.Helper()
 	s.log = append(s.log, commit.Events...)
 	for _, write := range commit.Writes {

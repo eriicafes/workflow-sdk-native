@@ -33,8 +33,8 @@ use crate::orchestrator::warnings::read_timed_out;
 use crate::protocol::client::{PaginationOptions, ResolveData};
 use crate::protocol::event::Event;
 use crate::protocol::ids::{EventId, RunId};
-use crate::protocol::rules::RulesRecord;
-use crate::protocol::store::StoreCommit;
+use crate::protocol::rules::Match;
+use crate::protocol::store::Changes;
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{Action, ActionId, Limits, LogRecord, PushedEvent};
 use crate::protocol::world::{EventsListInput, WorldCall, WorldError, WorldResult};
@@ -171,9 +171,9 @@ impl LogWatch {
     }
 
     /// Records the events of the run among Store records the delivery read.
-    pub(crate) fn know_records(&mut self, records: &[RulesRecord]) {
+    pub(crate) fn know_records(&mut self, records: &[Match]) {
         for record in records {
-            if let RulesRecord::Events { events } = record {
+            if let Match::Events { events } = record {
                 self.know(events);
             }
         }
@@ -183,7 +183,7 @@ impl LogWatch {
     pub(crate) fn know_commit(
         &mut self,
         now: Timestamp,
-        commit: &StoreCommit,
+        commit: &Changes,
         new_id: &mut dyn FnMut() -> ActionId,
     ) -> Vec<Action> {
         let before = self.known.len();

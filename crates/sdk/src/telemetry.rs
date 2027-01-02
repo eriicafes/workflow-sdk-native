@@ -87,7 +87,7 @@ mod imp {
     use workflow_sdk_rs_core::protocol::queue::{
         QueueMeta, QueuePayload, WorkflowInvokePayload, queue_workflow_name,
     };
-    use workflow_sdk_rs_core::protocol::store::StoreCommit;
+    use workflow_sdk_rs_core::protocol::store::Changes;
     use workflow_sdk_rs_core::protocol::worker::{
         DeliveryOutcome, LingerTimes, ReplayResult, RunInfo, StepInvocation, StepOutcome,
     };
@@ -384,7 +384,7 @@ mod imp {
 
         /// Starts the span of a commit on the World's Store, which is that
         /// of the call that writes its events. `None` for one without any.
-        pub(crate) fn commit(&self, commit: &StoreCommit) -> Option<CallSpan> {
+        pub(crate) fn commit(&self, commit: &Changes) -> Option<CallSpan> {
             let first = commit.events.first()?;
             let mut attributes = vec![KeyValue::new("workflow.run.id", first.run_id.0.clone())];
             let name = if commit.events.len() == 1 {
@@ -951,7 +951,7 @@ mod imp {
     use workflow_sdk_rs_core::protocol::entities::Hook;
     use workflow_sdk_rs_core::protocol::ids::RunId;
     use workflow_sdk_rs_core::protocol::queue::{QueueMeta, QueuePayload};
-    use workflow_sdk_rs_core::protocol::store::StoreCommit;
+    use workflow_sdk_rs_core::protocol::store::Changes;
     use workflow_sdk_rs_core::protocol::worker::{
         DeliveryOutcome, LingerTimes, ReplayResult, RunInfo, StepInvocation, StepOutcome,
     };
@@ -973,7 +973,7 @@ mod imp {
 
         pub(crate) fn prepare(&self, _: &mut WorldCall) {}
 
-        pub(crate) fn commit(&self, _: &StoreCommit) -> Option<CallSpan> {
+        pub(crate) fn commit(&self, _: &Changes) -> Option<CallSpan> {
             None
         }
 

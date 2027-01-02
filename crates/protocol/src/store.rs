@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::event::Event;
 use crate::ids::RunId;
-use crate::rules::{RulesCall, RulesLimits, RulesRead, RulesRecord, RulesWrite};
+use crate::rules::{Lookup, Match, RulesCall, RulesLimits, Write};
 use crate::time::Timestamp;
 use crate::world::{LockHandoff, WorldError, WorldResult};
 
@@ -48,14 +48,14 @@ pub enum StoreRequest {
     /// from reading them.
     Read {
         /// The reads.
-        reads: Vec<RulesRead>,
+        reads: Vec<Lookup>,
     },
     /// What to commit, atomically, closing the transaction. The Store
     /// answers [`StoreAnswer::Committed`], or [`StoreAnswer::Conflict`]
     /// when a record the transaction read changed.
     Commit {
         /// The commit.
-        commit: StoreCommit,
+        commit: Changes,
     },
 }
 
@@ -65,10 +65,10 @@ tagged! {
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoreAnswer {
     /// The records a read asked for, one per read in order;
-    /// [`RulesRecord::None`] for a record the Store doesn't hold.
+    /// [`Match::None`] for a record the Store doesn't hold.
     Records {
         /// The records.
-        records: Vec<RulesRecord>,
+        records: Vec<Match>,
     },
     /// The commit committed.
     Committed,
@@ -85,29 +85,29 @@ pub enum StoreAnswer {
 }
 }
 
-/// One write's commit: the events to append, then the record writes in
+/// What one write commits: the events to append, then the record writes in
 /// order, while every record the transaction read is unchanged.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct StoreCommit {
+pub struct Changes {
     /// The events to append, in order, each with its event ID.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<Event>,
     /// The record writes, applied in order after the events.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub writes: Vec<RulesWrite>,
+    pub writes: Vec<Write>,
     /// When the write ends a run: when `runs.expire` first has something to
     /// do for it, computed as its `nextAt` is. A Store that schedules each
     /// run's expiry, such as with a queue, schedules the first then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expire: Option<RunExpiry>,
+    pub expiry: Option<RunExpiry>,
     /// When the write ends a run whose release it left to `runs.reclaim`:
     /// the run. The session reclaims it once the commit committed; a Store
     /// that recovers a release a stopped process left, such as by queueing
     /// a delivery that reclaims the run, records it with the commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reclaim: Option<RunId>,
+    pub release_pending: Option<RunId>,
 }
 
 /// When `runs.expire` first has something to do for a run.
@@ -118,7 +118,7 @@ pub struct RunExpiry {
     /// The run.
     pub run_id: RunId,
     /// When.
-    pub at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 /// The start of a call session: one client write decided on a Store, such
@@ -151,12 +151,12 @@ pub enum CallNext {
     /// Records to read; see [`StoreRequest::Read`].
     Read {
         /// The reads.
-        reads: Vec<RulesRead>,
+        reads: Vec<Lookup>,
     },
     /// What to commit; see [`StoreRequest::Commit`].
     Commit {
         /// The commit.
-        commit: StoreCommit,
+        commit: Changes,
     },
     /// The call is answered.
     Done {

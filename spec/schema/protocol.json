@@ -110,7 +110,7 @@
             "reads": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/RulesRead"
+                "$ref": "#/$defs/Lookup"
               },
               "description": "The reads."
             }
@@ -129,7 +129,7 @@
               "const": "commit"
             },
             "commit": {
-              "$ref": "#/$defs/StoreCommit",
+              "$ref": "#/$defs/Changes",
               "description": "The commit."
             }
           },
@@ -1927,7 +1927,7 @@
             "reads": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/RulesRead"
+                "$ref": "#/$defs/Lookup"
               },
               "description": "The reads."
             }
@@ -1946,7 +1946,7 @@
               "const": "commit"
             },
             "commit": {
-              "$ref": "#/$defs/StoreCommit",
+              "$ref": "#/$defs/Changes",
               "description": "The commit."
             }
           },
@@ -2101,6 +2101,48 @@
         }
       },
       "description": "The World behavior the core adapts to, as the Workflow SDK's\n`WorldCapabilities` names it. Each is unsupported when unset, so a World\nthat declares nothing gets the conservative behavior.\n\nIt reads a World's declaration as the SDK's `parseWorldCapabilities`\ndoes: an unknown key is ignored, and a capability of another shape than\nits own (a boolean, or `{active}` for `hookRetention` and\n`atomicStartHook`) reads as unset."
+    },
+    "Changes": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "description": "The events to append, in order, each with its event ID."
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Write"
+          },
+          "description": "The record writes, applied in order after the events."
+        },
+        "expiry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunExpiry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the write ends a run: when `runs.expire` first has something to\ndo for it, computed as its `nextAt` is. A Store that schedules each\nrun's expiry, such as with a queue, schedules the first then."
+        },
+        "releasePending": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the write ends a run whose release it left to `runs.reclaim`:\nthe run. The session reclaims it once the commit committed; a Store\nthat recovers a release a stopped process left, such as by queueing\na delivery that reclaims the run, records it with the commit."
+        }
+      },
+      "description": "What one write commits: the events to append, then the record writes in\norder, while every record the transaction read is unchanged."
     },
     "CheckpointCapture": {
       "type": "object",
@@ -8366,8 +8408,848 @@
       ],
       "description": "A log record a delivery reports for the host to log, as the Workflow\nSDK's runtime logger logs it."
     },
+    "Lookup": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "run"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "A run the World serves: [`Match::Run`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "runAnyTag"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "A run stored under any of the World's tags, such as a hook token's\nowner: [`Match::Run`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "lastSlot"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "The highest slot of a run's log, for a run the World doesn't serve:\n[`Match::Slot`], or none for an empty log."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "step"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The step's run."
+            },
+            "stepId": {
+              "$ref": "#/$defs/StepId",
+              "description": "The step."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "stepId"
+          ],
+          "description": "A step: [`Match::Step`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "wait"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The wait's run."
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The wait's correlation ID."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "correlationId"
+          ],
+          "description": "A wait: [`Match::Wait`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "hook"
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            }
+          },
+          "required": [
+            "type",
+            "hookId"
+          ],
+          "description": "A live or retained hook: [`Match::Hook`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "runHooks"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "A run's live and retained hooks: [`Match::Hooks`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "token"
+            },
+            "token": {
+              "type": "string",
+              "description": "The token."
+            }
+          },
+          "required": [
+            "type",
+            "token"
+          ],
+          "description": "The owner of a hook token: [`Match::Token`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "disposal"
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            }
+          },
+          "required": [
+            "type",
+            "hookId"
+          ],
+          "description": "A hook's disposal: [`Match::Disposal`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "resume"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The resumed hook's run."
+            },
+            "resumeId": {
+              "type": "string",
+              "description": "The resume's ID."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "resumeId"
+          ],
+          "description": "A committed hook resume: [`Match::Resume`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "startHookRejection"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The refused run."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "A refused start hook admission: [`Match::StartHookRejection`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "eventAt"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            },
+            "slot": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The slot."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "slot"
+          ],
+          "description": "The event at a slot of a run's log: [`Match::Event`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "findEvent"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The correlation ID."
+            },
+            "eventType": {
+              "$ref": "#/$defs/EventType",
+              "description": "The event type."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "correlationId",
+            "eventType"
+          ],
+          "description": "An event of a type and correlation ID in a run's log:\n[`Match::Event`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "correlationAfter"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The correlation ID."
+            },
+            "after": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The slot the search starts after."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "correlationId",
+            "after"
+          ],
+          "description": "The first slot after `after` that holds an event of a correlation\nID: [`Match::Slot`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "events"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            },
+            "after": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The slot before the first."
+            },
+            "before": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The slot after the last."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "after",
+            "before"
+          ],
+          "description": "The events of a run's log strictly between two slots, with their\npayloads: [`Match::Events`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "lockKey"
+            },
+            "key": {
+              "type": "string",
+              "description": "The key."
+            },
+            "tag": {
+              "type": "string",
+              "description": "The tag the key is partitioned by, empty for none."
+            }
+          },
+          "required": [
+            "type",
+            "key",
+            "tag"
+          ],
+          "description": "A lock key's state: [`Match::LockKey`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "lockCall"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The call's run."
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The call."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "correlationId"
+          ],
+          "description": "A run's lock call: [`Match::LockCall`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "runLockCalls"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "Every lock call a run made, by correlation ID:\n[`Match::LockCalls`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "rateKey"
+            },
+            "key": {
+              "type": "string",
+              "description": "The key."
+            }
+          },
+          "required": [
+            "type",
+            "key"
+          ],
+          "description": "A rate limit key's state, in the World's tag:\n[`Match::RateKey`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "lockTick"
+            },
+            "id": {
+              "type": "string",
+              "description": "The tick's ID."
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "description": "The lock key a lock tick the World named serves:\n[`Match::LockTick`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "runPayloads"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "A run with its payloads, its input, output and error and its start\nhook's metadata, which the session reads for a client's answer:\n[`Match::Run`]. The rules never read it."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stepPayloads"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The step's run."
+            },
+            "stepId": {
+              "$ref": "#/$defs/StepId",
+              "description": "The step."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "stepId"
+          ],
+          "description": "A step with its input, output and error, for a client's answer:\n[`Match::Step`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "hookPayloads"
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            }
+          },
+          "required": [
+            "type",
+            "hookId"
+          ],
+          "description": "A hook with its metadata, for a client's answer:\n[`Match::Hook`]."
+        }
+      ],
+      "description": "A record the machine reads, named by its key."
+    },
     "Marker": {
       "const": true
+    },
+    "Match": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The World holds no such record."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "swept"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "A run the World deleted under its retention and keeps the ID of, for\na `run` read: a write to it is refused as one to a finished run.\nOtherwise as [`Match::None`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "run"
+            },
+            "record": {
+              "$ref": "#/$defs/RunRecord",
+              "description": "The run's record."
+            }
+          },
+          "required": [
+            "type",
+            "record"
+          ],
+          "description": "A run."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "slot"
+            },
+            "slot": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The slot."
+            }
+          },
+          "required": [
+            "type",
+            "slot"
+          ],
+          "description": "A slot of a run's log."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "step"
+            },
+            "step": {
+              "$ref": "#/$defs/Step",
+              "description": "The step."
+            }
+          },
+          "required": [
+            "type",
+            "step"
+          ],
+          "description": "A step."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "wait"
+            },
+            "wait": {
+              "$ref": "#/$defs/Wait",
+              "description": "The wait."
+            }
+          },
+          "required": [
+            "type",
+            "wait"
+          ],
+          "description": "A wait."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "hook"
+            },
+            "hook": {
+              "$ref": "#/$defs/Hook",
+              "description": "The hook."
+            }
+          },
+          "required": [
+            "type",
+            "hook"
+          ],
+          "description": "A hook."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "hooks"
+            },
+            "hooks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Hook"
+              },
+              "description": "The hooks."
+            }
+          },
+          "required": [
+            "type",
+            "hooks"
+          ],
+          "description": "Hooks, in the order the World lists them."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "token"
+            },
+            "owner": {
+              "$ref": "#/$defs/TokenOwner",
+              "description": "The owner."
+            }
+          },
+          "required": [
+            "type",
+            "owner"
+          ],
+          "description": "A hook token's owner."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "disposal"
+            },
+            "disposal": {
+              "$ref": "#/$defs/HookDisposal",
+              "description": "The disposal."
+            }
+          },
+          "required": [
+            "type",
+            "disposal"
+          ],
+          "description": "A hook's disposal."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "resume"
+            },
+            "resume": {
+              "$ref": "#/$defs/HookResume",
+              "description": "The resume."
+            }
+          },
+          "required": [
+            "type",
+            "resume"
+          ],
+          "description": "A committed hook resume."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "startHookRejection"
+            },
+            "rejection": {
+              "$ref": "#/$defs/StartHookRejection",
+              "description": "The refusal."
+            }
+          },
+          "required": [
+            "type",
+            "rejection"
+          ],
+          "description": "A refused start hook admission."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "event"
+            },
+            "event": {
+              "$ref": "#/$defs/Event",
+              "description": "The event."
+            }
+          },
+          "required": [
+            "type",
+            "event"
+          ],
+          "description": "An event."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "events"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Event"
+              },
+              "description": "The events."
+            }
+          },
+          "required": [
+            "type",
+            "events"
+          ],
+          "description": "Events, in log order."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "lockKey"
+            },
+            "state": {
+              "$ref": "#/$defs/LockKeyState",
+              "description": "The state."
+            }
+          },
+          "required": [
+            "type",
+            "state"
+          ],
+          "description": "A lock key's state."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "lockCall"
+            },
+            "call": {
+              "$ref": "#/$defs/LockCallRecord",
+              "description": "The call."
+            }
+          },
+          "required": [
+            "type",
+            "call"
+          ],
+          "description": "A lock call."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "lockCalls"
+            },
+            "calls": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LockCallRecord"
+              },
+              "description": "The calls."
+            }
+          },
+          "required": [
+            "type",
+            "calls"
+          ],
+          "description": "Lock calls, by correlation ID."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "rateKey"
+            },
+            "state": {
+              "$ref": "#/$defs/RateKeyState",
+              "description": "The state."
+            }
+          },
+          "required": [
+            "type",
+            "state"
+          ],
+          "description": "A rate limit key's state."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "lockTick"
+            },
+            "tick": {
+              "$ref": "#/$defs/LockTickRecord",
+              "description": "The tick."
+            }
+          },
+          "required": [
+            "type",
+            "tick"
+          ],
+          "description": "The lock key a lock tick serves."
+        }
+      ],
+      "description": "A record the World answers a read with."
     },
     "Millis": {
       "description": "A span of milliseconds.",
@@ -10142,1251 +11024,6 @@
       ],
       "description": "What a World is configured with."
     },
-    "RulesRead": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "run"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            }
-          },
-          "required": [
-            "type",
-            "runId"
-          ],
-          "description": "A run the World serves: [`RulesRecord::Run`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "runAnyTag"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            }
-          },
-          "required": [
-            "type",
-            "runId"
-          ],
-          "description": "A run stored under any of the World's tags, such as a hook token's\nowner: [`RulesRecord::Run`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "lastSlot"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            }
-          },
-          "required": [
-            "type",
-            "runId"
-          ],
-          "description": "The highest slot of a run's log, for a run the World doesn't serve:\n[`RulesRecord::Slot`], or none for an empty log."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "step"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The step's run."
-            },
-            "stepId": {
-              "$ref": "#/$defs/StepId",
-              "description": "The step."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "stepId"
-          ],
-          "description": "A step: [`RulesRecord::Step`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "wait"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The wait's run."
-            },
-            "correlationId": {
-              "type": "string",
-              "description": "The wait's correlation ID."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "correlationId"
-          ],
-          "description": "A wait: [`RulesRecord::Wait`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "hook"
-            },
-            "hookId": {
-              "$ref": "#/$defs/HookId",
-              "description": "The hook."
-            }
-          },
-          "required": [
-            "type",
-            "hookId"
-          ],
-          "description": "A live or retained hook: [`RulesRecord::Hook`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "runHooks"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            }
-          },
-          "required": [
-            "type",
-            "runId"
-          ],
-          "description": "A run's live and retained hooks: [`RulesRecord::Hooks`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "token"
-            },
-            "token": {
-              "type": "string",
-              "description": "The token."
-            }
-          },
-          "required": [
-            "type",
-            "token"
-          ],
-          "description": "The owner of a hook token: [`RulesRecord::Token`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "disposal"
-            },
-            "hookId": {
-              "$ref": "#/$defs/HookId",
-              "description": "The hook."
-            }
-          },
-          "required": [
-            "type",
-            "hookId"
-          ],
-          "description": "A hook's disposal: [`RulesRecord::Disposal`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "resume"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The resumed hook's run."
-            },
-            "resumeId": {
-              "type": "string",
-              "description": "The resume's ID."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "resumeId"
-          ],
-          "description": "A committed hook resume: [`RulesRecord::Resume`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "startHookRejection"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The refused run."
-            }
-          },
-          "required": [
-            "type",
-            "runId"
-          ],
-          "description": "A refused start hook admission: [`RulesRecord::StartHookRejection`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "eventAt"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            },
-            "slot": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0,
-              "description": "The slot."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "slot"
-          ],
-          "description": "The event at a slot of a run's log: [`RulesRecord::Event`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "findEvent"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            },
-            "correlationId": {
-              "type": "string",
-              "description": "The correlation ID."
-            },
-            "eventType": {
-              "$ref": "#/$defs/EventType",
-              "description": "The event type."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "correlationId",
-            "eventType"
-          ],
-          "description": "An event of a type and correlation ID in a run's log:\n[`RulesRecord::Event`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "correlationAfter"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            },
-            "correlationId": {
-              "type": "string",
-              "description": "The correlation ID."
-            },
-            "after": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0,
-              "description": "The slot the search starts after."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "correlationId",
-            "after"
-          ],
-          "description": "The first slot after `after` that holds an event of a correlation\nID: [`RulesRecord::Slot`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "events"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            },
-            "after": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0,
-              "description": "The slot before the first."
-            },
-            "before": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0,
-              "description": "The slot after the last."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "after",
-            "before"
-          ],
-          "description": "The events of a run's log strictly between two slots, with their\npayloads: [`RulesRecord::Events`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "lockKey"
-            },
-            "key": {
-              "type": "string",
-              "description": "The key."
-            },
-            "tag": {
-              "type": "string",
-              "description": "The tag the key is partitioned by, empty for none."
-            }
-          },
-          "required": [
-            "type",
-            "key",
-            "tag"
-          ],
-          "description": "A lock key's state: [`RulesRecord::LockKey`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "lockCall"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The call's run."
-            },
-            "correlationId": {
-              "type": "string",
-              "description": "The call."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "correlationId"
-          ],
-          "description": "A run's lock call: [`RulesRecord::LockCall`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "runLockCalls"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            }
-          },
-          "required": [
-            "type",
-            "runId"
-          ],
-          "description": "Every lock call a run made, by correlation ID:\n[`RulesRecord::LockCalls`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "rateKey"
-            },
-            "key": {
-              "type": "string",
-              "description": "The key."
-            }
-          },
-          "required": [
-            "type",
-            "key"
-          ],
-          "description": "A rate limit key's state, in the World's tag:\n[`RulesRecord::RateKey`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "lockTick"
-            },
-            "id": {
-              "type": "string",
-              "description": "The tick's ID."
-            }
-          },
-          "required": [
-            "type",
-            "id"
-          ],
-          "description": "The lock key a lock tick the World named serves:\n[`RulesRecord::LockTick`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "runPayloads"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            }
-          },
-          "required": [
-            "type",
-            "runId"
-          ],
-          "description": "A run with its payloads, its input, output and error and its start\nhook's metadata, which the session reads for a client's answer:\n[`RulesRecord::Run`]. The rules never read it."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "stepPayloads"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The step's run."
-            },
-            "stepId": {
-              "$ref": "#/$defs/StepId",
-              "description": "The step."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "stepId"
-          ],
-          "description": "A step with its input, output and error, for a client's answer:\n[`RulesRecord::Step`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "hookPayloads"
-            },
-            "hookId": {
-              "$ref": "#/$defs/HookId",
-              "description": "The hook."
-            }
-          },
-          "required": [
-            "type",
-            "hookId"
-          ],
-          "description": "A hook with its metadata, for a client's answer:\n[`RulesRecord::Hook`]."
-        }
-      ],
-      "description": "A record the machine reads, named by its key."
-    },
-    "RulesRecord": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "none"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "description": "The World holds no such record."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "swept"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "description": "A run the World deleted under its retention and keeps the ID of, for\na `run` read: a write to it is refused as one to a finished run.\nOtherwise as [`RulesRecord::None`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "run"
-            },
-            "record": {
-              "$ref": "#/$defs/RunRecord",
-              "description": "The run's record."
-            }
-          },
-          "required": [
-            "type",
-            "record"
-          ],
-          "description": "A run."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "slot"
-            },
-            "slot": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0,
-              "description": "The slot."
-            }
-          },
-          "required": [
-            "type",
-            "slot"
-          ],
-          "description": "A slot of a run's log."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "step"
-            },
-            "step": {
-              "$ref": "#/$defs/Step",
-              "description": "The step."
-            }
-          },
-          "required": [
-            "type",
-            "step"
-          ],
-          "description": "A step."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "wait"
-            },
-            "wait": {
-              "$ref": "#/$defs/Wait",
-              "description": "The wait."
-            }
-          },
-          "required": [
-            "type",
-            "wait"
-          ],
-          "description": "A wait."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "hook"
-            },
-            "hook": {
-              "$ref": "#/$defs/Hook",
-              "description": "The hook."
-            }
-          },
-          "required": [
-            "type",
-            "hook"
-          ],
-          "description": "A hook."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "hooks"
-            },
-            "hooks": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/Hook"
-              },
-              "description": "The hooks."
-            }
-          },
-          "required": [
-            "type",
-            "hooks"
-          ],
-          "description": "Hooks, in the order the World lists them."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "token"
-            },
-            "owner": {
-              "$ref": "#/$defs/TokenOwner",
-              "description": "The owner."
-            }
-          },
-          "required": [
-            "type",
-            "owner"
-          ],
-          "description": "A hook token's owner."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "disposal"
-            },
-            "disposal": {
-              "$ref": "#/$defs/HookDisposal",
-              "description": "The disposal."
-            }
-          },
-          "required": [
-            "type",
-            "disposal"
-          ],
-          "description": "A hook's disposal."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "resume"
-            },
-            "resume": {
-              "$ref": "#/$defs/HookResume",
-              "description": "The resume."
-            }
-          },
-          "required": [
-            "type",
-            "resume"
-          ],
-          "description": "A committed hook resume."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "startHookRejection"
-            },
-            "rejection": {
-              "$ref": "#/$defs/StartHookRejection",
-              "description": "The refusal."
-            }
-          },
-          "required": [
-            "type",
-            "rejection"
-          ],
-          "description": "A refused start hook admission."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "event"
-            },
-            "event": {
-              "$ref": "#/$defs/Event",
-              "description": "The event."
-            }
-          },
-          "required": [
-            "type",
-            "event"
-          ],
-          "description": "An event."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "events"
-            },
-            "events": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/Event"
-              },
-              "description": "The events."
-            }
-          },
-          "required": [
-            "type",
-            "events"
-          ],
-          "description": "Events, in log order."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "lockKey"
-            },
-            "state": {
-              "$ref": "#/$defs/LockKeyState",
-              "description": "The state."
-            }
-          },
-          "required": [
-            "type",
-            "state"
-          ],
-          "description": "A lock key's state."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "lockCall"
-            },
-            "call": {
-              "$ref": "#/$defs/LockCallRecord",
-              "description": "The call."
-            }
-          },
-          "required": [
-            "type",
-            "call"
-          ],
-          "description": "A lock call."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "lockCalls"
-            },
-            "calls": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/LockCallRecord"
-              },
-              "description": "The calls."
-            }
-          },
-          "required": [
-            "type",
-            "calls"
-          ],
-          "description": "Lock calls, by correlation ID."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "rateKey"
-            },
-            "state": {
-              "$ref": "#/$defs/RateKeyState",
-              "description": "The state."
-            }
-          },
-          "required": [
-            "type",
-            "state"
-          ],
-          "description": "A rate limit key's state."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "lockTick"
-            },
-            "tick": {
-              "$ref": "#/$defs/LockTickRecord",
-              "description": "The tick."
-            }
-          },
-          "required": [
-            "type",
-            "tick"
-          ],
-          "description": "The lock key a lock tick serves."
-        }
-      ],
-      "description": "A record the World answers a read with."
-    },
-    "RulesWrite": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putRun"
-            },
-            "record": {
-              "$ref": "#/$defs/RunRecord",
-              "description": "The run's record."
-            }
-          },
-          "required": [
-            "type",
-            "record"
-          ],
-          "description": "Creates or replaces a run. A created run takes the World's tag."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putStep"
-            },
-            "step": {
-              "$ref": "#/$defs/Step",
-              "description": "The step."
-            }
-          },
-          "required": [
-            "type",
-            "step"
-          ],
-          "description": "Creates or replaces a step."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putWait"
-            },
-            "correlationId": {
-              "type": "string",
-              "description": "The wait's correlation ID."
-            },
-            "wait": {
-              "$ref": "#/$defs/Wait",
-              "description": "The wait."
-            }
-          },
-          "required": [
-            "type",
-            "correlationId",
-            "wait"
-          ],
-          "description": "Creates or replaces a wait."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "deleteRunWaits"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            }
-          },
-          "required": [
-            "type",
-            "runId"
-          ],
-          "description": "Deletes every wait of a run."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putHook"
-            },
-            "hook": {
-              "$ref": "#/$defs/Hook",
-              "description": "The hook."
-            }
-          },
-          "required": [
-            "type",
-            "hook"
-          ],
-          "description": "Creates or replaces a hook."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "deleteHook"
-            },
-            "hookId": {
-              "$ref": "#/$defs/HookId",
-              "description": "The hook."
-            }
-          },
-          "required": [
-            "type",
-            "hookId"
-          ],
-          "description": "Deletes a hook."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putToken"
-            },
-            "token": {
-              "type": "string",
-              "description": "The token."
-            },
-            "owner": {
-              "$ref": "#/$defs/TokenOwner",
-              "description": "The owner."
-            }
-          },
-          "required": [
-            "type",
-            "token",
-            "owner"
-          ],
-          "description": "Gives a token to an owner."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "deleteToken"
-            },
-            "token": {
-              "type": "string",
-              "description": "The token."
-            }
-          },
-          "required": [
-            "type",
-            "token"
-          ],
-          "description": "Releases a token."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putDisposal"
-            },
-            "hookId": {
-              "$ref": "#/$defs/HookId",
-              "description": "The hook."
-            },
-            "disposal": {
-              "$ref": "#/$defs/HookDisposal",
-              "description": "The disposal."
-            }
-          },
-          "required": [
-            "type",
-            "hookId",
-            "disposal"
-          ],
-          "description": "Records a hook's disposal."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putResume"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The resumed hook's run."
-            },
-            "resumeId": {
-              "type": "string",
-              "description": "The resume's ID."
-            },
-            "resume": {
-              "$ref": "#/$defs/HookResume",
-              "description": "The resume."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "resumeId",
-            "resume"
-          ],
-          "description": "Records a committed hook resume."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putStartHookRejection"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The refused run."
-            },
-            "rejection": {
-              "$ref": "#/$defs/StartHookRejection",
-              "description": "The refusal."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "rejection"
-          ],
-          "description": "Records a refused start hook admission."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putLockKey"
-            },
-            "key": {
-              "type": "string",
-              "description": "The key."
-            },
-            "tag": {
-              "type": "string",
-              "description": "The tag the key is partitioned by, empty for none."
-            },
-            "state": {
-              "$ref": "#/$defs/LockKeyState",
-              "description": "The state."
-            }
-          },
-          "required": [
-            "type",
-            "key",
-            "tag",
-            "state"
-          ],
-          "description": "Replaces a lock key's state."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putLockCall"
-            },
-            "call": {
-              "$ref": "#/$defs/LockCallRecord",
-              "description": "The call."
-            }
-          },
-          "required": [
-            "type",
-            "call"
-          ],
-          "description": "Creates or replaces a lock call."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putRateKey"
-            },
-            "key": {
-              "type": "string",
-              "description": "The key."
-            },
-            "state": {
-              "$ref": "#/$defs/RateKeyState",
-              "description": "The state."
-            }
-          },
-          "required": [
-            "type",
-            "key",
-            "state"
-          ],
-          "description": "Replaces a rate limit key's state, in the World's tag."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "purgeRun"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            },
-            "purgedBefore": {
-              "type": "boolean",
-              "description": "Reports that the run's data was deleted before, so what its\nrecords hold now is not what it wrote: world-local saves no\nusage sizes from them."
-            }
-          },
-          "required": [
-            "type",
-            "runId"
-          ],
-          "description": "Deletes a run's payloads under its retention: those of its steps,\nevents and hooks, its streams' chunks, which end empty, and its\nsnapshot. The run's own payloads go with the `putRun` before it,\nwhich also marks its data purged."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "purgeStepWrite"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            },
-            "stepId": {
-              "$ref": "#/$defs/StepId",
-              "description": "The step."
-            },
-            "slot": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0,
-              "description": "The slot of the step's event."
-            }
-          },
-          "required": [
-            "type",
-            "runId",
-            "stepId",
-            "slot"
-          ],
-          "description": "Deletes what a step still running when its run's data was deleted\nwrote since: its step's output and error and its event's payload."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "deleteRun"
-            },
-            "runId": {
-              "$ref": "#/$defs/RunId",
-              "description": "The run."
-            }
-          },
-          "required": [
-            "type",
-            "runId"
-          ],
-          "description": "Deletes a run and every record of it: its run record and log\ncounts, its events, steps, waits, hooks, the tokens its hooks hold,\nits hooks' disposals and resumes, its start hook rejection and its\nlock calls, which are all closed, and the World's own records of it,\nsuch as its stream chunks, snapshot and queued messages. Lock and\nrate limit keys are not the run's and stay."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "putLockTick"
-            },
-            "id": {
-              "type": "string",
-              "description": "The tick's ID."
-            },
-            "key": {
-              "type": "string",
-              "description": "The lock key."
-            },
-            "tag": {
-              "type": "string",
-              "description": "The tag the key is partitioned by, empty for none."
-            },
-            "deploymentId": {
-              "type": "string",
-              "description": "The deployment the tick serves."
-            }
-          },
-          "required": [
-            "type",
-            "id",
-            "key",
-            "tag",
-            "deploymentId"
-          ],
-          "description": "Records the lock key a lock tick the session named serves, which\na `lockTick` read answers, for the deployment whose calls it wakes.\nWritten once per ID; a later write of the same ID changes nothing."
-        }
-      ],
-      "description": "A record write. Each replaces or deletes one record, except the purges."
-    },
     "Run": {
       "type": "object",
       "properties": {
@@ -11723,14 +11360,14 @@
           "$ref": "#/$defs/RunId",
           "description": "The run."
         },
-        "at": {
+        "expiresAt": {
           "$ref": "#/$defs/Timestamp",
           "description": "When."
         }
       },
       "required": [
         "runId",
-        "at"
+        "expiresAt"
       ],
       "description": "When `runs.expire` first has something to do for a run."
     },
@@ -13580,7 +13217,7 @@
             "records": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/RulesRecord"
+                "$ref": "#/$defs/Match"
               },
               "description": "The records."
             }
@@ -13589,7 +13226,7 @@
             "type",
             "records"
           ],
-          "description": "The records a read asked for, one per read in order;\n[`RulesRecord::None`] for a record the Store doesn't hold."
+          "description": "The records a read asked for, one per read in order;\n[`Match::None`] for a record the Store doesn't hold."
         },
         {
           "type": "object",
@@ -13637,48 +13274,6 @@
         }
       ],
       "description": "A Store's answer to a [`StoreRequest`]."
-    },
-    "StoreCommit": {
-      "type": "object",
-      "properties": {
-        "events": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Event"
-          },
-          "description": "The events to append, in order, each with its event ID."
-        },
-        "writes": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RulesWrite"
-          },
-          "description": "The record writes, applied in order after the events."
-        },
-        "expire": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RunExpiry"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "When the write ends a run: when `runs.expire` first has something to\ndo for it, computed as its `nextAt` is. A Store that schedules each\nrun's expiry, such as with a queue, schedules the first then."
-        },
-        "reclaim": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RunId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "When the write ends a run whose release it left to `runs.reclaim`:\nthe run. The session reclaims it once the commit committed; a Store\nthat recovers a release a stopped process left, such as by queueing\na delivery that reclaims the run, records it with the commit."
-        }
-      },
-      "description": "One write's commit: the events to append, then the record writes in\norder, while every record the transaction read is unchanged."
     },
     "StoreConfig": {
       "type": "object",
@@ -14958,6 +14553,411 @@
         }
       ],
       "description": "The result of a World call, by call."
+    },
+    "Write": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putRun"
+            },
+            "record": {
+              "$ref": "#/$defs/RunRecord",
+              "description": "The run's record."
+            }
+          },
+          "required": [
+            "type",
+            "record"
+          ],
+          "description": "Creates or replaces a run. A created run takes the World's tag."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putStep"
+            },
+            "step": {
+              "$ref": "#/$defs/Step",
+              "description": "The step."
+            }
+          },
+          "required": [
+            "type",
+            "step"
+          ],
+          "description": "Creates or replaces a step."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putWait"
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The wait's correlation ID."
+            },
+            "wait": {
+              "$ref": "#/$defs/Wait",
+              "description": "The wait."
+            }
+          },
+          "required": [
+            "type",
+            "correlationId",
+            "wait"
+          ],
+          "description": "Creates or replaces a wait."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "deleteRunWaits"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "Deletes every wait of a run."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putHook"
+            },
+            "hook": {
+              "$ref": "#/$defs/Hook",
+              "description": "The hook."
+            }
+          },
+          "required": [
+            "type",
+            "hook"
+          ],
+          "description": "Creates or replaces a hook."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "deleteHook"
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            }
+          },
+          "required": [
+            "type",
+            "hookId"
+          ],
+          "description": "Deletes a hook."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putToken"
+            },
+            "token": {
+              "type": "string",
+              "description": "The token."
+            },
+            "owner": {
+              "$ref": "#/$defs/TokenOwner",
+              "description": "The owner."
+            }
+          },
+          "required": [
+            "type",
+            "token",
+            "owner"
+          ],
+          "description": "Gives a token to an owner."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "deleteToken"
+            },
+            "token": {
+              "type": "string",
+              "description": "The token."
+            }
+          },
+          "required": [
+            "type",
+            "token"
+          ],
+          "description": "Releases a token."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putDisposal"
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            },
+            "disposal": {
+              "$ref": "#/$defs/HookDisposal",
+              "description": "The disposal."
+            }
+          },
+          "required": [
+            "type",
+            "hookId",
+            "disposal"
+          ],
+          "description": "Records a hook's disposal."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putResume"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The resumed hook's run."
+            },
+            "resumeId": {
+              "type": "string",
+              "description": "The resume's ID."
+            },
+            "resume": {
+              "$ref": "#/$defs/HookResume",
+              "description": "The resume."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "resumeId",
+            "resume"
+          ],
+          "description": "Records a committed hook resume."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putStartHookRejection"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The refused run."
+            },
+            "rejection": {
+              "$ref": "#/$defs/StartHookRejection",
+              "description": "The refusal."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "rejection"
+          ],
+          "description": "Records a refused start hook admission."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putLockKey"
+            },
+            "key": {
+              "type": "string",
+              "description": "The key."
+            },
+            "tag": {
+              "type": "string",
+              "description": "The tag the key is partitioned by, empty for none."
+            },
+            "state": {
+              "$ref": "#/$defs/LockKeyState",
+              "description": "The state."
+            }
+          },
+          "required": [
+            "type",
+            "key",
+            "tag",
+            "state"
+          ],
+          "description": "Replaces a lock key's state."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putLockCall"
+            },
+            "call": {
+              "$ref": "#/$defs/LockCallRecord",
+              "description": "The call."
+            }
+          },
+          "required": [
+            "type",
+            "call"
+          ],
+          "description": "Creates or replaces a lock call."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putRateKey"
+            },
+            "key": {
+              "type": "string",
+              "description": "The key."
+            },
+            "state": {
+              "$ref": "#/$defs/RateKeyState",
+              "description": "The state."
+            }
+          },
+          "required": [
+            "type",
+            "key",
+            "state"
+          ],
+          "description": "Replaces a rate limit key's state, in the World's tag."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "purgeRun"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            },
+            "purgedBefore": {
+              "type": "boolean",
+              "description": "Reports that the run's data was deleted before, so what its\nrecords hold now is not what it wrote: world-local saves no\nusage sizes from them."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "Deletes a run's payloads under its retention: those of its steps,\nevents and hooks, its streams' chunks, which end empty, and its\nsnapshot. The run's own payloads go with the `putRun` before it,\nwhich also marks its data purged."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "purgeStepWrite"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            },
+            "stepId": {
+              "$ref": "#/$defs/StepId",
+              "description": "The step."
+            },
+            "slot": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The slot of the step's event."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "stepId",
+            "slot"
+          ],
+          "description": "Deletes what a step still running when its run's data was deleted\nwrote since: its step's output and error and its event's payload."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "deleteRun"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "Deletes a run and every record of it: its run record and log\ncounts, its events, steps, waits, hooks, the tokens its hooks hold,\nits hooks' disposals and resumes, its start hook rejection and its\nlock calls, which are all closed, and the World's own records of it,\nsuch as its stream chunks, snapshot and queued messages. Lock and\nrate limit keys are not the run's and stay."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putLockTick"
+            },
+            "id": {
+              "type": "string",
+              "description": "The tick's ID."
+            },
+            "key": {
+              "type": "string",
+              "description": "The lock key."
+            },
+            "tag": {
+              "type": "string",
+              "description": "The tag the key is partitioned by, empty for none."
+            },
+            "deploymentId": {
+              "type": "string",
+              "description": "The deployment the tick serves."
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "key",
+            "tag",
+            "deploymentId"
+          ],
+          "description": "Records the lock key a lock tick the session named serves, which\na `lockTick` read answers, for the deployment whose calls it wakes.\nWritten once per ID; a later write of the same ID changes nothing."
+        }
+      ],
+      "description": "A record write. Each replaces or deletes one record, except the purges."
     }
   }
 }

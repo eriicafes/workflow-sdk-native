@@ -8,7 +8,7 @@
 use crate::protocol::client::{DeleteDataOutcome, DeleteRunDataResult};
 use crate::protocol::entities::{Hook, Run};
 use crate::protocol::ids::RunId;
-use crate::protocol::rules::{LockCallRecord, RulesRead, RunExpireResult};
+use crate::protocol::rules::{LockCallRecord, Lookup, RunExpireResult};
 use crate::protocol::time::Timestamp;
 use crate::protocol::world::LockHandoff;
 
@@ -84,8 +84,8 @@ pub(crate) fn delete_data(tx: &mut Tx<'_>, run_id: &str) -> Result<DeleteRunData
 pub(crate) fn expire(tx: &mut Tx<'_>, run_id: &str) -> Result<Expired> {
     let id = RunId(run_id.into());
     tx.need([
-        RulesRead::Run { run_id: id.clone() },
-        RulesRead::RunHooks { run_id: id.clone() },
+        Lookup::Run { run_id: id.clone() },
+        Lookup::RunHooks { run_id: id.clone() },
     ])?;
     let mut expired = Expired {
         result: RunExpireResult::default(),
@@ -102,7 +102,7 @@ pub(crate) fn expire(tx: &mut Tx<'_>, run_id: &str) -> Result<Expired> {
     let now = tx.now;
     let hooks = tx.run_hooks(run_id)?;
     if deletion_at(tx, run_id, &run, &hooks).is_some_and(|at| at <= now) {
-        tx.need([RulesRead::RunLockCalls { run_id: id }])?;
+        tx.need([Lookup::RunLockCalls { run_id: id }])?;
         let calls: Vec<LockCallRecord> = tx
             .list_lock_calls(run_id)?
             .into_iter()
@@ -201,11 +201,11 @@ fn retained_until(hook: &Hook, now: Timestamp) -> Option<Timestamp> {
 /// Asks, in one round, for the records releasing these lock calls and
 /// hooks reads: the calls' keys and the hooks' tokens.
 fn need_release_reads(tx: &Tx<'_>, calls: &[LockCallRecord], hooks: &[Hook]) -> Result<()> {
-    let keys = calls.iter().map(|call| RulesRead::LockKey {
+    let keys = calls.iter().map(|call| Lookup::LockKey {
         key: call.key.clone(),
         tag: call.tag.clone(),
     });
-    let tokens = hooks.iter().map(|hook| RulesRead::Token {
+    let tokens = hooks.iter().map(|hook| Lookup::Token {
         token: hook.token.clone(),
     });
     tx.need(keys.chain(tokens))

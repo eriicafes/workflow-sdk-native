@@ -196,7 +196,7 @@ pub enum RulesNext {
     /// one record per read, in order.
     Read {
         /// The reads.
-        reads: Vec<RulesRead>,
+        reads: Vec<Lookup>,
     },
     /// The machine decided the call.
     Done {
@@ -210,9 +210,9 @@ pub enum RulesNext {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RulesAnswer {
-    /// One record per read, in the order of the reads; [`RulesRecord::None`]
+    /// One record per read, in the order of the reads; [`Match::None`]
     /// for a record the World doesn't hold.
-    pub answers: Vec<RulesRecord>,
+    pub answers: Vec<Match>,
 }
 
 /// What a call decided.
@@ -226,7 +226,7 @@ pub struct RulesDecision {
     pub events: Vec<Event>,
     /// The record writes, applied in order after the events are appended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub writes: Vec<RulesWrite>,
+    pub writes: Vec<Write>,
     /// The call's answer: an `event` for `events.create`, an `eventBatch`
     /// for `events.createBatch`. `None` when `error` is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -267,71 +267,71 @@ pub struct RulesDecision {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum RulesRead {
-    /// A run the World serves: [`RulesRecord::Run`].
+pub enum Lookup {
+    /// A run the World serves: [`Match::Run`].
     Run {
         /// The run.
         run_id: RunId,
     },
     /// A run stored under any of the World's tags, such as a hook token's
-    /// owner: [`RulesRecord::Run`].
+    /// owner: [`Match::Run`].
     RunAnyTag {
         /// The run.
         run_id: RunId,
     },
     /// The highest slot of a run's log, for a run the World doesn't serve:
-    /// [`RulesRecord::Slot`], or none for an empty log.
+    /// [`Match::Slot`], or none for an empty log.
     LastSlot {
         /// The run.
         run_id: RunId,
     },
-    /// A step: [`RulesRecord::Step`].
+    /// A step: [`Match::Step`].
     Step {
         /// The step's run.
         run_id: RunId,
         /// The step.
         step_id: StepId,
     },
-    /// A wait: [`RulesRecord::Wait`].
+    /// A wait: [`Match::Wait`].
     Wait {
         /// The wait's run.
         run_id: RunId,
         /// The wait's correlation ID.
         correlation_id: String,
     },
-    /// A live or retained hook: [`RulesRecord::Hook`].
+    /// A live or retained hook: [`Match::Hook`].
     Hook {
         /// The hook.
         hook_id: HookId,
     },
-    /// A run's live and retained hooks: [`RulesRecord::Hooks`].
+    /// A run's live and retained hooks: [`Match::Hooks`].
     RunHooks {
         /// The run.
         run_id: RunId,
     },
-    /// The owner of a hook token: [`RulesRecord::Token`].
+    /// The owner of a hook token: [`Match::Token`].
     Token {
         /// The token.
         token: String,
     },
-    /// A hook's disposal: [`RulesRecord::Disposal`].
+    /// A hook's disposal: [`Match::Disposal`].
     Disposal {
         /// The hook.
         hook_id: HookId,
     },
-    /// A committed hook resume: [`RulesRecord::Resume`].
+    /// A committed hook resume: [`Match::Resume`].
     Resume {
         /// The resumed hook's run.
         run_id: RunId,
         /// The resume's ID.
         resume_id: String,
     },
-    /// A refused start hook admission: [`RulesRecord::StartHookRejection`].
+    /// A refused start hook admission: [`Match::StartHookRejection`].
     StartHookRejection {
         /// The refused run.
         run_id: RunId,
     },
-    /// The event at a slot of a run's log: [`RulesRecord::Event`].
+    /// The event at a slot of a run's log: [`Match::Event`].
     EventAt {
         /// The run.
         run_id: RunId,
@@ -339,7 +339,7 @@ pub enum RulesRead {
         slot: u64,
     },
     /// An event of a type and correlation ID in a run's log:
-    /// [`RulesRecord::Event`].
+    /// [`Match::Event`].
     FindEvent {
         /// The run.
         run_id: RunId,
@@ -349,7 +349,7 @@ pub enum RulesRead {
         event_type: EventType,
     },
     /// The first slot after `after` that holds an event of a correlation
-    /// ID: [`RulesRecord::Slot`].
+    /// ID: [`Match::Slot`].
     CorrelationAfter {
         /// The run.
         run_id: RunId,
@@ -359,7 +359,7 @@ pub enum RulesRead {
         after: u64,
     },
     /// The events of a run's log strictly between two slots, with their
-    /// payloads: [`RulesRecord::Events`].
+    /// payloads: [`Match::Events`].
     Events {
         /// The run.
         run_id: RunId,
@@ -368,14 +368,14 @@ pub enum RulesRead {
         /// The slot after the last.
         before: u64,
     },
-    /// A lock key's state: [`RulesRecord::LockKey`].
+    /// A lock key's state: [`Match::LockKey`].
     LockKey {
         /// The key.
         key: String,
         /// The tag the key is partitioned by, empty for none.
         tag: String,
     },
-    /// A run's lock call: [`RulesRecord::LockCall`].
+    /// A run's lock call: [`Match::LockCall`].
     LockCall {
         /// The call's run.
         run_id: RunId,
@@ -383,32 +383,32 @@ pub enum RulesRead {
         correlation_id: String,
     },
     /// Every lock call a run made, by correlation ID:
-    /// [`RulesRecord::LockCalls`].
+    /// [`Match::LockCalls`].
     RunLockCalls {
         /// The run.
         run_id: RunId,
     },
     /// A rate limit key's state, in the World's tag:
-    /// [`RulesRecord::RateKey`].
+    /// [`Match::RateKey`].
     RateKey {
         /// The key.
         key: String,
     },
     /// The lock key a lock tick the World named serves:
-    /// [`RulesRecord::LockTick`].
+    /// [`Match::LockTick`].
     LockTick {
         /// The tick's ID.
         id: String,
     },
     /// A run with its payloads, its input, output and error and its start
     /// hook's metadata, which the session reads for a client's answer:
-    /// [`RulesRecord::Run`]. The rules never read it.
+    /// [`Match::Run`]. The rules never read it.
     RunPayloads {
         /// The run.
         run_id: RunId,
     },
     /// A step with its input, output and error, for a client's answer:
-    /// [`RulesRecord::Step`].
+    /// [`Match::Step`].
     StepPayloads {
         /// The step's run.
         run_id: RunId,
@@ -416,7 +416,7 @@ pub enum RulesRead {
         step_id: StepId,
     },
     /// A hook with its metadata, for a client's answer:
-    /// [`RulesRecord::Hook`].
+    /// [`Match::Hook`].
     HookPayloads {
         /// The hook.
         hook_id: HookId,
@@ -424,15 +424,15 @@ pub enum RulesRead {
 }
 
 tagged! {
-"RulesRecord":
+"Match":
 /// A record the World answers a read with.
 #[derive(Clone, Debug, PartialEq)]
-pub enum RulesRecord {
+pub enum Match {
     /// The World holds no such record.
     None,
     /// A run the World deleted under its retention and keeps the ID of, for
     /// a `run` read: a write to it is refused as one to a finished run.
-    /// Otherwise as [`RulesRecord::None`].
+    /// Otherwise as [`Match::None`].
     Swept,
     /// A run.
     Run {
@@ -530,7 +530,7 @@ pub enum RulesRecord {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum RulesWrite {
+pub enum Write {
     /// Creates or replaces a run. A created run takes the World's tag.
     PutRun {
         /// The run's record.

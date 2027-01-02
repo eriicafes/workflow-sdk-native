@@ -94,9 +94,9 @@ func decideRunCreated(ctx context.Context, instance *core.Instance, value any) (
 		if next.Read == nil {
 			return output, nil
 		}
-		records := make([]protocol.RulesRecord, len(next.Read.Reads))
+		records := make([]protocol.Match, len(next.Read.Reads))
 		for i := range records {
-			records[i] = protocol.RulesRecord{None: &protocol.RulesRecordNone{}}
+			records[i] = protocol.Match{None: &protocol.MatchNone{}}
 		}
 		message, err := protocol.Marshal(protocol.StoreAnswer{Records: &protocol.StoreAnswerRecords{Records: records}})
 		if err != nil {

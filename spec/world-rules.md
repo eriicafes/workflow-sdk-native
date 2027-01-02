@@ -131,10 +131,10 @@ loop:
   answers. `CallNext::Done` carries the answer and, in `lockHandoffs`, the
   slots its releases handed on that no result holds; the World wakes their
   runs.
-- **`expire`.** A commit whose decision ended a run carries when
+- **`expiry`.** A commit whose decision ended a run carries when
   `runs.expire` first has something to do for it (`RunExpiry`), for a
   Store that schedules expiries per run.
-- **`reclaim`.** A commit whose decision ended a run and left its release
+- **`releasePending`.** A commit whose decision ended a run and left its release
   to `runs.reclaim` names the run, which the session reclaims once the
   commit committed. A Store that recovers a release a stopped process
   left, such as by queueing a delivery that reclaims the run, records it

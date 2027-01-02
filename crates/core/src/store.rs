@@ -8,7 +8,7 @@
 //!
 //! - refuses a batch with an event refused because its run does not exist
 //!   whole, committing nothing, and a write to a run retention deleted
-//!   ([`RulesRecord::Swept`]);
+//!   ([`Match::Swept`]);
 //! - names the lock tick that serves each lock key a lock write left calls
 //!   of the run's deployment waiting on ([`lock_tick_id`]), and answers the
 //!   write with the first;
@@ -32,11 +32,11 @@ use crate::protocol::entities::Run;
 use crate::protocol::event::{EventKind, EventType};
 use crate::protocol::ids::RunId;
 use crate::protocol::rules::{
-    RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesRead, RulesRecord, RulesStart,
-    RulesWrite, RunExpireResult, RunRecord, RunsReclaimParams,
+    Lookup, Match, RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesStart, RunExpireResult,
+    RunRecord, RunsReclaimParams, Write,
 };
 use crate::protocol::status::Status;
-use crate::protocol::store::{RunExpiry, StoreAnswer, StoreCommit, StoreConfig, StoreRequest};
+use crate::protocol::store::{Changes, RunExpiry, StoreAnswer, StoreConfig, StoreRequest};
 use crate::protocol::time::Timestamp;
 use crate::protocol::world::{
     EventBatchResult, EventResult, LockHandoff, LockTickRef, WorldError, WorldResult,
@@ -98,7 +98,7 @@ enum Stage {
     },
     /// The session reads what the answer needs after the decision.
     Finish {
-        reads: Vec<RulesRead>,
+        reads: Vec<Lookup>,
         prepared: Box<Prepared>,
     },
     /// The decision commits.
@@ -119,7 +119,7 @@ enum Follow {
 
 /// A decision ready to commit, with its answer.
 struct Prepared {
-    commit: StoreCommit,
+    commit: Changes,
     answer: Result<WorldResult, WorldError>,
     reclaim_pending: Option<RunId>,
     lock_handoffs: Vec<LockHandoff>,
@@ -198,7 +198,7 @@ impl StoreCall {
             (Stage::Decide { mut rules }, StoreAnswer::Records { records }) => {
                 if let Some(error) = self.swept(&rules, &records) {
                     let prepared = Prepared {
-                        commit: StoreCommit::default(),
+                        commit: Changes::default(),
                         answer: Err(error),
                         reclaim_pending: None,
                         lock_handoffs: Vec::new(),
@@ -212,7 +212,7 @@ impl StoreCall {
                 let answers = records
                     .into_iter()
                     .map(|record| match record {
-                        RulesRecord::Swept => RulesRecord::None,
+                        Match::Swept => Match::None,
                         record => record,
                     })
                     .collect();
@@ -339,7 +339,7 @@ impl StoreCall {
                 .find(|item| matches!(item, Err(error) if error.sentinel == "run_not_found"))
         {
             return Prepared {
-                commit: StoreCommit::default(),
+                commit: Changes::default(),
                 answer: Err(error.clone()),
                 reclaim_pending: None,
                 lock_handoffs: Vec::new(),
@@ -388,7 +388,7 @@ impl StoreCall {
             // for none, as world-local does.
             let read = rules::preload_read(&input.run_id, &self.config.limits);
             let (events, has_more) = match records.get(&read) {
-                Some(RulesRecord::Events { events }) if !input.options.skip_preload => (
+                Some(Match::Events { events }) if !input.options.skip_preload => (
                     events.clone(),
                     record.event_count > u64::from(self.config.limits.max_events),
                 ),
@@ -407,10 +407,10 @@ impl StoreCall {
                 ..empty_event_result()
             })));
         }
-        let expire = expire_at.and_then(|at| {
+        let expiry = expire_at.and_then(|expires_at| {
             call_run(call).map(|run_id| RunExpiry {
                 run_id: run_id.clone(),
-                at,
+                expires_at,
             })
         });
         // Only a write that ended a run names its release: a reclaim
@@ -418,11 +418,11 @@ impl StoreCall {
         let ends_run = self.follow == Follow::Call
             && !matches!(call, RulesCall::RunsReclaim(_) | RulesCall::RunsExpire(_));
         Prepared {
-            commit: StoreCommit {
+            commit: Changes {
                 events,
                 writes,
-                expire,
-                reclaim: reclaim_pending.clone().filter(|_| ends_run),
+                expiry,
+                release_pending: reclaim_pending.clone().filter(|_| ends_run),
             },
             answer,
             reclaim_pending,
@@ -434,12 +434,12 @@ impl StoreCall {
     /// The reads the answer needs after the decision: the payloads of the
     /// entities a client's answer holds and a delivery's started run's
     /// input.
-    fn finishing_reads(&self, rules: &Rules, prepared: &Prepared) -> Vec<RulesRead> {
+    fn finishing_reads(&self, rules: &Rules, prepared: &Prepared) -> Vec<Lookup> {
         if self.follow != Follow::Call {
             return Vec::new();
         }
         let mut reads = Vec::new();
-        let mut add = |read: RulesRead| {
+        let mut add = |read: Lookup| {
             if !reads.contains(&read) {
                 reads.push(read);
             }
@@ -462,26 +462,26 @@ impl StoreCall {
                         && run_of(records, &run.run_id)
                             .is_some_and(|record| record.run.input.is_none())
                     {
-                        add(RulesRead::RunPayloads {
+                        add(Lookup::RunPayloads {
                             run_id: run.run_id.clone(),
                         });
                     }
                     if let Some(step) = &result.step {
-                        let read = RulesRead::Step {
+                        let read = Lookup::Step {
                             run_id: step.run_id.clone(),
                             step_id: step.step_id.clone(),
                         };
-                        if let Some(RulesRecord::Step { step: stored }) = records.get(&read)
+                        if let Some(Match::Step { step: stored }) = records.get(&read)
                             && stored.input.is_none()
                         {
-                            add(RulesRead::StepPayloads {
+                            add(Lookup::StepPayloads {
                                 run_id: step.run_id.clone(),
                                 step_id: step.step_id.clone(),
                             });
                         }
                     }
                     if let Some(hook) = &result.hook {
-                        let read = RulesRead::Hook {
+                        let read = Lookup::Hook {
                             hook_id: hook.hook_id.clone(),
                         };
                         let created = matches!(
@@ -491,10 +491,10 @@ impl StoreCall {
                         );
                         let held = matches!(
                             records.get(&read),
-                            Some(RulesRecord::Hook { hook: stored }) if stored.metadata.is_some()
+                            Some(Match::Hook { hook: stored }) if stored.metadata.is_some()
                         );
                         if !created && !held {
-                            add(RulesRead::HookPayloads {
+                            add(Lookup::HookPayloads {
                                 hook_id: hook.hook_id.clone(),
                             });
                         }
@@ -508,7 +508,7 @@ impl StoreCall {
                     && let Some(run) = &result.run
                     && run.input.is_none()
                 {
-                    add(RulesRead::RunPayloads {
+                    add(Lookup::RunPayloads {
                         run_id: run.run_id.clone(),
                     });
                 }
@@ -519,19 +519,19 @@ impl StoreCall {
 
     /// Completes the answer with the records [`StoreCall::finishing_reads`]
     /// asked for.
-    fn finish(&self, prepared: &mut Prepared, reads: &[RulesRead], records: Vec<RulesRecord>) {
-        let found: Vec<(&RulesRead, RulesRecord)> = reads.iter().zip(records).collect();
+    fn finish(&self, prepared: &mut Prepared, reads: &[Lookup], records: Vec<Match>) {
+        let found: Vec<(&Lookup, Match)> = reads.iter().zip(records).collect();
         let fill = |result: &mut EventResult| {
             for (read, record) in &found {
                 match (read, record) {
-                    (RulesRead::RunPayloads { .. }, RulesRecord::Run { record }) => {
+                    (Lookup::RunPayloads { .. }, Match::Run { record }) => {
                         if let Some(run) = &mut result.run
                             && run.run_id == record.run.run_id
                         {
                             fill_run(run, &record.run);
                         }
                     }
-                    (RulesRead::StepPayloads { .. }, RulesRecord::Step { step: stored }) => {
+                    (Lookup::StepPayloads { .. }, Match::Step { step: stored }) => {
                         if let Some(step) = &mut result.step
                             && step.run_id == stored.run_id
                             && step.step_id == stored.step_id
@@ -547,7 +547,7 @@ impl StoreCall {
                             }
                         }
                     }
-                    (RulesRead::HookPayloads { .. }, RulesRecord::Hook { hook: stored }) => {
+                    (Lookup::HookPayloads { .. }, Match::Hook { hook: stored }) => {
                         if let Some(hook) = &mut result.hook
                             && hook.hook_id == stored.hook_id
                             && hook.run_id == stored.run_id
@@ -703,8 +703,8 @@ impl StoreCall {
     }
 
     /// The refusal of a write to a run retention deleted, when the Store
-    /// answered the call's run with [`RulesRecord::Swept`].
-    fn swept(&self, rules: &Rules, records: &[RulesRecord]) -> Option<WorldError> {
+    /// answered the call's run with [`Match::Swept`].
+    fn swept(&self, rules: &Rules, records: &[Match]) -> Option<WorldError> {
         let RulesNext::Read { reads } = rules.next() else {
             return None;
         };
@@ -714,8 +714,8 @@ impl StoreCall {
             _ => return None,
         };
         let swept = reads.iter().zip(records).any(|(read, record)| {
-            matches!(record, RulesRecord::Swept)
-                && matches!(read, RulesRead::Run { run_id: id } | RulesRead::RunAnyTag { run_id: id } if id == run_id)
+            matches!(record, Match::Swept)
+                && matches!(read, Lookup::Run { run_id: id } | Lookup::RunAnyTag { run_id: id } if id == run_id)
         });
         if !swept {
             return None;
@@ -738,8 +738,8 @@ impl StoreCall {
     fn name_lock_tick(
         &self,
         call: &RulesCall,
-        records: &Map<RulesRead, RulesRecord>,
-        writes: &mut Vec<RulesWrite>,
+        records: &Map<Lookup, Match>,
+        writes: &mut Vec<Write>,
     ) -> Option<LockTickRef> {
         let RulesCall::EventsCreate(input) = call else {
             return None;
@@ -756,7 +756,7 @@ impl StoreCall {
         let mut tick = None;
         let mut named = Vec::new();
         for write in writes.iter() {
-            let RulesWrite::PutLockKey { key, tag, state } = write else {
+            let Write::PutLockKey { key, tag, state } = write else {
                 continue;
             };
             if !rules::has_waiters(state, &deployment_id) {
@@ -767,7 +767,7 @@ impl StoreCall {
                 id: id.clone(),
                 at: Timestamp(rules::next_tick_at(state, self.now.0)),
             });
-            named.push(RulesWrite::PutLockTick {
+            named.push(Write::PutLockTick {
                 id,
                 key: key.clone(),
                 tag: tag.clone(),
@@ -810,16 +810,16 @@ fn call_run(call: &RulesCall) -> Option<&RunId> {
 }
 
 /// The record of a run the rules read.
-fn run_of<'a>(records: &'a Map<RulesRead, RulesRecord>, run_id: &RunId) -> Option<&'a RunRecord> {
-    let read = |read: RulesRead| match records.get(&read) {
-        Some(RulesRecord::Run { record }) => Some(record.as_ref()),
+fn run_of<'a>(records: &'a Map<Lookup, Match>, run_id: &RunId) -> Option<&'a RunRecord> {
+    let read = |read: Lookup| match records.get(&read) {
+        Some(Match::Run { record }) => Some(record.as_ref()),
         _ => None,
     };
-    read(RulesRead::Run {
+    read(Lookup::Run {
         run_id: run_id.clone(),
     })
     .or_else(|| {
-        read(RulesRead::RunAnyTag {
+        read(Lookup::RunAnyTag {
             run_id: run_id.clone(),
         })
     })
