@@ -3,7 +3,7 @@
 //! each reads only the records its decision checks.
 
 #[allow(dead_code)]
-mod rules_store;
+mod memory_world;
 
 use serde_json::{Value, json};
 use workflow_sdk_rs_core::protocol::rules::{
@@ -13,7 +13,7 @@ use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::WorldCall;
 use workflow_sdk_rs_core::rules::Rules;
 
-use rules_store::Store;
+use memory_world::MemoryWorld;
 
 const T0: i64 = 1_742_984_105_076;
 const RUN: &str = "wrun_01JQ8Z5K3M0000000000000001";
@@ -26,9 +26,9 @@ struct Reads {
 
 #[test]
 fn common_writes_take_one_round_of_the_records_they_check() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     let mut table = Vec::new();
-    let mut write = |store: &mut Store, name: &str, event: Value, in_band: bool| {
+    let mut write = |store: &mut MemoryWorld, name: &str, event: Value, in_band: bool| {
         let (decision, reads) = decide(store, event, in_band);
         assert!(decision.error.is_none(), "{name}: {:?}", decision.error);
         store.commit(&decision);
@@ -159,7 +159,7 @@ fn common_writes_take_one_round_of_the_records_they_check() {
 
 #[test]
 fn an_in_band_batch_takes_one_round_of_the_records_its_events_check() {
-    let mut store = Store::default();
+    let mut store = MemoryWorld::default();
     for event in [
         json!({"eventType": "run_created", "specVersion": 11, "data": {
             "workflowName": "order", "deploymentId": "dpl_1", "input": "ZGV2bFsxXQ=="}}),
@@ -193,7 +193,7 @@ fn an_in_band_batch_takes_one_round_of_the_records_its_events_check() {
 }
 
 /// Decides one write at the run's in-band count, recording its reads.
-fn decide(store: &Store, event: Value, in_band: bool) -> (RulesDecision, Reads) {
+fn decide(store: &MemoryWorld, event: Value, in_band: bool) -> (RulesDecision, Reads) {
     let options = match store.runs.get(RUN) {
         Some(record) if in_band => json!({"inBand": true, "expectedSeqInBand": record.seq_in_band}),
         _ => json!({}),
@@ -208,7 +208,7 @@ fn decide(store: &Store, event: Value, in_band: bool) -> (RulesDecision, Reads) 
 }
 
 /// Decides a call, recording its reads.
-fn run(store: &Store, call: RulesCall) -> (RulesDecision, Reads) {
+fn run(store: &MemoryWorld, call: RulesCall) -> (RulesDecision, Reads) {
     let mut machine = Rules::start(RulesStart {
         call,
         now: Timestamp(T0),

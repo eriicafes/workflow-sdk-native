@@ -10,7 +10,7 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// memoryStore is a Store that keeps its records in memory, whose writes
+// memoryStore is a World that keeps its records in memory, whose writes
 // call sessions decide, counting the rounds of reads and the reads they
 // take.
 type memoryStore struct {

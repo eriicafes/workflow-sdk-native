@@ -489,13 +489,13 @@ impl Runtime {
         let (machine, first) = Machine::start(Arc::new(host), start);
         let delivery = Arc::new(Mutex::new(machine));
         let mut actions: VecDeque<Action> = first.actions.into();
-        // The World calls, the Store transaction and the replay in flight.
+        // The World calls, the transaction and the replay in flight.
         let mut calls: FuturesUnordered<LocalCall<'_, Option<Answer>>> = FuturesUnordered::new();
         // The steps, timers and push send their answers here; dropping the
         // tasks stops the timers and the push.
         let (answer_tx, mut answer_rx) = mpsc::unbounded_channel();
         let mut tasks = JoinSet::new();
-        // The turns the session made of the Store transaction's reads.
+        // The turns the session made of the transaction's reads.
         let (turn_tx, mut turn_rx) = mpsc::unbounded_channel();
         let mut answers = Vec::new();
         // The spans of the steps that returned, open until the turn that

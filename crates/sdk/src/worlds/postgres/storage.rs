@@ -74,7 +74,7 @@ impl Db {
         .push(")");
         let mut runs: BTreeMap<String, Run> = BTreeMap::new();
         for row in self.fetch(sql).await.map_err(Fail::into_world)? {
-            let mut run = sql::run(&row).map_err(|e| Fail::Store(e).into_world())?;
+            let mut run = sql::run(&row).map_err(|e| Fail::Data(e).into_world())?;
             if input.resolve_data.is_none() {
                 run.strip_data();
             }
@@ -107,7 +107,7 @@ impl Db {
         .push(" AND e.id = ")
         .text(&event_id.to_string());
         let event = match self.fetch(sql).await.map_err(Fail::into_world)?.first() {
-            Some(row) => sql::event(row).map_err(|e| Fail::Store(e).into_world())?,
+            Some(row) => sql::event(row).map_err(|e| Fail::Data(e).into_world())?,
             None => {
                 return Err(errors::world_error(
                     404,
@@ -135,7 +135,7 @@ impl Db {
         ))
         .text(&input.run_id.0);
         let record = match self.fetch(sql).await.map_err(Fail::into_world)?.first() {
-            Some(row) => Some(sql::run_record(row).map_err(|e| Fail::Store(e).into_world())?),
+            Some(row) => Some(sql::run_record(row).map_err(|e| Fail::Data(e).into_world())?),
             None => None,
         };
         let snapshot = EventLogSnapshot {
@@ -248,7 +248,7 @@ impl Db {
                         format!("Step {} in run {} not found", input.step_id, input.run_id),
                     )
                 })?;
-                let mut step = sql::step(&row).map_err(|e| fail(Fail::Store(e)))?;
+                let mut step = sql::step(&row).map_err(|e| fail(Fail::Data(e)))?;
                 if input.resolve_data.is_none() {
                     step.strip_data();
                 }
@@ -273,7 +273,7 @@ impl Db {
                     .iter()
                     .map(sql::step)
                     .collect::<Result<Vec<Step>, String>>()
-                    .map_err(|e| fail(Fail::Store(e)))?;
+                    .map_err(|e| fail(Fail::Data(e)))?;
                 if input.resolve_data.is_none() {
                     data.iter_mut().for_each(Step::strip_data);
                 }
@@ -320,7 +320,7 @@ impl Db {
                     .map_err(fail)?
                     .pop()
                     .ok_or_else(errors::hook_not_found)?;
-                let mut hook = sql::hook(&row).map_err(|e| fail(Fail::Store(e)))?;
+                let mut hook = sql::hook(&row).map_err(|e| fail(Fail::Data(e)))?;
                 if input.resolve_data.is_none() {
                     hook.strip_data();
                 }
@@ -350,7 +350,7 @@ impl Db {
                     .iter()
                     .map(sql::hook)
                     .collect::<Result<Vec<Hook>, String>>()
-                    .map_err(|e| fail(Fail::Store(e)))?;
+                    .map_err(|e| fail(Fail::Data(e)))?;
                 if input.resolve_data.is_none() {
                     data.iter_mut().for_each(Hook::strip_data);
                 }
@@ -427,7 +427,7 @@ impl Db {
             .iter()
             .map(sql::run)
             .collect::<Result<Vec<Run>, String>>()
-            .map_err(|e| Fail::Store(e).into_world())?;
+            .map_err(|e| Fail::Data(e).into_world())?;
         if input.resolve_data.is_none() {
             data.iter_mut().for_each(Run::strip_data);
         }

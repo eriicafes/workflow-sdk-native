@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-// One client write decided on a Store, driven over bytes.
+// One client write the core decides, driven over bytes.
 typedef struct CallSession CallSession;
 
 // A host that deliveries start on, described over bytes once.

@@ -1078,7 +1078,7 @@ export type CallNext = {
 };
 
 /**
- * The start of a call session: one client write decided on a Store, such
+ * The start of a call session: one client write the core decides, such
  * as a run's creation, a cancel, a hook resume, or a run's reclaim, data
  * deletion or expiry.
  */
@@ -1209,13 +1209,13 @@ export type Changes = {
   writes?: Write[];
   /**
    * When the write ends a run: when `runs.expire` first has something to
-   * do for it, computed as its `nextAt` is. A Store that schedules each
+   * do for it, computed as its `nextAt` is. A World that schedules each
    * run's expiry, such as with a queue, schedules the first then.
    */
   expiry?: RunExpiry | null;
   /**
    * When the write ends a run whose release it left to `runs.reclaim`:
-   * the run. The session reclaims it once the commit committed; a Store
+   * the run. The session reclaims it once the commit committed; a World
    * that recovers a release a stopped process left, such as by queueing
    * a delivery that reclaims the run, records it with the commit.
    */
@@ -3267,11 +3267,11 @@ export type Host = {
    */
   maxQueueDelayMs?: Millis | null;
   /**
-   * When the World is a Store World: how it serves transactions. The
-   * core then decides the delivery's writes (`events.create`,
-   * `events.createBatch`, `locks.tick`) itself, asking the host to read
-   * and commit them on the Store with [`Action::Read`] and
-   * [`Action::Commit`], instead of making them as World calls.
+   * How the World serves transactions, when it has them. The core then
+   * decides the delivery's writes (`events.create`, `events.createBatch`,
+   * `locks.tick`) itself, asking the host to read and commit them with
+   * [`Action::Read`] and [`Action::Commit`], instead of making them as
+   * World calls.
    */
   transactions?: TransactionsOptions | null;
   /**
@@ -6992,7 +6992,7 @@ export type TokenOwner = {
 };
 
 /**
- * A Store's answer to a [`TransactionRequest`].
+ * A World's answer to a [`TransactionRequest`].
  */
 export type TransactionAnswer = {
   type: "matches";
@@ -7065,7 +7065,7 @@ export type TransactionsLimits = {
 };
 
 /**
- * How a Store World serves transactions.
+ * How a World serves transactions.
  */
 export type TransactionsOptions = {
   /**

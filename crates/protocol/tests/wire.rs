@@ -49,8 +49,8 @@ fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T) {
     assert_eq!(&from_cbor, value, "CBOR");
 }
 
-/// The Store session's messages round-trip.
-fn store_round_trip(writes: &[workflow_sdk_rs_protocol::rules::Write], run_id: &str) {
+/// The messages of transactions round-trip.
+fn transactions_round_trip(writes: &[workflow_sdk_rs_protocol::rules::Write], run_id: &str) {
     use workflow_sdk_rs_protocol::transactions::{CallNext, CallStart, Changes, TransactionAnswer};
     use workflow_sdk_rs_protocol::worker::{Action, Answer, Feed};
 
@@ -1649,7 +1649,7 @@ fn world_rules_round_trip() {
         {"type": "putLockTick", "id": "lk:db", "key": "db", "tag": "", "deploymentId": "dpl_1"}
     ]))
     .unwrap();
-    store_round_trip(&writes, run_id);
+    transactions_round_trip(&writes, run_id);
     let decision = RulesDecision {
         events: vec![step_created_event()],
         writes,

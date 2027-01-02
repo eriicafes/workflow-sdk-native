@@ -30,7 +30,8 @@ pub(super) struct Db {
 pub(super) enum Fail {
     Db(DatabaseError),
     Refuse(Box<WorldError>),
-    Store(String),
+    /// A row that doesn't read, or that is missing.
+    Data(String),
 }
 
 impl From<DatabaseError> for Fail {
@@ -50,7 +51,7 @@ impl From<DatabaseError> for Fail {
 
 impl From<String> for Fail {
     fn from(error: String) -> Self {
-        Fail::Store(error)
+        Fail::Data(error)
     }
 }
 
@@ -72,7 +73,7 @@ impl Fail {
         match self {
             Fail::Refuse(error) => *error,
             Fail::Db(error) => errors::internal(error.to_string()),
-            Fail::Store(error) => errors::internal(error),
+            Fail::Data(error) => errors::internal(error),
         }
     }
 }

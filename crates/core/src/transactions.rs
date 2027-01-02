@@ -1,9 +1,9 @@
-//! One write decided on a Store: the World rules run against the records
-//! the Store reads, and everything a World does around them.
+//! One write the core decides: the World rules run against the records
+//! the World reads, and everything a World does around them.
 //!
-//! A [`StoreCall`] decides a call with a [`Rules`] machine, asking the host
+//! A [`TransactionCall`] decides a call with a [`Rules`] machine, asking the host
 //! to read the records it needs ([`TransactionRequest::Read`]) and then to
-//! commit what it decided ([`TransactionRequest::Commit`]), one Store
+//! commit what it decided ([`TransactionRequest::Commit`]), one
 //! transaction per decision. Around the rules it:
 //!
 //! - refuses a batch with an event refused because its run does not exist
@@ -16,7 +16,7 @@
 //! - answers a client's `run_started` of a started run with the run and the
 //!   events after the writer's, and a client's write with the payloads of
 //!   the entities it answers with, read in the write's transaction;
-//! - decides the write again from fresh reads when the Store reports a
+//! - decides the write again from fresh reads when the World reports a
 //!   conflict, on a read or on the commit;
 //! - once a write that ended a run commits, continues the run's release
 //!   with `runs.reclaim` until it ends, and adds the slots that handed on
@@ -48,7 +48,7 @@ use crate::rules::{self, Rules, errors};
 /// The prefix of a lock tick's ID.
 pub const LOCK_TICK_PREFIX: &str = "lk:";
 
-/// How many times a write is decided again after the Store reported a
+/// How many times a write is decided again after the World reported a
 /// conflict before the session gives up.
 const MAX_CONFLICTS: u32 = 64;
 
@@ -76,8 +76,8 @@ pub(crate) struct Answered {
     pub(crate) lock_handoffs: Vec<LockHandoff>,
 }
 
-/// One call decided on a Store.
-pub(crate) struct StoreCall {
+/// One call being decided.
+pub(crate) struct TransactionCall {
     caller: Caller,
     config: TransactionsOptions,
     now: Timestamp,
@@ -128,7 +128,7 @@ struct Prepared {
     opened: bool,
 }
 
-impl StoreCall {
+impl TransactionCall {
     /// Starts deciding `call`.
     pub(crate) fn start(
         caller: Caller,
@@ -136,7 +136,7 @@ impl StoreCall {
         now: Timestamp,
         call: RulesCall,
     ) -> Self {
-        let mut session = StoreCall {
+        let mut session = TransactionCall {
             caller,
             config,
             now,
@@ -155,7 +155,7 @@ impl StoreCall {
         session
     }
 
-    /// What the Store is asked for next, or `None` once the call is
+    /// What the World is asked for next, or `None` once the call is
     /// answered.
     pub(crate) fn request(&self) -> Option<TransactionRequest> {
         match &self.stage {
@@ -183,7 +183,7 @@ impl StoreCall {
         }
     }
 
-    /// Takes the Store's answer to [`StoreCall::request`].
+    /// Takes the World's answer to [`TransactionCall::request`].
     pub(crate) fn send(&mut self, answer: TransactionAnswer) -> Result<(), String> {
         let stage = std::mem::replace(
             &mut self.stage,
@@ -253,7 +253,7 @@ impl StoreCall {
                 self.conflicts += 1;
                 if self.conflicts > MAX_CONFLICTS {
                     self.fail(errors::internal(format!(
-                        "the Store conflicted {MAX_CONFLICTS} times deciding {}",
+                        "the World conflicted {MAX_CONFLICTS} times deciding {}",
                         self.call.method()
                     )));
                     return Ok(());
@@ -272,7 +272,7 @@ impl StoreCall {
                     _ => "records",
                 };
                 self.stage = stage;
-                Err(format!("the Store answered {asked} with something else"))
+                Err(format!("the World answered {asked} with something else"))
             }
         }
     }
@@ -453,7 +453,7 @@ impl StoreCall {
         };
         match self.caller {
             Caller::Client => {
-                // An entity's payloads are read when the Store read its
+                // An entity's payloads are read when the World read its
                 // record without them: a run or step the call created
                 // holds the payloads of its event, as does a hook it
                 // created. A hook may hold no metadata, so one is read
@@ -519,7 +519,7 @@ impl StoreCall {
         reads
     }
 
-    /// Completes the answer with the records [`StoreCall::finishing_reads`]
+    /// Completes the answer with the records [`TransactionCall::finishing_reads`]
     /// asked for.
     fn finish(&self, prepared: &mut Prepared, reads: &[Lookup], records: Vec<Match>) {
         let found: Vec<(&Lookup, Match)> = reads.iter().zip(records).collect();
@@ -692,7 +692,7 @@ impl StoreCall {
         }));
     }
 
-    /// Answers the call with a Store's failure.
+    /// Answers the call with the World's failure.
     fn fail(&mut self, error: WorldError) {
         match self.follow {
             // A failed release leaves the rest to the World's recovery.
@@ -704,7 +704,7 @@ impl StoreCall {
         }
     }
 
-    /// The refusal of a write to a run retention deleted, when the Store
+    /// The refusal of a write to a run retention deleted, when the World
     /// answered the call's run with [`Match::Swept`].
     fn swept(&self, rules: &Rules, records: &[Match]) -> Option<WorldError> {
         let RulesNext::Read { reads } = rules.next() else {

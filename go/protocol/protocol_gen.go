@@ -6,12 +6,12 @@ package protocol
 type Action struct {
 	// A World call to make, answered with Answer::WorldResult.
 	WorldCall *ActionWorldCall `cbor:"-"`
-	// Records to read on the Store, in the transaction of the write the
-	// core decides, which the first read of it opens. The host answers
-	// with Answer::Transaction.
+	// Records to read, in the transaction of the write the core decides,
+	// which the first read of it opens. The host answers with
+	// Answer::Transaction.
 	Read *ActionRead `cbor:"-"`
-	// A write to commit on the Store, closing its transaction. The host
-	// answers with Answer::Transaction.
+	// A write to commit, closing its transaction. The host answers with
+	// Answer::Transaction.
 	Commit *ActionCommit `cbor:"-"`
 	// Workflow code to run: jobs to apply, in order, before running the
 	// workflow until it can make no more progress. The host answers with
@@ -629,7 +629,7 @@ type AnalyticsWaitsListInput struct {
 type Answer struct {
 	// The result of an Action::WorldCall.
 	WorldResult *AnswerWorldResult `cbor:"-"`
-	// The Store's answer to Action::Read or Action::Commit.
+	// The World's answer to Action::Read or Action::Commit.
 	Transaction *AnswerTransaction `cbor:"-"`
 	// Where the workflow stopped after an Action::Replay.
 	Replayed *AnswerReplayed `cbor:"-"`
@@ -764,7 +764,7 @@ type CallNextDone struct {
 	LockHandoffs []LockHandoff `cbor:"lockHandoffs,omitempty"`
 }
 
-// CallStart is the start of a call session: one client write decided on a Store, such
+// CallStart is the start of a call session: one client write the core decides, such
 // as a run's creation, a cancel, a hook resume, or a run's reclaim, data
 // deletion or expiry.
 type CallStart struct {
@@ -841,11 +841,11 @@ type Changes struct {
 	// The events to append, in order, each with its event ID.
 	Events []Event `cbor:"events,omitempty"`
 	// When the write ends a run: when `runs.expire` first has something to
-	// do for it, computed as its `nextAt` is. A Store that schedules each
+	// do for it, computed as its `nextAt` is. A World that schedules each
 	// run's expiry, such as with a queue, schedules the first then.
 	Expiry *RunExpiry `cbor:"expiry,omitempty"`
 	// When the write ends a run whose release it left to `runs.reclaim`:
-	// the run. The session reclaims it once the commit committed; a Store
+	// the run. The session reclaims it once the commit committed; a World
 	// that recovers a release a stopped process left, such as by queueing
 	// a delivery that reclaims the run, records it with the commit.
 	ReleasePending *RunID `cbor:"releasePending,omitempty"`
@@ -2433,11 +2433,11 @@ type Host struct {
 	// SPEC_VERSION_CURRENT(crate::SPEC_VERSION_CURRENT), as the SDK
 	// does.
 	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
-	// When the World is a Store World: how it serves transactions. The
-	// core then decides the delivery's writes (`events.create`,
-	// `events.createBatch`, `locks.tick`) itself, asking the host to read
-	// and commit them on the Store with Action::Read and
-	// Action::Commit, instead of making them as World calls.
+	// How the World serves transactions, when it has them. The core then
+	// decides the delivery's writes (`events.create`, `events.createBatch`,
+	// `locks.tick`) itself, asking the host to read and commit them with
+	// Action::Read and Action::Commit, instead of making them as
+	// World calls.
 	Transactions *TransactionsOptions `cbor:"transactions,omitempty"`
 }
 
@@ -5130,10 +5130,10 @@ type TokenOwner struct {
 	RetentionUntil *Timestamp `cbor:"retentionUntil,omitempty"`
 }
 
-// TransactionAnswer is a Store's answer to a TransactionRequest.
+// TransactionAnswer is a World's answer to a TransactionRequest.
 type TransactionAnswer struct {
 	// The records a read asked for, one match per lookup in order;
-	// Match::None for a record the Store doesn't hold.
+	// Match::None for a record the World doesn't hold.
 	Matches *TransactionAnswerMatches `cbor:"-"`
 	// The commit committed.
 	Committed *TransactionAnswerCommitted `cbor:"-"`
@@ -5142,7 +5142,7 @@ type TransactionAnswer struct {
 	// such as by a deadlock. The session decides the write again from fresh
 	// reads, in a new transaction.
 	Conflict *TransactionAnswerConflict `cbor:"-"`
-	// The Store failed; the transaction is rolled back.
+	// The World failed; the transaction is rolled back.
 	Failed *TransactionAnswerFailed `cbor:"-"`
 }
 
@@ -5198,7 +5198,7 @@ type TransactionsLimits struct {
 	MetadataRetentionMs *uint64 `cbor:"metadataRetentionMs,omitempty"`
 }
 
-// TransactionsOptions is how a Store World serves transactions.
+// TransactionsOptions is how a World serves transactions.
 type TransactionsOptions struct {
 	// The World's limits on what the rules decide.
 	Limits TransactionsLimits `cbor:"limits"`

@@ -7,7 +7,7 @@
 //! Run with `UPDATE_VECTORS=1` to rewrite them after changing a wire type.
 
 #[allow(dead_code)]
-mod rules_store;
+mod memory_world;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -28,7 +28,7 @@ use workflow_sdk_rs_core::protocol::worker::{
 use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldError, WorldResult};
 use workflow_sdk_rs_core::session::CallSession;
 
-use rules_store::Store;
+use memory_world::MemoryWorld;
 
 /// How deep a message's keys tell its shape.
 const SHAPE_DEPTH: usize = 4;
@@ -69,7 +69,7 @@ fn wire_vectors_are_current() {
     for dir in ["world", "world-local", "world-client"] {
         for path in vector_files(dir) {
             let vector = read(&path);
-            let mut store = Store::default();
+            let mut store = MemoryWorld::default();
             for entry in vector["script"].as_array().unwrap() {
                 let client = entry.get("client").is_some();
                 if let Some(call) = entry.get("client") {
@@ -165,7 +165,7 @@ impl Wire {
 
     /// Plays a write the core decides on the store in a call session,
     /// keeping the session's messages. Returns whether it played it.
-    fn decide(&mut self, store: &mut Store, now: Timestamp, call: &WorldCall) -> bool {
+    fn decide(&mut self, store: &mut MemoryWorld, now: Timestamp, call: &WorldCall) -> bool {
         let call = match call {
             WorldCall::EventsCreate(input) => RulesCall::EventsCreate(input.clone()),
             WorldCall::EventsCreateBatch(input) => RulesCall::EventsCreateBatch(input.clone()),

@@ -72,7 +72,7 @@ func TestInstanceMemorySize(t *testing.T) {
 	t.Logf("memory: %d bytes at first, %d after an input of %d", initial, grown, large)
 }
 
-// A Store answers a call session's reads for a run_created, then a
+// A World answers a call session's reads for a run_created, then a
 // run_started, from a map and commits what it asks to commit.
 func TestCallSession(t *testing.T) {
 	s := newMemoryStore(t)

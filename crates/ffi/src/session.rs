@@ -1,4 +1,4 @@
-//! A delivery, and a client write decided on a Store, over bytes: the safe
+//! A delivery, and a client write the core decides, over bytes: the safe
 //! half of the C ABI and the wasm exports.
 //!
 //! A [`Session`] holds one delivery's [`core::Session`] and an output
@@ -228,7 +228,7 @@ impl Session {
     }
 }
 
-/// One client write decided on a Store, driven over bytes.
+/// One client write the core decides, driven over bytes.
 pub struct CallSession {
     format: Format,
     call: Option<core::CallSession>,

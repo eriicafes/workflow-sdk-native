@@ -1,7 +1,6 @@
-//! The Store contract: how a World whose writes the core decides serves
-//! them.
+//! The transactions of a World whose writes the core decides.
 //!
-//! A Store World answers keyed reads and commits atomically, and nothing
+//! Such a World answers keyed reads and commits atomically, and nothing
 //! else. The core's sessions decide every write on it: a delivery's own
 //! writes ([`crate::worker::Action::Read`] and [`crate::worker::Action::Commit`]),
 //! and a client's in a call session ([`CallStart`], [`CallNext`]). Each write
@@ -20,7 +19,7 @@ use crate::rules::{Lookup, Match, RulesCall, TransactionsLimits, Write};
 use crate::time::Timestamp;
 use crate::world::{LockHandoff, WorldError, WorldResult};
 
-/// How a Store World serves transactions.
+/// How a World serves transactions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -33,7 +32,7 @@ pub struct TransactionsOptions {
     pub limits: TransactionsLimits,
 }
 
-/// What a session asks of a Store.
+/// What a session asks of a transaction.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -43,14 +42,14 @@ pub struct TransactionsOptions {
 )]
 pub enum TransactionRequest {
     /// Records to read, in the transaction the first read of a write opens.
-    /// The Store answers [`TransactionAnswer::Matches`], one match per
+    /// The World answers [`TransactionAnswer::Matches`], one match per
     /// lookup, in order, or [`TransactionAnswer::Conflict`] when another
     /// transaction kept it from reading them.
     Read {
         /// The lookups.
         lookups: Vec<Lookup>,
     },
-    /// What to commit, atomically, closing the transaction. The Store
+    /// What to commit, atomically, closing the transaction. The World
     /// answers [`TransactionAnswer::Committed`], or
     /// [`TransactionAnswer::Conflict`] when a record the transaction read
     /// changed.
@@ -62,11 +61,11 @@ pub enum TransactionRequest {
 
 tagged! {
 "TransactionAnswer":
-/// A Store's answer to a [`TransactionRequest`].
+/// A World's answer to a [`TransactionRequest`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum TransactionAnswer {
     /// The records a read asked for, one match per lookup in order;
-    /// [`Match::None`] for a record the Store doesn't hold.
+    /// [`Match::None`] for a record the World doesn't hold.
     Matches {
         /// The matches.
         matches: Vec<Match>,
@@ -78,7 +77,7 @@ pub enum TransactionAnswer {
     /// such as by a deadlock. The session decides the write again from fresh
     /// reads, in a new transaction.
     Conflict,
-    /// The Store failed; the transaction is rolled back.
+    /// The World failed; the transaction is rolled back.
     Failed {
         /// The failure.
         error: Box<WorldError>,
@@ -99,12 +98,12 @@ pub struct Changes {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub writes: Vec<Write>,
     /// When the write ends a run: when `runs.expire` first has something to
-    /// do for it, computed as its `nextAt` is. A Store that schedules each
+    /// do for it, computed as its `nextAt` is. A World that schedules each
     /// run's expiry, such as with a queue, schedules the first then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expiry: Option<RunExpiry>,
     /// When the write ends a run whose release it left to `runs.reclaim`:
-    /// the run. The session reclaims it once the commit committed; a Store
+    /// the run. The session reclaims it once the commit committed; a World
     /// that recovers a release a stopped process left, such as by queueing
     /// a delivery that reclaims the run, records it with the commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,7 +121,7 @@ pub struct RunExpiry {
     pub expires_at: Timestamp,
 }
 
-/// The start of a call session: one client write decided on a Store, such
+/// The start of a call session: one client write the core decides, such
 /// as a run's creation, a cancel, a hook resume, or a run's reclaim, data
 /// deletion or expiry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Decode)]

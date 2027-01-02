@@ -16,11 +16,11 @@
 //!    It loops until a turn holds `done`.
 //! 4. `wdk_delivery_free` frees the session.
 //!
-//! On a Store World, a turn may also ask to `read` records or `commit` a
-//! write on the Store, which the host answers with a `transaction` answer. A
-//! Store World decides each client write in a `call` session the
-//! same way: `wdk_call_new`, `wdk_call_start` with an encoded `CallStart`,
-//! then `wdk_call_send` with an encoded `TransactionAnswer` for each `read` or
+//! On a World with transactions, a turn may also ask to `read` records or
+//! `commit` a write, which the host answers with a `transaction` answer. Such a
+//! World has each client write decided in a `call` session the same way:
+//! `wdk_call_new`, `wdk_call_start` with an encoded `CallStart`, then
+//! `wdk_call_send` with an encoded `TransactionAnswer` for each `read` or
 //! `commit` the output asks for, until it is `done`, and `wdk_call_free`.
 //!
 //! The core's pure functions, which hosts call rather than keep copies of

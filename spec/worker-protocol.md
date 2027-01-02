@@ -9,8 +9,8 @@ first bindings run on it.
 - **Core**: a sans-IO state machine, one per delivery. It owns every rule of
   execution and does no I/O: no clocks, threads, randomness, network or files,
   and no calls into user code.
-- **Host**: the binding's driver loop. It carries out the actions the core
-  asks for: World calls, Store reads and commits, timers and the push of the
+- **Host**: the binding's driver loop. It carries out the actions the core asks
+  for: World calls, transactions' reads and commits, timers and the push of the
   run's events. It passes replays and step invocations to the SDK. It is the
   only party that talks to the World: in process, or over the World RPC.
 - **SDK**: the language-facing library. It runs workflow code and step
@@ -24,8 +24,8 @@ way.
 ## The loop
 
 A `Host` message describes what a host's deliveries have in common: its
-environment, its World's capabilities, methods and Store, and the workflows
-and steps the SDK registered. The host sends it once, and starts every
+environment, its World's capabilities, methods and transactions, and the
+workflows and steps the SDK registered. The host sends it once, and starts every
 delivery on it.
 
 A delivery runs as a loop of turns. The host starts the machine with a
@@ -40,10 +40,9 @@ loop:
     WorldCall{id, call, once}
                          -> make the call, at most once
                             per process under `once`;    later WorldResult{id, result}
-    Read{lookups}        -> (Store Worlds) read in the write's transaction,
+    Read{lookups}        -> read in the write's transaction,
                             opening it;                  Transaction{matches}
-    Commit{changes}      -> (Store Worlds) commit, closing it;
-                                                         Transaction{answer}
+    Commit{changes}      -> commit, closing it;          Transaction{answer}
     Replay{jobs}         -> sdk.replay(jobs)             // may call machine.command(..)
                                                          Replayed{result}
                                                          // a suspended workflow stays
@@ -74,14 +73,13 @@ loop:
                                     // when nothing is
 ```
 
-- A turn holds any number of actions, which are independent: the host may
-  carry them out concurrently and in any order, and feeds their answers as
-  they come, any number at a time and in any order. A turn may hold a
-  replay and a write of the delivery's together (see Running ahead): the
-  host feeds the write's answer as it comes, also between the replay's
-  commands, and the core keeps it until the workflow yields. While a Store
-  transaction is open, the turns that answer its reads hold only its next
-  read or its commit.
+- A turn holds any number of actions, which are independent: the host may carry
+  them out concurrently and in any order, and feeds their answers as they come,
+  any number at a time and in any order. A turn may hold a replay and a write of
+  the delivery's together (see Running ahead): the host feeds the write's answer
+  as it comes, also between the replay's commands, and the core keeps it until
+  the workflow yields. While a transaction is open, the turns that answer its
+  reads hold only its next read or its commit.
 - The core decides everything else: it keeps the steps that returned until
   it takes them, compares the events the push brings with those it knows,
   polls the run's log itself (`events.list`) on its own timers, and replays
@@ -104,13 +102,13 @@ loop:
   the nonces and ephemeral keys of the payloads it encrypts from it, which
   keeps it free of randomness of its own. Workflow code's randomness comes
   from the run's seed instead, the same on every replay.
-- On a Store World, `Host.transactions` holds how it serves transactions,
-  and the core decides the delivery's `events.create`,
-  `events.createBatch` and `locks.tick` itself, one at a time, asking the
-  host to read records and commit them on the Store (`Read`, `Commit`,
-  answered with `Transaction`); its `WorldCall`s are then only the other World
-  calls. A World that serves its own writes leaves it out, and its writes
-  are World calls. `spec/world-rules.md` describes Stores.
+- On a World with transactions, `Host.transactions` holds how it serves
+  transactions, and the core decides the delivery's `events.create`,
+  `events.createBatch` and `locks.tick` itself, one at a time, asking the host
+  to read records and commit them (`Read`, `Commit`, answered with
+  `Transaction`); its `WorldCall`s are then only the other World calls. A World
+  that serves its own writes leaves it out, and its writes are World calls.
+  `spec/world-rules.md` describes transactions.
 - The core does a delivery's work beside its machine the same way, with
   World calls and timers: it answers a health check (below) and tells the
   workflow that started a run that the run ended (see Child runs).
@@ -999,7 +997,7 @@ A step missing from the registry isn't started: it fails once the batch
 commits.
 `DeliveryStart.optimizations.optimisticInlineStart` false
 (`WORKFLOW_OPTIMISTIC_INLINE_START=0`) turns it off, and so does a World
-that runs ahead (`batchOutcomeBarrier` or a Store), where the SDK creates
+that runs ahead (`batchOutcomeBarrier` or transactions), where the SDK creates
 the steps speculatively instead (`preclaimedStart`). The core holds an
 outcome that returns before the batch's answer until the answer; when the
 World refuses the step's `step_started`, it drops the outcome, logs the
@@ -1027,18 +1025,17 @@ the workflow then decides is written behind it, and a next inline step's body
 starts before its own `step_started` is written (`preclaimedStart`). A
 sequence of inline steps then waits on no write.
 
-The delivery has one in-band write on the wire at a time, as each carries
-the fence the one before it moved. On a World whose batches stop at a
-refused outcome, with `createBatch` (one that declares
-`batchOutcomeBarrier`, and every Store World, whose writes the core
-decides), the writes that wait behind it join one batch, of at most 16
-events and 512 KiB; elsewhere each goes out alone. There, when the World also
-decides rate events in a batch (`rateEventsInBatch`), the `rate_created` or
-`rate_acquired` of rate limit calls the workflow made from an outcome that
-still waits goes out behind it in its batch, as the SDK's `writeRate`: a
-refused outcome refuses them with it, and one the World left undecided is
-written again. Every other write of the delivery, a full read of its log, and
-its end wait until none is left.
+The delivery has one in-band write on the wire at a time, as each carries the
+fence the one before it moved. On a World whose batches stop at a refused
+outcome, with `createBatch` (one that declares `batchOutcomeBarrier`, and every
+World whose writes the core decides), the writes that wait behind it join one
+batch, of at most 16 events and 512 KiB; elsewhere each goes out alone. There,
+when the World also decides rate events in a batch (`rateEventsInBatch`), the
+`rate_created` or `rate_acquired` of rate limit calls the workflow made from an
+outcome that still waits goes out behind it in its batch, as the SDK's
+`writeRate`: a refused outcome refuses them with it, and one the World left
+undecided is written again. Every other write of the delivery, a full read of
+its log, and its end wait until none is left.
 
 A read of the log's tail (`events.list` after a cursor) goes out beside those
 writes, as the SDK's `loadAfter` does, and the outcome of an attempt that
@@ -1673,7 +1670,8 @@ release it knows or with the codec `none`; appends the `hook_received` at
 the parent's spec version, with the token and, from spec 9, the workflow's
 name (on a World that deduplicates resumes, or attests it on the hook as
 `resumeCapabilities`, with a resume ID and the payload's SHA-256, so a
-retry records it once; on a Store, decided as a client's write); and
+retry records it once; on a World with transactions, decided as a
+client's write); and
 queues the parent's orchestrator at its spec version, addressed from the
 hook's resume context, once the `hook_received` is recorded: a write the
 World refuses because the hook is gone or its run ended (`hook_not_found`,
@@ -2202,8 +2200,8 @@ opens to.
 ## What a binding implements
 
 - **Host**:
-  - the loop above: World calls, Store transactions, timers, and the push
-    of the run's events when its World has one;
+  - the loop above: World calls, transactions, timers, and the push of the run's
+    events when its World has one;
   - declaring its World's capabilities (see World capabilities);
   - mapping `WorldCall` to its World. Where a World keeps event data in the
     SDK's JSON (payloads in base64, times as ISO 8601 strings), the host

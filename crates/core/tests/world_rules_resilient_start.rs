@@ -3,7 +3,7 @@
 //! it no earlier than its creation, whenever its writer decided it.
 
 #[allow(dead_code)]
-mod rules_store;
+mod memory_world;
 
 use serde_json::json;
 use workflow_sdk_rs_core::protocol::rules::{
@@ -13,7 +13,7 @@ use workflow_sdk_rs_core::protocol::time::Timestamp;
 use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldResult};
 use workflow_sdk_rs_core::rules::Rules;
 
-use rules_store::Store;
+use memory_world::MemoryWorld;
 
 const T0: i64 = 1_742_984_105_076;
 const RUN: &str = "wrun_01JQ8Z5K3M0000000000000001";
@@ -21,7 +21,7 @@ const RUN: &str = "wrun_01JQ8Z5K3M0000000000000001";
 #[test]
 fn an_in_band_run_started_creates_its_run_at_the_worlds_clock() {
     for occurred_at in [T0 - 60_000, T0 + 60_000] {
-        let store = Store::default();
+        let store = MemoryWorld::default();
         let decision = decide(&store, occurred_at);
         assert!(decision.error.is_none(), "{:?}", decision.error);
         let created = &decision.events[0];
@@ -55,7 +55,7 @@ fn an_in_band_run_started_creates_its_run_at_the_worlds_clock() {
 
 /// Decides an in-band run_started carrying the run's creation data, which
 /// its writer decided at occurred_at, with the World's clock at T0.
-fn decide(store: &Store, occurred_at: i64) -> RulesDecision {
+fn decide(store: &MemoryWorld, occurred_at: i64) -> RulesDecision {
     let call: WorldCall = serde_json::from_value(json!({"method": "events.create", "input": {
         "runId": RUN,
         "event": {"eventType": "run_started", "specVersion": 11, "occurredAt": occurred_at,

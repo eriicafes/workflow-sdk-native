@@ -110,10 +110,10 @@ async fn append_in(
         .push(")");
     let rows = session.run(sql).await?;
     let [_, row, swept] = rows.as_slice() else {
-        return Err(Fail::Store("the stream's head was not read".into()));
+        return Err(Fail::Data("the stream's head was not read".into()));
     };
     let (Some(row), Some(swept)) = (row.first(), swept.first()) else {
-        return Err(Fail::Store("the stream's head was not read".into()));
+        return Err(Fail::Data("the stream's head was not read".into()));
     };
     let mut row = Columns::new(row);
     let head: Option<String> = row.read()?;
@@ -233,7 +233,7 @@ pub(super) async fn info(db: &Db, name: &str) -> Result<StreamInfoResponse, Fail
         ));
     let rows = db.fetch(sql).await?;
     let Some(row) = rows.first() else {
-        return Err(Fail::Store("the stream's end was not read".into()));
+        return Err(Fail::Data("the stream's end was not read".into()));
     };
     let mut row = Columns::new(row);
     Ok(StreamInfoResponse {

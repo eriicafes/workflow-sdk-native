@@ -1,8 +1,8 @@
-//! Conflicts a Store reports as it reads: each decides the write again from
+//! Conflicts a World reports as it reads: each decides the write again from
 //! fresh reads, as one on a commit does.
 
 #[allow(dead_code)]
-mod rules_store;
+mod memory_world;
 
 use std::sync::Arc;
 
@@ -18,18 +18,18 @@ use workflow_sdk_rs_core::protocol::worker::{Action, Answer, DeliveryStart, Feed
 use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldResult};
 use workflow_sdk_rs_core::session::{CallSession, Session};
 
-use rules_store::Store;
+use memory_world::MemoryWorld;
 
 const NOW: Timestamp = Timestamp(1_742_984_105_076);
 const RUN: &str = "wrun_01JQ8Z5K3M0000000000000001";
 const INPUT: &str = "ZGV2bFsxXQ==";
 
-/// A Store that answers every round of reads with a conflict the first time
+/// A World that answers every round of reads with a conflict the first time
 /// it comes, and its run records without their payloads, which a write's
 /// answer then reads after the decision.
 #[derive(Default)]
 struct Conflicting {
-    store: Store,
+    store: MemoryWorld,
     conflicted: Vec<Vec<Lookup>>,
 }
 
@@ -72,7 +72,7 @@ impl Conflicting {
     }
 }
 
-/// A Store with a run that hasn't started.
+/// A World with a run that hasn't started.
 fn created() -> Conflicting {
     let mut world = Conflicting::default();
     let (result, _) = world.store.session(

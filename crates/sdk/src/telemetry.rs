@@ -382,8 +382,8 @@ mod imp {
             self.described(describe(call))
         }
 
-        /// Starts the span of a commit on the World's Store, which is that
-        /// of the call that writes its events. `None` for one without any.
+        /// Starts the span of a transaction's commit, which is that of
+        /// the call that writes its events. `None` for one without any.
         pub(crate) fn commit(&self, commit: &Changes) -> Option<CallSpan> {
             let first = commit.events.first()?;
             let mut attributes = vec![KeyValue::new("workflow.run.id", first.run_id.0.clone())];

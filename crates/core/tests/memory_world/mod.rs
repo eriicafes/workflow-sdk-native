@@ -28,7 +28,7 @@ pub const MAX_EVENTS: u32 = 25_000;
 
 /// An in-memory World: the records the rules read and write, and the
 /// event log.
-pub struct Store {
+pub struct MemoryWorld {
     /// What the World is configured with.
     pub limits: TransactionsLimits,
     /// The lock ticks the World named, by ID.
@@ -47,9 +47,9 @@ pub struct Store {
     pub rate_keys: BTreeMap<String, RateKeyState>,
 }
 
-impl Default for Store {
+impl Default for MemoryWorld {
     fn default() -> Self {
-        Store {
+        MemoryWorld {
             limits: TransactionsLimits {
                 max_events: MAX_EVENTS,
                 hook_retention_days: 30.0,
@@ -76,7 +76,7 @@ impl Default for Store {
     }
 }
 
-impl Store {
+impl MemoryWorld {
     /// Answers a World call: the calls the rules decide through the
     /// machine, committing its decision, and the reads itself.
     pub fn call(&mut self, now: Timestamp, call: WorldCall) -> Result<WorldResult, WorldError> {

@@ -856,7 +856,7 @@ fn fold_hook_event(hooks: &mut Vec<AnalyticsHook>, run_id: &str, event: &Event) 
 
 /// A store read's result as the call's.
 fn read<T>(result: std::result::Result<T, String>) -> Result<T> {
-    result.map_err(|error| Fail::Store(error).into_world())
+    result.map_err(|error| Fail::Data(error).into_world())
 }
 
 fn check_run(run_id: &str) -> Result<()> {

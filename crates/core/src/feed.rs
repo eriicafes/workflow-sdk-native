@@ -1,7 +1,7 @@
 //! What an orchestrator delivery knows of its run's log, and the live feed
 //! that tells it of other writers' events.
 //!
-//! The delivery knows the events its World calls and Store reads returned
+//! The delivery knows the events its World calls and transactions' reads returned
 //! and those its writes appended. While it waits on the steps it runs
 //! inline, it watches the run's log as the Workflow SDK's `LiveLogFeed`
 //! does: through the World's push (`events.subscribe`), when the World has
@@ -170,7 +170,7 @@ impl LogWatch {
         }
     }
 
-    /// Records the events of the run among Store records the delivery read.
+    /// Records the events of the run among the records a transaction read.
     pub(crate) fn know_records(&mut self, records: &[Match]) {
         for record in records {
             if let Match::Events { events } = record {

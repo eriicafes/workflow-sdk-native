@@ -1,5 +1,5 @@
 //! Measures the World rules deciding an inline step's writes, its first
-//! `step_started` with its input and its `step_completed`, on a Store that
+//! `step_started` with its input and its `step_completed`, on a World that
 //! answers their reads from memory: over CBOR bytes through a call
 //! session, as a host drives it, and on the rules machine alone. Each is
 //! run with payloads of 100 bytes and of 100 KB. It also measures in-band

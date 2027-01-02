@@ -8,15 +8,13 @@
 //! them, ends the machine's waits when their time passes or the run's live
 //! feed brings another writer's event, and runs that feed itself.
 //!
-//! On a Store World ([`Host::transactions`]) the session decides the
-//! delivery's writes (`events.create`, `events.createBatch`, `locks.tick`)
-//! itself, one at a time before the delivery's other World calls, asking
-//! the host to read and commit them on the Store ([`Action::Read`],
-//! [`Action::Commit`]).
+//! On a World with transactions ([`Host::transactions`]) the session decides
+//! the delivery's writes (`events.create`, `events.createBatch`, `locks.tick`)
+//! itself, one at a time before the delivery's other World calls, asking the
+//! host to read and commit them ([`Action::Read`], [`Action::Commit`]).
 //!
-//! A [`CallSession`] decides one client write on a Store: a run's
-//! creation, a cancel, a hook resume, or a run's reclaim, data deletion or
-//! expiry.
+//! A [`CallSession`] decides one client write: a run's creation, a cancel, a
+//! hook resume, or a run's reclaim, data deletion or expiry.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -39,9 +37,9 @@ use crate::protocol::worker::{
     StepCommand, StepOutcome, Turn,
 };
 use crate::protocol::world::WorldCall;
-use crate::store::{Caller, StoreCall};
+use crate::transactions::{Caller, TransactionCall};
 
-pub use crate::store::{LOCK_TICK_PREFIX, lock_tick_id};
+pub use crate::transactions::{LOCK_TICK_PREFIX, lock_tick_id};
 
 /// The World method of a live feed of a run's events.
 const EVENTS_SUBSCRIBE: &str = "events.subscribe";
@@ -49,15 +47,15 @@ const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 /// One delivery's session.
 pub struct Session {
     delivery: Delivery,
-    store: Option<TransactionsOptions>,
+    transactions: Option<TransactionsOptions>,
     now: Timestamp,
-    /// The write being decided on the Store, and its World call.
+    /// The write being decided, and its World call.
     current: Option<Write>,
-    /// The current write's request is out, waiting on the Store's answer.
-    store_asked: bool,
+    /// The current write's request is out, waiting on the World's answer.
+    transaction_asked: bool,
     /// The writes waiting to be decided.
     queue: VecDeque<(ActionId, RulesCall, Caller)>,
-    /// The delivery's World calls that go out once its Store writes are
+    /// The delivery's World calls that go out once its writes are
     /// answered.
     deferred: Vec<Action>,
     /// The steps that returned, until the machine takes them.
@@ -76,10 +74,10 @@ pub struct Session {
     ended: bool,
 }
 
-/// A Store write being decided.
+/// A write being decided.
 struct Write {
     id: ActionId,
-    call: StoreCall,
+    call: TransactionCall,
     caller: Caller,
 }
 
@@ -91,7 +89,7 @@ impl Session {
             delivery: start,
         };
         let now = start.now;
-        let store = start.host.transactions.clone();
+        let transactions = start.host.transactions.clone();
         let push = start
             .host
             .methods
@@ -111,10 +109,10 @@ impl Session {
             .map(|run_id| LogWatch::new(run_id.clone(), &limits));
         let mut session = Session {
             delivery,
-            store,
+            transactions,
             now,
             current: None,
-            store_asked: false,
+            transaction_asked: false,
             queue: VecDeque::new(),
             deferred: Vec::new(),
             returned: Vec::new(),
@@ -245,10 +243,10 @@ impl Session {
             }
             Answer::Transaction { answer } => {
                 let Some(Write { call, caller, .. }) =
-                    self.current.as_mut().filter(|_| self.store_asked)
+                    self.current.as_mut().filter(|_| self.transaction_asked)
                 else {
                     return Err(ProtocolError(
-                        "transaction answer without a pending Store request".into(),
+                        "transaction answer without a pending request".into(),
                     ));
                 };
                 if let Some(watch) = self.watch.as_mut().filter(|_| *caller == Caller::Delivery) {
@@ -263,7 +261,7 @@ impl Session {
                         _ => {}
                     }
                 }
-                self.store_asked = false;
+                self.transaction_asked = false;
                 call.send(answer).map_err(ProtocolError)
             }
             Answer::Replayed { result } => {
@@ -395,7 +393,7 @@ impl Session {
         true
     }
 
-    /// Ends the delivery once its machine, its Store writes and its aside
+    /// Ends the delivery once its machine, its writes and its aside
     /// are done.
     fn end(&mut self, actions: &mut Vec<Action>) {
         if self.ended || self.current.is_some() || !self.queue.is_empty() {
@@ -436,12 +434,15 @@ impl Session {
         });
     }
 
-    /// Carries out what the aside asks: its writes on a Store are decided
-    /// as a client's, its other World calls and its timers go to the host.
+    /// Carries out what the aside asks: its writes on a World with transactions
+    /// are decided as a client's, its other World calls and its timers go to
+    /// the host.
     fn route_aside(&mut self, asked: Vec<aside::Asked>, actions: &mut Vec<Action>) {
         for asked in asked {
             match asked {
-                aside::Asked::Call(id, WorldCall::EventsCreate(input)) if self.store.is_some() => {
+                aside::Asked::Call(id, WorldCall::EventsCreate(input))
+                    if self.transactions.is_some() =>
+                {
                     self.queue
                         .push_back((id, RulesCall::EventsCreate(input), Caller::Client));
                 }
@@ -455,12 +456,12 @@ impl Session {
         }
     }
 
-    /// Takes what the delivery asked for: Store writes to decide, World
+    /// Takes what the delivery asked for: writes to decide, World
     /// calls, replays and steps.
     fn take_asked(&mut self, actions: &mut Vec<Action>) {
         for asked in self.delivery.take_asked() {
             match asked {
-                Asked::Call(id, call) => match (&self.store, call) {
+                Asked::Call(id, call) => match (&self.transactions, call) {
                     (Some(_), WorldCall::EventsCreate(input)) => {
                         self.queue.push_back((
                             id,
@@ -525,15 +526,18 @@ impl Session {
         }
     }
 
-    /// Decides the delivery's Store writes one at a time, then lets its
+    /// Decides the delivery's writes one at a time, then lets its
     /// other World calls out. Returns true when a write was answered, which
     /// moved the delivery on.
     fn write(&mut self, actions: &mut Vec<Action>) -> bool {
         if self.current.is_none()
             && let Some((id, call, caller)) = self.queue.pop_front()
         {
-            let config = self.store.clone().expect("a Store World");
-            let decided = StoreCall::start(caller, config, self.now, call);
+            let config = self
+                .transactions
+                .clone()
+                .expect("a World with transactions");
+            let decided = TransactionCall::start(caller, config, self.now, call);
             self.current = Some(Write {
                 id,
                 call: decided,
@@ -548,8 +552,8 @@ impl Session {
             if self.queue.is_empty() && self.delivery.runs_beside(*id) {
                 actions.append(&mut self.deferred);
             }
-            if !self.store_asked {
-                self.store_asked = true;
+            if !self.transaction_asked {
+                self.transaction_asked = true;
                 actions.push(
                     match call
                         .request()
@@ -650,9 +654,9 @@ fn check_value(value: &EncodedValue) -> Result<(), ProtocolError> {
     }
 }
 
-/// One client write decided on a Store.
+/// One client write being decided.
 pub struct CallSession {
-    call: Result<StoreCall, CallNext>,
+    call: Result<TransactionCall, CallNext>,
 }
 
 impl CallSession {
@@ -672,7 +676,7 @@ impl CallSession {
             };
         }
         CallSession {
-            call: Ok(StoreCall::start(
+            call: Ok(TransactionCall::start(
                 Caller::Client,
                 start.transactions,
                 start.now,

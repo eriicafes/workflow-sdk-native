@@ -119,7 +119,7 @@
             "type",
             "lookups"
           ],
-          "description": "Records to read on the Store, in the transaction of the write the\ncore decides, which the first read of it opens. The host answers\nwith [`Answer::Transaction`]."
+          "description": "Records to read, in the transaction of the write the core decides,\nwhich the first read of it opens. The host answers with\n[`Answer::Transaction`]."
         },
         {
           "type": "object",
@@ -137,7 +137,7 @@
             "type",
             "changes"
           ],
-          "description": "A write to commit on the Store, closing its transaction. The host\nanswers with [`Answer::Transaction`]."
+          "description": "A write to commit, closing its transaction. The host answers with\n[`Answer::Transaction`]."
         },
         {
           "type": "object",
@@ -1682,7 +1682,7 @@
             "type",
             "answer"
           ],
-          "description": "The Store's answer to [`Action::Read`] or [`Action::Commit`]."
+          "description": "The World's answer to [`Action::Read`] or [`Action::Commit`]."
         },
         {
           "type": "object",
@@ -2012,7 +2012,7 @@
         "now",
         "transactions"
       ],
-      "description": "The start of a call session: one client write decided on a Store, such\nas a run's creation, a cancel, a hook resume, or a run's reclaim, data\ndeletion or expiry."
+      "description": "The start of a call session: one client write the core decides, such\nas a run's creation, a cancel, a hook resume, or a run's reclaim, data\ndeletion or expiry."
     },
     "Capabilities": {
       "type": "object",
@@ -2128,7 +2128,7 @@
               "type": "null"
             }
           ],
-          "description": "When the write ends a run: when `runs.expire` first has something to\ndo for it, computed as its `nextAt` is. A Store that schedules each\nrun's expiry, such as with a queue, schedules the first then."
+          "description": "When the write ends a run: when `runs.expire` first has something to\ndo for it, computed as its `nextAt` is. A World that schedules each\nrun's expiry, such as with a queue, schedules the first then."
         },
         "releasePending": {
           "anyOf": [
@@ -2139,7 +2139,7 @@
               "type": "null"
             }
           ],
-          "description": "When the write ends a run whose release it left to `runs.reclaim`:\nthe run. The session reclaims it once the commit committed; a Store\nthat recovers a release a stopped process left, such as by queueing\na delivery that reclaims the run, records it with the commit."
+          "description": "When the write ends a run whose release it left to `runs.reclaim`:\nthe run. The session reclaims it once the commit committed; a World\nthat recovers a release a stopped process left, such as by queueing\na delivery that reclaims the run, records it with the commit."
         }
       },
       "description": "What one write commits: the events to append, then the record writes in\norder, while every record the transaction read is unchanged."
@@ -6822,7 +6822,7 @@
               "type": "null"
             }
           ],
-          "description": "When the World is a Store World: how it serves transactions. The\ncore then decides the delivery's writes (`events.create`,\n`events.createBatch`, `locks.tick`) itself, asking the host to read\nand commit them on the Store with [`Action::Read`] and\n[`Action::Commit`], instead of making them as World calls."
+          "description": "How the World serves transactions, when it has them. The core then\ndecides the delivery's writes (`events.create`, `events.createBatch`,\n`locks.tick`) itself, asking the host to read and commit them with\n[`Action::Read`] and [`Action::Commit`], instead of making them as\nWorld calls."
         },
         "registry": {
           "$ref": "#/$defs/Registry",
@@ -13426,7 +13426,7 @@
             "type",
             "matches"
           ],
-          "description": "The records a read asked for, one match per lookup in order;\n[`Match::None`] for a record the Store doesn't hold."
+          "description": "The records a read asked for, one match per lookup in order;\n[`Match::None`] for a record the World doesn't hold."
         },
         {
           "type": "object",
@@ -13470,10 +13470,10 @@
             "type",
             "error"
           ],
-          "description": "The Store failed; the transaction is rolled back."
+          "description": "The World failed; the transaction is rolled back."
         }
       ],
-      "description": "A Store's answer to a [`TransactionRequest`]."
+      "description": "A World's answer to a [`TransactionRequest`]."
     },
     "TransactionsLimits": {
       "type": "object",
@@ -13559,7 +13559,7 @@
       "required": [
         "limits"
       ],
-      "description": "How a Store World serves transactions."
+      "description": "How a World serves transactions."
     },
     "Turn": {
       "type": "object",
