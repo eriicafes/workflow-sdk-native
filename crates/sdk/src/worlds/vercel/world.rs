@@ -4,8 +4,6 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
-use workflow_sdk_rs_core::protocol::client::ResolveData;
-use workflow_sdk_rs_core::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
 
 use super::backend::{Failure, Request, Response};
 use super::queue::{Ack, Delivery, Outgoing, Queue, Route, SendFailure};
@@ -19,18 +17,18 @@ use crate::limits::timeout;
 use crate::runtime::now;
 use crate::wire::delivery::Envelope;
 use crate::worlds::urls::configured_public_url;
-use crate::worlds::{BoundExecutor, BoxFuture, World, WorldCapabilities, env, world_error};
+use crate::worlds::{
+    BoundExecutor, BoxFuture, World, WorldCapabilities, WorldLocks, env, world_error,
+};
 use bytes::Bytes;
-use workflow_sdk_rs_core::protocol::client::{ClientCall, ClientResult};
-use workflow_sdk_rs_core::protocol::entities::Hook;
-use workflow_sdk_rs_core::protocol::payload::Payload as Chunk;
+use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{
     QueueBatchInput, QueueHandlerResult, QueueInput, QueueMeta, QueueOptions, QueuePayload,
     QueueResult,
 };
 use workflow_sdk_rs_core::protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_core::protocol::world::{
-    Features, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    Features, RunsGetEncryptionKeyInput, WorldError, WorldErrorCode,
 };
 
 /// The OIDC token in the file `VERCEL_OIDC_TOKEN_FILE` names, else in
@@ -948,7 +946,32 @@ impl World for VercelWorld {
         step_ids::record(step_id);
     }
 
-    crate::worlds::namespace_accessors!();
+    fn features(&self) -> Features {
+        Features {
+            max_queue_delay_ms: Some(self.inner.env.max_delay * 1000),
+            ..storage::features()
+        }
+    }
+
+    fn locks(&self) -> Option<&dyn WorldLocks> {
+        Some(self)
+    }
+
+    fn analytics(&self) -> Option<&dyn crate::worlds::Analytics> {
+        Some(self)
+    }
+
+    fn get_encryption_key_for_run(
+        &self,
+        input: RunsGetEncryptionKeyInput,
+    ) -> BoxFuture<'_, Result<Option<Payload>, WorldError>> {
+        Box::pin(async move {
+            let key = self
+                .run_key(input.run_id.as_str(), &input.deployment_id)
+                .await?;
+            Ok(key.map(Payload::from))
+        })
+    }
 }
 
 impl crate::worlds::Queue for VercelWorld {
@@ -956,86 +979,21 @@ impl crate::worlds::Queue for VercelWorld {
         self.inner.env.deployment_id.clone()
     }
 
-    crate::worlds::queue_calls!();
-}
-
-impl VercelWorld {
-    /// The World's features apart from its batch members and event feed.
-    fn base_features(&self) -> Features {
-        Features {
-            max_queue_delay_ms: Some(self.inner.env.max_delay * 1000),
-            ..storage::features()
-        }
-    }
-
-    pub(crate) fn dispatch(
-        &self,
-        call: WorldCall,
-    ) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
+    fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
         Box::pin(async move {
-            match call {
-                WorldCall::Queue(input) => {
-                    let queue = self.queue();
-                    let outgoing = queue.message(&input);
-                    let message_id = self.send_message(&queue, outgoing).await?;
-                    Ok(WorldResult::Queued(QueueResult { message_id }))
-                }
-                WorldCall::QueueBatch(batch) => {
-                    let queue = self.queue();
-                    Ok(WorldResult::QueuedBatch(
-                        self.send_batch(&queue, batch).await,
-                    ))
-                }
-                WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
-                    run_id,
-                    deployment_id,
-                }) => {
-                    let key = self.run_key(run_id.as_str(), &deployment_id).await?;
-                    Ok(WorldResult::EncryptionKey(key.map(Chunk::from)))
-                }
-                call => self.storage_call(call).await,
-            }
+            let queue = self.queue();
+            let message_id = self.send_message(&queue, queue.message(&input)).await?;
+            Ok(QueueResult { message_id })
         })
     }
 
-    pub(crate) fn dispatch_client(
+    fn queue_batch(
         &self,
-        call: ClientCall,
-    ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
-        Box::pin(self.client_call(call))
-    }
-
-    pub(crate) fn hook_by_token(
-        &self,
-        input: crate::worlds::HooksGetByTokenInput,
-    ) -> BoxFuture<'_, Result<Hook, WorldError>> {
-        let token = input.token;
-        Box::pin(async move {
-            let mut hook = self.hook_of_token(&token).await?;
-            if hook.resume_context.workflow_name.is_empty() {
-                let call = WorldCall::RunsGet(RunsGetInput {
-                    run_id: hook.run_id.clone(),
-                    resolve_data: ResolveData::None,
-                });
-                if let WorldResult::Run(run) = self.storage_call(call).await? {
-                    hook.resume_context.workflow_name = run.workflow_name;
-                    hook.resume_context.deployment_id = run.deployment_id;
-                    hook.resume_context.run_spec_version = run.spec_version;
-                }
-            }
-            Ok(hook)
-        })
+        input: QueueBatchInput,
+    ) -> BoxFuture<'_, Result<Vec<Result<QueueResult, WorldError>>, WorldError>> {
+        Box::pin(async move { Ok(self.send_batch(&self.queue(), input).await) })
     }
 }
-
-crate::worlds::serve_namespaces!(
-    VercelWorld,
-    write_session = write_session,
-    get_many = get_runs,
-    wait_for_terminal_status = wait_run,
-    cancel_many = cancel_runs,
-    subscribe = subscribe_events
-);
 
 /// The longest a request's timeout may be set to.
 const MAX_TIMEOUT: Duration = Duration::from_secs(120);

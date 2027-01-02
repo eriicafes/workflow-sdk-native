@@ -111,9 +111,9 @@ pub use self::analytics::{
 #[cfg(feature = "handlers")]
 pub(crate) use self::dispatch::client_call;
 pub(crate) use self::dispatch::{call, queue_each};
-#[cfg(any(feature = "vercel", feature = "remote"))]
+#[cfg(feature = "remote")]
 pub(crate) use self::dispatch::{namespace_accessors, queue_calls, serve_namespaces, served_flag};
-#[cfg(any(feature = "vercel", feature = "remote"))]
+#[cfg(feature = "remote")]
 pub(crate) use self::errors::unexpected;
 pub use self::errors::{unsupported, world_error};
 pub use self::events_feed::{EventFeed, EventsSubscribeInput};

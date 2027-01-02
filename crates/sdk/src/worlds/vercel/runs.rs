@@ -1,4 +1,4 @@
-//! The optional run members of Vercel's World, as `@workflow/world-vercel`
+//! The World's runs, and the optional members as `@workflow/world-vercel`
 //! serves them: `runs.getMany` reads each distinct run once,
 //! `runs.waitForTerminalStatus` long-polls `GET /v2/runs/{id}/status`, and
 //! `runs.cancelMany` cancels up to 500 runs with `POST /v4/runs/cancel`.
@@ -7,12 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 
 use ciborium::value::Value;
-use workflow_sdk_rs_protocol::client::ResolveData;
-use workflow_sdk_rs_protocol::entities::Run;
 use workflow_sdk_rs_protocol::ids::RunId;
-use workflow_sdk_rs_protocol::world::{
-    RunsGetInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
-};
+use workflow_sdk_rs_protocol::world::WorldErrorCode;
 
 use super::VercelWorld;
 use super::backend::{Method, Request, component};
@@ -21,8 +17,10 @@ use super::storage::{body_value, entity};
 use crate::runtime::now;
 use crate::wire::cbor_x::{self, field, normalize, take_field};
 use crate::worlds::{
-    BULK_CANCEL_MAX_RUN_IDS, BoxFuture, BulkCancelWorkflowRunsResult, RunsCancelManyInput,
-    RunsGetManyInput, RunsWaitForTerminalStatusInput,
+    BULK_CANCEL_MAX_RUN_IDS, BoxFuture, BulkCancelWorkflowRunsResult, DeleteRunsDataResult,
+    PaginatedResponse, ResolveData, Run, Runs, RunsCancelManyInput, RunsDeleteDataManyInput,
+    RunsGetInput, RunsGetManyInput, RunsListInput, RunsSetAttributesInput,
+    RunsWaitForTerminalStatusInput, WorldError,
 };
 
 /// The headroom kept between the wait the server is asked to hold and the
@@ -69,6 +67,54 @@ impl PollError {
                 error
             }
         }
+    }
+}
+
+impl Runs for VercelWorld {
+    fn get(&self, input: RunsGetInput) -> BoxFuture<'_, Result<Run, WorldError>> {
+        Box::pin(self.get_run(input))
+    }
+
+    fn list(
+        &self,
+        input: RunsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Run>, WorldError>> {
+        Box::pin(self.list_runs(input))
+    }
+
+    fn get_many(
+        &self,
+        input: RunsGetManyInput,
+    ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
+        self.get_runs(input)
+    }
+
+    fn wait_for_terminal_status(
+        &self,
+        input: RunsWaitForTerminalStatusInput,
+    ) -> BoxFuture<'_, Result<Run, WorldError>> {
+        self.wait_run(input)
+    }
+
+    fn cancel_many(
+        &self,
+        input: RunsCancelManyInput,
+    ) -> BoxFuture<'_, Result<BulkCancelWorkflowRunsResult, WorldError>> {
+        self.cancel_runs(input)
+    }
+
+    fn set_attributes(
+        &self,
+        input: RunsSetAttributesInput,
+    ) -> BoxFuture<'_, Result<BTreeMap<String, String>, WorldError>> {
+        Box::pin(self.set_run_attributes(input))
+    }
+
+    fn delete_data_many(
+        &self,
+        input: RunsDeleteDataManyInput,
+    ) -> BoxFuture<'_, Result<DeleteRunsDataResult, WorldError>> {
+        Box::pin(self.delete_runs_data(input))
     }
 }
 
@@ -158,14 +204,11 @@ impl VercelWorld {
     /// Reads a run with `runs.get`, without its payloads unless
     /// `resolve_data` asks for them.
     async fn plain_read(&self, id: &RunId, resolve_data: ResolveData) -> Result<Run, WorldError> {
-        let call = WorldCall::RunsGet(RunsGetInput {
+        let input = RunsGetInput {
             run_id: id.clone(),
             resolve_data,
-        });
-        match self.storage_call(call).await? {
-            WorldResult::Run(run) => Ok(*run),
-            _ => Err(crate::worlds::unexpected("runs.get")),
-        }
+        };
+        self.get_run(input).await
     }
 
     /// One `GET /v2/runs/{id}/status` holding for `wait_ms`.

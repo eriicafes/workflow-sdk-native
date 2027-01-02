@@ -3,29 +3,22 @@
 //! and `analytics`, over the same HTTP wire.
 //!
 //! Reads retry server failures and lost connections as the SDK's HTTP
-//! agent does, and a read of a run's whole event log waits out throttling;
-//! writes are not retried.
+//! agent does; writes are not retried, except a stream's close.
 //!
 //! `streams.getChunks` answers at once: Vercel's World does not hold a read
 //! open, so a reader that asked to wait reads again. It reads from the
 //! start or after a cursor only.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use ciborium::value::Value;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use workflow_sdk_rs_protocol::client::{
-    AnalyticsAttributesListInput, AnalyticsRunsListInput, ClientCall, ClientResult,
-    DeleteRunDataResult, DeleteRunsDataResult, PaginatedResponse, PaginationOptions, ResolveData,
-    StreamChunksResponse, StreamInfoResponse,
-};
-use workflow_sdk_rs_protocol::entities::{Hook, Run, Step as StepRecord};
-use workflow_sdk_rs_protocol::event::Event;
+use workflow_sdk_rs_protocol::client::DeleteDataSummary;
 use workflow_sdk_rs_protocol::ids::RunId;
 use workflow_sdk_rs_protocol::time::Timestamp;
-use workflow_sdk_rs_protocol::world::WorldError;
+use workflow_sdk_rs_protocol::world::EventLogSnapshot;
 
 use super::VercelWorld;
 use super::backend::{Method, Request, Response, component, form};
@@ -36,6 +29,21 @@ use super::storage::{
 use crate::runtime::now;
 use crate::wire::cbor_x::{self, field, normalize, set_field, take_field, uint};
 use crate::wire::format_iso;
+use crate::worlds::{
+    Analytics, AnalyticsAttributeKey, AnalyticsAttributes, AnalyticsAttributesListInput,
+    AnalyticsEvent, AnalyticsEvents, AnalyticsEventsGetInput, AnalyticsEventsGetManyInput,
+    AnalyticsEventsListByCorrelationIdInput, AnalyticsEventsListInput, AnalyticsHook,
+    AnalyticsHooks, AnalyticsHooksGetInput, AnalyticsHooksListInput, AnalyticsRun, AnalyticsRuns,
+    AnalyticsRunsGetInput, AnalyticsRunsListInput, AnalyticsStep, AnalyticsSteps,
+    AnalyticsStepsGetInput, AnalyticsStepsListInput, AnalyticsWait, AnalyticsWaits,
+    AnalyticsWaitsGetInput, AnalyticsWaitsListInput, BoxFuture, DeleteRunDataResult,
+    DeleteRunsDataResult, Event, EventsListByCorrelationIdInput, Hook, Hooks, HooksGetByTokenInput,
+    HooksGetInput, HooksListInput, PaginatedResponse, PaginationOptions, ResolveData, Run,
+    RunsDeleteDataManyInput, RunsGetInput, RunsListInput, RunsSetAttributesInput, Step, Steps,
+    StepsGetInput, StepsListInput, StreamChunksResponse, StreamInfoResponse, StreamWriteSession,
+    Streamer, Streams, StreamsCloseInput, StreamsCreateWriteSessionInput, StreamsGetChunksInput,
+    StreamsGetInfoInput, StreamsListInput, StreamsWriteMultiInput, WorldError,
+};
 
 /// The most run IDs one `runs.deleteDataMany` takes.
 const DELETE_RUNS_DATA_MAX_RUN_IDS: usize = 100;
@@ -58,418 +66,94 @@ const ATTRIBUTE_KEY_MAX_LENGTH: usize = 256;
 /// The longest attribute value, in UTF-8 bytes.
 const ATTRIBUTE_VALUE_MAX_BYTES: usize = 256;
 
-/// The most times a cut read of a whole event log resumes.
-const MAX_PARTIAL_STREAM_RETRIES: u32 = 2;
-
-impl VercelWorld {
-    /// Answers a client call Vercel's workflow API serves, sending its
-    /// requests and retrying them as the SDK does.
-    pub(super) async fn client_call(&self, call: ClientCall) -> Result<ClientResult, WorldError> {
-        let mut operation = ClientOperation::new(self.request_config(), prepare(call)?);
-        loop {
-            let handled = match self.send(&operation.request(now())).await {
-                Ok(response) => operation.handle(now(), &response),
-                Err(failure) => Handled::Fault(Fault {
-                    error: errors::failure(failure.kind, &failure.message),
-                    status: None,
-                    retry_after: None,
-                }),
-            };
-            match handled {
-                Handled::Done(result) => return result,
-                Handled::Next => operation.retries = 0,
-                Handled::Fault(fault) => match operation.decide(now(), &fault) {
-                    Some(wait) => tokio::time::sleep(Duration::from_millis(wait)).await,
-                    None => return Err(fault.error),
-                },
-            }
-        }
-    }
-}
-
-/// One client call in progress.
-struct ClientOperation {
-    config: RequestConfig,
-    call: Call,
-    /// Retries of a read after a server failure or a lost connection.
-    retries: u32,
-    /// Time spent waiting out throttling.
-    throttled: u64,
-}
-
-enum Call {
-    /// One request and its response.
-    Request {
-        method: Method,
-        path: String,
-        body: Option<Value>,
-        read: Read,
-    },
-    /// `runs.list`.
-    Runs { path: String, strip: bool },
-    /// `events.list` and `events.listByCorrelationId`.
-    Events(Box<EventsRead>),
-}
-
-/// A read of event frames.
-struct EventsRead {
-    run_id: RunId,
-    /// The query before the cursor.
-    head: Vec<(&'static str, String)>,
-    /// The query after the cursor.
-    tail: Vec<(&'static str, String)>,
-    /// `/v4/runs/{id}/events` or `/v4/events`.
-    path: String,
-    /// The cursor the caller asked for.
-    cursor: Option<String>,
-    /// Lists one correlation ID's events, which the World may answer across
-    /// runs.
-    correlated: bool,
-    /// Reads the whole log: no limit.
-    full_log: bool,
-    strip: bool,
-    /// Events of a cut read kept across resumes, and where it resumes.
-    events: Vec<Event>,
-    resumed: Option<String>,
-    resumes: u32,
-}
-
-/// What a single request's response is read as.
-enum Read {
-    Attributes(RunId),
-    DeleteData(Vec<RunId>),
-    Step { strip: bool },
-    Steps { strip: bool },
-    Hook { strip: bool },
-    Hooks { strip: bool },
-    Close,
-    Chunks,
-    Info,
-    Names,
-    AnalyticsRun,
-    AnalyticsRuns,
-    AnalyticsAttributes,
-    AnalyticsStep,
-    AnalyticsSteps,
-    AnalyticsEvent,
-    AnalyticsEventsByIds,
-    AnalyticsEvents,
-    AnalyticsHook,
-    AnalyticsHooks,
-    AnalyticsWait,
-    AnalyticsWaits,
-}
-
-/// What a response came to.
-enum Handled {
-    Done(Result<ClientResult, WorldError>),
-    /// Send the next request at once.
-    Next,
-    /// A failure the call may retry.
-    Fault(Fault),
-}
-
-/// A failed attempt.
-struct Fault {
-    error: WorldError,
-    status: Option<u16>,
-    /// `Retry-After` in seconds.
-    retry_after: Option<f64>,
-}
-
-impl ClientOperation {
-    /// Prepares a client call.
-    fn new(config: RequestConfig, call: Call) -> Self {
-        Self {
-            config,
-            call,
-            retries: 0,
-            throttled: 0,
-        }
-    }
-
-    /// The request the call sends now.
-    fn request(&self, now: Timestamp) -> Request {
-        let base = &self.config.base_url;
-        let mut headers = self.config.headers.clone();
-        let (method, url, body) = match &self.call {
-            Call::Request {
-                method,
-                path,
-                body,
-                read,
-            } => {
-                match read {
-                    Read::Close => headers.push(("X-Stream-Done".into(), "true".into())),
-                    Read::Names => {}
-                    _ => headers.push(("Accept".into(), "application/cbor".into())),
-                }
-                let mut bytes = Vec::new();
-                if let Some(body) = body {
-                    headers.push(("Content-Type".into(), "application/cbor".into()));
-                    cbor_x::encode(body, &mut bytes);
-                }
-                (*method, format!("{base}{path}"), bytes)
-            }
-            Call::Runs { path, .. } => {
-                headers.push(("Accept".into(), "application/cbor".into()));
-                (Method::Get, format!("{base}{path}"), Vec::new())
-            }
-            Call::Events(read) => {
-                let cursor = read
-                    .resumed
-                    .clone()
-                    .or_else(|| read.cursor.clone())
-                    .filter(|cursor| !cursor.is_empty());
-                let query: Vec<String> = read
-                    .head
-                    .iter()
-                    .cloned()
-                    .chain(cursor.map(|cursor| ("cursor", cursor)))
-                    .chain(read.tail.iter().cloned())
-                    .map(|(name, value)| format!("{name}={}", form(&value)))
-                    .collect();
-                (
-                    Method::Get,
-                    format!("{base}{}?{}", read.path, query.join("&")),
-                    Vec::new(),
-                )
-            }
-        };
-        headers.push(("X-Request-Time".into(), now.0.to_string()));
-        Request {
-            method,
-            url,
-            headers,
-            body,
-        }
-    }
-
-    /// Reads a response.
-    fn handle(&mut self, now: Timestamp, response: &Response) -> Handled {
-        let ok = (200..300).contains(&response.status);
-        match &mut self.call {
-            Call::Request { read, .. } => {
-                if !ok {
-                    return Handled::Fault(refused(read, response, now));
-                }
-                match read_response(read, response) {
-                    Ok(result) => Handled::Done(Ok(result)),
-                    Err(error) => Handled::Done(Err(error)),
-                }
-            }
-            Call::Runs { strip, .. } => {
-                if !ok {
-                    return Handled::Fault(fault(response, "GET /v2/runs", now));
-                }
-                let page = match body_value(response) {
-                    Ok(page) => page,
-                    Err(error) => return Handled::Done(Err(error)),
-                };
-                let (runs, cursor, has_more) = match page_parts(page) {
-                    Ok(parts) => parts,
-                    Err(error) => return Handled::Done(Err(error)),
-                };
-                let mut data = Vec::with_capacity(runs.len());
-                for run in runs {
-                    let mut run: Run = match entity(normalize(run), "run") {
-                        Ok(run) => run,
-                        Err(error) => return Handled::Done(Err(error)),
-                    };
-                    if *strip {
-                        run.strip_data();
-                    }
-                    data.push(run);
-                }
-                Handled::Done(Ok(ClientResult::Runs(PaginatedResponse {
-                    data,
-                    cursor,
-                    has_more,
-                    page_info: None,
-                })))
-            }
-            Call::Events(read) => {
-                let operation = if read.correlated {
-                    "v4 listEventsByCorrelationId"
-                } else {
-                    "v4 listEvents"
-                };
-                if !ok {
-                    return Handled::Fault(fault(response, operation, now));
-                }
-                read_events(read, operation, response)
-            }
-        }
-    }
-
-    /// How long to wait before trying again, or `None` to give up.
-    fn decide(&mut self, now: Timestamp, fault: &Fault) -> Option<u64> {
-        let (agent, throttles) = match &self.call {
-            Call::Request {
-                method: Method::Put,
-                ..
-            } => (vec![429, 500, 502, 503, 504], false),
-            Call::Request {
-                method: Method::Get,
-                ..
-            }
-            | Call::Runs { .. } => (vec![500, 502, 503, 504], false),
-            Call::Events(read) => (vec![500, 502, 503, 504], read.full_log),
-            _ => return None,
-        };
-        let retried = match fault.status {
-            Some(status) => agent.contains(&status),
-            None => fault.error.sentinel == "TRANSPORT",
-        };
-        if retried && self.retries < 5 {
-            self.retries += 1;
-            let backoff = match fault.retry_after {
-                Some(seconds) if seconds > 0.0 => (seconds * 1000.0) as u64,
-                _ => 500 << (self.retries - 1),
-            };
-            return Some(backoff.min(30_000));
-        }
-        if throttles && fault.status == Some(429) && fault.error.sentinel == "throttled" {
-            let wait = (fault.retry_after.unwrap_or(1.0).max(1.0) * 1000.0) as u64;
-            let before_deadline = self
-                .config
-                .deadline
-                .is_none_or(|deadline| now.0 + wait as i64 <= deadline.0 - 15_000);
-            if self.throttled + wait > 30_000 || !before_deadline {
-                return None;
-            }
-            self.throttled += wait;
-            return Some(wait);
-        }
-        None
-    }
-}
-
-/// Builds the call's state, or refuses what world-vercel refuses before
-/// sending.
-fn prepare(call: ClientCall) -> Result<Call, WorldError> {
-    let request = |method, path: String, body: Option<Value>, read| Call::Request {
-        method,
-        path,
-        body,
-        read,
-    };
-    let get = |path: String, read| request(Method::Get, path, None, read);
-    let call = match call {
-        ClientCall::RunsList(input) => {
-            let mut query = Query::default();
-            query.opt(
-                "workflowName",
-                input.workflow_name.filter(|n| !n.is_empty()),
-            );
-            match input.status.as_deref() {
-                None => {}
-                Some([status]) => query.set("status", name_of(status)),
-                Some(_) => {
-                    return Err(errors::invalid_argument(
-                        "listWorkflowRuns",
-                        "status",
-                        "does not support an array of statuses on world-vercel yet; pass a single status",
-                    ));
-                }
-            }
-            query.limit(input.pagination.limit);
-            query.opt("cursor", nonempty(input.pagination.cursor.clone()));
-            query.sort(&input.pagination);
-            query.set("remoteRefBehavior", ref_behavior(input.resolve_data));
-            Call::Runs {
-                path: format!("/v2/runs{}", query.string()),
-                strip: input.resolve_data.is_none(),
-            }
-        }
-        ClientCall::RunsSetAttributes(input) => {
-            let mut body = vec![(text("changes"), serialized(&input.changes)?)];
-            if input.allow_reserved_attributes {
-                body.push((text("allowReservedAttributes"), Value::Bool(true)));
-            }
-            request(
-                Method::Post,
-                format!("/v2/runs/{}/attributes", component(input.run_id.as_str())),
-                Some(Value::Map(body)),
-                Read::Attributes(input.run_id),
-            )
-        }
-        ClientCall::RunsDeleteDataMany(input) => {
-            let ids = input.run_ids;
-            if ids.is_empty() || ids.len() > DELETE_RUNS_DATA_MAX_RUN_IDS {
-                return Err(errors::invalid(format!(
-                    "runIds must hold from 1 to {DELETE_RUNS_DATA_MAX_RUN_IDS} IDs"
-                )));
-            }
-            if ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
-                return Err(errors::invalid("runIds must not contain duplicates".into()));
-            }
-            let body = Value::Map(vec![(
-                text("runIds"),
-                Value::Array(ids.iter().map(|id| text(id.as_str())).collect()),
-            )]);
-            request(
-                Method::Post,
-                "/v4/runs/purge".into(),
-                Some(body),
-                Read::DeleteData(ids),
-            )
-        }
-        ClientCall::StepsGet(input) => {
+impl Steps for VercelWorld {
+    fn get(&self, input: StepsGetInput) -> BoxFuture<'_, Result<Step, WorldError>> {
+        Box::pin(async move {
+            let strip = input.resolve_data.is_none();
             let mut query = Query::default();
             query.set("remoteRefBehavior", ref_behavior(input.resolve_data));
-            get(
+            let exchange = Exchange::get(
                 format!(
                     "/v2/runs/{}/steps/{}{}",
                     component(input.run_id.as_str()),
                     component(input.step_id.as_str()),
                     query.string()
                 ),
-                Read::Step {
-                    strip: input.resolve_data.is_none(),
-                },
-            )
-        }
-        ClientCall::StepsList(input) => {
+                "GET /v2/runs/steps",
+            );
+            Ok(self
+                .exchange(exchange, |response| step(value_of(response)?, strip))
+                .await?)
+        })
+    }
+
+    fn list(
+        &self,
+        input: StepsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Step>, WorldError>> {
+        Box::pin(async move {
+            let strip = input.resolve_data.is_none();
             let mut query = Query::default();
             query.opt("cursor", nonempty(input.pagination.cursor.clone()));
             query.limit(input.pagination.limit);
             query.sort(&input.pagination);
             query.set("remoteRefBehavior", ref_behavior(input.resolve_data));
-            get(
+            let exchange = Exchange::get(
                 format!(
                     "/v2/runs/{}/steps{}",
                     component(input.run_id.as_str()),
                     query.string()
                 ),
-                Read::Steps {
-                    strip: input.resolve_data.is_none(),
-                },
-            )
-        }
-        ClientCall::EventsListByCorrelationId(input) => Call::Events(Box::new(EventsRead {
-            path: "/v4/events".into(),
-            head: vec![
-                ("correlationId", input.correlation_id),
-                ("runId", input.run_id.as_str().to_owned()),
-            ],
-            run_id: input.run_id,
-            tail: list_tail(&input.pagination, input.resolve_data),
-            cursor: input.pagination.cursor,
-            correlated: true,
-            full_log: false,
-            strip: input.resolve_data.is_none(),
-            events: Vec::new(),
-            resumed: None,
-            resumes: 0,
-        })),
-        ClientCall::HooksGet(input) => get(
-            format!("/v2/hooks/{}", component(input.hook_id.as_str())),
-            Read::Hook {
-                strip: input.resolve_data.is_none(),
-            },
-        ),
-        ClientCall::HooksList(input) => {
+                "GET /v2/runs/steps",
+            );
+            Ok(self
+                .exchange(exchange, |response| {
+                    page(value_of(response)?, |item| step(item, strip))
+                })
+                .await?)
+        })
+    }
+}
+
+impl Hooks for VercelWorld {
+    fn get(&self, input: HooksGetInput) -> BoxFuture<'_, Result<Hook, WorldError>> {
+        Box::pin(async move {
+            let strip = input.resolve_data.is_none();
+            let path = format!("/v2/hooks/{}", component(input.hook_id.as_str()));
+            let exchange = Exchange::get(path, "GET /v2/hooks");
+            Ok(self
+                .exchange(exchange, |response| hook(value_of(response)?, strip))
+                .await?)
+        })
+    }
+
+    fn get_by_token(&self, input: HooksGetByTokenInput) -> BoxFuture<'_, Result<Hook, WorldError>> {
+        Box::pin(async move {
+            let mut hook = self.hook_of_token(&input.token).await?;
+            if hook.resume_context.workflow_name.is_empty() {
+                let run = self
+                    .get_run(RunsGetInput {
+                        run_id: hook.run_id.clone(),
+                        resolve_data: ResolveData::None,
+                    })
+                    .await?;
+                hook.resume_context.workflow_name = run.workflow_name;
+                hook.resume_context.deployment_id = run.deployment_id;
+                hook.resume_context.run_spec_version = run.spec_version;
+            }
+            if input.resolve_data.is_none() {
+                hook.strip_data();
+            }
+            Ok(hook)
+        })
+    }
+
+    fn list(
+        &self,
+        input: HooksListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<Hook>, WorldError>> {
+        Box::pin(async move {
+            let strip = input.resolve_data.is_none();
             let mut query = Query::default();
             query.limit(input.pagination.limit);
             query.opt("cursor", nonempty(input.pagination.cursor.clone()));
@@ -482,20 +166,45 @@ fn prepare(call: ClientCall) -> Result<Call, WorldError> {
                     .map(|run| run.as_str().to_owned())
                     .filter(|run| !run.is_empty()),
             );
-            get(
-                format!("/v2/hooks{}", query.string()),
-                Read::Hooks {
-                    strip: input.resolve_data.is_none(),
-                },
-            )
-        }
-        ClientCall::StreamsClose(stream) => request(
-            Method::Put,
-            stream_path(stream.run_id.as_str(), "stream", &stream.name, ""),
-            None,
-            Read::Close,
-        ),
-        ClientCall::StreamsGetChunks(input) => {
+            let exchange = Exchange::get(format!("/v2/hooks{}", query.string()), "GET /v2/hooks");
+            Ok(self
+                .exchange(exchange, |response| {
+                    page(value_of(response)?, |item| hook(item, strip))
+                })
+                .await?)
+        })
+    }
+}
+
+impl Streamer for VercelWorld {
+    fn streams(&self) -> &dyn Streams {
+        self
+    }
+}
+
+impl Streams for VercelWorld {
+    fn write_multi(&self, input: StreamsWriteMultiInput) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(async move { self.write_stream(input).await })
+    }
+
+    fn close(&self, input: StreamsCloseInput) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(async move {
+            let exchange = Exchange {
+                method: Method::Put,
+                path: stream_path(input.run_id.as_str(), "stream", &input.name, ""),
+                header: Some(("X-Stream-Done", "true")),
+                body: None,
+                operation: "PUT /v2/runs/stream",
+            };
+            Ok(self.exchange(exchange, |_| Ok(())).await?)
+        })
+    }
+
+    fn get_chunks(
+        &self,
+        input: StreamsGetChunksInput,
+    ) -> BoxFuture<'_, Result<StreamChunksResponse, WorldError>> {
+        Box::pin(async move {
             let cursor = nonempty(input.cursor);
             if cursor.is_none() && input.start_index.is_some_and(|index| index != 0) {
                 return Err(WorldError {
@@ -506,86 +215,209 @@ fn prepare(call: ClientCall) -> Result<Call, WorldError> {
             let mut query = Query::default();
             query.opt("limit", input.limit.filter(|limit| *limit > 0));
             query.opt("cursor", cursor);
-            get(
+            let exchange = Exchange::get(
                 stream_path(
                     input.run_id.as_str(),
                     "streams",
                     &input.name,
                     &format!("/chunks{}", query.string()),
                 ),
-                Read::Chunks,
+                "GET /v2/runs/streams",
+            );
+            Ok(self
+                .exchange(exchange, |response| parse(value_of(response)?, "chunks"))
+                .await?)
+        })
+    }
+
+    fn get_info(
+        &self,
+        input: StreamsGetInfoInput,
+    ) -> BoxFuture<'_, Result<StreamInfoResponse, WorldError>> {
+        Box::pin(async move {
+            let path = stream_path(input.run_id.as_str(), "streams", &input.name, "/info");
+            let exchange = Exchange::get(path, "GET /v2/runs/streams");
+            Ok(self
+                .exchange(exchange, |response| {
+                    parse(value_of(response)?, "stream info")
+                })
+                .await?)
+        })
+    }
+
+    fn list(&self, input: StreamsListInput) -> BoxFuture<'_, Result<Vec<String>, WorldError>> {
+        Box::pin(async move {
+            let path = format!("/v2/runs/{}/streams", component(input.run_id.as_str()));
+            let exchange = Exchange {
+                header: None,
+                ..Exchange::get(path, "GET /v2/runs/streams")
+            };
+            let read = |response: &Response| {
+                let names = body_value(response).map_err(|error| {
+                    errors::stream_error(
+                        response.status,
+                        format!("Failed to parse stream list response: {}", error.message),
+                    )
+                })?;
+                parse(names, "stream list")
+            };
+            self.exchange(exchange, read)
+                .await
+                .map_err(|fault| match fault.status {
+                    Some(status) => {
+                        errors::stream_error(status, format!("Failed to list streams: {status}"))
+                    }
+                    None => fault.error,
+                })
+        })
+    }
+
+    fn create_write_session(
+        &self,
+        input: StreamsCreateWriteSessionInput,
+    ) -> BoxFuture<'_, Result<Option<Box<dyn StreamWriteSession>>, WorldError>> {
+        Box::pin(async move { Ok(self.write_session(input)) })
+    }
+}
+
+impl Analytics for VercelWorld {
+    fn runs(&self) -> &dyn AnalyticsRuns {
+        self
+    }
+
+    fn attributes(&self) -> &dyn AnalyticsAttributes {
+        self
+    }
+
+    fn steps(&self) -> &dyn AnalyticsSteps {
+        self
+    }
+
+    fn events(&self) -> &dyn AnalyticsEvents {
+        self
+    }
+
+    fn hooks(&self) -> &dyn AnalyticsHooks {
+        self
+    }
+
+    fn waits(&self) -> &dyn AnalyticsWaits {
+        self
+    }
+}
+
+impl AnalyticsRuns for VercelWorld {
+    fn get(&self, input: AnalyticsRunsGetInput) -> BoxFuture<'_, Result<AnalyticsRun, WorldError>> {
+        Box::pin(async move {
+            check_run_id("analytics.runs.get", input.run_id.as_str())?;
+            self.analyze(
+                format!("/v2/analytics/runs/{}", component(input.run_id.as_str())),
+                "analytics run",
             )
-        }
-        ClientCall::StreamsGetInfo(stream) => get(
-            stream_path(stream.run_id.as_str(), "streams", &stream.name, "/info"),
-            Read::Info,
-        ),
-        ClientCall::StreamsList(run) => get(
-            format!("/v2/runs/{}/streams", component(run.run_id.as_str())),
-            Read::Names,
-        ),
-        ClientCall::AnalyticsRunsGet(run) => {
-            check_run_id("analytics.runs.get", run.run_id.as_str())?;
-            get(
-                format!("/v2/analytics/runs/{}", component(run.run_id.as_str())),
-                Read::AnalyticsRun,
+            .await
+        })
+    }
+
+    fn list(
+        &self,
+        input: AnalyticsRunsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsRun>, WorldError>> {
+        Box::pin(async move {
+            let query = analytics_runs_query(input)?;
+            self.analyze(
+                format!("/v2/analytics/runs{}", query.string()),
+                "analytics runs",
             )
-        }
-        ClientCall::AnalyticsRunsList(input) => get(
-            format!(
-                "/v2/analytics/runs{}",
-                analytics_runs_query(input)?.string()
-            ),
-            Read::AnalyticsRuns,
-        ),
-        ClientCall::AnalyticsAttributesList(input) => get(
-            format!(
-                "/v2/analytics/attributes{}",
-                attributes_query(input)?.string()
-            ),
-            Read::AnalyticsAttributes,
-        ),
-        ClientCall::AnalyticsStepsGet(input) => {
+            .await
+        })
+    }
+}
+
+impl AnalyticsAttributes for VercelWorld {
+    fn list(
+        &self,
+        input: AnalyticsAttributesListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsAttributeKey>, WorldError>> {
+        Box::pin(async move {
+            let query = attributes_query(input)?;
+            self.analyze(
+                format!("/v2/analytics/attributes{}", query.string()),
+                "analytics attributes",
+            )
+            .await
+        })
+    }
+}
+
+impl AnalyticsSteps for VercelWorld {
+    fn get(
+        &self,
+        input: AnalyticsStepsGetInput,
+    ) -> BoxFuture<'_, Result<AnalyticsStep, WorldError>> {
+        Box::pin(async move {
             let method = "analytics.steps.get";
             check_run_id(method, input.run_id.as_str())?;
             check_id(method, "stepId", &["step"], input.step_id.as_str())?;
-            get(
+            self.analyze(
                 format!(
                     "/v2/analytics/runs/{}/steps/{}",
                     component(input.run_id.as_str()),
                     component(input.step_id.as_str())
                 ),
-                Read::AnalyticsStep,
+                "analytics step",
             )
-        }
-        ClientCall::AnalyticsStepsList(input) => {
+            .await
+        })
+    }
+
+    fn list(
+        &self,
+        input: AnalyticsStepsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsStep>, WorldError>> {
+        Box::pin(async move {
             let method = "analytics.steps.list";
             check_run_id(method, input.run_id.as_str())?;
             let mut query = Query::default();
             query.pagination(method, &input.pagination, ANALYTICS_RUN_SCOPED_PAGE_LIMIT)?;
-            get(
+            self.analyze(
                 format!(
                     "/v2/analytics/runs/{}/steps{}",
                     component(input.run_id.as_str()),
                     query.string()
                 ),
-                Read::AnalyticsSteps,
+                "analytics steps",
             )
-        }
-        ClientCall::AnalyticsEventsGet(input) => {
+            .await
+        })
+    }
+}
+
+impl AnalyticsEvents for VercelWorld {
+    fn get(
+        &self,
+        input: AnalyticsEventsGetInput,
+    ) -> BoxFuture<'_, Result<AnalyticsEvent, WorldError>> {
+        Box::pin(async move {
             let method = "analytics.events.get";
             check_run_id(method, input.run_id.as_str())?;
             check_id(method, "eventId", &["evnt"], input.event_id.as_str())?;
-            get(
+            self.analyze(
                 format!(
                     "/v2/analytics/runs/{}/events/{}",
                     component(input.run_id.as_str()),
                     component(input.event_id.as_str())
                 ),
-                Read::AnalyticsEvent,
+                "analytics event",
             )
-        }
-        ClientCall::AnalyticsEventsGetMany(input) => {
+            .await
+        })
+    }
+
+    fn get_many(
+        &self,
+        input: AnalyticsEventsGetManyInput,
+    ) -> BoxFuture<'_, Result<Vec<AnalyticsEvent>, WorldError>> {
+        Box::pin(async move {
             let method = "analytics.events.getMany";
             check_run_id(method, input.run_id.as_str())?;
             let mut seen = BTreeSet::new();
@@ -619,17 +451,24 @@ fn prepare(call: ClientCall) -> Result<Call, WorldError> {
                 text("eventIds"),
                 Value::Array(ids.into_iter().map(text).collect()),
             )]);
-            request(
-                Method::Post,
-                format!(
-                    "/v2/analytics/runs/{}/events/get-many",
-                    component(input.run_id.as_str())
-                ),
-                Some(body),
-                Read::AnalyticsEventsByIds,
-            )
-        }
-        ClientCall::AnalyticsEventsList(input) => {
+            let path = format!(
+                "/v2/analytics/runs/{}/events/get-many",
+                component(input.run_id.as_str())
+            );
+            let exchange = Exchange::post(path, body, "GET /v2/analytics");
+            Ok(self
+                .exchange(exchange, |response| {
+                    parse(value_of(response)?, "analytics events")
+                })
+                .await?)
+        })
+    }
+
+    fn list(
+        &self,
+        input: AnalyticsEventsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsEvent>, WorldError>> {
+        Box::pin(async move {
             let method = "analytics.events.list";
             check_run_id(method, input.run_id.as_str())?;
             let mut query = Query::default();
@@ -642,32 +481,48 @@ fn prepare(call: ClientCall) -> Result<Call, WorldError> {
                 query.set("correlationId", correlation_id);
             }
             query.pagination(method, &input.pagination, ANALYTICS_RUN_SCOPED_PAGE_LIMIT)?;
-            get(
+            self.analyze(
                 format!(
                     "/v2/analytics/runs/{}/events{}",
                     component(input.run_id.as_str()),
                     query.string()
                 ),
-                Read::AnalyticsEvents,
+                "analytics events",
             )
-        }
-        ClientCall::AnalyticsEventsListByCorrelationId(input) => {
+            .await
+        })
+    }
+
+    fn list_by_correlation_id(
+        &self,
+        input: AnalyticsEventsListByCorrelationIdInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsEvent>, WorldError>> {
+        Box::pin(async move {
             let method = "analytics.events.listByCorrelationId";
             check_run_id(method, input.run_id.as_str())?;
             check_correlation_id(method, &input.correlation_id)?;
             let mut query = Query::default();
             query.set("correlationId", input.correlation_id);
             query.pagination(method, &input.pagination, ANALYTICS_RUN_SCOPED_PAGE_LIMIT)?;
-            get(
+            self.analyze(
                 format!(
                     "/v2/analytics/runs/{}/events{}",
                     component(input.run_id.as_str()),
                     query.string()
                 ),
-                Read::AnalyticsEvents,
+                "analytics events",
             )
-        }
-        ClientCall::AnalyticsHooksGet(input) => {
+            .await
+        })
+    }
+}
+
+impl AnalyticsHooks for VercelWorld {
+    fn get(
+        &self,
+        input: AnalyticsHooksGetInput,
+    ) -> BoxFuture<'_, Result<AnalyticsHook, WorldError>> {
+        Box::pin(async move {
             let method = "analytics.hooks.get";
             check_id(method, "hookId", &["hook"], input.hook_id.as_str())?;
             let mut query = Query::default();
@@ -675,180 +530,377 @@ fn prepare(call: ClientCall) -> Result<Call, WorldError> {
                 check_run_id(method, run_id.as_str())?;
                 query.set("runId", run_id.as_str().to_owned());
             }
-            get(
+            self.analyze(
                 format!(
                     "/v2/analytics/hooks/{}{}",
                     component(input.hook_id.as_str()),
                     query.string()
                 ),
-                Read::AnalyticsHook,
+                "analytics hook",
             )
-        }
-        ClientCall::AnalyticsHooksList(input) => {
+            .await
+        })
+    }
+
+    fn list(
+        &self,
+        input: AnalyticsHooksListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsHook>, WorldError>> {
+        Box::pin(async move {
             let method = "analytics.hooks.list";
             check_run_id(method, input.run_id.as_str())?;
             let mut query = Query::default();
             query.set("runId", input.run_id.as_str().to_owned());
             query.pagination(method, &input.pagination, ANALYTICS_PAGE_LIMIT)?;
-            get(
+            self.analyze(
                 format!("/v2/analytics/hooks{}", query.string()),
-                Read::AnalyticsHooks,
+                "analytics hooks",
             )
-        }
-        ClientCall::AnalyticsWaitsGet(input) => {
+            .await
+        })
+    }
+}
+
+impl AnalyticsWaits for VercelWorld {
+    fn get(
+        &self,
+        input: AnalyticsWaitsGetInput,
+    ) -> BoxFuture<'_, Result<AnalyticsWait, WorldError>> {
+        Box::pin(async move {
             let method = "analytics.waits.get";
             check_run_id(method, input.run_id.as_str())?;
             check_id(method, "waitId", &["wait"], &input.wait_id)?;
-            get(
+            self.analyze(
                 format!(
                     "/v2/analytics/runs/{}/waits/{}",
                     component(input.run_id.as_str()),
                     component(&input.wait_id)
                 ),
-                Read::AnalyticsWait,
+                "analytics wait",
             )
-        }
-        ClientCall::AnalyticsWaitsList(input) => {
+            .await
+        })
+    }
+
+    fn list(
+        &self,
+        input: AnalyticsWaitsListInput,
+    ) -> BoxFuture<'_, Result<PaginatedResponse<AnalyticsWait>, WorldError>> {
+        Box::pin(async move {
             let method = "analytics.waits.list";
             check_run_id(method, input.run_id.as_str())?;
             let mut query = Query::default();
             query.opt("status", input.status.as_ref().map(name_of));
             query.pagination(method, &input.pagination, ANALYTICS_RUN_SCOPED_PAGE_LIMIT)?;
-            get(
+            self.analyze(
                 format!(
                     "/v2/analytics/runs/{}/waits{}",
                     component(input.run_id.as_str()),
                     query.string()
                 ),
-                Read::AnalyticsWaits,
+                "analytics waits",
             )
-        }
-    };
-    Ok(call)
+            .await
+        })
+    }
 }
 
-/// Reads the response to a single request.
-fn read_response(read: &Read, response: &Response) -> Result<ClientResult, WorldError> {
-    match read {
-        Read::Close => return Ok(ClientResult::Done),
-        Read::Names => {
-            let names = body_value(response).map_err(|error| {
-                errors::stream_error(
-                    response.status,
-                    format!("Failed to parse stream list response: {}", error.message),
-                )
-            })?;
-            return parse(names, "stream list").map(ClientResult::StreamNames);
-        }
-        _ => {}
+/// A request of a client call.
+struct Exchange {
+    method: Method,
+    /// The path and query.
+    path: String,
+    /// The header that says what the call asks for.
+    header: Option<(&'static str, &'static str)>,
+    body: Option<Value>,
+    /// The call's name in errors.
+    operation: &'static str,
+}
+
+/// An exchange that failed, with the API's status when it answered.
+struct Fault {
+    error: WorldError,
+    status: Option<u16>,
+    /// `Retry-After` in seconds.
+    retry_after: Option<f64>,
+}
+
+impl From<Box<Fault>> for WorldError {
+    fn from(fault: Box<Fault>) -> Self {
+        fault.error
     }
-    let value = normalize(body_value(response)?);
-    Ok(match read {
-        Read::Close | Read::Names => unreachable!("read above"),
-        Read::Attributes(_) => {
-            let attributes = field(&value, "attributes")
+}
+
+impl Exchange {
+    /// A read that answers CBOR.
+    fn get(path: String, operation: &'static str) -> Self {
+        Exchange {
+            method: Method::Get,
+            path,
+            header: Some(("Accept", "application/cbor")),
+            body: None,
+            operation,
+        }
+    }
+
+    /// A write of `body` that answers CBOR.
+    fn post(path: String, body: Value, operation: &'static str) -> Self {
+        Exchange {
+            method: Method::Post,
+            body: Some(body),
+            ..Exchange::get(path, operation)
+        }
+    }
+
+    fn request(&self, config: &RequestConfig, now: Timestamp) -> Request {
+        let mut headers = config.headers.clone();
+        if let Some((name, value)) = self.header {
+            headers.push((name.into(), value.into()));
+        }
+        let mut body = Vec::new();
+        if let Some(value) = &self.body {
+            headers.push(("Content-Type".into(), "application/cbor".into()));
+            cbor_x::encode(value, &mut body);
+        }
+        headers.push(("X-Request-Time".into(), now.0.to_string()));
+        Request {
+            method: self.method,
+            url: format!("{}{}", config.base_url, self.path),
+            headers,
+            body,
+        }
+    }
+
+    /// How long to wait before sending the request again after `retries`
+    /// others, or `None` to give up.
+    fn backoff(&self, fault: &Fault, retries: u32) -> Option<Duration> {
+        let retried = match (self.method, fault.status) {
+            (Method::Put, Some(429)) => true,
+            (Method::Get | Method::Put, Some(status)) => matches!(status, 500 | 502 | 503 | 504),
+            (Method::Get | Method::Put, None) => fault.error.sentinel == "TRANSPORT",
+            _ => false,
+        };
+        if !retried || retries >= 5 {
+            return None;
+        }
+        let wait = match fault.retry_after {
+            Some(seconds) if seconds > 0.0 => (seconds * 1000.0) as u64,
+            _ => 500 << retries,
+        };
+        Some(Duration::from_millis(wait.min(30_000)))
+    }
+}
+
+impl VercelWorld {
+    /// Sends an exchange's request, retrying it as the SDK does, and reads
+    /// the response with `read`.
+    async fn exchange<T>(
+        &self,
+        exchange: Exchange,
+        read: impl Fn(&Response) -> Result<T, WorldError>,
+    ) -> Result<T, Box<Fault>> {
+        let config = self.request_config();
+        let mut retries = 0;
+        loop {
+            let failed = |error| Fault {
+                error,
+                status: None,
+                retry_after: None,
+            };
+            let fault = match self.send(&exchange.request(&config, now())).await {
+                Ok(response) if (200..300).contains(&response.status) => match read(&response) {
+                    Ok(answer) => return Ok(answer),
+                    Err(error) => failed(error),
+                },
+                Ok(response) => {
+                    let refused = refusal(&response, exchange.operation, now());
+                    Fault {
+                        error: refused.error,
+                        status: Some(refused.status),
+                        retry_after: refused.retry_after,
+                    }
+                }
+                Err(failure) => failed(errors::failure(failure.kind, &failure.message)),
+            };
+            match exchange.backoff(&fault, retries) {
+                Some(wait) => tokio::time::sleep(wait).await,
+                None => return Err(Box::new(fault)),
+            }
+            retries += 1;
+        }
+    }
+
+    /// Reads an analytics route, whose answer needs only decoding.
+    async fn analyze<T: DeserializeOwned>(
+        &self,
+        path: String,
+        what: &'static str,
+    ) -> Result<T, WorldError> {
+        let exchange = Exchange::get(path, "GET /v2/analytics");
+        Ok(self
+            .exchange(exchange, |response| parse(value_of(response)?, what))
+            .await?)
+    }
+
+    /// `runs.list`.
+    pub(super) async fn list_runs(
+        &self,
+        input: RunsListInput,
+    ) -> Result<PaginatedResponse<Run>, WorldError> {
+        let strip = input.resolve_data.is_none();
+        let mut query = Query::default();
+        query.opt(
+            "workflowName",
+            input.workflow_name.filter(|n| !n.is_empty()),
+        );
+        match input.status.as_deref() {
+            None => {}
+            Some([status]) => query.set("status", name_of(status)),
+            Some(_) => {
+                return Err(errors::invalid_argument(
+                    "listWorkflowRuns",
+                    "status",
+                    "does not support an array of statuses on world-vercel yet; pass a single status",
+                ));
+            }
+        }
+        query.limit(input.pagination.limit);
+        query.opt("cursor", nonempty(input.pagination.cursor.clone()));
+        query.sort(&input.pagination);
+        query.set("remoteRefBehavior", ref_behavior(input.resolve_data));
+        let exchange = Exchange::get(format!("/v2/runs{}", query.string()), "GET /v2/runs");
+        let read = |response: &Response| {
+            page(body_value(response)?, |run| {
+                let mut run: Run = entity(normalize(run), "run")?;
+                if strip {
+                    run.strip_data();
+                }
+                Ok(run)
+            })
+        };
+        Ok(self.exchange(exchange, read).await?)
+    }
+
+    /// `runs.setAttributes`.
+    pub(super) async fn set_run_attributes(
+        &self,
+        input: RunsSetAttributesInput,
+    ) -> Result<BTreeMap<String, String>, WorldError> {
+        let mut body = vec![(text("changes"), serialized(&input.changes)?)];
+        if input.allow_reserved_attributes {
+            body.push((text("allowReservedAttributes"), Value::Bool(true)));
+        }
+        let run_id = input.run_id.as_str();
+        let path = format!("/v2/runs/{}/attributes", component(run_id));
+        let exchange = Exchange::post(path, Value::Map(body), "POST /v2/runs/attributes");
+        let read = |response: &Response| {
+            let attributes = field(&value_of(response)?, "attributes")
                 .cloned()
                 .ok_or_else(|| schema("set attributes: response has no attributes"))?;
-            ClientResult::Attributes(parse(attributes, "attributes")?)
+            parse(attributes, "attributes")
+        };
+        self.exchange(exchange, read)
+            .await
+            .map_err(|fault| match fault.status {
+                Some(404) => errors::run_not_found(run_id),
+                _ => fault.error,
+            })
+    }
+
+    /// `runs.deleteDataMany`.
+    pub(super) async fn delete_runs_data(
+        &self,
+        input: RunsDeleteDataManyInput,
+    ) -> Result<DeleteRunsDataResult, WorldError> {
+        let ids = input.run_ids;
+        if ids.is_empty() || ids.len() > DELETE_RUNS_DATA_MAX_RUN_IDS {
+            return Err(errors::invalid(format!(
+                "runIds must hold from 1 to {DELETE_RUNS_DATA_MAX_RUN_IDS} IDs"
+            )));
         }
-        Read::DeleteData(ids) => ClientResult::DeletedData(deleted_data(value, ids)?),
-        Read::Step { strip } => ClientResult::Step(Box::new(step(value, *strip)?)),
-        Read::Steps { strip } => {
-            let page = page(value, |item| step(item, *strip))?;
-            ClientResult::Steps(page)
+        if ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+            return Err(errors::invalid("runIds must not contain duplicates".into()));
         }
-        Read::Hook { strip } => ClientResult::Hook(Box::new(hook(value, *strip)?)),
-        Read::Hooks { strip } => ClientResult::Hooks(page(value, |item| hook(item, *strip))?),
-        Read::Chunks => ClientResult::StreamChunks(parse::<StreamChunksResponse>(value, "chunks")?),
-        Read::Info => ClientResult::StreamInfo(parse::<StreamInfoResponse>(value, "stream info")?),
-        Read::AnalyticsRun => ClientResult::AnalyticsRun(parse(value, "analytics run")?),
-        Read::AnalyticsRuns => ClientResult::AnalyticsRuns(parse(value, "analytics runs")?),
-        Read::AnalyticsAttributes => {
-            ClientResult::AnalyticsAttributes(parse(value, "analytics attributes")?)
-        }
-        Read::AnalyticsStep => ClientResult::AnalyticsStep(parse(value, "analytics step")?),
-        Read::AnalyticsSteps => ClientResult::AnalyticsSteps(parse(value, "analytics steps")?),
-        Read::AnalyticsEvent => ClientResult::AnalyticsEvent(parse(value, "analytics event")?),
-        Read::AnalyticsEventsByIds => {
-            ClientResult::AnalyticsEventsByIds(parse(value, "analytics events")?)
-        }
-        Read::AnalyticsEvents => ClientResult::AnalyticsEvents(parse(value, "analytics events")?),
-        Read::AnalyticsHook => ClientResult::AnalyticsHook(parse(value, "analytics hook")?),
-        Read::AnalyticsHooks => ClientResult::AnalyticsHooks(parse(value, "analytics hooks")?),
-        Read::AnalyticsWait => ClientResult::AnalyticsWait(parse(value, "analytics wait")?),
-        Read::AnalyticsWaits => ClientResult::AnalyticsWaits(parse(value, "analytics waits")?),
+        let body = Value::Map(vec![(
+            text("runIds"),
+            Value::Array(ids.iter().map(|id| text(id.as_str())).collect()),
+        )]);
+        let exchange = Exchange::post("/v4/runs/purge".into(), body, "POST /v4/runs/purge");
+        Ok(self
+            .exchange(exchange, |response| deleted_data(value_of(response)?, &ids))
+            .await?)
+    }
+
+    /// `events.listByCorrelationId`.
+    pub(super) async fn list_correlated_events(
+        &self,
+        input: EventsListByCorrelationIdInput,
+    ) -> Result<PaginatedResponse<Event>, WorldError> {
+        let strip = input.resolve_data.is_none();
+        let mut query = Query::default();
+        query.set("correlationId", input.correlation_id);
+        query.set("runId", input.run_id.as_str().to_owned());
+        query.opt("cursor", nonempty(input.pagination.cursor.clone()));
+        query.opt("limit", input.pagination.limit);
+        query.sort(&input.pagination);
+        query.set("remoteRefBehavior", ref_behavior(input.resolve_data));
+        let exchange = Exchange {
+            header: None,
+            ..Exchange::get(
+                format!("/v4/events{}", query.string()),
+                "v4 listEventsByCorrelationId",
+            )
+        };
+        let read = |response: &Response| correlated_events(response, &input.run_id, strip);
+        Ok(self.exchange(exchange, read).await?)
+    }
+}
+
+/// Reads a response's CBOR or JSON body.
+fn value_of(response: &Response) -> Result<Value, WorldError> {
+    Ok(normalize(body_value(response)?))
+}
+
+/// Reads a page of one correlation ID's events.
+fn correlated_events(
+    response: &Response,
+    run_id: &RunId,
+    strip: bool,
+) -> Result<PaginatedResponse<Event>, WorldError> {
+    if !is_frames(response) {
+        return Err(schema(
+            "v4 listEventsByCorrelationId: unexpected content type",
+        ));
+    }
+    let (mut data, end) = read_frames(&response.body)?;
+    let end = end.ok_or_else(|| {
+        errors::world_error(
+            "TRANSPORT",
+            "v4 listEventsByCorrelationId: event stream ended before its end frame".into(),
+        )
+    })?;
+    // The run ID scopes the query; an older World ignores it.
+    data.retain(|event| event.run_id == *run_id);
+    if strip {
+        data.iter_mut().for_each(Event::strip_data);
+    }
+    Ok(PaginatedResponse {
+        data,
+        cursor: nonempty(
+            field(&end, "next")
+                .and_then(Value::as_text)
+                .map(str::to_owned),
+        ),
+        has_more: field(&end, "hasMore") == Some(&Value::Bool(true)),
+        page_info: None,
     })
 }
 
-/// Reads a page of event frames, resuming a cut read of a whole log.
-fn read_events(read: &mut EventsRead, operation: &str, response: &Response) -> Handled {
-    if !is_frames(response) {
-        return Handled::Done(Err(schema(&format!(
-            "{operation}: unexpected content type"
-        ))));
-    }
-    let (events, end) = match read_frames(&response.body) {
-        Ok(read) => read,
-        Err(error) => return Handled::Done(Err(error)),
-    };
-    let Some(end) = end else {
-        // A cut stream: a full-log read resumes after the last event.
-        if read.full_log && !events.is_empty() && read.resumes < MAX_PARTIAL_STREAM_RETRIES {
-            read.resumed = events.last().map(|event| format!("eid:{}", event.event_id));
-            read.events.extend(events);
-            read.resumes += 1;
-            return Handled::Next;
-        }
-        return Handled::Fault(Fault {
-            error: errors::world_error(
-                "TRANSPORT",
-                format!("{operation}: event stream ended before its end frame"),
-            ),
-            status: None,
-            retry_after: None,
-        });
-    };
-    let has_more = field(&end, "hasMore") == Some(&Value::Bool(true));
-    let next = field(&end, "next")
-        .and_then(Value::as_text)
-        .map(str::to_owned)
-        .filter(|next| !next.is_empty());
-    let asked = read.resumed.as_ref().or(read.cursor.as_ref());
-    if !read.correlated
-        && next.as_ref().is_none_or(|next| Some(next) == asked)
-        && (!events.is_empty() || has_more)
-    {
-        return Handled::Done(Err(schema(
-            "v4 listEvents: response did not advance cursor",
-        )));
-    }
-    let mut data = std::mem::take(&mut read.events);
-    data.extend(events);
-    if read.correlated {
-        // The run ID scopes the query; an older World ignores it.
-        data.retain(|event| event.run_id == read.run_id);
-    }
-    if read.strip {
-        for event in &mut data {
-            event.strip_data();
-        }
-    }
-    let cursor = next.or_else(|| read.resumed.clone());
-    Handled::Done(Ok(ClientResult::CorrelatedEvents(PaginatedResponse {
-        data,
-        cursor,
-        has_more,
-        page_info: None,
-    })))
-}
-
 /// The log's counts from the `x-wf-snapshot-*` headers.
-pub(crate) fn snapshot_counts(
-    response: &Response,
-) -> Option<workflow_sdk_rs_protocol::world::EventLogSnapshot> {
+pub(crate) fn snapshot_counts(response: &Response) -> Option<EventLogSnapshot> {
     let seq_in_band = snapshot_headers(response)?;
     let seq = response.header("x-wf-snapshot-seq")?.parse().ok()?;
-    Some(workflow_sdk_rs_protocol::world::EventLogSnapshot { seq, seq_in_band })
+    Some(EventLogSnapshot { seq, seq_in_band })
 }
 
 /// The answer of `runs.deleteDataMany`, the World's purge outcomes in the
@@ -883,7 +935,7 @@ fn deleted_data(mut value: Value, ids: &[RunId]) -> Result<DeleteRunsDataResult,
     }
     let summary = field(&value, "summary").cloned().unwrap_or(Value::Null);
     let count = |name: &str| uint(field(&summary, name)).and_then(|n| u32::try_from(n).ok());
-    let summary = workflow_sdk_rs_protocol::client::DeleteDataSummary {
+    let summary = DeleteDataSummary {
         requested: count("requested").ok_or_else(|| schema("delete-data summary"))?,
         deleted: count("purged").ok_or_else(|| schema("delete-data summary"))?,
         already_deleted: count("alreadyPurged").ok_or_else(|| schema("delete-data summary"))?,
@@ -906,8 +958,8 @@ fn deleted_data(mut value: Value, ids: &[RunId]) -> Result<DeleteRunsDataResult,
     Ok(DeleteRunsDataResult { summary, results })
 }
 
-fn step(value: Value, strip: bool) -> Result<StepRecord, WorldError> {
-    let mut step: StepRecord = entity(normalize(value), "step")?;
+fn step(value: Value, strip: bool) -> Result<Step, WorldError> {
+    let mut step: Step = entity(normalize(value), "step")?;
     if strip {
         step.strip_data();
     }
@@ -946,45 +998,6 @@ fn page_parts(mut value: Value) -> Result<(Vec<Value>, Option<String>, bool), Wo
         .map(str::to_owned);
     let has_more = field(&value, "hasMore") == Some(&Value::Bool(true));
     Ok((items, cursor, has_more))
-}
-
-/// Maps a failed response, and the call's own remaps.
-fn refused(read: &Read, response: &Response, now: Timestamp) -> Fault {
-    let operation = match read {
-        Read::Attributes(_) => "POST /v2/runs/attributes",
-        Read::DeleteData(_) => "POST /v4/runs/purge",
-        Read::Step { .. } | Read::Steps { .. } => "GET /v2/runs/steps",
-        Read::Hook { .. } | Read::Hooks { .. } => "GET /v2/hooks",
-        Read::Close => "PUT /v2/runs/stream",
-        Read::Chunks | Read::Info => "GET /v2/runs/streams",
-        Read::Names => {
-            return Fault {
-                error: errors::stream_error(
-                    response.status,
-                    format!("Failed to list streams: {}", response.status),
-                ),
-                status: Some(response.status),
-                retry_after: None,
-            };
-        }
-        _ => "GET /v2/analytics",
-    };
-    let mut fault = fault(response, operation, now);
-    if let Read::Attributes(run_id) = read
-        && response.status == 404
-    {
-        fault.error = errors::run_not_found(run_id.as_str());
-    }
-    fault
-}
-
-fn fault(response: &Response, operation: &str, now: Timestamp) -> Fault {
-    let refused = refusal(response, operation, now);
-    Fault {
-        error: refused.error,
-        status: Some(refused.status),
-        retry_after: refused.retry_after,
-    }
 }
 
 /// The query of `analytics.runs.list`.
@@ -1056,7 +1069,7 @@ fn check_window(
 /// `assertAttributeFilters`.
 fn check_attribute_filters(
     method: &str,
-    attributes: &std::collections::BTreeMap<String, String>,
+    attributes: &BTreeMap<String, String>,
 ) -> Result<(), WorldError> {
     if attributes.len() > ANALYTICS_MAX_ATTRIBUTE_FILTERS {
         return Err(errors::invalid_argument(
@@ -1143,19 +1156,6 @@ fn is_id(id: &str, prefixes: &[&str]) -> bool {
         && ulid.len() == 26
         && (b'0'..=b'7').contains(&ulid.as_bytes()[0])
         && ulid.bytes().all(crockford)
-}
-
-/// The query after the cursor of an events read.
-fn list_tail(pagination: &PaginationOptions, resolve: ResolveData) -> Vec<(&'static str, String)> {
-    let mut tail = Vec::new();
-    if let Some(limit) = pagination.limit {
-        tail.push(("limit", limit.to_string()));
-    }
-    if let Some(order) = &pagination.sort_order {
-        tail.push(("sortOrder", name_of(order)));
-    }
-    tail.push(("remoteRefBehavior", ref_behavior(resolve)));
-    tail
 }
 
 fn stream_path(run_id: &str, route: &str, name: &str, rest: &str) -> String {

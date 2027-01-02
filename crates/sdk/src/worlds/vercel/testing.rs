@@ -13,6 +13,7 @@ use workflow_sdk_rs_protocol::world::{WorldCall, WorldError, WorldResult};
 use super::backend::{Method, Request, Response};
 use super::storage::ProjectConfig;
 use super::{Config, VercelWorld};
+use crate::worlds::dispatch;
 
 /// What the API answers a request with.
 pub(super) enum Reply {
@@ -73,13 +74,13 @@ impl Api {
     /// Makes a World call.
     pub(super) async fn call(&self, call: serde_json::Value) -> Result<WorldResult, WorldError> {
         let call: WorldCall = serde_json::from_value(call).expect("a World call");
-        self.world.storage_call(call).await
+        dispatch::call(&self.world, call).await
     }
 
     /// Makes a client call.
     pub(super) async fn client(&self, call: serde_json::Value) -> Result<ClientResult, WorldError> {
         let call: ClientCall = serde_json::from_value(call).expect("a client call");
-        self.world.client_call(call).await
+        dispatch::client_call(&self.world, call).await
     }
 
     /// The requests received, their URLs without the server's origin.
